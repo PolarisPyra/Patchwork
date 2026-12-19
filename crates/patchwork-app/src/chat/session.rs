@@ -271,7 +271,7 @@ impl Workspace {
                 window.activate_window();
             }
             // A change in where updating stands is drawn by the window.
-            WindowCommand::RedrawUpdate => self.on_update_change(cx),
+            WindowCommand::RedrawUpdate => self.on_update_change(window, cx),
             // A second launch asks on the relay's thread; the window is shown on the app's.
             WindowCommand::Raise => {
                 log::info!("a second launch asked for this window");
@@ -290,6 +290,10 @@ impl Workspace {
     /// window shows from the store, which saved it before sending it.
     pub(crate) fn on_event(&mut self, envelope: ChatEventEnvelope, cx: &mut Context<Self>) {
         match &envelope.event {
+            ChatEvent::DraftChanged { text } => {
+                self.take_remote_draft(&envelope.chat_id, text, cx);
+                return;
+            }
             ChatEvent::ApprovalResolved { approval_id, .. } => {
                 cx.dismiss_system_notification(&format!("{}|{approval_id}", envelope.chat_id))
                     .detach();

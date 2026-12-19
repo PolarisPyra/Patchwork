@@ -5,7 +5,7 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Features, Session};
 use patchwork_ui::{fs_lg, fs_md, fs_sm, radius_lg, theme};
-use crate::shared::{CONTROL_RADIUS, Haptic, ModelTarget, agent_kind, agent_name, compat, haptic};
+use crate::shared::{Haptic, ModelTarget, agent_kind, agent_name, compat, haptic};
 use patchwork_protocol::app::ModelInfo;
 
 use super::{Sheet, close_sheet};
@@ -134,7 +134,7 @@ fn tiles(browsing: &str, picked: &str, cx: &App) -> Element {
             .align("center")
             .gap(6.0)
             .pad_h(8.0)
-            .radius(CONTROL_RADIUS)
+            .radius(radius_lg())
             .label(&if here {
                 format!("{}, selected", display_name(&id))
             } else {

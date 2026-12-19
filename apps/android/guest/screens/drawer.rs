@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Features, Session};
-use patchwork_ui::{Theme, fs_md, fs_sm, theme};
+use patchwork_ui::{Theme, fs_md, fs_sm, radius, radius_lg, theme};
 use crate::shared::lists::{self, GroupKey, groups, search_chats};
 use crate::shared::time::{ago_ms, now_ms};
-use crate::shared::{CONTROL_RADIUS, DEV_BUILD, RowStatus, TOUCH, lit, matches, title_of};
+use crate::shared::{CHECK, DEV_BUILD, RowStatus, TOUCH, matches, title_of};
 use patchwork_protocol::chats::Chat;
 
 use crate::screens::chat::gate;
@@ -21,10 +21,14 @@ use crate::ui::{
 
 /// The height of one row in the menu.
 const ROW: f32 = TOUCH;
-const HEADING: f32 = 32.0;
-const THREAD: f32 = 40.0;
+const HEADING: f32 = TOUCH;
+const THREAD: f32 = TOUCH;
 /// The width of a chat row's trailing time or count.
 const TRAILING: f32 = 36.0;
+/// The width of a heading's caret, or its check while picking.
+const MARK: f32 = CHECK;
+/// The most rows that fade in at once, as when picking ends and every project's chats return.
+const ARRIVING: f32 = 64.0;
 
 /// What the menu keeps between frames.
 #[derive(Debug, Default)]
@@ -44,6 +48,8 @@ pub(crate) struct State {
     picking: Option<Pick>,
     /// The chats or projects picked.
     picked: HashSet<String>,
+    /// The projects folded before picking projects folded them all, to fold back to after.
+    folded_before: Option<HashSet<Option<String>>>,
 }
 
 impl State {
@@ -56,6 +62,27 @@ impl State {
         if !self.folded.remove(&project) {
             self.folded.insert(project);
         }
+    }
+
+    /// Folds every project in `projects`, keeping how they were folded until `unfold_all`.
+    fn fold_all(&mut self, projects: impl IntoIterator<Item = String>) {
+        if self.folded_before.is_none() {
+            self.folded_before = Some(self.folded.clone());
+        }
+        self.folded.extend(projects.into_iter().map(Some));
+    }
+
+    /// Folds the projects back to how they were before `fold_all`.
+    fn unfold_all(&mut self) {
+        if let Some(folded) = self.folded_before.take() {
+            self.folded = folded;
+        }
+    }
+
+    fn stop_picking(&mut self) {
+        self.picking = None;
+        self.picked.clear();
+        self.unfold_all();
     }
 
     fn fold_folder(&mut self, folder: String) {
@@ -169,7 +196,7 @@ fn menu_row(key: String, t: &Theme) -> Element {
         .with_key(key)
         .h(ROW)
         .pad_h(12.0)
-        .radius(CONTROL_RADIUS)
+        .radius(radius_lg())
         .press(t.bg_hover)
 }
 
@@ -234,18 +261,17 @@ fn chat_row(
     if chat.pinned {
         item = item.with_child(icon("push-pin-fill", 14.0, t.text_muted));
     }
-    item = item
-        .with_child(row_title(
-            title_of(chat),
-            status,
-            if open { t.text } else { t.text_muted },
-            false,
-            t,
-        ))
-        .with_child(trailing);
-    if open && picked.is_none() {
-        item = item.bg(lit(t));
+    item = item.with_child(row_title(
+        title_of(chat),
+        status,
+        if open { t.text } else { t.text_muted },
+        false,
+        t,
+    ));
+    if let Some(label) = super::chats::rows::draft_label(chat, t) {
+        item = item.with_child(label);
     }
+    item = item.with_child(trailing);
     let (tap, hold) = (chat.id.clone(), chat.id.clone());
     let item = if picked.is_some() {
         item.tap(move |shell, cx| toggle(shell, Pick::Chats, &tap, cx))
@@ -262,9 +288,11 @@ fn check(on: bool, t: &Theme) -> Element {
     } else {
         ("circle", t.text_subtle)
     };
-    icon(glyph, 20.0, tint)
-        .prop("appear", true)
-        .label(if on { "Selected" } else { "Not selected" })
+    icon(glyph, CHECK, tint).prop("appear", true).label(if on {
+        "Selected"
+    } else {
+        "Not selected"
+    })
 }
 
 /// The ids of the chats or projects, by `pick`, the menu shows now.
@@ -354,8 +382,12 @@ fn toggle(shell: &mut Shell, pick: Pick, id: &str, cx: &App) {
     let state = &mut shell.screens.drawer;
     picked_haptic(state.picking == Some(pick), cx);
     if state.picking != Some(pick) {
+        state.stop_picking();
         state.picking = Some(pick);
-        state.picked.clear();
+        if pick == Pick::Projects {
+            let projects = Session::get(cx).projects.list.iter().map(|p| p.id.clone());
+            state.fold_all(projects);
+        }
     }
     if !state.picked.remove(id) {
         state.picked.insert(id.to_string());
@@ -365,8 +397,7 @@ fn toggle(shell: &mut Shell, pick: Pick, id: &str, cx: &App) {
 
 /// Stops picking.
 fn stop(shell: &mut Shell) {
-    shell.screens.drawer.picking = None;
-    shell.screens.drawer.picked.clear();
+    shell.screens.drawer.stop_picking();
     shell.refresh();
 }
 
@@ -446,10 +477,12 @@ fn project_heading(
         )
         .label(if folded { "Collapsed" } else { "Expanded" }),
     };
+    let mark = row().w(MARK).justify("center").with_child(mark);
+    let quiet = folded && picked.is_none();
     let title = row_title(
         name,
-        if folded { status } else { RowStatus::Idle },
-        if folded { t.text_muted } else { t.text },
+        if quiet { status } else { RowStatus::Idle },
+        if quiet { t.text_muted } else { t.text },
         true,
         t,
     );
@@ -457,9 +490,9 @@ fn project_heading(
         .h(HEADING)
         .pad_left(12.0)
         .pad_right(8.0)
-        .radius(CONTROL_RADIUS)
+        .radius(radius_lg())
         .press(t.bg_hover)
-        .gap(if picked.is_some() { 12.0 } else { 4.0 })
+        .gap(4.0)
         .grow(1.0)
         .with_child(mark)
         .with_child(title);
@@ -492,7 +525,7 @@ fn project_heading(
                 .w(ROW)
                 .h(HEADING)
                 .justify("center")
-                .radius(CONTROL_RADIUS)
+                .radius(radius_lg())
                 .press(t.bg_hover)
                 .label(&format!("New task in {name}"))
                 .with_child(icon("plus", 16.0, t.text_muted))
@@ -529,19 +562,21 @@ fn folder_heading(
     );
     let left = row()
         .h(HEADING)
-        .pad_left(20.0)
+        .pad_left(24.0)
         .pad_right(8.0)
-        .radius(CONTROL_RADIUS)
+        .radius(radius_lg())
         .press(t.bg_hover)
-        .gap(6.0)
+        .gap(4.0)
         .grow(1.0)
         .with_child(
-            icon(
-                if folded { "caret-right" } else { "caret-down" },
-                12.0,
-                t.text_muted,
-            )
-            .label(if folded { "Collapsed" } else { "Expanded" }),
+            row().w(MARK).justify("center").with_child(
+                icon(
+                    if folded { "caret-right" } else { "caret-down" },
+                    12.0,
+                    t.text_muted,
+                )
+                .label(if folded { "Collapsed" } else { "Expanded" }),
+            ),
         )
         .with_child(icon("folder-simple", 14.0, t.text_muted))
         .with_child(title)
@@ -559,7 +594,7 @@ fn folder_heading(
                 .w(ROW)
                 .h(HEADING)
                 .justify("center")
-                .radius(CONTROL_RADIUS)
+                .radius(radius_lg())
                 .press(t.bg_hover)
                 .label(&format!("New task in {name}"))
                 .with_child(icon("plus", 16.0, t.text_muted))
@@ -683,7 +718,7 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
                     group_ix > 0,
                     t,
                 ));
-                if !folded && !projects_only {
+                if !folded {
                     let folders = id
                         .as_deref()
                         .and_then(|pid| session.projects.find(pid))
@@ -846,7 +881,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             .h(TOUCH)
             .pad_h(16.0)
             .gap(8.0)
-            .radius(TOUCH / 2.0)
+            .radius(radius())
             .bg(t.text)
             .press(t.text_muted)
             .with_child(icon("plus", 18.0, t.bg_app))
@@ -862,7 +897,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                     .pad_h(4.0)
                     .pad_bottom(8.0)
                     .gap(2.0)
-                    .prop("animate_rows", true)
+                    .prop("animate_rows", ARRIVING)
                     .with_children(body),
             ),
         )
@@ -881,8 +916,7 @@ pub(crate) fn back(shell: &mut Shell) -> bool {
 /// The menu just slid out: it starts with the search cleared and nothing picked.
 pub(crate) fn opened(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.drawer.clear();
-    shell.screens.drawer.picking = None;
-    shell.screens.drawer.picked.clear();
+    shell.screens.drawer.stop_picking();
     Session::load_projects(cx);
     Session::prefetch_recent(cx, 4);
 }

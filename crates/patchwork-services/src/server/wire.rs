@@ -23,10 +23,13 @@ pub(super) fn agent_id(agent: AgentKind) -> String {
 
 /// A chat as the web client's `Chat` type has it.
 pub(super) fn client_chat(core: &Core, chat: &Chat) -> client::Chat {
-    client_chat_as(chat, core.turn_live(&chat.id))
+    client::Chat {
+        draft: core.chat_draft(&chat.id),
+        ..client_chat_as(chat, core.turn_live(&chat.id))
+    }
 }
 
-/// A chat as the web client's `Chat` type has it, its turn `running` or not.
+/// A chat as the web client's `Chat` type has it, its turn `running` or not, without its draft.
 pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
     client::Chat {
         id: chat.id.clone(),
@@ -52,6 +55,7 @@ pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
             .as_ref()
             .is_some_and(|goal| goal.status == GoalStatus::Active),
         unread: chat.unread,
+        draft: None,
     }
 }
 

@@ -149,13 +149,13 @@ The following entries are exclusive to the dispatcher.
 
 ### Patchwork (4)
 
-- `check_for_updates` Look for a newer Patchwork.
+- `check_for_updates` Look for a newer Patchwork, without downloading it.
 
 - `diagnostics` Report Patchwork's version, whether an update is waiting, how many chats
   there are and how many are replying, where each chat app stands, and the folder its
   logs are in.
 
-- `install_update` Restart Patchwork into an update that is downloaded and ready.
+- `install_update` Download and install the update `check_for_updates` found, if it is not ready yet, and restart Patchwork into it.
 
 - `list_capabilities` List everything Patchwork can be asked to do from here: each
   capability's id, what it does, its arguments, what it returns, and whether the person

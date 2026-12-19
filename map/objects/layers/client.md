@@ -14,7 +14,9 @@ Layer 4: the state screens read, with no drawing.
   `Core`, and `local::core` re-exports the core for the screens. The phone builds without
   `local` and never links the engine.
 - `crates/patchwork-client/src/composer.rs`: empty drafts and send, queue or steer intent;
-  `crates/patchwork-client/src/ops/turns.rs`: remote turn dispatch.
+  `crates/patchwork-client/src/ops/turns.rs`: remote turn dispatch;
+  `crates/patchwork-client/src/ops/drafts.rs`: sending composer text to the desktop, and making
+  a chat begun on the phone once it holds text.
 
 ## Connected to
 

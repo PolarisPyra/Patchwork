@@ -13,13 +13,13 @@ use patchwork_protocol::pushes::Push;
 pub use error::ClientError;
 pub use remote::RemoteTransport;
 
-/// An answer's `result` as the JSON text it came in, and when it came.
+/// An answer's `result` as the JSON text it came in, and when it was asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answered {
     /// The JSON text of the answer's `result`.
     pub result: String,
-    /// Where the answer came among everything the connection sent, counted up from one. What
-    /// has a higher number came later, so a push with one is newer than this answer.
+    /// How many frames the connection had sent when the call was asked. A push with a higher
+    /// number came after the call was asked, so the answer may have been read before it.
     pub at: u64,
 }
 
@@ -79,7 +79,7 @@ impl dyn Transport {
         self.call_at::<M>(params).map(|(output, _)| output)
     }
 
-    /// Calls the typed method `M`, and says when its answer came, as [`Answered::at`] has it.
+    /// Calls the typed method `M`, and says when it was asked, as [`Answered::at`] has it.
     ///
     /// # Errors
     ///

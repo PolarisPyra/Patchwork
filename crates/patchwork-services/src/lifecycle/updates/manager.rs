@@ -41,6 +41,8 @@ struct Inner {
     notes: Option<ReleaseNotes>,
     /// The latest release's tag as the last probe read it.
     probed: Option<String>,
+    /// The user asked for the update, so the app restarts into it once it is installed.
+    restart_when_ready: bool,
 }
 
 /// Where updating stands, and what to tell when it changes.
@@ -301,12 +303,48 @@ impl Updates {
         self.finish(|_, _| Some(state));
     }
 
-    /// Runs a manual update check on its own thread.
-    pub fn spawn_check(self: &Arc<Self>) {
+    /// Downloads and installs the newest release on its own thread, as a check the user asked for
+    /// does, and remembers to restart into it once it is installed.
+    pub fn spawn_download(self: &Arc<Self>) {
+        self.lock().restart_when_ready = true;
+        self.spawn_check(true);
+    }
+
+    /// Whether the update the user asked for is installed, so the app restarts into it now.
+    /// The ask is forgotten once its check ends, installed or not.
+    pub fn take_restart(&self) -> bool {
+        let mut inner = self.lock();
+        if !inner.restart_when_ready || inner.check != Check::Idle {
+            return false;
+        }
+        match inner.shown {
+            UpdateState::Ready { .. } => {
+                inner.restart_when_ready = false;
+                true
+            }
+            UpdateState::UpToDate | UpdateState::Failed { .. } => {
+                inner.restart_when_ready = false;
+                false
+            }
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Available { .. }
+            | UpdateState::Downloading { .. } => false,
+        }
+    }
+
+    /// Looks for a newer release on its own thread and shows it as available, without
+    /// downloading it, as a background check does.
+    pub fn spawn_lookup(self: &Arc<Self>) {
+        self.spawn_check(false);
+    }
+
+    /// Runs an update check on its own thread; a `manual` one downloads and installs what it finds.
+    fn spawn_check(self: &Arc<Self>, manual: bool) {
         let updates = Arc::clone(self);
         let started = std::thread::Builder::new()
             .name("update-check".into())
-            .spawn(move || updates.check(true));
+            .spawn(move || updates.check(manual));
         if let Err(e) = started {
             log::warn!(error:% = e; "could not start the update check: {{error}}");
         }

@@ -118,7 +118,13 @@ fn rpc_over_http(
     };
     let method = frame["method"].as_str().unwrap_or_default();
     let peer = request.capabilities();
-    let caller = rpc::caller(live, backend.store(), request.token(), peer);
+    let caller = match rpc::caller(live, backend.store(), request.token(), peer) {
+        Ok(caller) => caller,
+        Err(e) => {
+            http::respond_json(stream, 503, &failure(Value::Null, &e.to_string()));
+            return;
+        }
+    };
     if caller.is_none() && method != CLAIM {
         http::respond_json(
             stream,
@@ -130,7 +136,15 @@ fn rpc_over_http(
         return;
     }
     let params = params_of(&frame);
-    match rpc::dispatch(live, backend, caller.as_ref(), peer, method, &params) {
+    let answer = if method == CLAIM {
+        stream
+            .peer_addr()
+            .map_err(Into::into)
+            .and_then(|addr| rpc::claim(live, backend.store(), addr.ip(), peer, &params))
+    } else {
+        rpc::dispatch(live, backend, caller.as_ref(), peer, method, &params)
+    };
+    match answer {
         Ok(result) => {
             let id = frame.get("id").cloned().unwrap_or(Value::Null);
             http::respond_json(stream, 200, &Answer { id, result });
@@ -145,18 +159,22 @@ fn pair_over_form(live: &Live, store: &Store, stream: &mut TcpStream, request: &
         .into_owned()
         .collect();
     let field = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
-    match pairing::claim(
-        store,
-        &live.shared.guesses,
-        field("code"),
-        pairing::ClaimingDevice {
-            name: field("name"),
-            platform: "web",
-            about: DeviceAbout::default(),
-            capabilities: request.capabilities(),
-        },
-        now_ms(),
-    ) {
+    let claimed = stream.peer_addr().map_err(Into::into).and_then(|addr| {
+        pairing::claim(
+            store,
+            &live.shared.guesses,
+            addr.ip(),
+            field("code"),
+            pairing::ClaimingDevice {
+                name: field("name"),
+                platform: "web",
+                about: DeviceAbout::default(),
+                capabilities: request.capabilities(),
+            },
+            now_ms(),
+        )
+    });
+    match claimed {
         Ok((token, paired)) if live.web_dir.is_some() => {
             // The token is base64url, so it goes into the address as it is.
             let location = format!("/?token={token}");

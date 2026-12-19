@@ -332,6 +332,7 @@ fn describe(event: &ChatEvent) -> Option<(LogLevel, &'static str, Option<&str>, 
         ChatEvent::TitleUpdated { title } => (Debug, "title", None, title.clone()),
         ChatEvent::ChatAppsChanged => (Debug, "chat apps changed", None, String::new()),
         ChatEvent::OptionsChanged => (Debug, "options changed", None, String::new()),
+        ChatEvent::DraftChanged { .. } => (Debug, "draft changed", None, String::new()),
         ChatEvent::ChatDeleted => (Info, "chat deleted", None, String::new()),
     })
 }

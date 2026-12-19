@@ -1,10 +1,11 @@
 //! Request caller authentication, scope checks, and server-owned RPC methods (pairing, devices,
 //! and the event sequence log). Every other method is dispatched to the [`Handler`].
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use patchwork_protocol::devices::{Claimed, Device, DeviceAbout, EventsSince, PairingCode, PairingInfo};
-use patchwork_protocol::methods::{GetServerInfo, ListDevices};
+use patchwork_protocol::methods::{GetServerInfo, ListDevices, SendTurn};
 use patchwork_protocol::{Capabilities, Compatibility, Features, Method};
 use crate::core::Core;
 use crate::core::persistence::Store;
@@ -13,7 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::listener::Live;
-use super::{PairedDevice, now_ms, pairing, scopes};
+use super::{PairedDevice, now_ms, pairing, scopes, sends};
 
 /// The method a device calls to trade a pairing code for its token. It is the one method a
 /// request without a token may call: a device has no token until it has called it.
@@ -89,21 +90,29 @@ impl Caller {
 /// Who `token` belongs to: the server, a paired device, or no one. A device's scopes are read
 /// anew each time, so a revoked or narrowed device loses its rights on its next call. When `peer`
 /// carries capabilities that differ from what is stored, they are persisted to SQLite.
+///
+/// # Errors
+///
+/// Returns the store's error when the token could not be looked up, which says nothing about
+/// whether the token is good.
 pub(crate) fn caller(
     live: &Live,
     store: &Store,
     token: Option<&str>,
     peer: Option<Capabilities>,
-) -> Option<Caller> {
-    let token = token?;
+) -> Result<Option<Caller>, Error> {
+    let Some(token) = token else {
+        return Ok(None);
+    };
     if pairing::same_token(token, &live.token) {
-        return Some(Caller::Server);
+        return Ok(Some(Caller::Server));
     }
     let paired = match store.device_by_token_hash(&pairing::hash(token)) {
-        Ok(paired) => paired?,
+        Ok(Some(paired)) => paired,
+        Ok(None) => return Ok(None),
         Err(e) => {
             log::warn!(error:% = e; "could not look up a device's token: {{error}}");
-            return None;
+            return Err(e);
         }
     };
     if let Err(e) = store.touch_device(&paired.device.id, now_ms()) {
@@ -115,9 +124,41 @@ pub(crate) fn caller(
     {
         log::warn!(error:% = e; "could not store device capabilities: {{error}}");
     }
-    Some(Caller::Device {
+    Ok(Some(Caller::Device {
         id: paired.device.id,
         scopes: paired.device.scopes,
+    }))
+}
+
+/// Trades the pairing code in `params`, sent from `from` by a device that can do `peer`, for a
+/// new device and its token.
+///
+/// # Errors
+///
+/// Returns the message the client shows.
+pub(crate) fn claim(
+    live: &Live,
+    store: &Store,
+    from: IpAddr,
+    peer: Option<Capabilities>,
+    params: &Value,
+) -> Result<Value, Error> {
+    let (token, paired) = pairing::claim(
+        store,
+        &live.shared.guesses,
+        from,
+        text(params, CLAIM, "code")?,
+        pairing::ClaimingDevice {
+            name: params["name"].as_str().unwrap_or_default(),
+            platform: params["platform"].as_str().unwrap_or_default(),
+            about: about(params),
+            capabilities: peer,
+        },
+        now_ms(),
+    )?;
+    value(&Claimed {
+        token,
+        device: device(&paired),
     })
 }
 
@@ -137,22 +178,7 @@ pub(crate) fn dispatch(
     let _span = tracing::debug_span!("server.rpc.dispatch", method).entered();
     let store = backend.store();
     if method == CLAIM {
-        let (token, paired) = pairing::claim(
-            store,
-            &live.shared.guesses,
-            text(params, method, "code")?,
-            pairing::ClaimingDevice {
-                name: params["name"].as_str().unwrap_or_default(),
-                platform: params["platform"].as_str().unwrap_or_default(),
-                about: about(params),
-                capabilities: peer,
-            },
-            now_ms(),
-        )?;
-        return value(&Claimed {
-            token,
-            device: device(&paired),
-        });
+        return Err("A pairing code is claimed over POST /rpc".into());
     }
     let Some(caller) = caller else {
         return Err("Unauthorized".into());
@@ -222,6 +248,24 @@ pub(crate) fn dispatch(
                 events: Vec::new(),
             })
         }
+        SendTurn::NAME => match params.get("sendId") {
+            None | Some(Value::Null) => Arc::clone(backend).rpc_call(method, params),
+            Some(id) => {
+                let id = id
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= sends::MAX_ID)
+                    .ok_or_else(|| {
+                        format!(
+                            "A send's id is text of at most {} characters",
+                            sends::MAX_ID
+                        )
+                    })?;
+                let key = format!("{}\n{id}", caller.device().unwrap_or_default());
+                live.shared
+                    .sends
+                    .once(&key, || Arc::clone(backend).rpc_call(method, params))
+            }
+        },
         _ => {
             let mut result = Arc::clone(backend).rpc_call(method, params)?;
             if method == "messages.list"
@@ -303,7 +347,7 @@ fn update_device(live: &Live, store: &Store, method: &str, params: &Value) -> Re
         .ok_or("No such device")?;
     if scopes.is_some() {
         // Its open sockets were let in with the old scopes; they reconnect with the new ones.
-        live.shared.close_device(id);
+        live.shared.reconnect_device(id);
     }
     value(&device(&paired))
 }

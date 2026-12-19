@@ -115,10 +115,10 @@ impl Workspace {
             .detach();
             let ws_for_composer = workspace.clone();
             cx.observe(&composer, move |_, _, cx| {
+                ws_for_composer.update(cx, Workspace::queue_draft_save);
                 let now = Some(Shown::read(&ws_for_composer, cx));
                 if *seen.borrow() != now {
                     *seen.borrow_mut() = now;
-                    ws_for_composer.read(cx).save_chat_drafts(cx);
                     cx.notify();
                 }
             })

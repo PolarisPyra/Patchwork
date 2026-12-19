@@ -161,8 +161,8 @@ server's command arguments, environment or headers, which can hold secrets.
 
 ## Updates
 
-`install_update` notes the conversation that asked, returns, and has Patchwork restart once the
-dispatcher's reply has been sent (`WindowCommand::RestartToUpdate`). When the chat apps are
+`install_update` notes the conversation that asked, returns, downloads and installs the update if
+it is not ready yet, and has Patchwork restart once the dispatcher's reply has been sent (`WindowCommand::RestartToUpdate`). When the chat apps are
 connected after the restart, the conversation is told Patchwork is back and on which version
 (`tell_back_from_update` in `gateway/control.rs`).
 

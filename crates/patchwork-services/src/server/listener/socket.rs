@@ -19,8 +19,8 @@ use super::answers::{
     InFlight, answer_frame, answer_text, failure, frame_text, is_concurrent_read, try_acquire_slot,
 };
 use super::{
-    CLOSE_POLL, CLOSE_WAIT, Live, MAX_MESSAGE, Outgoing, QUIET, SILENT, Shared, Socket,
-    UNAUTHORIZED,
+    CLOSE_POLL, CLOSE_WAIT, Live, MAX_MESSAGE, Outgoing, QUIET, SILENT, Shared, Socket, GOING_AWAY,
+    SERVER_ERROR, UNAUTHORIZED,
 };
 use crate::server::http;
 use crate::server::rpc;
@@ -61,18 +61,25 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
         }
     };
     let peer_caps = request.capabilities();
-    let caller = live
-        .backend
-        .upgrade()
-        .and_then(|backend| rpc::caller(live, backend.store(), request.token(), peer_caps));
+    let caller = live.backend.upgrade().map_or(Err(GOING_AWAY), |backend| {
+        rpc::caller(live, backend.store(), request.token(), peer_caps)
+            .map_err(|_logged| SERVER_ERROR)
+    });
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
     let mut ws = WebSocket::from_partially_read(stream, request.rest, Role::Server, Some(config));
     // Accept and then close with 4401 so clients see why the connection was rejected.
-    let Some(caller) = caller else {
-        close(&mut ws, UNAUTHORIZED, "Unauthorized");
-        return;
+    let caller = match caller {
+        Ok(Some(caller)) => caller,
+        Ok(None) => {
+            close(&mut ws, UNAUTHORIZED, "Unauthorized");
+            return;
+        }
+        Err(code) => {
+            close(&mut ws, code, "Try again");
+            return;
+        }
     };
     let (out, outgoing) = mpsc::channel();
     let reply_out = out.clone();

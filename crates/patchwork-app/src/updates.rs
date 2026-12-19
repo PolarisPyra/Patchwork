@@ -98,7 +98,11 @@ impl Workspace {
     }
 
     /// Redraws what shows where updating stands: the card here, and Settings while it is open.
-    pub fn on_update_change(&mut self, cx: &mut Context<Self>) {
+    /// Once the update the user asked for is installed, restarts into it.
+    pub fn on_update_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.core.take_update_restart() {
+            restart_to_update(&self.core, window, cx);
+        }
         if let Some(dialog) = self.settings_dialog(cx) {
             dialog.update(cx, |_, cx| cx.notify());
         }

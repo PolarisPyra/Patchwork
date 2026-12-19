@@ -31,7 +31,7 @@ use patchwork_protocol::usage::{AgentUsage, UsageParams, UsageSnapshot, UsageWin
 use patchwork_protocol::{Capabilities, Method, decode, encode};
 use serde_json::Value;
 
-use super::wire::{agent_id, client_chat, client_messages};
+use super::wire::{agent_id, client_chat, client_chat_as, client_messages};
 use crate::core::chats::{AccessMode, ApprovalStatus, NewChat};
 use crate::core::provider::{AgentKind, detect_agent};
 use crate::core::Core;
@@ -53,11 +53,15 @@ impl Core {
             }),
             ListProjects::NAME => answer::<ListProjects>(params, |_| Ok(projects(core))),
             ListChats::NAME => answer::<ListChats>(params, |_| {
+                let mut drafts = core.chat_drafts();
                 Ok(core
                     .list_chats()
                     .iter()
                     .filter(|c| c.parent.is_none())
-                    .map(|c| client_chat(core, c))
+                    .map(|c| patchwork_protocol::chats::Chat {
+                        draft: drafts.remove(&c.id),
+                        ..client_chat_as(c, core.turn_live(&c.id))
+                    })
                     .collect())
             }),
             ListMessages::NAME => answer::<ListMessages>(params, |ChatParams { chat_id }| {
@@ -124,6 +128,9 @@ impl Core {
                 if let Some(unread) = p.unread {
                     core.chats().set_unread(&p.chat_id, unread)?;
                 }
+                if let Some(draft) = &p.draft {
+                    core.set_chat_draft(&p.chat_id, draft)?;
+                }
                 Ok(())
             }),
             DeleteChat::NAME => answer::<DeleteChat>(params, |ChatParams { chat_id }| {
@@ -143,6 +150,7 @@ impl Core {
                     text,
                     uploads,
                     queue,
+                    ..
                 } = p;
                 let attachments = uploads
                     .iter()
@@ -154,6 +162,7 @@ impl Core {
                     })
                     .collect::<Result<Vec<_>, Error>>()?;
                 let message = core.chats().send(&chat_id, text, attachments, queue)?;
+                core.set_chat_draft(&chat_id, "")?;
                 Ok(Sent {
                     message_id: message.id,
                     steered: message.steer,

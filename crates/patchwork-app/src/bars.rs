@@ -313,7 +313,7 @@ impl Workspace {
         Some(match step {
             Some(step) => button.on_click(cx.listener(move |this, _, window, cx| match step {
                 UpdateStep::Restart => crate::updates::restart_to_update(&this.core, window, cx),
-                UpdateStep::Download => std::sync::Arc::clone(&this.core).check_for_updates(),
+                UpdateStep::Download => std::sync::Arc::clone(&this.core).download_update(),
                 UpdateStep::OpenPage => cx.open_url(this.core.update_download_url()),
             })),
             None => button.loading(true),
@@ -636,7 +636,7 @@ fn open_about(window: &mut Window, cx: &mut App) {
 #[derive(Debug, Clone, Copy)]
 enum UpdateStep {
     Restart,
-    /// Downloads and installs the update, as a check the user asked for does.
+    /// Downloads and installs the update, then restarts into it.
     Download,
     /// Opens the release page, for a copy that cannot install updates itself.
     OpenPage,

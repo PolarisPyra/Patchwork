@@ -20,6 +20,7 @@ behavior in the composer and client so other text fields stay independent.
 | First-message dispatch and permissions | Desktop composer `send.rs`, `screens/chat.rs` and `screens/granular.rs` |
 | Remote upload readiness and retry | `apps/android/guest/screens/chat/composer/send.rs` |
 | Remote turn dispatch | `crates/patchwork-client/src/ops/turns.rs` |
+| Drafts shared between desktop and phone | `core/drafts.rs` in the engine, `above_composer/queued_messages.rs` on the desktop, `ops/drafts.rs` in the client |
 
 Desktop handles answers and the shortcut for steering an already queued message before
 ordinary submission. Android counts only ready uploads and selected chat context and

@@ -93,6 +93,7 @@ pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
         talk::typed(state, after, prompt, cx);
     }
     state.draft.clear();
+    state.synced.clear();
     state.seq += 1;
     state.show_newest();
     shell.refresh();

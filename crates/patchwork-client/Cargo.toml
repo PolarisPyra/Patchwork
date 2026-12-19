@@ -33,6 +33,8 @@ tungstenite = { workspace = true, features = ["handshake", "rustls-tls-webpki-ro
 # Claiming a pairing code, which is the one call made before there is a token for the socket.
 ureq = { workspace = true, default-features = true }
 url = { workspace = true, default-features = true }
+# The id a message is sent with, so the Patchwork posts one sent again only once.
+uuid = { workspace = true, features = ["v4"] }
 
 [features]
 # The store the desktop reads, over a `Core` in the same process. The phone builds without it and

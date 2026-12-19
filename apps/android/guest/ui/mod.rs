@@ -7,7 +7,7 @@ use gpui::{App, Hsla, Rgba};
 use loom_core::{Element, ElementKind, Event, EventKind, PropValue, Propagation};
 use patchwork_client::{Features, Session};
 use patchwork_ui::{fs_sm, radius_lg, theme};
-use crate::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, RowStatus, TOUCH, compat, haptic, install};
+use crate::shared::{DEV_BUILD, Haptic, RowStatus, TOUCH, compat, haptic, install};
 
 use crate::shell::Shell;
 
@@ -162,7 +162,7 @@ pub(crate) fn compat_banner(cx: &App) -> Option<Element> {
                     .pad_h(14.0)
                     .justify("center")
                     .align("center")
-                    .radius(CONTROL_RADIUS)
+                    .radius(radius_lg())
                     .bg(t.accent)
                     .press(t.accent_hover)
                     .label(&label)

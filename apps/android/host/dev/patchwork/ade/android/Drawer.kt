@@ -40,6 +40,7 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var open = false
     private var settle: ValueAnimator? = null
     private var velocity: VelocityTracker? = null
+    private var pointer = MotionEvent.INVALID_POINTER_ID
     private var downX = 0f
     private var downY = 0f
     private var startX = 0f
@@ -408,9 +409,31 @@ class Drawer(context: Context) : FrameLayout(context) {
     }
 
     private fun track(event: MotionEvent): Boolean {
-        val x = event.x
-        val y = event.y
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            pointer = event.getPointerId(0)
+        }
+        val index = event.findPointerIndex(pointer)
+        if (index < 0) {
+            return dragging
+        }
+        val x = event.getX(index)
+        val y = event.getY(index)
         when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_UP -> {
+                velocity?.addMovement(event)
+                if (event.getPointerId(event.actionIndex) != pointer) {
+                    return dragging
+                }
+                val next = if (event.actionIndex == 0) 1 else 0
+                pointer = event.getPointerId(next)
+                val nextX = event.getX(next)
+                downX = nextX
+                downY = event.getY(next)
+                startX = nextX
+                startShown = shown
+                startGone = gone
+                return dragging
+            }
             MotionEvent.ACTION_DOWN -> {
                 velocity?.recycle()
                 val tracker = VelocityTracker.obtain()
@@ -465,7 +488,7 @@ class Drawer(context: Context) : FrameLayout(context) {
                     if (tracker != null) {
                         tracker.addMovement(event)
                         tracker.computeCurrentVelocity(1000)
-                        speed = tracker.xVelocity / density
+                        speed = tracker.getXVelocity(pointer) / density
                     }
                     target = speed > FLING_DP || (speed >= -FLING_DP && shown > 0.5f)
                 }
@@ -536,7 +559,7 @@ class Drawer(context: Context) : FrameLayout(context) {
         val tracker = velocity ?: return 0f
         tracker.addMovement(event)
         tracker.computeCurrentVelocity(1000)
-        return tracker.xVelocity / density
+        return tracker.getXVelocity(pointer) / density
     }
 
     private companion object {

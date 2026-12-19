@@ -24,7 +24,9 @@ pub fn load(dir: &Path) -> Option<(String, String)> {
 /// Returns why the folder or the file could not be written.
 pub fn store(dir: &Path, address: &str, token: &str) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(FILE), format!("{address}\n{token}\n"))
+    let partial = dir.join(format!("{FILE}.partial"));
+    std::fs::write(&partial, format!("{address}\n{token}\n"))?;
+    std::fs::rename(partial, dir.join(FILE))
 }
 
 /// Forgets the pairing kept in `dir`, as when the phone unpairs. Nothing kept is no error.

@@ -478,6 +478,7 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
         | ChatEvent::TitleUpdated { .. }
         | ChatEvent::ChatAppsChanged
         | ChatEvent::OptionsChanged
+        | ChatEvent::DraftChanged { .. }
         | ChatEvent::MessageRemoved { .. }
         | ChatEvent::MessageEdited { .. } => {}
     }

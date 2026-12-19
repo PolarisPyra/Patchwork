@@ -12,17 +12,23 @@ use crate::session::{Loaded, Session};
 use crate::stores::PendingApproval;
 
 impl Session {
-    /// Allows or denies a waiting approval.
-    pub fn answer(approval: &PendingApproval, allow: bool, cx: &mut App) {
-        Self::submit_answer(approval, allow, None, cx);
+    /// Allows or denies a waiting approval. `on_fail` hears why the Patchwork refused it.
+    pub fn answer(
+        approval: &PendingApproval,
+        allow: bool,
+        cx: &mut App,
+        on_fail: impl FnOnce(String, &mut App) + 'static,
+    ) {
+        Self::submit_answer(approval, allow, None, cx, on_fail);
     }
 
     pub fn answer_questions(
         approval: &PendingApproval,
         answers: BTreeMap<String, Vec<String>>,
         cx: &mut App,
+        on_fail: impl FnOnce(String, &mut App) + 'static,
     ) {
-        Self::submit_answer(approval, true, Some(answers), cx);
+        Self::submit_answer(approval, true, Some(answers), cx, on_fail);
     }
 
     pub fn reload_approvals(cx: &mut App) {
@@ -46,10 +52,18 @@ impl Session {
         allow: bool,
         answers: Option<BTreeMap<String, Vec<String>>>,
         cx: &mut App,
+        on_fail: impl FnOnce(String, &mut App) + 'static,
     ) {
         let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            on_fail("Not connected".into(), cx);
             return;
         };
+        let taken = cx.update_global::<Self, _>(|session, _| {
+            session.approvals.answering.insert(approval.id.clone())
+        });
+        if !taken {
+            return;
+        }
         let params = AnswerParams {
             chat_id: approval.chat_id.clone(),
             approval_id: approval.id.clone(),
@@ -66,19 +80,16 @@ impl Session {
         cx.spawn(async move |cx| {
             let outcome = task.await;
             cx.update(|cx| {
-                if !Self::get(cx).connection.is_through(&source) {
-                    return;
-                }
-                match outcome {
-                    Ok(()) => {
-                        cx.update_global::<Self, _>(|session, _| {
-                            session.approvals.remove(&id);
-                        });
+                let through = Self::get(cx).connection.is_through(&source);
+                cx.update_global::<Self, _>(|session, _| {
+                    session.approvals.answering.remove(&id);
+                    if through && outcome.is_ok() {
+                        session.approvals.remove(&id);
                     }
-                    Err(e) => {
-                        cx.update_global::<Self, _>(|session, _| {
-                            session.connection.error = Some(e.to_string());
-                        });
+                });
+                if let Err(e) = outcome {
+                    on_fail(e.to_string(), cx);
+                    if through {
                         Self::load_messages(chat_id, cx);
                         Self::reload_approvals(cx);
                     }

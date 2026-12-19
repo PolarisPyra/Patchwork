@@ -15,9 +15,12 @@ impl Session {
             Loaded::Chats,
             cx,
             |session, answer| match answer {
-                Ok((chats, at)) => {
+                Ok((mut chats, at)) => {
                     if at >= session.order.chats_at {
                         session.order.chats_at = at;
+                        for chat in &mut chats {
+                            session.drafts.keep_typed(chat);
+                        }
                         session.chats.replace(chats);
                     }
                 }

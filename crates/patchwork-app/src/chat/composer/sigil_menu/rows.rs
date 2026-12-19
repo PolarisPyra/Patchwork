@@ -133,6 +133,8 @@ impl SigilRows {
         Some(
             div()
                 .id(("sigil-item", index))
+                .w_full()
+                .overflow_hidden()
                 .flex()
                 .items_center()
                 .role(Role::ListBoxOption)
@@ -222,6 +224,7 @@ pub(super) fn card(list: &Entity<SigilRows>, t: &Theme, cx: &App) -> Div {
     div()
         .occlude()
         .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        .w_full()
         .flex()
         .flex_col()
         .overflow_hidden()

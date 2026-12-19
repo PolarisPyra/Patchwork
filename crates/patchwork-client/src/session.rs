@@ -15,6 +15,7 @@ use patchwork_protocol::methods::{
     DescribeDevice, GetServerInfo, ListDevices, ListProjects, RevokeDevice,
 };
 use patchwork_protocol::pushes::{Appended, Push};
+use patchwork_protocol::turns::SendParams;
 
 use crate::diagnostics::ConnectionLog;
 use crate::stores::{
@@ -67,6 +68,10 @@ pub struct Session {
     pub(crate) order: Order,
     /// What happened to the connection, for the diagnostics Settings copies.
     pub log: ConnectionLog,
+    /// The last message whose send failed, with its id, so sending it again reuses the id.
+    pub(crate) unsent: Option<SendParams>,
+    /// The composer text on its way to the Patchwork.
+    pub(crate) drafts: crate::ops::DraftSync,
 }
 
 impl Global for Session {}
@@ -111,9 +116,9 @@ pub(crate) struct Order {
     pub(crate) loading: usize,
     /// The pushes taken while one is, each with when it came.
     pub(crate) since: Vec<(u64, Push)>,
-    /// When the chats last loaded came.
+    /// When the chats last loaded were asked for.
     pub(crate) chats_at: u64,
-    /// When each chat's messages last loaded came.
+    /// When each chat's messages last loaded were asked for.
     pub(crate) messages_at: HashMap<String, u64>,
     /// The chats whose messages are loading.
     pub(crate) messages_loading: HashSet<String>,
@@ -640,6 +645,9 @@ impl Session {
                 }
                 let ok = cx.update_global::<Self, _>(|session, _| {
                     let at = answer.as_ref().ok().map(|(_, at)| *at);
+                    if at.is_some() {
+                        session.connection.error = None;
+                    }
                     done(session, answer);
                     if let Some(at) = at {
                         session.take_again(&loaded, at);
@@ -681,8 +689,8 @@ impl Session {
         behind
     }
 
-    /// Takes again the pushes that came after `at` and change what `loaded` holds, which was
-    /// just loaded and so lost them.
+    /// Takes again the pushes that came after `loaded` was asked for, at `at`, and change what it
+    /// holds: the answer may have been read before them, and so lost them.
     fn take_again(&mut self, loaded: &Loaded, at: u64) {
         let since = std::mem::take(&mut self.order.since);
         let mut ignored = Behind::default();
@@ -709,6 +717,7 @@ impl Session {
     fn apply(&mut self, push: Push, behind: &mut Behind) {
         match push {
             Push::ChatUpserted(mut chat) => {
+                self.drafts.keep_typed(&mut chat);
                 if self.chats.is_open(&chat.id) {
                     self.chats.clear_local_unread(&chat.id);
                     if chat.unread {

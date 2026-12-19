@@ -20,7 +20,7 @@ use crate::core::chats::{
 use crate::core::extensions::skills;
 use crate::core::{orchestration, provider};
 use crate::core::chats::title;
-use crate::core::chats::{title_from, without_leading_attachments};
+use crate::core::chats::{answer_with_attachments, title_from, without_leading_attachments};
 use crate::core::Core;
 use crate::core::gateway::Platform;
 
@@ -102,8 +102,13 @@ impl Core {
         Ok(())
     }
 
-    fn record_goal_message(&self, chat_id: &str, text: &str) -> Result<Message, Error> {
-        let msg = user_message(text, Vec::new());
+    fn record_goal_message(
+        &self,
+        chat_id: &str,
+        text: &str,
+        attachments: Vec<Attachment>,
+    ) -> Result<Message, Error> {
+        let msg = user_message(text, attachments);
         let m = msg.clone();
         self.store
             .update_chat(chat_id, |t| t.messages.push(Arc::new(m)))?;
@@ -345,6 +350,17 @@ impl Core {
         answering_approval_id: Option<&str>,
     ) -> Result<Message, Error> {
         let mut images = provider::load_images(&attachments)?;
+        // A /goal sent with files sets a goal that names them, so the agent reads them; alone it
+        // would only show the goal and drop them.
+        let text = if !attachments.is_empty()
+            && matches!(
+                provider::goal_command(&text),
+                Some(provider::GoalCommand::Show | provider::GoalCommand::Set(_))
+            ) {
+            answer_with_attachments(&text, &attachments)
+        } else {
+            text
+        };
         // Refused before anything is stored: a turn still starting has no agent to write to.
         if self.runner.is_starting(chat_id) {
             return Err(crate::core::orchestration::turn::start::STILL_STARTING.into());
@@ -367,7 +383,7 @@ impl Core {
                 Some(provider::GoalCommand::Show)
             )
         {
-            let message = self.record_goal_message(chat_id, &text)?;
+            let message = self.record_goal_message(chat_id, &text, attachments)?;
             self.record_goal_status(chat_id)?;
             return Ok(message);
         }
@@ -390,7 +406,7 @@ impl Core {
         if let Some(done) = goal_local {
             done?;
             orchestration::goal::clear_question_pause(&self.store, chat_id)?;
-            return self.record_goal_message(chat_id, &text);
+            return self.record_goal_message(chat_id, &text, attachments);
         }
         // A goal set or resumed while a turn runs is pursued from now: its brief steers the turn,
         // or waits in the queue, and the turn's end carries it on.
@@ -414,7 +430,7 @@ impl Core {
                     return Err("The agent did not take the goal, so it was not set".into());
                 }
                 orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
-                return self.record_goal_message(chat_id, &text);
+                return self.record_goal_message(chat_id, &text, attachments);
             }
             orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
         }

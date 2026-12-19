@@ -8,6 +8,7 @@ use patchwork_protocol::methods::{CreateChat, SendTurn, SteerTurn, StopTurn, Unq
 use patchwork_protocol::turns::{QueuedParams, SendParams, Upload};
 
 use crate::session::Session;
+use crate::transport::ClientError;
 use crate::stores::Draft;
 
 impl Session {
@@ -90,31 +91,80 @@ impl Session {
             on_fail("No active chat".into(), cx);
             return false;
         };
-        let params = SendParams {
-            chat_id,
-            text,
-            uploads,
-            queue,
-        };
+        cx.update_global::<Self, _>(|session, _| {
+            session.drafts.sent(&chat_id);
+            session.chats.update(&chat_id, |c| c.draft = None);
+        });
+        let params = Self::with_send_id(
+            SendParams {
+                chat_id,
+                text,
+                uploads,
+                queue,
+                send_id: None,
+            },
+            cx,
+        );
         let source = Arc::downgrade(&transport);
-        let task = cx.background_spawn(async move { transport.call::<SendTurn>(&params) });
+        let task = cx.background_spawn(async move {
+            let answer = transport.call::<SendTurn>(&params);
+            (answer.map(drop), params)
+        });
         cx.spawn(async move |cx| {
-            let answer = task.await;
+            let (answer, params) = task.await;
             cx.update(|cx| {
-                if !Self::get(cx).connection.is_through(&source) {
-                    return;
-                }
-                if let Err(e) = answer {
-                    let message = e.to_string();
-                    cx.update_global::<Self, _>(|session, _| {
-                        session.connection.error = Some(message.clone());
-                    });
+                if let Err(message) = Self::sent(answer, params, cx) {
+                    if Self::get(cx).connection.is_through(&source) {
+                        cx.update_global::<Self, _>(|session, _| {
+                            session.connection.error = Some(message.clone());
+                        });
+                    }
                     on_fail(message, cx);
                 }
             });
         })
         .detach();
         true
+    }
+
+    /// `params` with the id of the failed send they repeat, or with a new one.
+    fn with_send_id(mut params: SendParams, cx: &App) -> SendParams {
+        let repeated = Self::get(cx)
+            .unsent
+            .as_ref()
+            .filter(|unsent| {
+                unsent.chat_id == params.chat_id
+                    && unsent.text == params.text
+                    && unsent.uploads == params.uploads
+            })
+            .and_then(|unsent| unsent.send_id.clone());
+        params.send_id = Some(repeated.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()));
+        params
+    }
+
+    /// Notes how the send of `params` went: one that failed is kept, so sending it again reuses
+    /// its id, and the message it failed with is returned.
+    fn sent(
+        answer: Result<(), ClientError>,
+        params: SendParams,
+        cx: &mut App,
+    ) -> Result<(), String> {
+        cx.update_global::<Self, _>(|session, _| match answer {
+            Ok(()) => {
+                if session
+                    .unsent
+                    .as_ref()
+                    .is_some_and(|unsent| unsent.send_id == params.send_id)
+                {
+                    session.unsent = None;
+                }
+                Ok(())
+            }
+            Err(e) => {
+                session.unsent = Some(params);
+                Err(e.to_string())
+            }
+        })
     }
 
     /// Makes the chat `draft` began and sends `text` with `uploads` as its first message.
@@ -157,22 +207,28 @@ impl Session {
                         cx.update_global::<Self, _>(|session, _| {
                             session.made_from_draft(chat);
                         });
-                        let params = SendParams {
-                            chat_id,
-                            text,
-                            uploads,
-                            queue: false,
-                        };
-                        let send_task =
-                            cx.background_spawn(async move { transport.call::<SendTurn>(&params) });
+                        let params = Self::with_send_id(
+                            SendParams {
+                                chat_id,
+                                text,
+                                uploads,
+                                queue: false,
+                                send_id: None,
+                            },
+                            cx,
+                        );
+                        let send_task = cx.background_spawn(async move {
+                            let answer = transport.call::<SendTurn>(&params);
+                            (answer.map(drop), params)
+                        });
                         cx.spawn(async move |cx| {
-                            let sent = send_task.await;
+                            let (answer, params) = send_task.await;
                             cx.update(|cx| {
+                                let sent = Self::sent(answer, params, cx);
                                 if !Self::get(cx).connection.is_through(&source) {
                                     return;
                                 }
-                                if let Err(e) = sent {
-                                    let message = e.to_string();
+                                if let Err(message) = sent {
                                     cx.update_global::<Self, _>(|session, _| {
                                         session.connection.error = Some(message.clone());
                                     });

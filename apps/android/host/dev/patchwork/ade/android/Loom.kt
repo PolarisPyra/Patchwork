@@ -81,6 +81,7 @@ object Loom {
     const val PRESS = 15
     const val RELEASE = 16
     private const val ARRIVE_MS = 150L
+    private const val MOST_ARRIVED = 3
     private const val MORPH_MS = 330L
     private const val APPEAR_FROM = 0.6f
     private val ENTER = PathInterpolator(0.2f, 0f, 0f, 1f)
@@ -737,6 +738,10 @@ object Loom {
                 return
             }
             "appear" -> {
+                if (value == null) {
+                    n.appeared = false
+                    return
+                }
                 if (!n.appeared) {
                     n.appeared = true
                     view.alpha = 0f
@@ -747,13 +752,13 @@ object Loom {
                 return
             }
             "animate_rows" -> {
-                if (view is Flex && view.rows == null && true == value) {
+                if (view is Flex && view.rows == null && (true == value || value is Number)) {
                     val transition = LayoutTransition()
                     transition.disableTransitionType(LayoutTransition.APPEARING)
                     transition.disableTransitionType(LayoutTransition.CHANGE_APPEARING)
                     transition.disableTransitionType(LayoutTransition.CHANGE_DISAPPEARING)
                     view.layoutTransition = transition
-                    view.rows = Rows()
+                    view.rows = Rows(if (value is Number) num(value, 0f).toInt() else MOST_ARRIVED)
                 }
                 return
             }
@@ -1709,7 +1714,12 @@ object Loom {
         val anchor = n.anchor
         if (anchor != null && anchor.parent === rows) {
             val top = rows.top + anchor.top
+            val before = view.scrollY
             view.scrollTo(0, Math.max(0, top - n.anchorOffset))
+            val moved = view.scrollY - before
+            if (moved != 0 && rows is Flex) {
+                rows.rows?.shift(rows, moved)
+            }
         }
         scrolled(view, n, n.nearTop || n.nearBottom)
     }

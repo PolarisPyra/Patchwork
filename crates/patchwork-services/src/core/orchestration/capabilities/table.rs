@@ -391,7 +391,7 @@ const APP: &[Capability] = &[
     Capability {
         id: "install_update",
         area: "patchwork",
-        about: "Restart Patchwork into an update that is downloaded and ready. It does not restart while chats are replying. The person is always asked first.",
+        about: "Download and install the update check_for_updates found, if it is not ready yet, and restart Patchwork into it. It does not restart while chats are replying. The person is always asked first.",
         args: &[],
         returns: "Whether Patchwork is restarting.",
         resources: &["patchwork"],

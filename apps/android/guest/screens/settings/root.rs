@@ -6,7 +6,7 @@ use patchwork_client::{Capabilities, Compatibility, Features, Pairing, Session};
 use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, theme};
 use crate::shared::compat::VERSION;
 use crate::shared::prefs::{ColorMode, MobilePrefs};
-use crate::shared::{CONTROL_RADIUS, DEV_BUILD, Haptic, haptic, install};
+use crate::shared::{DEV_BUILD, Haptic, haptic, install};
 use patchwork_domain::themes::TextSize;
 use patchwork_protocol::app::DesktopUpdateState;
 
@@ -186,7 +186,7 @@ fn phone(cx: &App, t: &Theme) -> Vec<Element> {
         .h(56.0)
         .pad(4.0)
         .gap(4.0)
-        .radius(CONTROL_RADIUS)
+        .radius(radius_lg())
         .bg(t.bg_hover)
         .with_children(
             [
@@ -207,7 +207,7 @@ fn phone(cx: &App, t: &Theme) -> Vec<Element> {
                     .fill_h()
                     .justify("center")
                     .align("center")
-                    .radius(CONTROL_RADIUS - 2.0)
+                    .radius(radius_lg() - 2.0)
                     .bg(fill)
                     .press(t.bg_selected)
                     .label(&if chosen {

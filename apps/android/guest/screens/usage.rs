@@ -5,7 +5,7 @@ use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_client::{Session, UsageStore};
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_lg, theme};
-use crate::shared::{CONTROL_RADIUS, TOUCH};
+use crate::shared::TOUCH;
 use crate::shared::time::{ago_ms, now_ms};
 use patchwork_protocol::usage::{AgentUsage, UsageWindow};
 
@@ -69,7 +69,7 @@ fn empty(usage: &UsageStore, t: &Theme) -> Vec<Element> {
                 .pad_h(14.0)
                 .justify("center")
                 .align("center")
-                .radius(CONTROL_RADIUS)
+                .radius(radius_lg())
                 .bg(t.bg_hover)
                 .press(t.bg_selected)
                 .label("Retry")

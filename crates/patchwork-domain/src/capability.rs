@@ -90,6 +90,8 @@ impl Features {
     pub const UPDATES: Self = Self(1 << 9);
     pub const APPROVAL_SYNC: Self = Self(1 << 10);
     pub const EFFORT: Self = Self(1 << 11);
+    /// Unsent composer text shared with the computer (`Chat.draft`, `chats.update` with `draft`).
+    pub const DRAFTS: Self = Self(1 << 12);
 
     /// Every named feature known to this build, in bit order, for diagnostics and settings UI.
     pub const ALL_NAMED: &'static [(Self, &'static str)] = &[
@@ -105,6 +107,7 @@ impl Features {
         (Self::UPDATES, "Desktop updates"),
         (Self::APPROVAL_SYNC, "Approval sync & status"),
         (Self::EFFORT, "Thinking effort"),
+        (Self::DRAFTS, "Composer drafts"),
     ];
 
     /// Features present in the initial `BASELINE` capability version before explicit feature
@@ -126,7 +129,8 @@ impl Features {
             | Self::DELTAS.0
             | Self::UPDATES.0
             | Self::APPROVAL_SYNC.0
-            | Self::EFFORT.0,
+            | Self::EFFORT.0
+            | Self::DRAFTS.0,
     );
 
     /// Creates a bitmask from raw `u64` bits, preserving unknown future bits.

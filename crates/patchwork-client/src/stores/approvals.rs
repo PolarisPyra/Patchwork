@@ -27,6 +27,8 @@ pub struct ApprovalsStore {
     /// The approvals, in the order they were seen.
     pub list: Vec<PendingApproval>,
     pub version: u64,
+    /// The approvals whose answer is on its way, which take no other until it is settled.
+    pub answering: std::collections::HashSet<String>,
 }
 
 impl ApprovalsStore {

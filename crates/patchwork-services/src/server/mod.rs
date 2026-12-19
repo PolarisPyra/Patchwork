@@ -8,6 +8,7 @@
 //! - `listener`, `http`: the sockets, and HTTP and WebSocket framing.
 //! - `rpc`: who is calling, pairing and device methods, and the [`Handler`] the app answers with.
 //! - `pairing`, `scopes`: pairing codes and tokens, and what each scope may call.
+//! - `sends`: the answers to recent sends, so one tried again is not posted twice.
 //! - `requests`: the app's methods, answered by the core.
 //! - `events`: the pushes a chat event becomes.
 //! - `wire`: the core's chats and messages in the protocol's shapes.
@@ -19,6 +20,7 @@ pub mod pairing;
 mod requests;
 mod rpc;
 pub mod scopes;
+mod sends;
 mod wire;
 
 use std::path::PathBuf;

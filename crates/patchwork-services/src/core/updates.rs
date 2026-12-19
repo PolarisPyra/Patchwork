@@ -40,13 +40,13 @@ impl Core {
         self.updates.channel()
     }
 
-    /// Persist the channel and check its signed manifest.
+    /// Persist the channel and look for its newest release, without downloading it.
     ///
     /// # Errors
     /// Returns an error if an update is in progress or the choice cannot be saved.
     pub fn select_update_channel(&self, channel: UpdateChannel) -> Result<(), String> {
         self.updates.select_channel(channel)?;
-        self.updates.spawn_check();
+        self.updates.spawn_lookup();
         Ok(())
     }
 
@@ -55,10 +55,22 @@ impl Core {
         self.updates.status()
     }
 
-    /// Checks for an update because the user asked, on a thread of its own, and installs what it
-    /// finds. `update_status` shows its progress and its errors.
+    /// Looks for an update on a thread of its own and shows it as available, without downloading
+    /// it. Only a button the user presses downloads, through [`Core::download_update`].
     pub fn check_for_updates(self: &Arc<Self>) {
-        self.updates.spawn_check();
+        self.updates.spawn_lookup();
+    }
+
+    /// Checks for an update because the user clicked Download or Check for updates, and downloads
+    /// and installs what it finds, on a thread of its own; once it is installed, [`Core::take_update_restart`] tells the window to restart into it.
+    pub fn download_update(self: &Arc<Self>) {
+        self.updates.spawn_download();
+    }
+
+    /// Whether the update the user clicked Download for is installed and the app should restart
+    /// into it now. True once per click.
+    pub fn take_update_restart(&self) -> bool {
+        self.updates.take_restart()
     }
 
     /// Whether the app may restart into the installed update. Replies that are running are cut

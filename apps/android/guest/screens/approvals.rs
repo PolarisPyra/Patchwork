@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Features, PendingApproval, Session};
-use patchwork_ui::{fs_lg, fs_md, fs_sm, fs_xs, radius_lg, radius_sm, theme};
-use crate::shared::{CONTROL_RADIUS, Haptic, TOUCH, UNTITLED, haptic, title_of};
+use patchwork_ui::{fs_lg, fs_md, fs_sm, fs_xs, radius, radius_lg, radius_sm, theme};
+use crate::shared::{Haptic, TOUCH, UNTITLED, haptic, title_of};
 use patchwork_protocol::messages::Question;
 
 use crate::screens::chat::gate;
@@ -76,9 +76,21 @@ impl QuestionDraft {
 fn answer(shell: &mut Shell, approval: &PendingApproval, allow: bool, cx: &mut Cx<'_>) {
     if gate(shell, "answer approvals", Features::APPROVALS, cx) {
         haptic(Haptic::VirtualKey, cx);
-        shell.screens.approvals.drafts.remove(&approval.id);
-        Session::answer(approval, allow, cx);
+        let weak = cx.entity().downgrade();
+        Session::answer(approval, allow, cx, move |err, cx| refused(&weak, &err, cx));
+        shell.refresh();
     }
+}
+
+fn refused(weak: &gpui::WeakEntity<Shell>, err: &str, cx: &mut App) {
+    let _ = weak.update(cx, |shell, cx| {
+        shell.toast(format!("Couldn't answer: {err}"), None, cx);
+        shell.refresh();
+    });
+}
+
+fn is_answering(approval: &PendingApproval, cx: &App) -> bool {
+    Session::get(cx).approvals.answering.contains(&approval.id)
 }
 
 fn submit_questions(
@@ -89,43 +101,57 @@ fn submit_questions(
 ) {
     if gate(shell, "answer approvals", Features::APPROVALS, cx) {
         haptic(Haptic::VirtualKey, cx);
-        shell.screens.approvals.drafts.remove(&approval.id);
-        Session::answer_questions(approval, answers, cx);
+        let weak = cx.entity().downgrade();
+        Session::answer_questions(approval, answers, cx, move |err, cx| {
+            refused(&weak, &err, cx);
+        });
+        shell.refresh();
     }
 }
 
 pub(crate) fn answers(approval: PendingApproval, cx: &App) -> Element {
     let t = theme(cx);
+    let busy = is_answering(&approval, cx);
     let denied = approval.clone();
+    let mut deny = row()
+        .with_key("deny")
+        .h(TOUCH)
+        .pad_h(20.0)
+        .justify("center")
+        .radius(radius())
+        .bg(t.bg_hover)
+        .label("Deny")
+        .with_child(text("Deny").size(fs_md()).bold().fg(if busy {
+            t.text_subtle
+        } else {
+            t.text
+        }));
+    let mut allow = row()
+        .with_key("allow")
+        .h(TOUCH)
+        .pad_h(20.0)
+        .justify("center")
+        .radius(radius())
+        .bg(if busy { t.bg_hover } else { t.accent })
+        .label("Allow")
+        .with_child(text("Allow").size(fs_md()).bold().fg(if busy {
+            t.text_subtle
+        } else {
+            t.text_on_accent
+        }));
+    if !busy {
+        deny = deny
+            .press(t.bg_selected)
+            .tap(move |shell, cx| answer(shell, &denied, false, cx));
+        allow = allow
+            .press(t.accent_hover)
+            .tap(move |shell, cx| answer(shell, &approval, true, cx));
+    }
     row()
         .gap(8.0)
         .with_child(spacer())
-        .with_child(
-            row()
-                .with_key("deny")
-                .h(TOUCH)
-                .pad_h(20.0)
-                .justify("center")
-                .radius(TOUCH / 2.0)
-                .bg(t.bg_hover)
-                .press(t.bg_selected)
-                .label("Deny")
-                .with_child(text("Deny").size(fs_md()).bold().fg(t.text))
-                .tap(move |shell, cx| answer(shell, &denied, false, cx)),
-        )
-        .with_child(
-            row()
-                .with_key("allow")
-                .h(TOUCH)
-                .pad_h(20.0)
-                .justify("center")
-                .radius(TOUCH / 2.0)
-                .bg(t.accent)
-                .press(t.accent_hover)
-                .label("Allow")
-                .with_child(text("Allow").size(fs_md()).bold().fg(t.text_on_accent))
-                .tap(move |shell, cx| answer(shell, &approval, true, cx)),
-        )
+        .with_child(deny)
+        .with_child(allow)
 }
 
 pub(crate) fn secret_notice(title: &str, cx: &App) -> Element {
@@ -336,7 +362,7 @@ pub(crate) fn questionnaire(
             .size(fs_md())
             .fg(t.text)
             .bg(t.bg_input)
-            .radius(CONTROL_RADIUS)
+            .radius(radius_lg())
             .min_h(TOUCH)
             .pad_h(12.0)
             .pad_v(10.0)
@@ -367,22 +393,31 @@ pub(crate) fn questionnaire(
     body = body.with_child(options);
 
     if interactive {
+        let busy = is_answering(approval, cx);
         let current_ready = draft.is_some_and(|d| !d.values_for(q).is_empty());
-        let all_ready = draft.and_then(|d| d.all_answers(&approval.questions));
+        let all_ready = draft
+            .and_then(|d| d.all_answers(&approval.questions))
+            .filter(|_| !busy);
         let dismissed = approval.clone();
-        let mut actions = row().gap(8.0).with_child(
-            row()
-                .with_key("dismiss")
-                .h(TOUCH)
-                .pad_h(20.0)
-                .justify("center")
-                .radius(TOUCH / 2.0)
-                .bg(t.bg_hover)
+        let mut dismiss = row()
+            .with_key("dismiss")
+            .h(TOUCH)
+            .pad_h(20.0)
+            .justify("center")
+            .radius(radius())
+            .bg(t.bg_hover)
+            .label("Dismiss")
+            .with_child(text("Dismiss").size(fs_md()).bold().fg(if busy {
+                t.text_subtle
+            } else {
+                t.text
+            }));
+        if !busy {
+            dismiss = dismiss
                 .press(t.bg_selected)
-                .label("Dismiss")
-                .with_child(text("Dismiss").size(fs_md()).bold().fg(t.text))
-                .tap(move |shell, cx| answer(shell, &dismissed, false, cx)),
-        );
+                .tap(move |shell, cx| answer(shell, &dismissed, false, cx));
+        }
+        let mut actions = row().gap(8.0).with_child(dismiss);
         actions = actions.with_child(spacer());
         if step > 0 {
             let approval_id = approval.id.clone();
@@ -392,7 +427,7 @@ pub(crate) fn questionnaire(
                     .h(TOUCH)
                     .pad_h(20.0)
                     .justify("center")
-                    .radius(TOUCH / 2.0)
+                    .radius(radius())
                     .bg(t.bg_hover)
                     .press(t.bg_selected)
                     .label("Back")
@@ -416,7 +451,7 @@ pub(crate) fn questionnaire(
                 .h(TOUCH)
                 .pad_h(20.0)
                 .justify("center")
-                .radius(TOUCH / 2.0)
+                .radius(radius())
                 .bg(if current_ready { t.accent } else { t.bg_hover })
                 .label(if current_ready {
                     "Next"
@@ -449,9 +484,9 @@ pub(crate) fn questionnaire(
                 .h(TOUCH)
                 .pad_h(20.0)
                 .justify("center")
-                .radius(TOUCH / 2.0)
+                .radius(radius())
                 .bg(if ready { t.accent } else { t.bg_hover })
-                .label(if ready {
+                .label(if ready || busy {
                     "Submit"
                 } else {
                     "Submit, answer every question first"
@@ -522,8 +557,7 @@ fn card(shell: &Shell, approval: &PendingApproval, cx: &App) -> Element {
                 .prop("font_family", "mono")
                 .prop("selectable", true)
                 .size(fs_xs())
-                .fg(t.text_muted)
-                .lines(8),
+                .fg(t.text_muted),
         );
     }
     card.with_child(answers(approval.clone(), cx))

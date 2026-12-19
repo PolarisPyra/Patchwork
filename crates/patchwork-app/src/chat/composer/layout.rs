@@ -191,8 +191,10 @@ impl Composer {
                 let key = self.motion.attachment_id(&a.path);
                 let path = a.path.clone();
                 let chip = attachment_chip(format!("attachment-{key}"), a, &t).child(
+                    // A bare icon, which brightens on hover and never fills with a color.
                     patchwork_ui::button(("remove-attachment", key))
-                        .ghost()
+                        .text()
+                        .text_color(t.text_muted)
                         .icon(patchwork_ui::icons::IconName::X)
                         .accessibility_label("Remove attachment")
                         .on_click(cx.listener(move |this, _, window, cx| {

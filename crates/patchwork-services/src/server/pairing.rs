@@ -1,7 +1,8 @@
 //! Pairing a device: the short code a person types or scans, trading it for a token of the
 //! device's own, and telling a token apart from the rest.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -31,10 +32,14 @@ const TOKEN_BYTES: usize = 32;
 /// away 36 of its 256 bits.
 const HINT_CHARS: usize = 6;
 
-/// How many wrong codes may be tried in `GUESS_WINDOW` before claims are refused until the
-/// window passes. A code is one of 28^6 (about 480 million) for five minutes, so at this rate
-/// guessing one is hopeless, while a person who mistypes a few times is not locked out.
+/// How many wrong codes one address may try in `GUESS_WINDOW` before its claims are refused
+/// until the window passes. A code is one of 28^6 (about 480 million) for five minutes, so at
+/// this rate guessing one is hopeless, while a person who mistypes a few times is not locked out.
 const MAX_WRONG_CODES: usize = 10;
+
+/// How many wrong codes every address together may try in `GUESS_WINDOW`, so guessing from many
+/// addresses at once stays hopeless while one guesser cannot lock out everyone else.
+const MAX_WRONG_CODES_ALL: usize = 100;
 
 /// The window `MAX_WRONG_CODES` counts over.
 const GUESS_WINDOW: Duration = Duration::from_secs(60);
@@ -114,27 +119,32 @@ pub(crate) fn same_token(given: &str, expected: &str) -> bool {
         == 0
 }
 
-/// The wrong codes tried lately, to slow down anyone guessing.
+/// The wrong codes tried lately, by the address that tried them, to slow down anyone guessing.
 #[derive(Debug, Default)]
 pub(crate) struct Guesses {
-    wrong: Mutex<VecDeque<Instant>>,
+    wrong: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
 }
 
 impl Guesses {
-    /// Whether too many wrong codes were tried lately for another claim to be taken.
-    fn too_many(&self, now: Instant) -> bool {
+    /// Whether too many wrong codes were tried lately, from `from` or from everywhere, for another
+    /// claim from `from` to be taken.
+    fn too_many(&self, from: IpAddr, now: Instant) -> bool {
         let mut wrong = self.wrong.locked();
-        while wrong
-            .front()
-            .is_some_and(|at| now.duration_since(*at) > GUESS_WINDOW)
-        {
-            wrong.pop_front();
-        }
-        wrong.len() >= MAX_WRONG_CODES
+        wrong.retain(|_, times| {
+            while times
+                .front()
+                .is_some_and(|at| now.duration_since(*at) > GUESS_WINDOW)
+            {
+                times.pop_front();
+            }
+            !times.is_empty()
+        });
+        let all: usize = wrong.values().map(VecDeque::len).sum();
+        all >= MAX_WRONG_CODES_ALL || wrong.get(&from).is_some_and(|t| t.len() >= MAX_WRONG_CODES)
     }
 
-    fn note_wrong(&self, now: Instant) {
-        self.wrong.locked().push_back(now);
+    fn note_wrong(&self, from: IpAddr, now: Instant) {
+        self.wrong.locked().entry(from).or_default().push_back(now);
     }
 }
 
@@ -193,17 +203,19 @@ pub(crate) struct ClaimingDevice<'a> {
 pub(crate) fn claim(
     store: &Store,
     guesses: &Guesses,
+    from: IpAddr,
     code: &str,
     claiming: ClaimingDevice<'_>,
     now_ms: i64,
 ) -> Result<(String, PairedDevice), Error> {
     let now = Instant::now();
-    if guesses.too_many(now) {
+    let from = from.to_canonical();
+    if guesses.too_many(from, now) {
         log::warn!("refused a pairing claim: too many wrong codes in the last minute");
         return Err("Too many wrong codes were tried. Wait a minute and try again.".into());
     }
     let Some((scopes, named)) = store.take_pair_code(&normalize_code(code), now_ms)? else {
-        guesses.note_wrong(now);
+        guesses.note_wrong(from, now);
         log::warn!("refused a pairing claim: the code is wrong or has expired");
         return Err("That code is wrong or has expired".into());
     };
