@@ -33,6 +33,7 @@ mod source_control;
 mod updates;
 mod usage;
 mod window;
+mod window_frame;
 mod screens;
 
 use std::sync::Arc;
@@ -56,8 +57,7 @@ use patchwork_ui::actions::{APP_TITLE, Quit};
 use patchwork_ui as theme;
 use crate::window::Workspace;
 
-/// The band around the window that holds its shadow, and its corner radius, as gpui-component's
-/// `WindowBorder` draws them with Patchwork's theme.
+/// Outer geometry shared by the startup shell and live window frame.
 const WINDOW_INSET: u32 = 20;
 const WINDOW_RADIUS: u32 = 10;
 
@@ -398,6 +398,7 @@ fn open_workspace(
     patchwork_ui::init_menus(cx);
     patchwork_ui::init_overlays(cx);
     patchwork_ui::init_toasts(cx);
+    Root::register_plugin::<window_frame::WindowFrame>(cx, |_, _| window_frame::WindowFrame);
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
     mark(Event::Kit);
     let workspace = mount_workspace(Arc::clone(core), resident, window, cx);

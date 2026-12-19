@@ -11,6 +11,7 @@ Layers 6 and 7 on the desktop: the window, navigation and every screen, and the 
 - `apps/desktop/src/main.rs` calls `patchwork_app::run`. `apps/desktop` is the `patchwork` package.
 - `crates/patchwork-app/src/lib.rs` (`run`): opens the core, starts the server phones connect to,
   background tasks and the window.
+- `window_frame.rs` wraps the live root with native resize grips.
 - `window.rs`: the `Workspace`, the window's state and regions. It holds the chat's `ChatUi`,
   derefs to it, and implements `ChatWindow`; the chat is written over that trait.
 - `nav/`: `Page`, `View` and `Place`; back and forward, and the place saved for the next launch.
