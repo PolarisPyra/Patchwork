@@ -278,14 +278,10 @@ impl Workspace {
                                             .icon(IconName::Question)
                                             .on_click(|_, window, cx| open_about(window, cx)),
                                     )
-                                    // The update button keeps its slot while hidden, so the
-                                    // icons beside it never shift as updates come and go.
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .size(px(TITLE_BUTTON))
-                                            .children(self.update_button(cx)),
-                                    ),
+                                    // The update button takes the last place only while an update is
+                                    // out; it keeps one size through download and restart, so the
+                                    // icons beside it hold still while it changes.
+                                    .children(self.update_button(cx)),
                             ),
                     )
                     .child(div().flex_none().w(px(1.)).h(px(20.)).ml_1().bg(t.border)),
