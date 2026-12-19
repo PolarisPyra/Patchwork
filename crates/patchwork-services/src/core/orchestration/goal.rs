@@ -172,36 +172,6 @@ pub(crate) fn reset_stall(store: &Store, chat_id: &str) -> Result<(), Error> {
     store.clear_state(&stall_key(chat_id))
 }
 
-fn blocked_key(chat_id: &str) -> String {
-    format!("blocked-goal:{chat_id}")
-}
-
-pub(crate) fn reset_blocked(store: &Store, chat_id: &str) -> Result<(), Error> {
-    store.clear_state(&blocked_key(chat_id))
-}
-
-pub(crate) fn confirmed_blocked(store: &Store, chat_id: &str, goal: &Goal, blocked: bool) -> bool {
-    let key = blocked_key(chat_id);
-    let mark = signature(goal);
-    let previous = store.state(&key).unwrap_or_default();
-    let count = serde_json::from_str::<(String, u8)>(&previous)
-        .ok()
-        .filter(|(signature, _)| signature == &mark)
-        .map_or(0, |(_, count)| count);
-    let count = if blocked { count.saturating_add(1) } else { 0 };
-    let note = if count > 0 && count < 3 {
-        serde_json::json!((mark, count)).to_string()
-    } else {
-        String::new()
-    };
-    if previous != note
-        && let Err(error) = store.set_state(&key, &note)
-    {
-        log::warn!(error:% = error; "failed to note a blocked goal reply: {{error}}");
-    }
-    count >= 3
-}
-
 fn cut_off_key(chat_id: &str) -> String {
     format!("cut-off-goal:{chat_id}")
 }
@@ -517,17 +487,9 @@ pub(in crate::core::orchestration) fn settle(
             reason = Some(UNREVIEWED.into());
             GoalStatus::Paused
         };
-        let blocked = confirmed_blocked(
-            &turn.core.store,
-            &turn.chat_id,
-            &goal,
-            verdict == GoalStatus::Blocked,
-        );
+        // A blocked verdict ends the loop at once: the review is told that difficulty and failed
+        // attempts are not blockers, so a blocked answer means only the user can move it on.
         match verdict {
-            GoalStatus::Blocked if !blocked => {
-                stalled(&turn.core.store, &turn.chat_id, &goal, false);
-                GoalStatus::Active
-            }
             GoalStatus::Active if stalled(&turn.core.store, &turn.chat_id, &goal, idle) => {
                 GoalStatus::Stalled
             }

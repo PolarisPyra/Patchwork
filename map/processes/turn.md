@@ -1,6 +1,6 @@
 # Running a turn
 
-status: verified 2026-12-17 at 58e02c1c
+status: verified 2026-12-19 at 38e88dbd
 
 Input: a message sent to a chat -> Movement -> Output: the agent's reply saved and published, and
 the next queued message started.
@@ -22,7 +22,9 @@ All paths are under `crates/patchwork-services/src/core/orchestration/`.
 5. `turn/start/watch.rs` tells the chat when the agent goes quiet and notices when it exits;
    `turn/stuck.rs` stops a turn caught in a loop of identical tool calls.
 6. `turn/end.rs` saves the final status, runs the turn hooks, starts the project's checks
-   ([checks.md](checks.md)) and the next queued message.
+   ([checks.md](checks.md)) and the next queued message. Before it, `goal.rs` (`settle`) decides
+   whether a `/goal` goes on: a review's blocked verdict, or Claude's own goal marked failed
+   (`goal/claude_review.rs`), ends it at once, and only an active verdict sends the carry-on.
 7. After a restart, `turn/recovery.rs` ends what a cut-off reply left running, and `turn/resume.rs`
    resumes it once by itself; `turn/limit.rs` resumes a turn a usage limit ended, when asked.
 

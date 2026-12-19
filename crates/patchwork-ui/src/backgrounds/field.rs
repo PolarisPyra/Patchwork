@@ -5,7 +5,7 @@
 //! a character behind the pill is drawn as a soft glow of its color in place of its glyph.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -110,15 +110,24 @@ pub(super) struct Grid {
 }
 
 impl Grid {
-    pub(super) fn new(width: f32, height: f32, cell_w: f32, cell_h: f32) -> Self {
+    /// An empty layer for a page `width` by `height` pixels, in `cells`, whose room it keeps.
+    pub(super) fn with_cells(
+        mut cells: Vec<Option<(char, Ink)>>,
+        width: f32,
+        height: f32,
+        cell_w: f32,
+        cell_h: f32,
+    ) -> Self {
         let cols = (width / cell_w).ceil() as i32;
         let rows = (height / cell_h).ceil() as i32;
+        cells.clear();
+        cells.resize((cols * rows).max(0) as usize, None);
         Self {
             cols,
             rows,
             cell_w,
             cell_h,
-            cells: vec![None; (cols * rows).max(0) as usize],
+            cells,
         }
     }
 
@@ -200,6 +209,15 @@ impl Glow {
     }
 }
 
+/// What laying out a layer works with, kept with its picture so that each moment reuses the room
+/// of the last: the glows, the characters to draw and where, and each character shaped once.
+#[derive(Default)]
+pub(super) struct Scratch {
+    glows: Vec<Glow>,
+    cells: Vec<(char, Ink, Point<Pixels>)>,
+    glyphs: HashMap<char, ShapedLine>,
+}
+
 /// Draws a layer over `bounds` in characters of `font_size`, with a glow for each character
 /// behind `frost` and, when `halo` is set, a halo under each run of its brightest characters.
 pub(super) fn draw_layer(
@@ -225,8 +243,15 @@ pub(super) fn draw_layer(
         underline: None,
         strikethrough: None,
     };
-    let mut glows = Vec::new();
-    let mut cells = Vec::new();
+    let mut scratch = std::mem::take(&mut picture.scratch);
+    let Scratch {
+        glows,
+        cells,
+        glyphs,
+    } = &mut scratch;
+    glows.clear();
+    cells.clear();
+    glyphs.clear();
     for row in 0..grid.rows {
         let top = bounds.top() + px(row as f32 * grid.cell_h);
         let place = |col: usize, cells: usize| {
@@ -279,13 +304,12 @@ pub(super) fn draw_layer(
         }
     }
     // The lights go under the characters of every line, not only their own.
-    for glow in glows {
+    for glow in glows.drain(..) {
         glow.draw(picture);
     }
     // A sparse sky uses only a few different glyphs. Shape each ASCII character once
     // per layer, independent of its color, without shaping the gaps between stars.
-    let mut glyphs = std::collections::HashMap::<char, ShapedLine>::new();
-    for (glyph, ink, origin) in cells {
+    for (glyph, ink, origin) in cells.drain(..) {
         let shape = || {
             window.text_system().shape_line(
                 glyph.to_string().into(),
@@ -307,6 +331,7 @@ pub(super) fn draw_layer(
             picture.line(shape(), origin, px(grid.cell_h));
         }
     }
+    picture.scratch = scratch;
 }
 
 /// How far inside the pill filling `frost` a point is, in pixels. Zero or less is outside it.
@@ -418,16 +443,18 @@ fn draw(
     }
     flight.step(time, (width, height), still);
 
-    let mut stars = Grid::new(width, height, sky_w, SKY.1);
+    let mut stars = picture.grid(width, height, sky_w, SKY.1);
     sky::draw(&mut stars, time, still);
     flight.wake(&mut stars, time);
     stars.shrink(scale);
     draw_layer(picture, &stars, bounds, frost, SKY.0 * scale, false, window);
 
-    let mut wings = Grid::new(width, height, fly_w, FLY.1);
+    let mut wings = picture.grid(width, height, fly_w, FLY.1);
     butterfly::draw(&mut wings, flight);
     wings.shrink(scale);
     draw_layer(picture, &wings, bounds, frost, FLY.0 * scale, true, window);
+    picture.recycle(wings);
+    picture.recycle(stars);
 }
 
 /// The animated backdrop, filling its parent.
@@ -459,19 +486,25 @@ pub fn butterfly_field(
             let scale = scale_of(bounds, tall);
             let frost = frost(bounds);
             let moment = (time, still, bounds, frost, scale, font_mono());
-            paint_kept(moment, window, cx, |picture, window, _| {
-                let mut flight = flight.borrow_mut();
-                draw(
-                    picture,
-                    bounds,
-                    frost,
-                    &mut flight,
-                    time,
-                    still,
-                    scale,
-                    window,
-                );
-            });
+            paint_kept(
+                || moment.clone(),
+                |kept| *kept == moment,
+                window,
+                cx,
+                |picture, window, _| {
+                    let mut flight = flight.borrow_mut();
+                    draw(
+                        picture,
+                        bounds,
+                        frost,
+                        &mut flight,
+                        time,
+                        still,
+                        scale,
+                        window,
+                    );
+                },
+            );
         },
     )
     .size_full()

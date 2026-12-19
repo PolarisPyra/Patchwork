@@ -88,6 +88,17 @@ pub(crate) fn add_tile(id: &'static str, label: &'static str, t: &Theme) -> Butt
         )
 }
 
+/// A picture as a swatch shows it, decoded at the swatch's size rather than its own.
+pub(crate) fn swatch_picture(path: impl Into<PathBuf>) -> gpui::ImageSource {
+    patchwork_ui::thumbnails::thumbnail(
+        path,
+        patchwork_ui::thumbnails::Fit::Box {
+            width: CARD,
+            height: PICTURE,
+        },
+    )
+}
+
 fn is_picture(path: &str) -> bool {
     path.rsplit_once('.')
         .is_some_and(|(_, ext)| PICTURE_EXTENSIONS.contains(&ext.to_lowercase().as_str()))
@@ -368,7 +379,7 @@ impl BackgroundPicker {
                 .flatten()
                 .find(|i| &i.file == file)
                 .map(|i| {
-                    img(PathBuf::from(&i.path))
+                    img(swatch_picture(&i.path))
                         .absolute()
                         .inset_0()
                         .size_full()
@@ -584,7 +595,7 @@ impl Render for BackgroundPicker {
                         name.clone().into(),
                         checked,
                         &radios[first_picture + i],
-                        img(PathBuf::from(&image.path))
+                        img(swatch_picture(&image.path))
                             .absolute()
                             .inset_0()
                             .size_full()

@@ -225,10 +225,16 @@ impl Core {
     /// Moves the worktree at `top` that project `id`, at `path` in it, is, and points the project
     /// at where it is now. Waits for a later pass while one of the project's tasks runs.
     fn move_project_worktree(&self, id: &str, path: &Path, top: &Path) -> Result<(), Error> {
-        let running = self.store.chats().into_iter().any(|t| {
-            t.project_id.as_deref() == Some(id)
-                && (self.runner.is_running(&t.id) || self.runner.has_agent(&t.id))
+        let chats: Vec<String> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter(|t| t.project_id.as_deref() == Some(id))
+                .map(|t| t.id.clone())
+                .collect()
         });
+        let running = chats
+            .iter()
+            .any(|t| self.runner.is_running(t) || self.runner.has_agent(t));
         let from = top.to_string_lossy();
         if running || !top.is_dir() || locked(&from) {
             return Ok(());

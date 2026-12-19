@@ -272,6 +272,9 @@ impl Runner {
                 .ok_or("No chat with that id that this chat can read")?
         };
         core.chat_app_visits(&caller.id, &chat.id);
+        // The list holds chats not in use light, without the steps of their last reply.
+        let whole = core.store.chat(&chat.id);
+        let chat = whole.as_ref().unwrap_or(chat);
         Ok(self.progress(chat, project(chat).as_deref()).to_string())
     }
 

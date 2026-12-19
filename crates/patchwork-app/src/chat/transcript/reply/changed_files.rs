@@ -4,7 +4,6 @@
 use crate::window::Workspace;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::Sizable as _;
-use std::path::PathBuf;
 
 use gpui::{Div, ObjectFit, Role, SharedString, div, img, prelude::*, px};
 use patchwork_client::local::core::orchestration::changes::checkpoint;
@@ -26,6 +25,9 @@ const SUMMARY_FILES: usize = 5;
 /// Most files the cards show, as the summary lists most of its files.
 const SHOWN_CARDS: usize = 3;
 const BYTE_UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+/// Replies whose files are kept, across the chats opened; past it, those of chats not drawn now
+/// are let go, and read again if their chat is opened again.
+const KEPT_REPLY_FILES: usize = 400;
 
 impl Workspace {
     /// Loads the files of every reply in the open chat whose state is missing or out of date.
@@ -42,6 +44,15 @@ impl Workspace {
             return;
         };
         let root = folder.unwrap_or_else(|| project.path.clone());
+        if GitModel::read(cx).reply_files.len() > KEPT_REPLY_FILES {
+            let shown: std::collections::HashSet<&str> =
+                chat.messages.iter().map(|m| m.id.as_str()).collect();
+            // Read while the window draws, so its observers aren't told: nothing drawn changes.
+            GitModel::entity(cx).update(cx, |git, _| {
+                git.reply_files
+                    .retain(|id, files| files.loading || shown.contains(id.as_str()));
+            });
+        }
         let git = GitModel::read(cx);
         let generation = git.changes_generation;
         let chat_id = chat.id.clone();
@@ -253,12 +264,18 @@ fn produced_file(
         .unwrap_or_default();
     let thumb = if matches!(file.kind, PreviewKind::Image) && !deleted {
         // A neutral backing keeps a transparent image visible on both themes.
-        img(PathBuf::from(&file.absolute))
-            .size_6()
-            .rounded(px(radius_sm()))
-            .bg(t.bg_hover)
-            .object_fit(ObjectFit::Cover)
-            .into_any_element()
+        img(patchwork_ui::thumbnails::thumbnail(
+            &file.absolute,
+            patchwork_ui::thumbnails::Fit::Box {
+                width: 24.,
+                height: 24.,
+            },
+        ))
+        .size_6()
+        .rounded(px(radius_sm()))
+        .bg(t.bg_hover)
+        .object_fit(ObjectFit::Cover)
+        .into_any_element()
     } else {
         div()
             .size_6()

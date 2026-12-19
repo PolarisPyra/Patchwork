@@ -80,30 +80,37 @@ impl Canvas {
                 .into_any_element(),
             Some(Ok(pages)) => {
                 let count = pages.len();
-                div()
-                    .id("canvas-pdf")
-                    .role(Role::List)
-                    .aria_label(name.clone())
+                // The pages' own cache frees them once another file or nothing is shown.
+                let pages_cache =
+                    gpui::retain_all(gpui::SharedString::from(format!("pdf-pages-{path}")));
+                gpui::image_cache(pages_cache)
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.body)
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_3()
-                    .p_4()
-                    .children(pages.iter().enumerate().map(|(i, page)| {
-                        img(page.clone())
-                            .id(("pdf-page", i))
-                            .role(Role::Image)
-                            .aria_label(format!("Page {} of {count}", i + 1))
-                            .w_full()
-                            .max_w(px(960.))
-                            .object_fit(ObjectFit::Contain)
-                            .border_1()
-                            .border_color(t.border)
-                    }))
-                    .vertical_scrollbar(&self.body)
+                    .child(
+                        div()
+                            .id("canvas-pdf")
+                            .role(Role::List)
+                            .aria_label(name.clone())
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.body)
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_3()
+                            .p_4()
+                            .children(pages.iter().enumerate().map(|(i, page)| {
+                                img(page.clone())
+                                    .id(("pdf-page", i))
+                                    .role(Role::Image)
+                                    .aria_label(format!("Page {} of {count}", i + 1))
+                                    .w_full()
+                                    .max_w(px(960.))
+                                    .object_fit(ObjectFit::Contain)
+                                    .border_1()
+                                    .border_color(t.border)
+                            }))
+                            .vertical_scrollbar(&self.body),
+                    )
                     .into_any_element()
             }
         }
@@ -134,20 +141,27 @@ impl Canvas {
                         .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_muted))
                         .into_any_element();
                 };
-                return div()
+                // The picture's own cache frees it once another file or nothing is shown.
+                let image_cache =
+                    gpui::retain_all(gpui::SharedString::from(format!("canvas-image-{path}")));
+                return gpui::image_cache(image_cache)
                     .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p_4()
                     .child(
-                        img(PathBuf::from(&media.absolute))
-                            .id("canvas-image")
-                            .role(Role::Image)
-                            .aria_label(base_name(&path).to_string())
-                            .max_w_full()
-                            .max_h_full()
-                            .object_fit(ObjectFit::Contain),
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_4()
+                            .child(
+                                img(PathBuf::from(&media.absolute))
+                                    .id("canvas-image")
+                                    .role(Role::Image)
+                                    .aria_label(base_name(&path).to_string())
+                                    .max_w_full()
+                                    .max_h_full()
+                                    .object_fit(ObjectFit::Contain),
+                            ),
                     )
                     .into_any_element();
             }

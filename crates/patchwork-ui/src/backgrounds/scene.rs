@@ -244,8 +244,8 @@ fn draw(
     if large_w < 1. || small_w < 1. || page.0 < 1. || page.1 < 1. {
         return;
     }
-    let mut large = Grid::new(page.0, page.1, large_w, SKY.1);
-    let mut small = Grid::new(page.0, page.1, small_w, FLY.1);
+    let mut large = picture.grid(page.0, page.1, large_w, SKY.1);
+    let mut small = picture.grid(page.0, page.1, small_w, FLY.1);
     if let Some(specks) = &scene.dust {
         dust(specks, &mut large, time);
     }
@@ -284,6 +284,8 @@ fn draw(
     small.shrink(scale);
     draw_layer(picture, &large, bounds, frost, SKY.0 * scale, false, window);
     draw_layer(picture, &small, bounds, frost, FLY.0 * scale, false, window);
+    picture.recycle(small);
+    picture.recycle(large);
 }
 
 /// A scene filling its parent, read from `holder` each frame.
@@ -316,16 +318,11 @@ pub fn scene_field<T: 'static>(
             };
             let scale = scale_of(bounds, tall);
             let frost = frost(bounds);
-            let moment = (
-                scene.clone(),
-                fallback,
-                time,
-                bounds,
-                frost,
-                scale,
-                font_mono(),
-            );
-            paint_kept(moment, window, cx, |picture, window, _| {
+            // The scene is copied only for a moment the kept picture does not show.
+            let rest = (fallback, time, bounds, frost, scale, font_mono());
+            let moment = || (scene.clone(), rest.clone());
+            let shows = |kept: &(Scene, _)| kept.0 == *scene && kept.1 == rest;
+            paint_kept(moment, shows, window, cx, |picture, window, _| {
                 draw(picture, scene, bounds, frost, fallback, time, scale, window);
             });
         },

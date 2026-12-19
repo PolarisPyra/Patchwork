@@ -13,7 +13,7 @@ use futures::channel::mpsc;
 use quilt_base::Root;
 use gpui::{App, AppContext, Global, WindowHandle};
 use patchwork_services::core::Core;
-use patchwork_ui::actions::{APP_TITLE, Quit};
+use patchwork_ui::actions::{APP_NAME, Quit, app_title};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -85,10 +85,10 @@ pub(crate) fn start(core: Arc<Core>, window: WindowHandle<Root>, cx: &mut App) {
 fn build(icon: Icon, actions: mpsc::UnboundedSender<TrayAction>) -> tray_icon::Result<TrayIcon> {
     let menu = Menu::new();
     menu.append_items(&[
-        &MenuItem::with_id(SHOW_ID, format!("Open {APP_TITLE}"), true, None),
+        &MenuItem::with_id(SHOW_ID, format!("Open {}", app_title()), true, None),
         &MenuItem::with_id(UPDATES_ID, "Check for updates", true, None),
         &PredefinedMenuItem::separator(),
-        &MenuItem::with_id(QUIT_ID, format!("Quit {APP_TITLE}"), true, None),
+        &MenuItem::with_id(QUIT_ID, format!("Quit {}", app_title()), true, None),
     ])
     .map_err(|e| tray_icon::Error::OsError(std::io::Error::other(e)))?;
 
@@ -105,9 +105,9 @@ fn build(icon: Icon, actions: mpsc::UnboundedSender<TrayAction>) -> tray_icon::R
     }));
 
     TrayIconBuilder::new()
-        .with_id(APP_TITLE)
+        .with_id(APP_NAME)
         .with_icon(icon)
-        .with_tooltip(APP_TITLE)
+        .with_tooltip(app_title())
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()

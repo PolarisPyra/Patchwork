@@ -31,6 +31,10 @@ pub(in crate::core::orchestration) const TOOLS: [&str; 4] =
 /// Output a job keeps, its latest.
 const KEEP: usize = 1_000_000;
 
+/// Ended jobs a chat keeps for `job_output`, its newest; older ones the model never read are
+/// dropped as new ones start.
+const KEPT_ENDED: usize = 8;
+
 /// How long a command that has exited gets for what it left running to let go of its output.
 const PIPE_GRACE: Duration = Duration::from_secs(1);
 
@@ -485,7 +489,11 @@ fn bash(
         }),
         changed: Condvar::new(),
     });
-    jobs.lock().insert(job.id.clone(), Arc::clone(&job));
+    {
+        let mut held = jobs.lock();
+        prune_ended(&mut held, &job.chat_id);
+        held.insert(job.id.clone(), Arc::clone(&job))
+    };
     job.read(Arc::clone(core), out);
     job.read(Arc::clone(core), err);
     job.watch(Arc::clone(core), child);
@@ -542,5 +550,22 @@ fn bash(
             .wait_timeout(state, Duration::from_millis(50))
             .unwrap_or_else(PoisonError::into_inner)
             .0;
+    }
+}
+
+/// Drops `chat_id`'s ended jobs past the newest [`KEPT_ENDED`], so output the model never came
+/// back for is not held until the chat is deleted.
+fn prune_ended(jobs: &mut HashMap<String, Arc<Job>>, chat_id: &str) {
+    let mut ended: Vec<(u64, String)> = jobs
+        .values()
+        .filter(|job| job.chat_id == chat_id && job.lock().exit.is_some())
+        .map(|job| (job.started_at, job.id.clone()))
+        .collect();
+    if ended.len() <= KEPT_ENDED {
+        return;
+    }
+    ended.sort_unstable();
+    for (_, id) in &ended[..ended.len() - KEPT_ENDED] {
+        jobs.remove(id);
     }
 }

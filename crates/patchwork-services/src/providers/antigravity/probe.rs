@@ -93,6 +93,15 @@ pub fn auth(status: &mut AgentStatus) {
     }
 }
 
+/// Whether `agy acp` last reported a signed-in session.
+///
+/// Background reads that run plain `agy` ask this first: signed out or offline, plain `agy`
+/// starts its own Google sign-in and opens the default browser.
+#[must_use]
+pub(crate) fn signed_in() -> bool {
+    matches!(probe_acp_cached(), AcpProbe::SignedIn { .. })
+}
+
 /// The signed-in Antigravity plan tier (e.g. "Google AI Pro"), from the cached ACP probe.
 #[must_use]
 pub fn tier() -> Option<String> {

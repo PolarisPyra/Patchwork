@@ -9,6 +9,8 @@ Layers 6 and 7 on the desktop: the window, navigation and every screen, and the 
 - `crates/patchwork-app/src/lib.rs` selects the desktop platform with `gpui_platform::current_platform`.
 
 - `apps/desktop/src/main.rs` calls `patchwork_app::run`. `apps/desktop` is the `patchwork` package.
+  It sets mimalloc as the allocator and has it return freed memory at once
+  (`purge_freed_memory_at_once`).
 - `crates/patchwork-app/src/lib.rs` (`run`): opens the core, starts the server phones connect to,
   background tasks and the window.
 - `window_frame.rs` wraps the live root with native resize grips.
@@ -23,6 +25,8 @@ Layers 6 and 7 on the desktop: the window, navigation and every screen, and the 
   `settings/`, `onboarding/`, `dialogs/`, `row_menu/`, and `search.rs`, `bars.rs`,
   `machines.rs`, `shortcuts.rs`, `updates.rs`, `title_bar.rs`, `tray.rs`, `background.rs`, `background_picker.rs`.
 - About update channel and downloads: `settings/updates.rs` and `bars.rs`.
+- Settings text fields: `settings/controls/fields.rs` (`field`, and `field_with` for a button such
+  as the show-password eye inside the box, which makes the field a size taller).
 - `crates/patchwork-startup/`: startup timing shared with the renderer.
 
 ## Why this shape

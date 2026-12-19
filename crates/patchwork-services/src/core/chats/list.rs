@@ -73,6 +73,13 @@ impl Core {
         self.store.read_outputs(id)
     }
 
+    /// The whole output the call `tool_id` of the message `message_id` returned, for a call
+    /// whose output a chat holds only part of (`ToolCall::output_cut`). Reads the database.
+    #[must_use]
+    pub fn tool_output(&self, message_id: &str, tool_id: &str) -> Option<String> {
+        self.store.tool_output(message_id, tool_id)
+    }
+
     /// Puts `ids` in `folder_id` (None: the top level) in their new order.
     ///
     /// # Errors

@@ -226,11 +226,18 @@ fn web_card(
         .text_color(t.text_muted)
         .map(|d| match card.image.clone() {
             Some(path) => d.child(
-                img(PathBuf::from(path))
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover),
+                // The box is `w_20` by `h_12`.
+                img(patchwork_ui::thumbnails::thumbnail(
+                    path,
+                    patchwork_ui::thumbnails::Fit::Box {
+                        width: 80.,
+                        height: 48.,
+                    },
+                ))
+                .absolute()
+                .inset_0()
+                .size_full()
+                .object_fit(ObjectFit::Cover),
             ),
             None => d
                 .flex()
@@ -349,12 +356,19 @@ fn picture(key: &str, path: String, t: &Theme, cx: &mut Context<Workspace>) -> g
         .bg(t.bg_hover)
         .cursor_pointer()
         .child(
-            img(PathBuf::from(path))
-                .absolute()
-                .inset_0()
-                .size_full()
-                .rounded(px(radius_sm()))
-                .object_fit(ObjectFit::Contain),
+            // `h_64` tall and as wide as the transcript, which seldom passes 720px.
+            img(patchwork_ui::thumbnails::thumbnail(
+                path,
+                patchwork_ui::thumbnails::Fit::Box {
+                    width: 720.,
+                    height: 256.,
+                },
+            ))
+            .absolute()
+            .inset_0()
+            .size_full()
+            .rounded(px(radius_sm()))
+            .object_fit(ObjectFit::Contain),
         )
         .on_click(cx.listener(move |w, _, window, cx| w.open_linked_file(&open, window, cx)))
 }

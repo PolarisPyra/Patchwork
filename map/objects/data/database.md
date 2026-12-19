@@ -6,7 +6,13 @@ The one SQLite database everything the sidebar shows comes from, in the data fol
 
 ## Why this shape
 
-The store loads it into memory at startup and writes each change through before it is visible.
+The store writes each change through before it is visible. At startup it reads every chat's row
+but only each chat's last turn and what is still live, without tool outputs. A chat is read whole
+when it is opened, and the few most recently used stay whole; the rest go back to their last turn
+(`Held::lighten`, `WHOLE_CHATS` and `RECENT` in `store/mod.rs`). An opened chat holds a long tool
+output as an excerpt and reads it whole when its row opens (`HeldOutput` in
+`persistence/chats.rs`). Messages decode on the thread that reads them: data built on a
+short-lived thread outlives it and pins the memory that thread took.
 
 ## Shape
 

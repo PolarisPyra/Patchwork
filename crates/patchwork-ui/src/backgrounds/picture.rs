@@ -10,6 +10,8 @@ use gpui::{
     ShapedLine, TextAlign, Window,
 };
 
+use super::field::{Grid, Ink, Scratch};
+
 /// One thing a picture paints.
 enum Mark {
     Quad(Box<PaintQuad>),
@@ -39,28 +41,65 @@ enum Mark {
 /// a backdrop's thousand characters that took longer than working the picture out. A layer is
 /// placed once for all it holds, and draws what it holds by kind: glows, then tiles, then
 /// characters.
+///
+/// The picture of the next moment is drawn into this one's room: its layers, the cells of its
+/// grids and what laying them out works with. Drawing each moment into new room, twenty times a
+/// second, allocated and freed about a megabyte each time for a page's grids alone.
 pub(super) struct Picture {
+    /// Every layer the picture has had room for. Those from `used` on are empty.
     layers: Vec<Vec<Mark>>,
+    used: usize,
+    /// The cells of grids drawn before, for the next grids to take.
+    spare: Vec<Vec<Option<(char, Ink)>>>,
+    /// What laying out a layer works with.
+    pub(super) scratch: Scratch,
 }
 
 impl Default for Picture {
     fn default() -> Self {
         Self {
             layers: vec![Vec::new()],
+            used: 1,
+            spare: Vec::new(),
+            scratch: Scratch::default(),
         }
     }
 }
 
 impl Picture {
+    /// Empties the picture for another moment, keeping its room.
+    fn clear(&mut self) {
+        for layer in &mut self.layers {
+            layer.clear();
+        }
+        self.used = 1;
+    }
+
     /// Starts a layer over the marks so far, which the marks after this go in.
     pub(super) fn layer(&mut self) {
-        self.layers.push(Vec::new());
+        self.used += 1;
+        if self.layers.len() < self.used {
+            self.layers.push(Vec::new());
+        }
     }
 
     fn mark(&mut self, mark: Mark) {
-        if let Some(layer) = self.layers.last_mut() {
+        if let Some(layer) = self.layers.get_mut(self.used - 1) {
             layer.push(mark);
         }
+    }
+
+    /// An empty grid for a page `width` by `height` pixels, in cells of the size given, in the
+    /// room of the grid last given back with [`Self::recycle`]. Giving grids back in the reverse
+    /// of the order they were taken lets each take the room of the one drawn in its place before.
+    pub(super) fn grid(&mut self, width: f32, height: f32, cell_w: f32, cell_h: f32) -> Grid {
+        let cells = self.spare.pop().unwrap_or_default();
+        Grid::with_cells(cells, width, height, cell_w, cell_h)
+    }
+
+    /// Keeps a grid's room for the next moment's.
+    pub(super) fn recycle(&mut self, grid: Grid) {
+        self.spare.push(grid.cells);
     }
 
     pub(super) fn quad(&mut self, quad: PaintQuad) {
@@ -107,7 +146,7 @@ impl Picture {
     }
 
     fn paint(&self, window: &mut Window, cx: &mut App) {
-        let mut layers = self.layers.iter();
+        let mut layers = self.layers[..self.used].iter();
         if let Some(under) = layers.next() {
             paint_marks(under, window, cx);
         }
@@ -146,23 +185,27 @@ fn paint_marks(marks: &[Mark], window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Paints the picture of the element being painted. `moment` names what it shows: its time,
-/// place and anything else it is drawn from, and `draw` works it out only when `moment`
-/// differs from the one the last frame painted.
-pub(super) fn paint_kept<K: PartialEq + 'static>(
-    moment: K,
+/// Paints the picture of the element being painted. `moment` makes what it shows: its time,
+/// place and anything else it is drawn from. `shows` tells whether the kept picture was drawn
+/// for the moment, so that one is only made, which can mean copying a whole scene, when it is new.
+/// `draw` works the picture out only then, in the room of the last one.
+pub(super) fn paint_kept<K: 'static>(
+    moment: impl FnOnce() -> K,
+    shows: impl FnOnce(&K) -> bool,
     window: &mut Window,
     cx: &mut App,
     draw: impl FnOnce(&mut Picture, &mut Window, &mut App),
 ) {
     window.with_global_id(ElementId::Name("backdrop-picture".into()), |id, window| {
         window.with_element_state(id, |kept: Option<(K, Picture)>, window| {
+            let same = kept.as_ref().is_some_and(|(shown, _)| shows(shown));
             let kept = match kept {
-                Some((shown, picture)) if shown == moment => (shown, picture),
-                _ => {
-                    let mut picture = Picture::default();
+                Some(kept) if same => kept,
+                kept => {
+                    let mut picture = kept.map(|(_, picture)| picture).unwrap_or_default();
+                    picture.clear();
                     draw(&mut picture, window, cx);
-                    (moment, picture)
+                    (moment(), picture)
                 }
             };
             kept.1.paint(window, cx);

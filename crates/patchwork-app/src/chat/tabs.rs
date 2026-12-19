@@ -23,7 +23,7 @@ use patchwork_ui::icons::icon;
 use crate::chat::panes::{PaneId, TabDrag, Zone};
 use crate::chat::window::MenuTarget as Target;
 use patchwork_ui::chat::chat_drag::TAB_WIDTH;
-use crate::chat::window::{is_busy};
+use crate::chat::window::is_working;
 
 /// The strip's height. Its tabs are 16px shorter, inset in it.
 pub const STRIP_HEIGHT: f32 = 48.;
@@ -445,12 +445,20 @@ fn tab(
             .aria_label("Waiting for you")
             .child(icon(IconName::ShieldWarning, 13.).text_color(t.warning))
             .into_any_element()
-    } else if is_busy(chat) {
+    } else if is_working(chat) {
         div()
             .id("tab-busy")
             .role(Role::Status)
             .aria_label("Working")
             .child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+            .into_any_element()
+    } else if let live @ 1.. = chat.live_background() {
+        // The turn ended; tasks it left running are shown apart from a reply at work.
+        div()
+            .id("tab-background")
+            .role(Role::Status)
+            .aria_label(format!("{live} running in background"))
+            .child(icon(IconName::Terminal, 12.).text_color(t.text_muted))
             .into_any_element()
     } else {
         agent_logo(chat.agent, chat.model.as_deref(), 12.).into_any_element()

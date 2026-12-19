@@ -93,17 +93,19 @@ pub fn focused_chat(
     }
     // The files under a reply load after it first draws and add rows beneath it, so a chat just
     // chosen waits for its last replies' files rather than jumping up as they arrive.
-    let held = w.opened_at.elapsed() < OPEN_HOLD
-        && w.chat.as_ref().is_some_and(|chat| {
-            w.transcript.rows.0.as_deref() != Some(chat.id.as_str())
-                && (w.outputs_loading.as_deref() == Some(chat.id.as_str())
-                    || chat.messages.iter().rev().take(HELD_MESSAGES).any(|m| {
+    // A chat not in use holds only its last turn until the rest is read, so it waits for that
+    // however long it takes, rather than showing the turn alone and then jumping.
+    let held = w.chat.as_ref().is_some_and(|chat| {
+        w.transcript.rows.0.as_deref() != Some(chat.id.as_str())
+            && (w.outputs_loading.as_deref() == Some(chat.id.as_str())
+                || w.opened_at.elapsed() < OPEN_HOLD
+                    && chat.messages.iter().rev().take(HELD_MESSAGES).any(|m| {
                         GitModel::read(cx)
                             .reply_files
                             .get(&m.id)
                             .is_some_and(|f| f.loading)
                     }))
-        });
+    });
     if !held {
         sync_transcript(w, cx);
     }

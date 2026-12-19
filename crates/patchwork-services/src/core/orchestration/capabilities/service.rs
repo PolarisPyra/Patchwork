@@ -315,10 +315,12 @@ pub(super) fn delete_scheduled(ctx: &Ctx<'_>, args: &Value) -> Result<String, Er
 )]
 pub(super) fn diagnostics(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> {
     let core = ctx.core;
-    let chats = core.store.chats();
+    let chats: Vec<String> = core
+        .store
+        .with_chats(|chats| chats.iter().map(|t| t.id.clone()).collect());
     let replying = chats
         .iter()
-        .filter(|t| core.runner.is_running(&t.id) || core.runner.is_starting(&t.id))
+        .filter(|id| core.runner.is_running(id) || core.runner.is_starting(id))
         .count();
     let platforms: Vec<Value> = core
         .gateway_status()

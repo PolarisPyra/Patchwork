@@ -24,6 +24,10 @@ use crate::core::chats::{answer_with_attachments, title_from, without_leading_at
 use crate::core::Core;
 use crate::core::gateway::Platform;
 
+/// Why a message was refused on a computer with no route to the internet.
+const NO_NETWORK: &str =
+    "No network connection. Connect to a network so the agent can reach its API, then send again";
+
 /// A message the user sent, complete from the start.
 fn user_message(text: &str, attachments: Vec<Attachment>) -> Message {
     Message {
@@ -84,7 +88,6 @@ impl Core {
         };
         orchestration::goal::clear_question_pause(&self.store, chat_id)?;
         orchestration::goal::reset_stall(&self.store, chat_id)?;
-        orchestration::goal::reset_blocked(&self.store, chat_id)?;
         let current = self.store.chat(chat_id).and_then(|chat| chat.goal);
         let goal = if let provider::GoalCommand::Set(objective) = command {
             orchestration::goal::new_goal(current.as_ref(), objective)
@@ -339,6 +342,16 @@ impl Core {
         Ok(msg)
     }
 
+    /// Whether the chat's agent can only answer over the internet.
+    ///
+    /// OpenCode and API providers may run a model on this computer, so they are left to try.
+    fn needs_network(&self, chat_id: &str) -> bool {
+        let agent = self
+            .store
+            .with_chats(|chats| chats.iter().find(|t| t.id == chat_id).map(|t| t.agent));
+        agent.is_some_and(|agent| !matches!(agent, AgentKind::OpenCode | AgentKind::Api))
+    }
+
     /// Stores the user message and gives it to the agent; see `send_message`.
     fn deliver(
         self: &Arc<Self>,
@@ -364,6 +377,14 @@ impl Core {
         // Refused before anything is stored: a turn still starting has no agent to write to.
         if self.runner.is_starting(chat_id) {
             return Err(crate::core::orchestration::turn::start::STILL_STARTING.into());
+        }
+        // Offline, a new turn would only wait out the agent's API timeout. Refused before
+        // anything is stored, so the message is still in the composer to send again.
+        if !self.runner.is_running(chat_id)
+            && self.needs_network(chat_id)
+            && crate::platform::machine::network::offline()
+        {
+            return Err(NO_NETWORK.into());
         }
         // In a shared chat, whoever the message addresses answers it.
         self.address_room(chat_id, &text)?;
@@ -413,7 +434,6 @@ impl Core {
         if !defer_goal_command && let Some(command) = provider::goal_command(&text) {
             orchestration::goal::clear_question_pause(&self.store, chat_id)?;
             orchestration::goal::reset_stall(&self.store, chat_id)?;
-            orchestration::goal::reset_blocked(&self.store, chat_id)?;
             let current = self.store.chat(chat_id).and_then(|t| t.goal);
             let goal = if let provider::GoalCommand::Set(objective) = command {
                 orchestration::goal::new_goal(current.as_ref(), objective)
@@ -441,7 +461,6 @@ impl Core {
                 .is_some_and(|chat| chat.goal.is_some())
         {
             orchestration::goal::reset_stall(&self.store, chat_id)?;
-            orchestration::goal::reset_blocked(&self.store, chat_id)?;
         }
         // Antigravity has no setting for when it compacts, so a chat over its compact window
         // compacts first, and the message waits for it in the queue. A message sent while it

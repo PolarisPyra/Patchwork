@@ -487,7 +487,7 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
     // A dev server a shell command started, offered on the head line while the steps that
     // show it are folded away.
     let preview = (!streaming && !open)
-        .then(|| m.tools.iter().rev().find_map(local_url))
+        .then(|| m.tools.iter().rev().find_map(|tool| local_url(tool)))
         .flatten()
         .map(|url| super::steps::preview_link(&m.id, url, t, cx));
     let head_box = |row: AnyElement| {

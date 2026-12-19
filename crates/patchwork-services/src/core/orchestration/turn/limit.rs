@@ -293,13 +293,15 @@ impl Core {
     /// what its Resume button carries on, without its warning, until the agent replies again.
     fn expire_limit_failures(&self) {
         let now = now_ms();
-        let chats: Vec<String> = self.store.with_chats(|chats| {
-            chats
-                .iter()
-                .filter(|t| t.messages.iter().any(|m| m.error.is_some()))
-                .map(|t| t.id.clone())
-                .collect()
-        });
+        // Only a chat with failures noted has warnings to take off; a chat not in use holds few
+        // of its messages, so the notes are what tell.
+        let prefix = failed_key("");
+        let chats: Vec<String> = self
+            .store
+            .state_keys(&prefix)
+            .into_iter()
+            .filter_map(|key| key.strip_prefix(&prefix).map(str::to_owned))
+            .collect();
         for chat_id in chats {
             let failures = self
                 .store

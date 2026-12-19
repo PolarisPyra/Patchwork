@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::core::chats::{Chat, Goal, GoalStatus, Role, TokenUsage};
+use crate::core::chats::{Chat, Goal, GoalStatus, TokenUsage};
 use crate::core::orchestration::goal::{forget_own, has_pending_question, last_user_message, own};
 use crate::core::provider::claude::launch::OwnGoal;
 use crate::core::orchestration::turn::start::Turn;
@@ -15,7 +15,10 @@ use crate::core::provider::{self, AgentKind};
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(120);
 const STALE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const REVIEW_MODEL: &str = "haiku";
-const OWN_UNMET: &str = "Claude's goal checks kept finding the goal unmet.";
+/// The goal card's reason when Claude's turn ended with its goal unmet and gave none.
+const OWN_UNMET: &str = "Claude's turn ended before its goal checks found the goal met.";
+/// The goal card's reason when Claude gave up on its goal and gave none.
+const OWN_FAILED: &str = "Claude's goal checks gave up on the goal.";
 const REVIEW_SCOPE: &str = " Judge only the work the goal asks for: messages the user sent after \
      setting it that ask for something else are separate requests and do not count against it. A \
      check that only the user can make, such as trying the change in an app the agent was told not \
@@ -131,7 +134,7 @@ pub(in crate::core::orchestration) fn review(turn: &Turn, live_children: bool) -
         return None;
     }
     let session = turn.session_id.as_deref()?;
-    let (chat, goal, last_user) = match precheck(turn, live_children)? {
+    let (_, goal, last_user) = match precheck(turn, live_children)? {
         Ok(ready) => ready,
         Err(outcome) => return Some(outcome),
     };
@@ -142,20 +145,17 @@ pub(in crate::core::orchestration) fn review(turn: &Turn, live_children: bool) -
             Some(OwnGoal::Met(reason)) => {
                 return Some(((goal, last_user, GoalStatus::Complete, reason), None));
             }
+            // Claude's Stop hook keeps its turn going until its checker finds the goal met or
+            // gives up, as the official CLI does. Patchwork never carries the goal on over it.
+            Some(OwnGoal::Failed(reason)) => {
+                let reason = reason.or_else(|| Some(OWN_FAILED.into()));
+                return Some(((goal, last_user, GoalStatus::Blocked, reason), None));
+            }
+            // The turn ended with the goal unmet and not given up, so something other than the
+            // checker stopped it. Claude takes the goal up again with the next message.
             Some(OwnGoal::Unmet(reason)) => {
-                let worked = chat
-                    .messages
-                    .iter()
-                    .rev()
-                    .take_while(|message| message.role != Role::User)
-                    .any(|message| !message.tools.is_empty());
-                let status = if worked {
-                    GoalStatus::Active
-                } else {
-                    GoalStatus::Paused
-                };
                 let reason = reason.or_else(|| Some(OWN_UNMET.into()));
-                return Some(((goal, last_user, status, reason), None));
+                return Some(((goal, last_user, GoalStatus::Paused, reason), None));
             }
             None => forget_own(&turn.core.store, &turn.chat_id),
         }

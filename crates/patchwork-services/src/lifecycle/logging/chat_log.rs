@@ -29,7 +29,11 @@ use super::{Data, LaunchLog, Record, Source};
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// How much is held of a chat without a problem: its newest lines.
-const HELD_BYTES: usize = 512 * 1024;
+const HELD_BYTES: usize = 256 * 1024;
+
+/// How much is held of all chats without a problem; past it, the chats logged to least lately
+/// let go of theirs, so a long session that used many chats keeps only the recent ones' lines.
+const HELD_TOTAL: usize = 2 * 1024 * 1024;
 
 /// Open chat files past this many are closed, so a long session holds few files open.
 const MAX_OPEN: usize = 32;
@@ -75,6 +79,8 @@ impl LaunchLog for ChatLog {
                 .map(|home| home.display().to_string())
                 .filter(|home| home.len() > 1),
             chats: HashMap::new(),
+            held: 0,
+            tick: 0,
         };
         std::thread::spawn(move || {
             while let Ok(message) = rx.recv() {
@@ -215,6 +221,10 @@ struct Writer {
     /// The home folder, written as `~` so a chat's file names no user.
     home: Option<String>,
     chats: HashMap<String, Chat>,
+    /// The bytes held across `chats`.
+    held: usize,
+    /// Counts records, so each chat knows when it last logged.
+    tick: u64,
 }
 
 impl Writer {
@@ -225,7 +235,11 @@ impl Writer {
                 let _ = done.send(self.report(&chat, &report));
             }
             Message::Forget(chat) => {
-                if let Some(mut file) = self.chats.remove(&chat).and_then(|chat| chat.file) {
+                let Some(chat) = self.chats.remove(&chat) else {
+                    return;
+                };
+                self.held -= chat.held_bytes;
+                if let Some(mut file) = chat.file {
                     file.close();
                 }
             }
@@ -247,10 +261,32 @@ impl Writer {
             line = line.replace(home.as_str(), "~");
         }
         let path = log_path(&self.dir, &chat);
+        self.tick += 1;
         let chat = self.chats.entry(chat).or_default();
+        chat.last = self.tick;
+        let before = chat.held_bytes;
         chat.push(line);
         if problem {
             chat.keep(&path);
+        }
+        self.held = self.held - before + chat.held_bytes;
+        self.trim_held();
+    }
+
+    /// Lets go of the lines held by the chats logged to least lately until all fit `HELD_TOTAL`.
+    fn trim_held(&mut self) {
+        while self.held > HELD_TOTAL {
+            let Some(chat) = self
+                .chats
+                .values_mut()
+                .filter(|chat| chat.held_bytes > 0)
+                .min_by_key(|chat| chat.last)
+            else {
+                return;
+            };
+            self.held -= chat.held_bytes;
+            chat.held = VecDeque::new();
+            chat.held_bytes = 0;
         }
     }
 
@@ -259,10 +295,9 @@ impl Writer {
             return Err(format!("Not a chat: {chat}").into());
         }
         let path = log_path(&self.dir, chat);
-        self.chats
-            .entry(chat.to_string())
-            .or_default()
-            .keep(&path)
+        let chat = self.chats.entry(chat.to_string()).or_default();
+        self.held -= chat.held_bytes;
+        chat.keep(&path)
             .rewrite(Some(report), MAX_BYTES)
             .map_err(|e| format!("Could not write {}: {e}", path.display()))?;
         Ok(path)
@@ -292,6 +327,8 @@ impl Writer {
 struct Chat {
     held: VecDeque<String>,
     held_bytes: usize,
+    /// The writer's tick when the chat last logged.
+    last: u64,
     file: Option<ChatFile>,
 }
 
@@ -314,7 +351,7 @@ impl Chat {
     /// The chat's file, which from now on takes its lines, starting with those held so far.
     fn keep(&mut self, path: &Path) -> &mut ChatFile {
         let file = self.file.get_or_insert_with(|| ChatFile::new(path));
-        for line in self.held.drain(..) {
+        for line in std::mem::take(&mut self.held) {
             file.append(&line);
         }
         self.held_bytes = 0;

@@ -7,7 +7,7 @@ use patchwork_client::AppState;
 use patchwork_ui::chat::attachment_chip;
 use patchwork_ui::logos::platform_logo;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use patchwork_ui::thumbnails::{Fit, thumbnail};
 use std::sync::Arc;
 
 use gpui::{
@@ -62,13 +62,20 @@ fn attachment_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &The
         Some((width, height)) if width > 0 && height > 0 => {
             let (width, height) = (width as f32, height as f32);
             let scale = (TILE_MAX_W / width).min(TILE_MAX_H / height).min(1.);
-            img(PathBuf::from(&a.path))
-                .w(px((width * scale).round()))
-                .h(px((height * scale).round()))
+            let (width, height) = ((width * scale).round(), (height * scale).round());
+            img(thumbnail(&a.path, Fit::Box { width, height }))
+                .w(px(width))
+                .h(px(height))
         }
-        _ => img(PathBuf::from(&a.path))
-            .h(px(TILE_MAX_H))
-            .max_w(px(TILE_MAX_W)),
+        _ => img(thumbnail(
+            &a.path,
+            Fit::Box {
+                width: TILE_MAX_W,
+                height: TILE_MAX_H,
+            },
+        ))
+        .h(px(TILE_MAX_H))
+        .max_w(px(TILE_MAX_W)),
     };
     div()
         .id(SharedString::from(id))

@@ -30,12 +30,17 @@ fn claims(target: &Target, root: &Path) -> Vec<Claim> {
 
 impl Runner {
     fn has_running_child(&self, core: &Core, chat_id: &str) -> bool {
-        core.store.chats().iter().any(|chat| {
-            chat.parent
-                .as_ref()
-                .is_some_and(|parent| parent.chat_id == chat_id)
-                && (self.is_running(&chat.id) || self.is_starting(&chat.id))
-        })
+        // The ids are taken first, so the runner is never asked while the store is held.
+        let children: Vec<String> = core.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter(|chat| chat.parent.as_ref().is_some_and(|p| p.chat_id == chat_id))
+                .map(|chat| chat.id.clone())
+                .collect()
+        });
+        children
+            .iter()
+            .any(|id| self.is_running(id) || self.is_starting(id))
     }
 
     pub(in crate::core::orchestration) fn try_lease(

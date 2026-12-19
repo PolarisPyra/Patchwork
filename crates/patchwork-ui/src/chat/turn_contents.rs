@@ -261,7 +261,7 @@ fn display_text(text: &str, status: MessageStatus, last_text: bool) -> &str {
 }
 
 fn step_at<'a>(message: &'a Message, at: &StepAt) -> Option<Step<'a>> {
-    let tool = |i: usize| message.tools.get(i);
+    let tool = |i: usize| message.tools.get(i).map(|tool| &**tool);
     Some(match at {
         StepAt::Text(index) => match message.parts.get(*index)? {
             Part::Text { text } => {
@@ -637,15 +637,17 @@ pub fn entry_label(entry: &Entry) -> String {
     }
 }
 
-/// What a row opens to show: a command and its output.
+/// What a row opens to show: a command and its output, or `whole`, the output read whole for
+/// a call the chat holds only part of.
 #[must_use]
-pub fn details_of(tool: &ToolCall) -> String {
+pub fn details_of(tool: &ToolCall, whole: Option<&str>) -> String {
     let input = if action_of(tool) == Action::Command {
         format!("$ {}", tool.summary)
     } else {
         tool.summary.clone()
     };
-    let joined = [Some(input), tool.output.clone()]
+    let output = whole.or(tool.output.as_deref()).map(str::to_owned);
+    let joined = [Some(input), output]
         .into_iter()
         .flatten()
         .filter(|s| !s.is_empty())

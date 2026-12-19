@@ -183,11 +183,14 @@ impl Core {
             _ => None,
         };
         // Message ids are unique across chats, so the copies get new ones.
+        let mut copies = Vec::with_capacity(end + 1);
         let messages = source.messages[..=end]
             .iter()
             .map(|m| {
+                let id = new_id();
+                copies.push((m.id.clone(), id.clone()));
                 Arc::new(Message {
-                    id: new_id(),
+                    id,
                     queued: false,
                     background: Vec::new(),
                     // The original chat's checkpoints stay with it, and its cursors name messages
@@ -218,7 +221,7 @@ impl Core {
             unread: false,
             ..source
         };
-        self.store.insert_chats(vec![chat.clone()])?;
+        self.store.insert_copy(chat.clone(), &copies)?;
         let _ = self.store.set_state(&fork_source_key(&chat.id), chat_id);
         self.inherit_account(chat_id, &chat.id)?;
         if let Some((_, point)) = &branch {

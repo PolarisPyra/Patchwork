@@ -5,7 +5,6 @@
 
 use crate::window::Workspace;
 use patchwork_client::AppState;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{AnyElement, ObjectFit, div, img, prelude::*};
@@ -161,11 +160,14 @@ pub fn backdrop_for(
                 .absolute()
                 .inset_0()
                 .child(
-                    img(PathBuf::from(path))
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Cover),
+                    img(patchwork_ui::thumbnails::thumbnail(
+                        path,
+                        patchwork_ui::thumbnails::Fit::Window,
+                    ))
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
                 )
                 .child(
                     div()

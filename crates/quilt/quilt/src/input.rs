@@ -1,4 +1,4 @@
-//! The frame a text field sits in: its box, border, padding, text size and focus ring, with room
+//! The frame a text field sits in: its box, border, padding and text size, with room
 //! for something before and after the text. The text itself is the caller's.
 //!
 //! Adapted from gpui-component 1.0 (Apache-2.0).
@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, App, Hsla, MouseButton, Pixels, Rems, StyleRefinement, Window, div, prelude::*, px,
     rems,
 };
-use quilt_swatch::{border_focus, radius, theme};
+use quilt_swatch::{radius, theme};
 
 use crate::size::{Sizable, Size};
 
@@ -87,16 +87,14 @@ type PressHandler = Box<dyn Fn(&mut Window, &mut App)>;
 /// It holds the text element the caller passes to [`InputFrame::text`], between an optional
 /// [`prefix`](InputFrame::prefix) and [`suffix`](InputFrame::suffix). A one-line frame is a
 /// fixed height for its [`Size`] and pads its text; a frame with lines grows with what it holds
-/// and leaves the padding to it. A focused frame with an appearance draws its border and a ring
-/// in the focus color. Styles set on the frame apply after its own, so they can change any of
-/// them.
+/// and leaves the padding to it. Focus does not change how it is drawn: the caret shows it.
+/// Styles set on the frame apply after its own, so they can change any of them.
 #[derive(IntoElement)]
 pub struct InputFrame {
     style: StyleRefinement,
     size: Size,
     appearance: bool,
     multi_line: bool,
-    focused: bool,
     prefix: Option<AnyElement>,
     text: Option<AnyElement>,
     suffix: Vec<AnyElement>,
@@ -118,7 +116,6 @@ impl InputFrame {
             size: Size::default(),
             appearance: true,
             multi_line: false,
-            focused: false,
             prefix: None,
             text: None,
             suffix: Vec::new(),
@@ -126,7 +123,7 @@ impl InputFrame {
         }
     }
 
-    /// Whether the frame draws its box, border and focus ring; without them only the text shows.
+    /// Whether the frame draws its box and border; without them only the text shows.
     #[must_use]
     pub fn appearance(mut self, appearance: bool) -> Self {
         self.appearance = appearance;
@@ -137,13 +134,6 @@ impl InputFrame {
     #[must_use]
     pub fn multi_line(mut self, multi_line: bool) -> Self {
         self.multi_line = multi_line;
-        self
-    }
-
-    /// Draws the frame as the focused field.
-    #[must_use]
-    pub fn focused(mut self, focused: bool) -> Self {
-        self.focused = focused;
         self
     }
 
@@ -182,7 +172,6 @@ impl std::fmt::Debug for InputFrame {
             .field("size", &self.size)
             .field("appearance", &self.appearance)
             .field("multi_line", &self.multi_line)
-            .field("focused", &self.focused)
             .finish_non_exhaustive()
     }
 }
@@ -201,11 +190,10 @@ impl Sizable for InputFrame {
 }
 
 impl RenderOnce for InputFrame {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = theme(cx);
         let size = self.size;
         let gap = input_gap(size);
-        let ring = self.focused && self.appearance;
         let mut frame = div()
             .relative()
             .flex()
@@ -228,8 +216,6 @@ impl RenderOnce for InputFrame {
             .text_color(t.text);
         frame = text_size_for(frame, size);
         frame.style().refine(&self.style);
-        let corner = quilt_seam::corner_of(frame.style(), window);
-        let border = quilt_seam::border_width(frame.style(), window);
         let has_suffix = !self.suffix.is_empty();
         frame
             .when_some(self.on_press, |this, press| {
@@ -241,7 +227,6 @@ impl RenderOnce for InputFrame {
                     }
                 })
             })
-            .when(ring, |this| this.border_color(border_focus()))
             .children(self.prefix)
             .children(self.text)
             .when(has_suffix, |this| {
@@ -254,9 +239,6 @@ impl RenderOnce for InputFrame {
                         .cursor_default()
                         .children(self.suffix),
                 )
-            })
-            .when(ring, |this| {
-                this.child(quilt_seam::focus_ring(corner, border, border_focus()))
             })
     }
 }

@@ -10,6 +10,10 @@ use super::field::{Redo, TextArea, Undo};
 /// How many changes Undo can step back through.
 const LIMIT: usize = 200;
 
+/// How much text the steps back may hold together; past it the oldest go, though the last step
+/// always stays. Each step holds the whole text, so a large file keeps fewer.
+const MOST_BYTES: usize = 4 << 20;
+
 /// The text and selection as they were at one point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Snapshot {
@@ -22,6 +26,8 @@ pub(crate) struct Snapshot {
 pub(crate) struct History {
     undo: VecDeque<Snapshot>,
     redo: Vec<Snapshot>,
+    /// The text held in `undo`.
+    undo_bytes: usize,
     pub(crate) typing_at: Option<usize>,
 }
 
@@ -47,22 +53,32 @@ impl History {
         self.typing_at = typing.then(|| range.start + text.len());
         if !joins {
             self.redo.clear();
-            if self.undo.len() == LIMIT {
-                self.undo.pop_front();
+            self.push_undo(now());
+        }
+    }
+
+    /// Keeps `snapshot` as the newest step back, letting the oldest go past `LIMIT` or
+    /// `MOST_BYTES`.
+    fn push_undo(&mut self, snapshot: Snapshot) {
+        self.undo_bytes += snapshot.content.len();
+        self.undo.push_back(snapshot);
+        while self.undo.len() > 1 && (self.undo.len() > LIMIT || self.undo_bytes > MOST_BYTES) {
+            if let Some(old) = self.undo.pop_front() {
+                self.undo_bytes -= old.content.len();
             }
-            self.undo.push_back(now());
         }
     }
 
     fn undo(&mut self, now: Snapshot) -> Option<Snapshot> {
         let before = self.undo.pop_back()?;
+        self.undo_bytes -= before.content.len();
         self.redo.push(now);
         Some(before)
     }
 
     fn redo(&mut self, now: Snapshot) -> Option<Snapshot> {
         let after = self.redo.pop()?;
-        self.undo.push_back(now);
+        self.push_undo(now);
         Some(after)
     }
 }

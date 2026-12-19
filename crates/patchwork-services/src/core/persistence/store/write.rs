@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 use rusqlite::{params, OptionalExtension};
-use super::super::chats::{MessageRow, load_chats, save_message, save_chat_row, write_message};
+use super::super::chats::{
+    MessageRow, copy_outputs, load_chat, save_chat_row, save_message, write_message,
+};
 use crate::core::chats::Chat;
 use super::{WRITE_DELAY, Held, err, Store};
 
@@ -37,6 +39,17 @@ impl Store {
     }
 
     pub(crate) fn insert_chats(&self, chats: Vec<Chat>) -> Result<(), Error> {
+        self.insert(chats, &[])
+    }
+
+    /// Adds `chat`, whose messages are copies of others, as `(original id, copy id)` in
+    /// `copies`: each copy gets its original's saved tool outputs, which it may hold only part
+    /// of.
+    pub(crate) fn insert_copy(&self, chat: Chat, copies: &[(String, String)]) -> Result<(), Error> {
+        self.insert(vec![chat], copies)
+    }
+
+    fn insert(&self, chats: Vec<Chat>, copies: &[(String, String)]) -> Result<(), Error> {
         let mut inner = self.lock();
         let tx = inner.conn.transaction().map_err(err)?;
         for t in &chats {
@@ -45,6 +58,7 @@ impl Store {
                 save_message(&tx, &t.id, i, m).map_err(err)?;
             }
         }
+        copy_outputs(&tx, copies).map_err(err)?;
         tx.commit().map_err(err)?;
         inner.chats.extend(chats.into_iter().map(Held::new));
         Ok(())
@@ -165,18 +179,23 @@ impl Store {
             save_message(&tx, &next.id, i, &next.messages[i]).map_err(err)?;
         }
         tx.commit().map_err(err)?;
-        inner.chats[index] = Held::new(next);
+        let held = &mut inner.chats[index];
+        held.chat = next;
+        held.summary.take();
         Ok(())
     }
 
     /// Mutates one chat in memory only (no-op if missing); the next save of it writes the change.
+    ///
+    /// Only for a reply still streaming, whose end writes it: a chat with one is never made light,
+    /// so the change cannot be dropped before then.
     pub(crate) fn update_unsaved(&self, id: &str, f: impl FnOnce(&mut Chat)) {
         let mut inner = self.lock();
         let index = match inner.hydrated(id) {
             None => return,
             Some(Ok(index)) => index,
             Some(Err(e)) => {
-                log::warn!(chat:% = id, error:% = e; "could not read the tool outputs of {{chat}}: {{error}}");
+                log::warn!(chat:% = id, error:% = e; "could not read the messages of {{chat}}: {{error}}");
                 return;
             }
         };
@@ -220,11 +239,9 @@ impl Store {
             Err(e) => {
                 // The chat goes back to what is stored, so memory never runs ahead of the disk.
                 // Read back rather than copied first: this runs for every piece of a streamed reply.
-                let stored = load_chats(conn)
-                    .ok()
-                    .and_then(|chats| chats.into_iter().find(|t| t.id == id));
-                if let Some(stored) = stored {
-                    *chat = Held::stripped(stored);
+                if let Ok(Some(stored)) = load_chat(conn, id) {
+                    chat.chat = stored;
+                    chat.summary.take();
                 }
                 return Err(err(e).into());
             }
@@ -234,6 +251,10 @@ impl Store {
             inner.unwritten.remove(&key);
             if let Some((size, finished)) = size {
                 inner.note_write(key, size, finished);
+                // A reply has ended, so the chats that ran beside it may have gone quiet.
+                if finished {
+                    inner.lighten_unused();
+                }
             }
         }
         Ok(())
@@ -256,7 +277,7 @@ impl Store {
                 None => return,
                 Some(Ok(index)) => index,
                 Some(Err(e)) => {
-                    log::warn!(chat:% = id, error:% = e; "could not read the tool outputs of {{chat}}: {{error}}");
+                    log::warn!(chat:% = id, error:% = e; "could not read the messages of {{chat}}: {{error}}");
                     return;
                 }
             };

@@ -124,7 +124,8 @@ impl Store {
         .map_err(err)?;
         tx.commit().map_err(err)?;
         if let Some(t) = inner.chats.iter_mut().find(|t| t.id == id) {
-            t.messages.clear();
+            // With no messages left, the chat is whole as it is, and a read under way is stale.
+            t.install(Vec::new());
             t.session_id = None;
             t.goal = None;
         }

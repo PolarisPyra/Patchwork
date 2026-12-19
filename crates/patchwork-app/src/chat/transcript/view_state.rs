@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::time::Instant;
 
-use gpui::{App, Pixels, px};
+use gpui::{App, Entity, Pixels, RetainAllImageCache, px};
 use lru::LruCache;
 use patchwork_ui::MeasuredList;
 
@@ -38,6 +38,8 @@ pub struct TranscriptView {
     /// Replies whose folded steps are open, and steps whose details are.
     pub open_folds: HashSet<String>,
     pub open_steps: HashSet<String>,
+    /// The whole outputs of open steps whose calls the chat holds only part of, by call id.
+    pub(crate) whole_outputs: HashMap<String, String>,
     pub open_work: HashSet<String>,
     pub work_toggles: u64,
     /// The reply last drawn as it was read aloud, whose rows are measured again when that ends.
@@ -54,6 +56,8 @@ pub struct TranscriptView {
     pub(crate) keep_out: bool,
     /// Scrolls the list while a selection is dragged past its edges.
     pub(crate) drag_scroll: DragScroll,
+    /// The pictures this chat's rows decoded, freed with it when another chat takes the list.
+    pub(crate) images: Entity<RetainAllImageCache>,
 }
 
 pub(crate) struct Kept {
@@ -80,6 +84,7 @@ impl TranscriptView {
             jump_anim: Cell::new((false, 0)),
             open_folds: HashSet::new(),
             open_steps: HashSet::new(),
+            whole_outputs: HashMap::new(),
             open_work: HashSet::new(),
             work_toggles: 0,
             #[cfg(feature = "voice")]
@@ -92,6 +97,7 @@ impl TranscriptView {
             kept: LruCache::new(KEPT),
             keep_out: false,
             drag_scroll: DragScroll::default(),
+            images: RetainAllImageCache::new(cx),
         }
     }
 

@@ -163,7 +163,7 @@ impl RowStatus {
     pub(crate) fn of(th: &Chat, picked: bool) -> Self {
         if waits_for_approval(th) {
             Self::Waiting
-        } else if th.is_busy() {
+        } else if th.is_replying() {
             Self::Working
         } else if th.unread && !picked && th.standing() == Standing::Failed {
             Self::Failed

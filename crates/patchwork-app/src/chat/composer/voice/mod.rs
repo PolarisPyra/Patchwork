@@ -276,7 +276,7 @@ impl Session {
             .iter()
             .rev()
             .find(|t| is_running(t))
-            .map(action_of)
+            .map(|t| action_of(t))
         else {
             return Ok(());
         };
