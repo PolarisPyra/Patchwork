@@ -355,6 +355,7 @@ impl Palette {
                     .items_center()
                     .rounded_md()
                     .cursor_pointer()
+                    .text_color(t.text)
                     .when(i == self.selected, |el| el.bg(t.accent.opacity(0.18)))
                     .hover(move |el| el.bg(t.accent.opacity(0.24)))
                     .child(row(label, hint, t.text_muted))
@@ -483,7 +484,12 @@ impl Render for Palette {
                     cx.stop_propagation();
                 }
             }))
-            .child(div().p_2().child(Input::new(&self.state)))
+            .child(div().p_2().child(
+                Input::new(&self.state)
+                    .appearance(false)
+                    .bg(t.bg_input)
+                    .rounded(px(patchwork_ui::radius())),
+            ))
             .child(results)
             .child({
                 div()
