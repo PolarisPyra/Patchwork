@@ -30,7 +30,5 @@ from the titles and the start of each PR's description.
 
 ## Setup
 
-[Development](stages/02_build/references/development.md) covers building and checking the code; run
-`_tools/check.sh` before you open a PR. [The system map](map/AGENTS.md) starts with a table
-of where to find things. A change to how an agent CLI is started,
-read or approved also updates [Agent CLIs](_shared/agent-clis.md).
+Build with `cargo build -p patchwork`. Before you open a PR, run `just fmt-check` and
+`just clippy`.

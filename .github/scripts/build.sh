@@ -8,7 +8,7 @@
 # appimagetool comes from PATH, or is downloaded to target/ the first time, and so is the AppImage
 # runtime it puts at the front of the file.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 # Build all three SSH helpers in one cargo-zigbuild invocation in a separate target dir so build
 # scripts and proc macros compile once and run alongside the main app's build.
@@ -46,7 +46,7 @@ fi
 # that was pinned, each time. One found on PATH is the system's own to vouch for.
 if [[ $tool == target/appimagetool ]] &&
   ! echo "$tool_sha256  $tool" | sha256sum --check --status; then
-  echo "$tool is not appimagetool 1.9.1 as pinned in _tools/build.sh; delete it and run again" >&2
+  echo "$tool is not appimagetool 1.9.1 as pinned in .github/scripts/build.sh; delete it and run again" >&2
   exit 1
 fi
 # The AppImage runtime from type2-runtime's 20251108 release, by its SHA-256. Left to itself,
@@ -58,7 +58,7 @@ if ! echo "$runtime_sha256  $runtime" | sha256sum --check --status 2>/dev/null; 
   curl -fsSL --retry 5 --retry-all-errors -o "$runtime" \
     https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
   if ! echo "$runtime_sha256  $runtime" | sha256sum --check --status; then
-    echo "$runtime is not the type2 runtime pinned in _tools/build.sh" >&2
+    echo "$runtime is not the type2 runtime pinned in .github/scripts/build.sh" >&2
     exit 1
   fi
 fi

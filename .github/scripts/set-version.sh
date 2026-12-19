@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Set the workspace version in Cargo.toml and every workspace member's entry in Cargo.lock.
-# Usage: _tools/set-version.sh YY.M.N, a preview such as 26.12.67-pre.2, or a nightly such as
+# Usage: .github/scripts/set-version.sh YY.M.N, a preview such as 26.12.67-pre.2, or a nightly such as
 # 26.12.67-nightly.20261218.560
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 version=${1:?usage: set-version.sh VERSION}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+|-pre\.[0-9]+)?$ ]] \

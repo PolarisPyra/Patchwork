@@ -6,14 +6,14 @@
 //! - `assets/fonts/Allo-*.otf`: Allo by Josh Puckett, the font the app is set in until Settings
 //!   picks another. They are the `Regular`, `Medium`, `SemiBold`, `Bold` and `Oblique` files of
 //!   `fonts/otf/` in version 1.2.4 from <https://allo.joshpuckett.me/>, renamed and otherwise as
-//!   they came. Its license is `_shared/font-licenses/Allo.txt`.
+//!   they came. Its license is `assets/font-licenses/Allo.txt`.
 //! - `assets/fonts/*.ttf`: `Inter-{400,500,600,700,400-italic}.ttf` and `JetBrainsMono-{400,700}.ttf`,
 //!   another font to pick and the one code is set in. They are static instances of the `latin` variable fonts in `@fontsource-variable/inter` and
 //!   `@fontsource-variable/jetbrains-mono`. Decompress each `*-latin-wght-*.woff2` with
 //!   `uvx --with brotli --from fonttools fonttools ttLib.woff2 decompress <in> -o <out>.ttf`, then
 //!   pin a weight with `uvx --from fonttools fonttools varLib.instancer <out>.ttf wght=<weight>
 //!   --update-name-table -o <Family>-<weight>.ttf`. Each family's license is in
-//!   `_shared/font-licenses/`.
+//!   `assets/font-licenses/`.
 //! - Lucide fallback icons in `assets/icons/` use the license in `assets/icons/LICENSE-LUCIDE`.
 //! - `assets/icons/`: one SVG per Phosphor icon the app draws, as `<kebab-name>.svg`
 //!   (regular), `-bold.svg` and `-fill.svg`, written from the `dist/defs/<Name>.es.js` files of
