@@ -13,7 +13,7 @@ the repo is laid out for them (ICM): start here, follow one row, and read only w
 | `stages/` | The work, in order: `01_plan`, `02_build`, `03_verify`, `04_release` |
 | `_shared/` | Reference every stage may need: UI rules, agent CLIs, tools, Android, startup |
 | `_templates/` | Blank starters for a plan and a check |
-| `_tools/` | The scripts the stages run |
+| `_tools/` | The scripts the stages run, kept local; the release workflow's are in `.github/scripts/` |
 
 `CONTEXT.md` shows the pipeline in one screen.
 

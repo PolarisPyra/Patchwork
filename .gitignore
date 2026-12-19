@@ -17,9 +17,8 @@ __pycache__/
 /apps/android/.gradle
 /apps/android/.kotlin
 /apps/android/local.properties
-# The ICM docs and every top-level _ folder stay local. Files git already tracks there, the
-# _tools/ scripts CI and the justfile run and the font licenses the app ships under, stay
-# tracked; a new file there needs `git add -f`.
+# The ICM docs and every top-level _ folder stay local. The scripts the release workflow runs
+# are in .github/scripts/ and the font licenses in assets/font-licenses/.
 /map/
 /stages/
 /CONTEXT.md
