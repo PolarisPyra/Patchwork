@@ -259,6 +259,14 @@ impl Workspace {
                                     .items_center()
                                     .gap_1()
                                     .occlude()
+                                    // The update button keeps its slot while hidden, so the
+                                    // icons beside it never shift as updates come and go.
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .size(px(TITLE_BUTTON))
+                                            .children(self.update_button(cx)),
+                                    )
                                     .child(
                                         title_button(
                                             "title-bar-inbox",
@@ -277,8 +285,7 @@ impl Workspace {
                                         title_button("title-bar-help", "About", false, cx)
                                             .icon(IconName::Question)
                                             .on_click(|_, window, cx| open_about(window, cx)),
-                                    )
-                                    .children(self.update_button(cx)),
+                                    ),
                             ),
                     )
                     .child(div().flex_none().w(px(1.)).h(px(20.)).ml_1().bg(t.border)),
@@ -652,6 +659,9 @@ enum UpdateStep {
     OpenPage,
 }
 
+/// The side of a square title bar button, in pixels.
+const TITLE_BUTTON: f32 = 28.;
+
 fn title_button(
     id: &'static str,
     label: &'static str,
@@ -660,7 +670,7 @@ fn title_button(
 ) -> quilt::button::Button {
     bare_button(id, open, cx)
         .cursor_pointer()
-        .with_size(quilt::Size::Size(px(28.)))
+        .with_size(quilt::Size::Size(px(TITLE_BUTTON)))
         .accessibility_label(label)
 }
 
