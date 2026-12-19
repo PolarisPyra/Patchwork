@@ -96,6 +96,7 @@ pub(in crate::core::orchestration) struct Turn {
     pub(in crate::core::orchestration) unlimited_steps: bool,
     /// What `spec` passes as `TurnSpec::token_limit`.
     pub(in crate::core::orchestration) token_limit: u64,
+    pub(in crate::core::orchestration) reply_idle_minutes: u32,
     pub(in crate::core::orchestration) attachments: Vec<Attachment>,
     pub(in crate::core::orchestration) images: Vec<provider::Image>,
     /// What `spec` passes as `TurnSpec::instructions`.
@@ -225,6 +226,7 @@ impl Turn {
             compact_window: self.compact_window.load(Ordering::SeqCst),
             unlimited_steps: self.unlimited_steps,
             token_limit: self.token_limit,
+            reply_idle_minutes: self.reply_idle_minutes,
             attachments: &self.attachments,
             images: &self.images,
             instructions: self.instructions.as_deref(),

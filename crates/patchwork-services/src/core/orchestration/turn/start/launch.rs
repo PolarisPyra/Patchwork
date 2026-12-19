@@ -332,6 +332,7 @@ impl Runner {
         let vision_model = settings.vision.clone();
         let unlimited_steps = settings.unlimited_steps;
         let token_limit = settings.turn_token_limit;
+        let reply_idle_minutes = settings.reply_idle_minutes;
         let spec = TurnSpec {
             agent,
             root: crate::core::system::ssh::here(&root),
@@ -349,6 +350,7 @@ impl Runner {
             compact_window,
             unlimited_steps,
             token_limit,
+            reply_idle_minutes,
             attachments: &attachments,
             images: &images,
             instructions: instructions.as_deref(),
@@ -601,6 +603,7 @@ impl Runner {
             compact_window: Arc::clone(&compact_window),
             unlimited_steps,
             token_limit,
+            reply_idle_minutes,
             attachments,
             images,
             instructions,

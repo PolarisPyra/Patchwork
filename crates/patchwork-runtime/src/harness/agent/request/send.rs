@@ -2,7 +2,6 @@
 
 use super::watch::emit_usage;
 use super::watch::Speed;
-use super::types::STREAM_IDLE;
 use super::types::STOP_POLL;
 use super::types::STOPPED;
 use super::types::Call;
@@ -288,8 +287,11 @@ impl Agent {
                 }
             }
         });
+        // Keep-alive lines reset the timer too. Local endpoints may pause indefinitely.
+        let limit = Duration::from_secs(u64::from(self.request.reply_idle_minutes) * 60);
+        let timed = !self.request.local && !limit.is_zero();
         loop {
-            let mut idle = Duration::ZERO;
+            let waiting_since = Instant::now();
             let line = loop {
                 if self.stopped() {
                     return Err(STOPPED.into());
@@ -297,14 +299,14 @@ impl Agent {
                 match lines.recv_timeout(STOP_POLL) {
                     Ok(line) => break Some(line),
                     Err(RecvTimeoutError::Disconnected) => break None,
-                    Err(RecvTimeoutError::Timeout) if self.request.local || idle < STREAM_IDLE => {
-                        idle += STOP_POLL;
+                    Err(RecvTimeoutError::Timeout) if !timed || waiting_since.elapsed() < limit => {
+                        continue;
                     }
                     Err(RecvTimeoutError::Timeout) => {
                         return Err(format!(
                             "{} stopped sending its reply for {} s, so the turn was stopped",
                             self.request.provider,
-                            STREAM_IDLE.as_secs()
+                            limit.as_secs()
                         )
                         .into());
                     }
