@@ -1,4 +1,4 @@
-//! Dragging tasks to reorder them in the tree: a task dropped on another goes before it, in that
+//! Dragging tasks to reorder them in the tree: a task dropped on another goes above or below it, in that
 //! task's folder or at its project's top level, and one dropped on a folder goes last in it.
 //! Pinned and favorite tasks keep their own places and neither move nor take a drop.
 
@@ -63,7 +63,7 @@ impl Sidebar {
         );
     }
 
-    /// Whether task `id` may be dropped before `onto`.
+    /// Whether task `id` may be dropped beside `onto`.
     pub(crate) fn can_drop_task(&self, id: &str, onto: &Chat, cx: &gpui::App) -> bool {
         let Some(source) = AppState::get(cx).chats.iter().find(|c| c.id == id) else {
             return false;
@@ -75,20 +75,40 @@ impl Sidebar {
             && (source.project_id == onto.project_id || !self.core.has_worktree_record(id))
     }
 
-    /// Moves task `id` to just before task `onto`, into `onto`'s folder.
-    pub(crate) fn drop_task_before(&mut self, id: &str, onto: &str, cx: &mut Context<Self>) {
-        self.task_drop_before = None;
+    /// Moves task `id` beside task `onto`, into `onto`'s folder.
+    pub(crate) fn drop_task_beside(&mut self, id: &str, onto: &str, cx: &mut Context<Self>) {
+        let after = self
+            .task_drop
+            .take()
+            .is_some_and(|(row, after)| row == onto && after);
         let Some(target) = self.chat_by_id(onto, cx) else {
             return;
         };
         if !self.can_drop_task(id, &target, cx) {
             return;
         }
+        // The store inserts before a sibling, or appends when there is none.
+        let before = if after {
+            AppState::get(cx)
+                .chats
+                .iter()
+                .skip_while(|c| c.id != onto)
+                .skip(1)
+                .find(|c| {
+                    c.id != id
+                        && movable(c)
+                        && c.project_id == target.project_id
+                        && c.folder_id == target.folder_id
+                })
+                .map(|c| c.id.clone())
+        } else {
+            Some(onto.to_owned())
+        };
         self.move_chat(
             id,
             target.project_id.as_deref(),
             target.folder_id.as_deref(),
-            Some(onto),
+            before.as_deref(),
             cx,
         );
     }
@@ -109,7 +129,7 @@ impl Sidebar {
         folder: &str,
         cx: &mut Context<Self>,
     ) {
-        self.task_drop_before = None;
+        self.task_drop = None;
         let fits = self.chat_by_id(id, cx).is_some_and(|c| {
             movable(&c)
                 && (c.project_id.as_deref() == Some(project) || !self.core.has_worktree_record(id))
@@ -128,7 +148,7 @@ impl Sidebar {
         before: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        self.task_drop_before = None;
+        self.task_drop = None;
         if let Err(e) = self.core.move_chat(id, project, folder, before) {
             log::warn!(error:% = e; "could not move the chat: {{error}}");
             AppState::set_error(cx, Some(format!("Couldn't move the chat. {e}")));

@@ -254,7 +254,6 @@ pub fn tab_strip(
     // Where the strip lay at the last move of a drag, so the last tab knows the empty stretch
     // after it.
     let strip_bounds: StripBounds = Rc::default();
-    let order: Rc<[String]> = tabs.iter().map(|c| c.id.clone()).collect();
     let bar = TabBar::new(SharedString::from(format!("chat-tabs-{pane}")))
         .with_size(quilt::Size::Size(px(STRIP_HEIGHT)))
         .max_width(px(TAB_WIDTH))
@@ -276,7 +275,7 @@ pub fn tab_strip(
                 chat,
                 (on, drop_here, pinned),
                 (i, count),
-                (&pressed, &strip_bounds, &order),
+                (&pressed, &strip_bounds),
                 t,
                 cx,
             )
@@ -419,7 +418,7 @@ fn tab(
     chat: &Chat,
     (on, drop_here, pinned): (bool, Option<bool>, bool),
     (i, count): (usize, usize),
-    (pressed, strip_bounds, order): (&Pressed, &StripBounds, &Rc<[String]>),
+    (pressed, strip_bounds): (&Pressed, &StripBounds),
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Tab {
@@ -432,7 +431,6 @@ fn tab(
     let (id, close_id, menu_id) = (chat.id.clone(), chat.id.clone(), chat.id.clone());
     let pressed = Rc::clone(pressed);
     let strip_bounds = Rc::clone(strip_bounds);
-    let order = Rc::clone(order);
     let last = i + 1 == count;
     let (onto, hover_id, accent) = (chat.id.clone(), chat.id.clone(), t.accent_text);
     let waiting = chat.messages.last().is_some_and(|m| {
@@ -475,9 +473,9 @@ fn tab(
             .when_some(drop_here, |l, after| {
                 l.bg(accent).map(|l| {
                     if after {
-                        l.right(px(-8.))
+                        l.right(gpui::rems(-0.25))
                     } else {
-                        l.left(px(-8.))
+                        l.left(gpui::rems(-0.25))
                     }
                 })
             });
@@ -522,13 +520,6 @@ fn tab(
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .child(suffix)
         .child(drop_line)
-        // Two tabs part for the line, so it has room on both of its sides. The ends of the row
-        // have that room already, and nothing moves there.
-        .when_some(drop_here, |tab, after| match after {
-            true if !last => tab.mr_2(),
-            false if i > 0 => tab.ml_2(),
-            _ => tab,
-        })
         .group("chat-tab")
         .on_mouse_down(
             MouseButton::Middle,
@@ -543,7 +534,6 @@ fn tab(
             pressed.replace(Some(menu_id.clone()));
         })
         .on_drop(cx.listener(move |w, drag: &TabDrag, _, cx| {
-            // No line showed where the drop would leave the tab in its place, and nothing moves.
             if let Some((_, after)) = w.tab_drop.take().filter(|(id, _)| *id == onto) {
                 w.drop_tab_beside(&drag.chat, &onto, after, cx);
             }
@@ -556,25 +546,25 @@ fn tab(
                 let past_end = last
                     && at.x > e.bounds.right()
                     && strip_bounds.get().is_some_and(|b| b.contains(&at));
-                let over = on_tab || past_end;
-                let own = e.drag(cx).chat == hover_id;
+                // Split the card row's gap_2 evenly, keeping the marker and hit area fixed.
+                let half_gap = window.rem_size() * 0.25;
+                let in_row = strip_bounds.get().map_or_else(
+                    || at.y >= e.bounds.top() && at.y < e.bounds.bottom(),
+                    |b| b.contains(&at),
+                );
+                let in_gap = in_row
+                    && at.x >= e.bounds.left() - half_gap
+                    && at.x < e.bounds.right() + half_gap;
                 let here = w.tab_drop.as_ref().is_some_and(|(id, _)| *id == hover_id);
                 // The half of the tab the pointer is in picks the side.
                 let after = past_end || at.x > e.bounds.center().x;
-                // The near side of a neighbour is where the dragged tab already is.
-                let from = order.iter().position(|id| *id == e.drag(cx).chat);
-                let stays =
-                    from.is_some_and(|from| if after { from == i + 1 } else { from + 1 == i });
-                if on_tab && !own && stays {
-                    w.hold_tab_over(&hover_id, e.bounds, window, cx);
-                }
-                if over && !own && !stays {
+                if on_tab || in_gap || past_end {
                     let side = Some((hover_id.clone(), after));
                     if w.tab_drop != side {
                         w.tab_drop = side;
                         cx.notify();
                     }
-                    if on_tab {
+                    if on_tab && e.drag(cx).chat != hover_id {
                         w.hold_tab_over(&hover_id, e.bounds, window, cx);
                     }
                 } else if here {

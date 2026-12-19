@@ -345,7 +345,11 @@ pub(crate) fn chat_row(
             .child(title.clone())
             .into_any_element(),
     });
-    let drop_here = cx.has_active_drag() && w.task_drop_before.as_deref() == Some(th.id.as_str());
+    let drop_here = w
+        .task_drop
+        .as_ref()
+        .filter(|(id, _)| cx.has_active_drag() && *id == th.id)
+        .map(|(_, after)| *after);
     let (drop_onto, line_id) = (th.id.clone(), th.id.clone());
     let worktree = w
         .host
@@ -391,12 +395,18 @@ pub(crate) fn chat_row(
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
         .relative()
-        // Where a task dragged in the tree lands: a straight line in the gap above this row.
-        .when(drop_here, |row| {
+        // Where a task dragged in the tree lands: the edge nearest the pointer.
+        .when_some(drop_here, |row, after| {
             row.child(
                 div()
                     .absolute()
-                    .top(px(-2.))
+                    .map(|line| {
+                        if after {
+                            line.bottom(px(-2.))
+                        } else {
+                            line.top(px(-2.))
+                        }
+                    })
                     .left_0()
                     .right_0()
                     .h_0p5()
@@ -405,7 +415,7 @@ pub(crate) fn chat_row(
         })
         .on_drop(cx.listener(move |w, drag: &ChatDrag, window, cx| {
             window.refresh();
-            w.drop_task_before(&drag.chat, &drop_onto, cx);
+            w.drop_task_beside(&drag.chat, &drop_onto, cx);
         }))
         .on_drag_move::<ChatDrag>(
             cx.listener(move |w, e: &DragMoveEvent<ChatDrag>, window, cx| {
@@ -416,12 +426,13 @@ pub(crate) fn chat_row(
                         .iter()
                         .find(|c| c.id == line_id)
                         .is_some_and(|c| w.can_drop_task(&e.drag(cx).chat, c, cx));
-                let here = w.task_drop_before.as_deref() == Some(line_id.as_str());
-                if fits && !here {
-                    w.task_drop_before = Some(line_id.clone());
+                let after = e.event.position.y >= e.bounds.center().y;
+                let here = w.task_drop.as_ref().filter(|(id, _)| *id == line_id);
+                if fits && here.is_none_or(|(_, side)| *side != after) {
+                    w.task_drop = Some((line_id.clone(), after));
                     window.refresh();
-                } else if !fits && here {
-                    w.task_drop_before = None;
+                } else if !fits && here.is_some() {
+                    w.task_drop = None;
                     window.refresh();
                 }
             }),
