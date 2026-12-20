@@ -8,7 +8,7 @@ use quilt::Toolbar;
 use patchwork_ui::icons::Spinner;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
-use gpui::{App, FontWeight, Role, WeakEntity, Window, div, prelude::*, px};
+use gpui::{AnimationExt as _, App, FontWeight, Role, WeakEntity, Window, div, prelude::*, px};
 use patchwork_services::platform::machine::device::Kind;
 
 use crate::nav::{Page, View};
@@ -266,7 +266,7 @@ impl Workspace {
                                             self.dialogs.read(cx).attention_inbox.is_some(),
                                             cx,
                                         )
-                                        .icon(IconName::Bell)
+                                        .child(icon(IconName::Bell, TITLE_ICON))
                                         .on_click(
                                             cx.listener(|this, _, window, cx| {
                                                 this.open_attention_inbox(window, cx);
@@ -275,7 +275,7 @@ impl Workspace {
                                     )
                                     .child(
                                         title_button("title-bar-help", "About", false, cx)
-                                            .icon(IconName::Question)
+                                            .child(icon(IconName::Question, TITLE_ICON))
                                             .on_click(|_, window, cx| open_about(window, cx)),
                                     )
                                     // The update button takes the last place only while an update is
@@ -320,16 +320,26 @@ impl Workspace {
             | UpdateState::Failed { .. } => return None,
         };
         let t = *theme(cx);
-        let button = title_button("title-bar-update", label, false, cx)
-            .icon(IconName::DownloadSimple)
-            .text_color(t.success);
+        let ink = update_ink(t.bg_app, t.success);
+        let button = title_button("title-bar-update", label, false, cx).text_color(ink);
         Some(match step {
-            Some(step) => button.on_click(cx.listener(move |this, _, window, cx| match step {
-                UpdateStep::Restart => crate::updates::restart_to_update(&this.core, window, cx),
-                UpdateStep::Download => std::sync::Arc::clone(&this.core).download_update(),
-                UpdateStep::OpenPage => cx.open_url(this.core.update_download_url()),
-            })),
-            None => button.loading(true),
+            Some(step) => button
+                .child(icon(IconName::DownloadSimple, TITLE_ICON))
+                .on_click(cx.listener(move |this, _, window, cx| match step {
+                    UpdateStep::Restart => {
+                        crate::updates::restart_to_update(&this.core, window, cx);
+                    }
+                    UpdateStep::Download => std::sync::Arc::clone(&this.core).download_update(),
+                    UpdateStep::OpenPage => cx.open_url(this.core.update_download_url()),
+                })),
+            // Lumina's spinner: the circle-notch glyph turning once a second.
+            None => button.child(icon(IconName::CircleNotch, TITLE_ICON).with_animation(
+                "title-bar-update-spin",
+                gpui::Animation::new(std::time::Duration::from_secs(1)).repeat(),
+                |glyph, delta| {
+                    glyph.transform(gpui::Transformation::rotate(gpui::percentage(delta)))
+                },
+            )),
         })
     }
 
@@ -657,6 +667,19 @@ enum UpdateStep {
 
 /// The side of a square title bar button, in pixels.
 const TITLE_BUTTON: f32 = 28.;
+/// The side of a title bar button's icon, in pixels: smaller than quilt's three quarters of the
+/// button, so the glyph sits in room around it.
+const TITLE_ICON: f32 = 18.;
+
+/// The update button's green: brighter than the theme's success green on a dark shell, where
+/// that one reads as muddy at icon size.
+fn update_ink(shell: gpui::Hsla, success: gpui::Hsla) -> gpui::Hsla {
+    if shell.l < 0.5 {
+        gpui::rgb(0x004a_de80).into()
+    } else {
+        success
+    }
+}
 
 /// A square icon button in the title bar: bare at rest, on the hover fill under the pointer.
 fn title_button(
@@ -675,7 +698,9 @@ fn title_button(
     patchwork_ui::button(id)
         .custom(look)
         .cursor_pointer()
-        .with_size(quilt::Size::Size(px(TITLE_BUTTON)))
+        .w(px(TITLE_BUTTON))
+        .h(px(TITLE_BUTTON))
+        .p_0()
         .rounded(px(radius()))
         .accessibility_label(label)
 }
