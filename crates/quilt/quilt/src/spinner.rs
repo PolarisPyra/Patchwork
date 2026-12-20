@@ -15,8 +15,14 @@ const LAP: Duration = Duration::from_millis(800);
 /// The full ring, a 9-unit circle with a 3-unit stroke in a 24-unit box, drawn faint under the arc.
 const RING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#000" stroke-width="3"/></svg>"##;
 
-/// A quarter of the ring, from the top to the right, with round caps.
-const ARC: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 3A9 9 0 0 1 21 12" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"/></svg>"##;
+/// A quarter of the ring, from the top to the right, with round caps, centered in a box twice
+/// the ring's.
+///
+/// The atlas packs sprites with no gap between them, so a turned sprite's edge pixels pick up
+/// the texels of the sprite beside it. The empty margin moves those edges out of the spinner's
+/// clip at every angle: they stay at least the spinner's whole side from its centre, past the
+/// corners of its box.
+const ARC: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -12 48 48"><path d="M12 3A9 9 0 0 1 21 12" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"/></svg>"##;
 
 /// How strongly the ring under the arc shows, against the arc's full colour.
 const RING_OPACITY: f32 = 0.25;
@@ -88,7 +94,9 @@ impl RenderOnce for Spinner {
         let arc = svg()
             .data(ARC)
             .absolute()
-            .size(side)
+            .left(-side / 2.)
+            .top(-side / 2.)
+            .size(side * 2.)
             .text_color(color)
             .with_timed_transformation(TimedTransformation::rotation(
                 LAP,
@@ -101,6 +109,7 @@ impl RenderOnce for Spinner {
             .relative()
             .flex_none()
             .size(side)
+            .overflow_hidden()
             .child(ring)
             .child(arc)
     }
