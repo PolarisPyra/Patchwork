@@ -180,11 +180,8 @@ impl Updates {
             Check::Background | Check::Watched => {
                 if manual {
                     inner.check = Check::Watched;
-                    if matches!(
-                        inner.shown,
-                        UpdateState::Idle | UpdateState::UpToDate | UpdateState::Failed { .. }
-                    ) {
-                        inner.shown = UpdateState::Checking;
+                    if let Some(shown) = watched_start(&inner.shown) {
+                        inner.shown = shown;
                     }
                 }
                 false
@@ -195,7 +192,9 @@ impl Updates {
                 if !waiting {
                     inner.run += 1;
                     inner.check = if manual {
-                        inner.shown = UpdateState::Checking;
+                        if let Some(shown) = watched_start(&inner.shown) {
+                            inner.shown = shown;
+                        }
                         Check::Watched
                     } else {
                         Check::Background
@@ -379,5 +378,29 @@ impl Updates {
         if let Err(e) = started {
             log::warn!(error:% = e; "updates will not be checked: {{error}}");
         }
+    }
+}
+
+/// What a check the user watches shows as it starts, in place of `shown`; none keeps it.
+///
+/// An update already shown as available is downloaded by the check, so it shows as downloading
+/// from the start. Showing it as checking while the release is looked up again would take the
+/// title bar's update button away for that time and let the icons beside it shift.
+fn watched_start(shown: &UpdateState) -> Option<UpdateState> {
+    match shown {
+        UpdateState::Available { version } if install::can_install() => {
+            Some(UpdateState::Downloading {
+                version: version.clone(),
+                downloaded: 0,
+                total: None,
+            })
+        }
+        UpdateState::Idle | UpdateState::UpToDate | UpdateState::Failed { .. } => {
+            Some(UpdateState::Checking)
+        }
+        UpdateState::Available { .. }
+        | UpdateState::Checking
+        | UpdateState::Downloading { .. }
+        | UpdateState::Ready { .. } => None,
     }
 }
