@@ -60,6 +60,81 @@ pub fn local_command(text: &str) -> Option<&'static str> {
         .map(|&(name, _, _)| name)
 }
 
+/// Whether `name`, typed later in a draft, goes to the front of the message when it is sent.
+///
+/// A command that runs on pick has already run, and `/new` and `/clear` only run as the whole
+/// message. Every other command, the agent's own included, is read only at the start.
+fn moves_to_front(name: &str) -> bool {
+    match runs_of(name) {
+        Some(Runs::Agent) | None => true,
+        Some(Runs::Send) => name == "/compact",
+        Some(Runs::Pick) => false,
+    }
+}
+
+/// `text` with the first command typed later in it moved to the front, so it runs as if typed
+/// first: `fix the tests /goal` is sent as `/goal fix the tests`.
+///
+/// Only a whole word naming one of Patchwork's commands or one of `provider`'s counts, outside
+/// fenced code. `None` when `text` already starts with `/` or names no command.
+#[must_use]
+pub fn command_first(text: &str, provider: &[ProviderSlashCommand]) -> Option<String> {
+    if text.trim_start().starts_with('/') {
+        return None;
+    }
+    let known = |word: &str| {
+        let ours = SLASH_COMMANDS.iter().any(|&(name, _, _)| name == word);
+        let theirs = provider.iter().any(|c| {
+            let name = c.name.strip_prefix('/').unwrap_or(&c.name);
+            !name.starts_with("claude:") && word.get(1..) == Some(name)
+        });
+        (ours || theirs) && moves_to_front(word)
+    };
+    let mut fenced = false;
+    let mut line_start = 0;
+    let found = text.split_inclusive('\n').find_map(|line| {
+        let at = line_start;
+        line_start += line.len();
+        let lead = line.trim_start();
+        if lead.starts_with("```") || lead.starts_with("~~~") {
+            fenced = !fenced;
+            return None;
+        }
+        if fenced {
+            return None;
+        }
+        let mut start = None;
+        line.char_indices()
+            .chain(std::iter::once((line.len(), ' ')))
+            .find_map(|(i, c)| match (c.is_whitespace(), start) {
+                (false, None) => {
+                    start = Some(i);
+                    None
+                }
+                (true, Some(s)) => {
+                    start = None;
+                    let word = &line[s..i];
+                    (word.starts_with('/') && known(word)).then(|| at + s..at + i)
+                }
+                _ => None,
+            })
+    })?;
+    let name = &text[found.clone()];
+    // One space beside the command goes with it, so the words around it keep a single gap.
+    let (before, after) = (&text[..found.start], &text[found.end..]);
+    let rest = if let Some(before) = before.strip_suffix(' ') {
+        format!("{before}{after}")
+    } else {
+        format!("{before}{}", after.strip_prefix(' ').unwrap_or(after))
+    };
+    let rest = rest.trim();
+    Some(if rest.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} {rest}")
+    })
+}
+
 /// How well a command name matches the typed query (without the sigil): lower is better, and
 /// `None` drops the command. Prefixes rank above matches that start a word, which rank above any
 /// match.

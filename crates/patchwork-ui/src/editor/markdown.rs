@@ -67,8 +67,8 @@ pub(crate) fn styles(text: &str, mentions: &[String], markdown: bool, chips: boo
         .collect();
     if chips {
         let mut at = 0;
-        for (n, line) in text.split_inclusive('\n').enumerate() {
-            for (range, sigil) in chip_spans(line, n == 0) {
+        for line in text.split_inclusive('\n') {
+            for (range, sigil) in chip_spans(line) {
                 let range = at + range.start..at + range.end;
                 if spans
                     .iter()

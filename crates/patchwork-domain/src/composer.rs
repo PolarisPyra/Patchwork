@@ -18,12 +18,22 @@ pub struct ChatContextMessage<'a> {
     pub files: &'a [String],
 }
 
+/// The file a chat brought into a message is attached as.
+///
+/// It leaves out the characters an upload's name drops (`:`, `*`, `?`, `"`, `<`, `>`, `|`
+/// and control characters), so the name stays the one the attached file is saved under and a
+/// sent message can find the chat by it.
 #[must_use]
 pub fn chat_context_filename(display_title: &str) -> String {
-    let title = display_title.replace(['/', '\\'], "-");
+    let title: String = display_title
+        .replace(['/', '\\'], "-")
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let title = title.trim().trim_start_matches('.');
     format!(
         "{} chat.md",
-        if title.is_empty() { "Untitled" } else { &title }
+        if title.is_empty() { "Untitled" } else { title }
     )
 }
 

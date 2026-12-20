@@ -1,4 +1,4 @@
-//! The chips of what the person types and sends: `/goal` as the first word, `$skill`, `&agent`,
+//! The chips of what the person types and sends: `/goal` as a word of its own, `$skill`, `&agent`,
 //! `@path` and a chat named with `#`, each in the colors Patchwork for PC draws it in.
 
 use std::ops::Range;
@@ -52,9 +52,9 @@ fn runs_and_links(text: &str, chats: &[String], cx: &App) -> (String, String) {
     let mut runs = Vec::new();
     let mut links = Vec::new();
     let mut base = 0;
-    for (n, line) in text.split_inclusive('\n').enumerate() {
+    for line in text.split_inclusive('\n') {
         let mut spans = chat_spans(line, chats);
-        for (range, sigil) in chip_spans(line, n == 0) {
+        for (range, sigil) in chip_spans(line) {
             if free(&spans, &range) {
                 spans.push((range, sigil));
             }

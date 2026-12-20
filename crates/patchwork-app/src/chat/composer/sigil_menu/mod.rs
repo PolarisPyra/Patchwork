@@ -11,5 +11,5 @@ pub mod keys;
 pub(crate) mod chats;
 mod rows;
 
-pub use commands::{local_command};
+pub use commands::{command_first, local_command};
 pub use open_menu::{SigilMenu};

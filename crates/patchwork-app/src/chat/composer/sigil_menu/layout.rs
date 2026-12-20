@@ -67,11 +67,16 @@ impl Composer {
             let query = tk.query();
             let items = match tk.kind {
                 SigilKind::Files => return Some((file_items(&self.sigil.files, &query), tk)),
-                // A command that runs on send only runs as the whole message, so later in a draft
-                // it is not offered: picking it would have to replace what is written.
+                // `/new` and `/clear` only run as the whole message, so later in a draft they
+                // are not offered: picking one would have to replace what is written. Any other
+                // command typed later moves to the front when the message is sent.
                 SigilKind::Commands => commands(agent, provider)
                     .into_iter()
-                    .filter(|item| tk.whole || runs_of(&item.name) != Some(Runs::Send))
+                    .filter(|item| {
+                        tk.whole
+                            || runs_of(&item.name) != Some(Runs::Send)
+                            || item.name == "/compact"
+                    })
                     .collect(),
                 SigilKind::Skills => self
                     .sigil

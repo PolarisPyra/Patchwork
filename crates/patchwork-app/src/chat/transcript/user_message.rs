@@ -374,9 +374,23 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
             cx.listener(move |w, _, window, cx| w.restore_checkpoint(&message_id, window, cx)),
         )
     });
-    let attachments = (!m.attachments.is_empty()).then(|| {
-        div().flex().flex_wrap().justify_end().gap_1p5().children(
-            m.attachments.iter().enumerate().map(|(i, a)| {
+    // A chat brought in shows as its `# Title` chip in the text, which opens it, not as a file.
+    let chats = &AppState::get(cx).chats;
+    let files: Vec<(usize, &Attachment)> = m
+        .attachments
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| {
+            !(a.name.ends_with(" chat.md") && chats.iter().any(|c| context_name(c) == a.name))
+        })
+        .collect();
+    let attachments = (!files.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .gap_1p5()
+            .children(files.into_iter().map(|(i, a)| {
                 let id = format!("attachment-{}-{i}", m.id);
                 if a.kind == AttachmentKind::Image {
                     let size = w
@@ -390,8 +404,7 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
                 } else {
                     attachment_chip(id, a, t).into_any_element()
                 }
-            }),
-        )
+            }))
     });
     let toggle = long.then(|| {
         let id = m.id.clone();
