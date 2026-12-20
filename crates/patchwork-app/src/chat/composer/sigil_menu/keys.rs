@@ -182,13 +182,14 @@ impl Composer {
                 self.sigil.picked_chats.retain(|(n, _)| *n != name);
                 self.sigil.picked_chats.push((name.clone(), id));
             }
-            let mentions = self
-                .sigil
-                .picked_chats
-                .iter()
-                .map(|(n, _)| n.clone())
-                .collect();
-            self.editor.update(cx, |e, _| e.set_mentions(mentions));
+            self.sync_mentions(cx);
+        } else if tk.kind == SigilKind::Files {
+            // Kept as `@path`, which the editor draws as the file's or folder's icon and name.
+            name = format!("@{name}");
+            if !self.sigil.picked_files.contains(&name) {
+                self.sigil.picked_files.push(name.clone());
+            }
+            self.sync_mentions(cx);
         }
         let text = format!("{name} ");
         self.editor

@@ -151,7 +151,7 @@ pub fn focused_chat(
         .when_some(parent, gpui::ParentElement::child)
         .when(w.composer_shown(), |c| {
             c.on_drop(move |files: &gpui::ExternalPaths, window, cx| {
-                composer.update(cx, |c, cx| c.drop_paths(files.paths(), window, cx));
+                composer.update(cx, |c, cx| c.drop_paths(files.paths(), None, window, cx));
             })
             .child(
                 div().w_full().flex_none().px_6().pb_4().child(

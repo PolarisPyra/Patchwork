@@ -3,8 +3,6 @@
 
 use std::ops::Range;
 
-use crate::text::links::CHAT_SCHEME;
-
 /// The text with each chip wrapped in backticks, so the view draws it in the inline-code style.
 ///
 /// Lines inside fenced code are left alone.
@@ -39,10 +37,10 @@ pub fn with_chips(source: &str) -> String {
 /// A user message as Markdown that reads as it was typed: every mark is escaped, so nothing in it
 /// is styled, and its lines stay as they were broken.
 ///
-/// Its chips are drawn in the inline-code style and its web addresses as links. Each of `chats`,
-/// a chat's `# Title` and its id when the chat is still kept, is a chip that opens the chat.
+/// Its chips are drawn in the inline-code style and its web addresses as links. Each of `named`,
+/// such as a chat's `# Title` or a file's `@name`, is a chip that opens its link, if any.
 #[must_use]
-pub fn plain_with_chips(source: &str, chats: &[(String, Option<String>)]) -> String {
+pub fn plain_with_chips(source: &str, named: &[(String, Option<String>)]) -> String {
     let mut out = String::with_capacity(source.len() + 64);
     let lines: Vec<&str> = source.split('\n').map(str::trim_end).collect();
     for (n, line) in lines.iter().enumerate() {
@@ -54,7 +52,7 @@ pub fn plain_with_chips(source: &str, chats: &[(String, Option<String>)]) -> Str
                 "&nbsp;"
             });
         }
-        push_line(body, chats, &mut out);
+        push_line(body, named, &mut out);
         if let Some(next) = lines.get(n + 1) {
             if !body.is_empty() && !next.trim().is_empty() {
                 out.push('\\');
@@ -65,10 +63,10 @@ pub fn plain_with_chips(source: &str, chats: &[(String, Option<String>)]) -> Str
     out
 }
 
-/// One line of a user message, escaped, with its chips, named chats and web addresses.
-fn push_line(line: &str, chats: &[(String, Option<String>)], out: &mut String) {
+/// One line of a user message, escaped, with its chips, named chats and files, and web addresses.
+fn push_line(line: &str, named: &[(String, Option<String>)], out: &mut String) {
     let mut spans: Vec<(Range<usize>, Option<String>)> = Vec::new();
-    for (name, id) in chats {
+    for (name, url) in named {
         if name.is_empty() || name.contains('`') {
             continue;
         }
@@ -83,14 +81,11 @@ fn push_line(line: &str, chats: &[(String, Option<String>)], out: &mut String) {
                 .next()
                 .is_none_or(|c| c.is_whitespace() || ".,!?;:)".contains(c));
             if before && after && free(&spans, &(start..end)) {
-                let id = id.as_deref().filter(|id| {
-                    id.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
-                });
-                spans.push((
-                    start..end,
-                    Some(id.map_or_else(String::new, |id| format!("{CHAT_SCHEME}{id}"))),
-                ));
+                // A link with a space or bracket would end early in the Markdown.
+                let url = url
+                    .as_deref()
+                    .filter(|u| !u.contains(|c: char| c.is_whitespace() || "()<>[]`".contains(c)));
+                spans.push((start..end, Some(url.unwrap_or_default().to_owned())));
             }
         }
     }

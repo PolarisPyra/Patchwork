@@ -59,6 +59,8 @@ pub struct SigilMenu {
     pub(super) list: Option<Rows>,
     pub(super) chat_ids: Vec<(String, String)>,
     pub(super) picked_chats: Vec<(String, String)>,
+    /// The files and folders picked from the `@` menu, as written: `@path`, a folder ending in `/`.
+    pub(super) picked_files: Vec<String>,
 }
 
 /// The list of the open menu's entries, and the composer hearing a click on one.

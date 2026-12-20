@@ -1,8 +1,10 @@
 //! Where a click on a link in the chat's text goes.
 //!
 //! A web or mail address goes to the browser or mail client, a file a reply names to the window,
-//! which shows it in its file panel, and a chat a message names to the window, which opens it.
+//! which shows it in its file panel, a file or folder a message names to the system's own app,
+//! and a chat a message names to the window, which opens it.
 
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 use gpui::{App, Global, Window};
@@ -22,6 +24,47 @@ impl Global for ChatOpener {}
 
 /// The scheme of a link to a chat, followed by its id.
 pub const CHAT_SCHEME: &str = "patchwork-chat:";
+
+/// The scheme of a link that opens a file or folder in the system's own app, followed by its
+/// path with the bytes outside `A-Z a-z 0-9 / - _ . ~` written as `%XX`.
+pub const SYSTEM_SCHEME: &str = "patchwork-open:";
+
+/// A link that opens `path` in the system's own app.
+#[must_use]
+pub fn system_link(path: &str) -> String {
+    let mut url = String::from(SYSTEM_SCHEME);
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+            url.push(char::from(b));
+        } else {
+            let _ = write!(url, "%{b:02X}");
+        }
+    }
+    url
+}
+
+/// The path a [`system_link`] opens, or `None` for any other address.
+#[must_use]
+pub fn system_path(url: &str) -> Option<String> {
+    let encoded = url.strip_prefix(SYSTEM_SCHEME)?.as_bytes();
+    let mut bytes = Vec::with_capacity(encoded.len());
+    let mut i = 0;
+    while i < encoded.len() {
+        let hex = (encoded[i] == b'%')
+            .then(|| encoded.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        if let Some(b) = hex {
+            bytes.push(b);
+            i += 3;
+        } else {
+            bytes.push(encoded[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(bytes).ok().filter(|p| !p.is_empty())
+}
 
 /// Sets what opens a file a link in the chat's text names, given its path without a line.
 pub fn on_file_link(cx: &mut App, open: impl Fn(String, &mut Window, &mut App) + 'static) {
@@ -85,14 +128,22 @@ fn strip_line(path: &str) -> &str {
 /// Whether a click on `url` can open something: a web or mail address, a file or a chat.
 #[must_use]
 pub fn clickable(url: &str) -> bool {
-    is_web(url) || file_link(url).is_some() || chat_link(url).is_some()
+    is_web(url)
+        || file_link(url).is_some()
+        || chat_link(url).is_some()
+        || system_path(url).is_some()
 }
 
-/// Opens `url`: a web or mail address in the browser or mail client, a file in the window's file
-/// panel, a chat in the window. Does nothing for any other kind of address.
+/// Opens `url` in what shows that kind of address.
+///
+/// A web or mail address goes to the browser or mail client, a file to the window's file panel,
+/// a [`system_link`] to the system's own app and a chat to the window. Any other address does
+/// nothing.
 pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
     if is_web(url) {
         cx.open_url(url);
+    } else if let Some(path) = system_path(url) {
+        cx.open_with_system(std::path::Path::new(&path));
     } else if let Some(id) = chat_link(url)
         && let Some(open) = cx.try_global::<ChatOpener>().map(|o| Rc::clone(&o.0))
     {

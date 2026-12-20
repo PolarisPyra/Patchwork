@@ -4,7 +4,11 @@ use patchwork_client::{AppState, SendIntent};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, ClipboardEntry, Context, Focusable, PathPromptOptions, Window};
+use gpui::{
+    App, AppContext as _, ClipboardEntry, Context, Focusable, PathPromptOptions, Pixels, Point,
+    Window,
+};
+use patchwork_domain::composer::{attachment_mention, mentions};
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::chats::{Attachment, GoalStatus, NewChat, is_long_paste};
 use crate::chat::host::{ChatEvent, ChatHost, Outgoing};
@@ -85,6 +89,8 @@ impl Composer {
             effort: picks.effort,
             compact_window: picks.compact,
         };
+        self.prune_inline(cx);
+        self.inline.clear();
         let mut attachments = std::mem::take(&mut self.attachments);
         attachments.extend(self.chat_context(&text, cx));
         // The first-task permissions dialog reads this composer. Release its GPUI
@@ -153,6 +159,8 @@ impl Composer {
     pub fn set_draft(&mut self, text: &str, attachments: Vec<Attachment>, cx: &mut Context<Self>) {
         self.editor.update(cx, |e, cx| e.set_text(text, cx));
         self.attachments = attachments;
+        self.inline.clear();
+        self.adopt_inline(cx);
         self.recalled = None;
         self.draft_changed();
         cx.notify();
@@ -215,6 +223,7 @@ impl Composer {
         self.attachments
             .retain(|a| !attachments.iter().any(|b| b.path == a.path));
         self.attachments.splice(0..0, attachments);
+        self.adopt_inline(cx);
         self.recalled = None;
         self.draft_changed();
         cx.notify();
@@ -278,10 +287,124 @@ impl Composer {
     /// Attaches files dropped on the chat box or the transcript above it, and gives the chat box
     /// the keys. A drop is the start of a message: the usage popover goes, as a press outside it
     /// would close it.
-    pub fn drop_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// Each file or folder is written into the text as `@name`, where it was dropped when `at`
+    /// (a point in the window) is over the text, else at the caret. Pictures go above the text.
+    pub fn drop_paths(
+        &mut self,
+        paths: &[PathBuf],
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.emit(ChatEvent::DismissUsage);
-        self.attach_paths(paths, cx);
+        let editor = self.editor.read(cx);
+        let offset = at
+            .and_then(|at| editor.offset_in_window(at))
+            .or_else(|| editor.caret())
+            .unwrap_or(editor.content.len());
+        let paths: Vec<String> = paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        let core = Arc::clone(AppState::get(cx).core());
+        cx.spawn_in(window, async move |this, cx| {
+            let loaded = cx
+                .background_spawn(async move { core.attach_paths(&paths) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.place_inline(loaded, offset, window, cx);
+            });
+        })
+        .detach();
         self.focus(window, cx);
+    }
+
+    /// Attaches `loaded` and writes each file or folder into the text at `offset` as `@name`.
+    fn place_inline(
+        &mut self,
+        loaded: Vec<Attachment>,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut written = Vec::new();
+        for attachment in loaded {
+            if let Some(mention) = attachment_mention(&attachment)
+                && !self.inline.contains(&attachment.path)
+            {
+                self.inline.push(attachment.path.clone());
+                written.push(mention);
+            }
+            if !self.attachments.iter().any(|a| a.path == attachment.path) {
+                self.attachments.push(attachment);
+            }
+        }
+        if !written.is_empty() {
+            let content = &self.editor.read(cx).content;
+            let mut at = offset.min(content.len());
+            while !content.is_char_boundary(at) {
+                at -= 1;
+            }
+            // The names stand as words of their own, apart from the text around them.
+            let before = content[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace());
+            let after = content[at..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_whitespace());
+            let text = format!(
+                "{}{}{}",
+                if before { " " } else { "" },
+                written.join(" "),
+                if after { " " } else { "" }
+            );
+            self.editor
+                .update(cx, |e, cx| e.replace(at..at, &text, window, cx));
+            self.sync_mentions(cx);
+        }
+        cx.notify();
+    }
+
+    /// Takes off the message each file whose `@name` is no longer in the text.
+    pub(super) fn prune_inline(&mut self, cx: &mut Context<Self>) {
+        if self.inline.is_empty() {
+            return;
+        }
+        let gone: Vec<String> = {
+            let text = &self.editor.read(cx).content;
+            self.attachments
+                .iter()
+                .filter(|a| self.inline.contains(&a.path))
+                .filter(|a| attachment_mention(a).is_none_or(|m| !mentions(text, &m)))
+                .map(|a| a.path.clone())
+                .collect()
+        };
+        let attachments = &self.attachments;
+        self.inline
+            .retain(|p| !gone.contains(p) && attachments.iter().any(|a| a.path == *p));
+        if !gone.is_empty() {
+            self.attachments.retain(|a| !gone.contains(&a.path));
+            self.sync_mentions(cx);
+            cx.notify();
+        }
+    }
+
+    /// Counts as written in the text each file whose `@name` the restored text holds.
+    pub(super) fn adopt_inline(&mut self, cx: &mut Context<Self>) {
+        {
+            let text = &self.editor.read(cx).content;
+            for a in &self.attachments {
+                if !self.inline.contains(&a.path)
+                    && attachment_mention(a).is_some_and(|m| mentions(text, &m))
+                {
+                    self.inline.push(a.path.clone());
+                }
+            }
+        }
+        self.sync_mentions(cx);
     }
 
     /// Attaches what `load` brings in, which it reads off the main thread.

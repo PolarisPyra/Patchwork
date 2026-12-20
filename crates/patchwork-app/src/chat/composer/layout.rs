@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use patchwork_client::AppState;
+use quilt::Sizable as _;
 use gpui::{
     Animation, AnimationExt as _, ExternalPaths, Focusable, KeyDownEvent, MouseButton, Role,
     SharedString, Window, canvas, div, ease_out_quint, prelude::*, px,
@@ -184,9 +185,11 @@ impl Composer {
         }
         let focused = editor_focus.is_focused(window);
         self.motion.sync_attachment_ids(&self.attachments);
+        // Files written in the text show there, not here.
         let attachments: Vec<_> = self
             .attachments
             .iter()
+            .filter(|a| !self.inline.contains(&a.path))
             .map(|a| {
                 let key = self.motion.attachment_id(&a.path);
                 let path = a.path.clone();
@@ -194,6 +197,7 @@ impl Composer {
                     // A bare icon, which brightens on hover and never fills with a color.
                     patchwork_ui::button(("remove-attachment", key))
                         .text()
+                        .xsmall()
                         .text_color(t.text_muted)
                         .icon(patchwork_ui::icons::IconName::X)
                         .accessibility_label("Remove attachment")
@@ -479,9 +483,10 @@ impl Composer {
                     cx.stop_propagation();
                 }
             }))
-            // Files, folders or pictures dropped on the chat box are attached to the message.
+            // Files, folders or pictures dropped on the chat box are attached to the message,
+            // files and folders written into the text where they were dropped.
             .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
-                this.drop_paths(files.paths(), window, cx);
+                this.drop_paths(files.paths(), Some(window.mouse_position()), window, cx);
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {

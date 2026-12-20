@@ -23,6 +23,21 @@ pub(crate) const MENTION: u8 = 1 << 5;
 pub(crate) const KIND: u8 = 0b111;
 /// The sigils a chip starts with, by kind.
 pub(crate) const SIGILS: [char; 5] = ['#', '/', '$', '&', '@'];
+/// The kind of a file named as `@name`, drawn as its icon and name.
+pub(crate) const FILE: u8 = 5;
+/// The kind of a folder named as `@name/`, drawn as its icon and name.
+pub(crate) const FOLDER: u8 = 6;
+/// What a file's `@` is drawn as: room for its icon and a space, hidden, kept on the name's line.
+pub(crate) const PAD: &str = "@\u{2007}";
+
+/// The kind of a mention: a file or folder for `@name` or `@name/`, else a chat's chip.
+fn mention_kind(mention: &str) -> u8 {
+    match (mention.starts_with('@'), mention.ends_with('/')) {
+        (true, true) => FOLDER,
+        (true, false) => FILE,
+        _ => 0,
+    }
+}
 
 /// The kind of a chip that starts with `sigil`.
 fn kind_of(sigil: char) -> u8 {
@@ -63,7 +78,10 @@ fn mention_spans(text: &str, mentions: &[String]) -> Vec<Range<usize>> {
 pub(crate) fn styles(text: &str, mentions: &[String], markdown: bool, chips: bool) -> Vec<u8> {
     let mut spans: Vec<(Range<usize>, u8)> = mention_spans(text, mentions)
         .into_iter()
-        .map(|span| (span, 0))
+        .map(|span| {
+            let kind = mention_kind(&text[span.clone()]);
+            (span, kind)
+        })
         .collect();
     if chips {
         let mut at = 0;
@@ -149,8 +167,16 @@ pub(crate) fn styles(text: &str, mentions: &[String], markdown: bool, chips: boo
         }
     }
     for (span, kind) in spans {
+        let (start, end) = (span.start, span.end);
         for f in &mut flags[span] {
             *f = MENTION | kind;
+        }
+        // A file's `@` is hidden, and its icon drawn in its place; a folder's `/` is left out.
+        if kind >= FILE {
+            flags[start] |= MARK;
+        }
+        if kind == FOLDER {
+            flags[end - 1] |= MARK;
         }
     }
     flags
@@ -237,17 +263,57 @@ impl TextArea {
         let mut styled = self.styled.borrow_mut();
         if styled.0 != self.content {
             styled.0.clone_from(&self.content);
-            styled.1 = Rc::from(styles(
-                &self.content,
-                &self.mentions,
-                self.markdown,
-                self.chips,
-            ));
+            let flags = styles(&self.content, &self.mentions, self.markdown, self.chips);
+            let hidden = MENTION | MARK;
+            styled.2 = flags
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| **f & hidden == hidden && **f & KIND >= FILE)
+                .map(|(i, _)| {
+                    let len = if self.content.as_bytes()[i] == b'@' {
+                        PAD.len()
+                    } else {
+                        0
+                    };
+                    (i, len)
+                })
+                .collect();
+            styled.1 = Rc::from(flags);
         }
         Some(Rc::clone(&styled.1))
     }
 
-    /// Sets the chats named in the text, each as `# Title`, which are drawn as chips.
+    /// Each hidden byte of a file's or folder's name, and how many bytes it is drawn as: its
+    /// `@` as [`PAD`], a folder's `/` as none.
+    pub(crate) fn places(&self) -> Rc<[(usize, usize)]> {
+        if self.styles().is_none() {
+            return Rc::from([]);
+        }
+        Rc::clone(&self.styled.borrow().2)
+    }
+
+    /// The style of each byte of the drawn text, which [`Self::places`] makes differ from the
+    /// content's.
+    pub(crate) fn shown_styles(&self) -> Option<Rc<[u8]>> {
+        let styles = self.styles()?;
+        let places = self.places();
+        if places.is_empty() {
+            return Some(styles);
+        }
+        let mut shown = Vec::with_capacity(styles.len() + places.len() * PAD.len());
+        let mut at = 0;
+        for &(pos, len) in places.iter() {
+            shown.extend_from_slice(&styles[at..pos]);
+            shown.extend(std::iter::repeat_n(styles[pos], len));
+            at = pos + 1;
+        }
+        shown.extend_from_slice(&styles[at..]);
+        Some(Rc::from(shown))
+    }
+
+    /// Sets the chats and files named in the text, as `# Title`, `@name` or `@name/`.
+    ///
+    /// A chat is drawn as a chip, a file or folder as its icon and name.
     pub fn set_mentions(&mut self, mentions: Vec<String>) {
         if self.mentions != mentions {
             self.mentions = mentions;

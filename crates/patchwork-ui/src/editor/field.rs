@@ -9,8 +9,12 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::history::History;
+use super::markdown;
 use super::mouse::Grain;
 use crate::text::{selection::Owner, selection::claim, selection::owner, selection::to_primary};
+
+/// The text last styled, its styles, and its places: each hidden byte and its drawn length.
+pub(crate) type Styled = (String, std::rc::Rc<[u8]>, std::rc::Rc<[(usize, usize)]>);
 
 actions!(
     text_area,
@@ -206,9 +210,10 @@ pub struct TextArea {
     pub(crate) history: History,
     /// Whether the caret shows, and the timer that blinks it.
     pub(crate) blink: crate::editor::blink::Blink,
-    /// The text last styled as Markdown and its styles, so a frame that changes nothing parses
+    /// The text last styled as Markdown, its styles and its places (see `TextArea::places`), so a
+    /// frame that changes nothing parses
     /// nothing.
-    pub(crate) styled: std::cell::RefCell<(String, std::rc::Rc<[u8]>)>,
+    pub(crate) styled: std::cell::RefCell<Styled>,
     /// The chats named in the text, each as `# Title`, drawn as chips.
     pub(crate) mentions: Vec<String>,
 }
@@ -274,7 +279,11 @@ impl TextArea {
             scroll_x: px(0.),
             history: History::default(),
             blink: crate::editor::blink::Blink::default(),
-            styled: std::cell::RefCell::new((String::new(), std::rc::Rc::from([]))),
+            styled: std::cell::RefCell::new((
+                String::new(),
+                std::rc::Rc::from([]),
+                std::rc::Rc::from([]),
+            )),
             mentions: Vec::new(),
         }
     }
@@ -282,31 +291,65 @@ impl TextArea {
     /// The text as drawn: the content, or a dot for each of its characters.
     pub(crate) fn shown(&self) -> String {
         if self.masked {
-            self.content.chars().map(|_| DOT).collect()
-        } else {
-            self.content.clone()
+            return self.content.chars().map(|_| DOT).collect();
         }
+        let places = self.places();
+        if places.is_empty() {
+            return self.content.clone();
+        }
+        let mut shown = String::with_capacity(self.content.len() + places.len() * 4);
+        let mut at = 0;
+        for &(pos, len) in places.iter() {
+            shown.push_str(&self.content[at..pos]);
+            if len > 0 {
+                shown.push_str(markdown::PAD);
+            }
+            at = pos + 1;
+        }
+        shown.push_str(&self.content[at..]);
+        shown
     }
 
     /// Where content offset `offset` falls in the drawn text.
     pub(crate) fn shown_offset(&self, offset: usize) -> usize {
         if self.masked {
-            self.content[..offset].chars().count() * DOT.len_utf8()
-        } else {
-            offset
+            return self.content[..offset].chars().count() * DOT.len_utf8();
         }
+        let mut shown = offset;
+        for &(_, len) in self.places().iter().take_while(|(pos, _)| *pos < offset) {
+            shown = shown + len - 1;
+        }
+        shown
     }
 
     /// The content offset of drawn offset `shown`.
     fn content_offset(&self, shown: usize) -> usize {
         if self.masked {
-            self.content
+            return self
+                .content
                 .char_indices()
                 .nth(shown / DOT.len_utf8())
-                .map_or(self.content.len(), |(i, _)| i)
-        } else {
-            shown
+                .map_or(self.content.len(), |(i, _)| i);
         }
+        // Content and drawn offsets after the last place passed.
+        let (mut content, mut drawn) = (0, 0);
+        for &(pos, len) in self.places().iter() {
+            let start = drawn + (pos - content);
+            if shown <= start {
+                break;
+            }
+            // Inside a file's icon: before or after its `@`, whichever is nearer.
+            if shown < start + len {
+                return if shown - start < len / 2 {
+                    pos
+                } else {
+                    pos + 1
+                };
+            }
+            content = pos + 1;
+            drawn = start + len;
+        }
+        (content + (shown - drawn)).min(self.content.len())
     }
 
     pub fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -510,6 +553,15 @@ impl TextArea {
             .layout
             .position_for_index(offset - line.start, self.line_height)?;
         Some(point(at.x, at.y + line.top))
+    }
+
+    /// The text offset nearest `position` in the window, if it is over the text.
+    #[must_use]
+    pub fn offset_in_window(&self, position: Point<Pixels>) -> Option<usize> {
+        let bounds = self.bounds?;
+        bounds
+            .contains(&position)
+            .then(|| self.offset_for(position - bounds.origin))
     }
 
     /// The text offset nearest `position`, relative to the field.

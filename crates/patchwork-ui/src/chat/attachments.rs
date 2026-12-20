@@ -17,7 +17,7 @@ fn kind_name(kind: AttachmentKind) -> IconName {
     match kind {
         AttachmentKind::Image => IconName::Image,
         AttachmentKind::File => IconName::File,
-        AttachmentKind::Folder => IconName::Folder,
+        AttachmentKind::Folder => IconName::FolderSimple,
     }
 }
 
@@ -30,8 +30,8 @@ fn drawable(path: &str) -> bool {
     })
 }
 
-/// The side of the square a chip's picture shows in.
-const CHIP_THUMBNAIL: f32 = 28.;
+/// The side of the square a chip's picture or icon shows in.
+const CHIP_THUMBNAIL: f32 = 18.;
 
 /// Whether the file at `path` is an SVG, which is drawn rather than decoded.
 fn is_svg(path: &str) -> bool {
@@ -39,8 +39,10 @@ fn is_svg(path: &str) -> bool {
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
 }
 
-/// A dropped file, folder, or image as a compact chip, with its full path on hover.
-/// A picture shows its thumbnail, or its icon if it cannot be read.
+/// A dropped file, folder, or image as a slim one-line chip of its icon and name.
+///
+/// A picture shows its thumbnail, or its icon if it cannot be read, and the full path shows on
+/// hover. A click shows a picture in the preview and opens a file or folder in the system's app.
 pub fn attachment_chip(
     id: impl Into<SharedString>,
     a: &Attachment,
@@ -48,15 +50,18 @@ pub fn attachment_chip(
 ) -> gpui::Stateful<gpui::Div> {
     let name = kind_name(a.kind);
     let muted = t.text_muted;
+    // A place on disk reads as a link to it.
+    let ink = t.accent_text;
+    let picture = a.kind == AttachmentKind::Image || drawable(&a.path);
     let thumbnail = div()
         .flex()
         .flex_none()
         .size(px(CHIP_THUMBNAIL))
         .items_center()
         .justify_center()
-        .rounded_sm()
+        .rounded(px(crate::radius_sm()))
         .overflow_hidden();
-    let media = if a.kind == AttachmentKind::Image || drawable(&a.path) {
+    let media = if picture {
         // An SVG is drawn as itself; any other picture is decoded at the chip's size.
         let source: gpui::ImageSource = if is_svg(&a.path) {
             PathBuf::from(&a.path).into()
@@ -74,45 +79,45 @@ pub fn attachment_chip(
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .with_fallback(move || {
-                    icon(IconName::Image, 13.)
+                    icon(IconName::Image, 14.)
                         .text_color(muted)
                         .into_any_element()
                 }),
         )
     } else {
-        thumbnail.child(icon(name, 13.).text_color(muted))
+        thumbnail.child(icon(name, 14.).text_color(ink))
     };
-    quilt::h_flex()
+    let label = a.name.clone();
+    let chip = quilt::h_flex()
         .id(ElementId::Name(id.into()))
-        .gap_2()
-        .px_2()
-        .py_1()
-        .max_w(px(240.))
-        .rounded(px(radius()))
-        .border_1()
-        .border_color(t.border)
-        .bg(t.bg_elevated)
+        .flex_none()
+        .gap_1()
+        .h_6()
+        .px_1p5()
+        .max_w(px(260.))
+        .rounded(px(crate::radius_sm()))
+        .text_color(ink)
+        .hover(|s| s.bg(t.bg_hover))
+        .cursor_pointer()
         .tooltip(crate::text_tooltip(a.path.clone()))
-        .when(a.kind == AttachmentKind::Image || drawable(&a.path), |el| {
-            el.cursor_pointer().on_click(preview_image(a))
-        })
+        // The press is the chip's: without this the chat's text selection starts on it and the
+        // release never reaches the click.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(media)
         .child(
-            quilt::v_flex()
+            div()
                 .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(crate::fs_sm()))
-                        .child(a.name.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(crate::fs_xs()))
-                        .text_color(muted)
-                        .child(name.kebab_name().to_uppercase()),
-                ),
-        )
+                .truncate()
+                .font_family(crate::font_mono())
+                .text_size(px(crate::fs_xs()))
+                .child(label),
+        );
+    if picture {
+        chip.on_click(preview_image(a))
+    } else {
+        let path = PathBuf::from(&a.path);
+        chip.on_click(move |_, _, cx| cx.open_with_system(&path))
+    }
 }
 
 /// An attachment shown over the workspace below its title bar.
