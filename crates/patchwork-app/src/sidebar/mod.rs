@@ -56,6 +56,9 @@ pub struct Sidebar {
     sort_undo: HashMap<String, SortUndo>,
     /// The chat row under the pointer, which trades its time for its archive button.
     hovered_row: Option<String>,
+    /// The chat row whose actions menu is open, which keeps its button drawn after the pointer
+    /// leaves the row.
+    menu_row: Option<String>,
     /// Whether the task tree shows only chats that need attention.
     attention_only: bool,
     /// Target task and whether the dragged task lands below it.
@@ -99,6 +102,7 @@ impl Sidebar {
             renaming: None,
             sort_undo: HashMap::new(),
             hovered_row: None,
+            menu_row: None,
             attention_only: false,
             task_drop: None,
             project_drop: None,

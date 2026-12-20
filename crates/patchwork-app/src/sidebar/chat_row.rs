@@ -246,7 +246,8 @@ pub(crate) fn chat_row(
         w.hovered_row.as_deref() == Some(th.id.as_str()),
         th.id.clone(),
     );
-    let show_actions = hovered || w.is_cursor(&target);
+    let show_actions =
+        hovered || w.is_cursor(&target) || w.menu_row.as_deref() == Some(th.id.as_str());
     let (fill, hover) = if picked {
         (t.bg_accent_soft, t.tree_selected)
     } else if w.is_cursor(&target) {
