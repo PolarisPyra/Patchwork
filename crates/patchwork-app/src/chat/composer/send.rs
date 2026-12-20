@@ -41,6 +41,12 @@ impl Composer {
             cx.emit(ChatEvent::SteerFirstQueued);
             return;
         }
+        // A command typed later in the message is read only at its start, so it moves there.
+        let provider = host
+            .chat(cx)
+            .map(|c| c.slash_commands.clone())
+            .unwrap_or_default();
+        let text = sigil_menu::command_first(&text, &provider).unwrap_or(text);
         // A command Patchwork runs itself runs with files attached too; they stay in the draft.
         if let Some(command) = sigil_menu::local_command(&text) {
             return self.run_local(command, None, window, cx);

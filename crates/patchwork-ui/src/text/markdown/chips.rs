@@ -1,4 +1,4 @@
-//! The chips of a user message: `/goal` as the first word, `$skill`, `&agent`, `@path` and a
+//! The chips of a user message: `/goal` as a word of its own, `$skill`, `&agent`, `@path` and a
 //! chat named with `#`.
 
 use std::ops::Range;
@@ -7,12 +7,12 @@ use crate::text::links::CHAT_SCHEME;
 
 /// The text with each chip wrapped in backticks, so the view draws it in the inline-code style.
 ///
-/// Lines inside fenced code are left alone, and only the first line can start with `/goal`.
+/// Lines inside fenced code are left alone.
 #[must_use]
 pub fn with_chips(source: &str) -> String {
     let mut out = String::with_capacity(source.len() + 16);
     let mut fenced = false;
-    for (n, line) in source.split_inclusive('\n').enumerate() {
+    for line in source.split_inclusive('\n') {
         let lead = line.trim_start();
         if lead.starts_with("```") || lead.starts_with("~~~") {
             fenced = !fenced;
@@ -24,7 +24,7 @@ pub fn with_chips(source: &str) -> String {
             continue;
         }
         let mut at = 0;
-        for (range, _) in chip_spans(line, n == 0) {
+        for (range, _) in chip_spans(line) {
             out.push_str(&line[at..range.start]);
             out.push('`');
             out.push_str(&line[range.clone()]);
@@ -54,7 +54,7 @@ pub fn plain_with_chips(source: &str, chats: &[(String, Option<String>)]) -> Str
                 "&nbsp;"
             });
         }
-        push_line(body, n == 0, chats, &mut out);
+        push_line(body, chats, &mut out);
         if let Some(next) = lines.get(n + 1) {
             if !body.is_empty() && !next.trim().is_empty() {
                 out.push('\\');
@@ -66,7 +66,7 @@ pub fn plain_with_chips(source: &str, chats: &[(String, Option<String>)]) -> Str
 }
 
 /// One line of a user message, escaped, with its chips, named chats and web addresses.
-fn push_line(line: &str, first: bool, chats: &[(String, Option<String>)], out: &mut String) {
+fn push_line(line: &str, chats: &[(String, Option<String>)], out: &mut String) {
     let mut spans: Vec<(Range<usize>, Option<String>)> = Vec::new();
     for (name, id) in chats {
         if name.is_empty() || name.contains('`') {
@@ -94,7 +94,7 @@ fn push_line(line: &str, first: bool, chats: &[(String, Option<String>)], out: &
             }
         }
     }
-    for (range, _) in chip_spans(line, first) {
+    for (range, _) in chip_spans(line) {
         if free(&spans, &range) {
             spans.push((range, Some(String::new())));
         }
@@ -175,18 +175,12 @@ fn escape(text: &str, out: &mut String) {
 
 /// The chips in one line of a user message, with the sigil that starts each.
 ///
-/// `/goal` counts only as the first word of the message (`at_start`). A `$skill` starts with a
+/// `/goal` counts anywhere as a word of its own, since it moves to the front when sent. A
+/// `$skill` starts with a
 /// lowercase letter, an `&agent` with a letter, and an `@path` holds a `.` or `/`.
 #[must_use]
-pub fn chip_spans(text: &str, at_start: bool) -> Vec<(Range<usize>, char)> {
+pub fn chip_spans(text: &str) -> Vec<(Range<usize>, char)> {
     let mut spans = Vec::new();
-    let lead = text.len() - text.trim_start().len();
-    if at_start && text[lead..].starts_with("/goal") {
-        let end = lead + "/goal".len();
-        if text[end..].chars().next().is_none_or(char::is_whitespace) {
-            spans.push((lead..end, '/'));
-        }
-    }
     let mut word_start = None;
     for (i, c) in text
         .char_indices()
@@ -197,6 +191,10 @@ pub fn chip_spans(text: &str, at_start: bool) -> Vec<(Range<usize>, char)> {
             (true, Some(start)) => {
                 word_start = None;
                 let word = text[start..i].trim_end_matches(['.', ',', '!', '?', ';', ':', ')']);
+                if &text[start..i] == "/goal" {
+                    spans.push((start..i, '/'));
+                    continue;
+                }
                 let Some(sigil) = word.chars().next().filter(|s| "$&@".contains(*s)) else {
                     continue;
                 };
