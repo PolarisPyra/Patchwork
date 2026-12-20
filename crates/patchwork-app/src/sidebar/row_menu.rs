@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use quilt::menu::{ContextMenu, ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use quilt::button::ButtonVariants as _;
-use quilt::Sizable as _;
 use gpui::{Anchor, SharedString, Window, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_ui::icons::IconName;
@@ -100,23 +99,28 @@ impl Sidebar {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let (sidebar, host) = (cx.weak_entity(), Rc::clone(&self.host));
+        let (owner, menu_chat) = (cx.weak_entity(), id.to_string());
         patchwork_ui::button(SharedString::from(format!("actions:{id}")))
-            .ghost()
-            .small()
-            .icon(IconName::DotsThree)
+            .text()
+            .child(patchwork_ui::icons::icon(IconName::DotsThreeBold, 18.))
             .accessibility_label(label)
-            .size_5()
+            .size_6()
             .p_0()
             .tab_stop(true)
             .rounded(px(radius_sm()))
             .text_color(t.text_muted)
-            .focus({
-                let focus_bg = t.tree_hover;
-                move |s| s.opacity(1.).bg(focus_bg)
-            })
+            .focus(|s| s.opacity(1.))
             .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
                 fill_menu(row.clone(), &sidebar, &host, menu, window, cx)
+            })
+            // The button is drawn only while its row is hovered, and the menu lives in it, so
+            // it stays drawn while the menu is open; otherwise the menu closes as it opens.
+            .on_open_change(move |open, _, cx| {
+                let _ = owner.update(cx, |s, cx| {
+                    s.menu_row = open.then(|| menu_chat.clone());
+                    cx.notify();
+                });
             })
     }
 }
