@@ -36,7 +36,8 @@ pub struct Workspace {
     pub ui: ChatUi,
     pub view: Option<View>,
     pub page: Page,
-    pub(crate) bar_motion: Option<(&'static str, std::time::Instant)>,
+    /// The activity bar icon playing its motion, drawn as a view of its own.
+    pub(crate) bar_motion: Entity<crate::bars::BarMotion>,
     pub(crate) orchestrator: Entity<Orchestrator>,
     /// The orchestrator page's backdrop, drawn under it as a view of its own.
     pub(crate) orchestrator_backdrop: Entity<OrchestratorBackdrop>,
@@ -152,7 +153,7 @@ impl Workspace {
             ui,
             view: Some(View::Tasks),
             page: Page::Orchestrator,
-            bar_motion: None,
+            bar_motion: cx.new(|_| crate::bars::BarMotion::default()),
             orchestrator,
             orchestrator_backdrop,
             saved_place: None,

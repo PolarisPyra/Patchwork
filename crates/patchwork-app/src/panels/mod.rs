@@ -95,7 +95,7 @@ impl Workspace {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.activity_bar(window, cx))
+                    .child(self.activity_bar(cx))
                     .child(
                         div()
                             .flex_1()
