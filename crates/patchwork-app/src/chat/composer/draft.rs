@@ -146,6 +146,9 @@ pub struct Composer {
     /// The editor the message is written in.
     pub editor: Entity<TextArea>,
     pub(super) attachments: Vec<Attachment>,
+    /// The files and folders written in the text as `@name`, by path, which the tray leaves out.
+    /// Taking the name out of the text takes the file off the message.
+    pub(super) inline: Vec<String>,
     /// Each agent's models, read off the main thread, and again when a CLI is installed or updated.
     pub(super) models: HashMap<AgentKind, Vec<ModelOption>>,
     clis: u64,
@@ -218,6 +221,7 @@ impl Composer {
                 this.send(alternate, window, cx);
             }),
             cx.subscribe(&editor, |this, _, _: &Changed, cx| {
+                this.prune_inline(cx);
                 this.draft_changed();
                 cx.notify();
             }),
@@ -282,6 +286,7 @@ impl Composer {
             host,
             editor,
             attachments: Vec::new(),
+            inline: Vec::new(),
             models: HashMap::new(),
             clis: AppState::get(cx).clis,
             api_providers: AppState::get(cx).api_providers,
@@ -513,6 +518,8 @@ impl Composer {
             .editor
             .update(cx, |field, cx| field.swap_draft(draft.0, cx));
         let attachments = std::mem::replace(&mut self.attachments, draft.1);
+        self.inline.clear();
+        self.adopt_inline(cx);
         self.recalled = None;
         self.draft_changed();
         cx.notify();

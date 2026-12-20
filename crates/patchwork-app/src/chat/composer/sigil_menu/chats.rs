@@ -76,12 +76,31 @@ pub(crate) fn context(chat: &Chat, project: Option<&str>) -> String {
 }
 
 impl Composer {
+    /// Tells the editor the chats and files named in the text, which it draws as chips.
+    pub(in crate::chat::composer) fn sync_mentions(&mut self, cx: &mut App) {
+        let mentions = self
+            .sigil
+            .picked_chats
+            .iter()
+            .map(|(n, _)| n.clone())
+            .chain(self.sigil.picked_files.iter().cloned())
+            .chain(
+                self.attachments
+                    .iter()
+                    .filter(|a| self.inline.contains(&a.path))
+                    .filter_map(patchwork_domain::composer::attachment_mention),
+            )
+            .collect();
+        self.editor.update(cx, |e, _| e.set_mentions(mentions));
+    }
+
     pub(in crate::chat::composer) fn chat_context(
         &mut self,
         text: &str,
         cx: &mut App,
     ) -> Vec<Attachment> {
         let picked = std::mem::take(&mut self.sigil.picked_chats);
+        self.sigil.picked_files.clear();
         self.editor.update(cx, |e, _| e.set_mentions(Vec::new()));
         let ids = patchwork_ui::chat::sigils::referenced_chats(text, &picked);
         if ids.is_empty() {

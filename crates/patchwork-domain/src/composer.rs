@@ -37,6 +37,37 @@ pub fn chat_context_filename(display_title: &str) -> String {
     )
 }
 
+/// The `@name` a file, or `@name/` a folder, is written as in a message's text; `None`
+/// for a picture, which is shown above the text instead.
+#[must_use]
+pub fn attachment_mention(a: &crate::chats::Attachment) -> Option<String> {
+    match a.kind {
+        crate::chats::AttachmentKind::File => Some(format!("@{}", a.name)),
+        crate::chats::AttachmentKind::Folder => Some(format!("@{}/", a.name)),
+        crate::chats::AttachmentKind::Image => None,
+    }
+}
+
+/// Whether `text` holds `mention` as words of their own.
+///
+/// It stands after the start of a line or a space, and before the end, a space or
+/// punctuation.
+#[must_use]
+pub fn mentions(text: &str, mention: &str) -> bool {
+    !mention.is_empty()
+        && text.match_indices(mention).any(|(start, _)| {
+            let end = start + mention.len();
+            text[..start]
+                .chars()
+                .next_back()
+                .is_none_or(char::is_whitespace)
+                && text[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace() || ".,!?;:)".contains(c))
+        })
+}
+
 #[must_use]
 pub fn format_chat_context(
     header: &ChatContextHeader<'_>,

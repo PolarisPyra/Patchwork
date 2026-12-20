@@ -71,6 +71,8 @@ impl Composer {
                 e.move_to(0, window, cx);
             }
         });
+        self.inline.clear();
+        self.adopt_inline(cx);
         self.recalled = index.map(|index| Recall {
             index,
             draft,

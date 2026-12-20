@@ -12,6 +12,7 @@ use gpui::{
 use quilt::menu::ContextMenuExt as _;
 use super::markdown;
 use super::field::{DrawnLine, TextArea};
+use crate::icons::IconName;
 use crate::{font_mono, theme};
 
 impl Render for TextArea {
@@ -81,6 +82,7 @@ impl Render for TextArea {
                 area: cx.entity(),
                 theme: theme_colors(self.form, cx),
                 chips: chip_colors(cx),
+                place: theme(cx).accent_text,
             })
             .context_menu({
                 let field = cx.entity();
@@ -98,6 +100,8 @@ struct TextElement {
     theme: [Hsla; 3],
     /// Each kind of chip's text and background, read with `theme`.
     chips: [(Hsla, Hsla); 5],
+    /// A file's or folder's name and icon, drawn as a link is, read with `theme`.
+    place: Hsla,
 }
 
 /// The colors a field takes from the theme when its owner sets none.
@@ -120,6 +124,8 @@ fn chip_colors(cx: &App) -> [(Hsla, Hsla); 5] {
 
 struct Prepainted {
     pub(crate) lines: Vec<DrawnLine>,
+    /// Where each file's icon is drawn, which one, and its color.
+    icons: Vec<(Bounds<Pixels>, IconName, Hsla)>,
     quads: Vec<PaintQuad>,
     caret: Option<PaintQuad>,
     revealed: (usize, usize),
@@ -133,6 +139,7 @@ struct Look<'a> {
     color: Hsla,
     mark_color: Hsla,
     chips: [(Hsla, Hsla); 5],
+    place: Hsla,
     styles: Option<&'a [u8]>,
 }
 
@@ -178,10 +185,18 @@ fn shape(
         if flags & markdown::CODE != 0 {
             font.family = font_mono();
         }
+        // A file's or folder's name is drawn as a link is; its `@` keeps its room for the icon
+        // drawn over it.
+        let place = flags & markdown::MENTION != 0 && flags & markdown::KIND >= markdown::FILE;
+        let hidden = place && flags & markdown::MARK != 0;
         TextRun {
             len,
             font,
-            color: if let Some((ink, _)) = chip {
+            color: if hidden {
+                gpui::transparent_black()
+            } else if place {
+                look.place
+            } else if let Some((ink, _)) = chip {
                 ink
             } else if flags & markdown::MARK != 0 {
                 look.mark_color
@@ -258,7 +273,7 @@ impl Element for TextElement {
         };
         let line_height = window.line_height();
         let font = field_font(window);
-        let styles = area.styles();
+        let styles = area.shown_styles();
         let wraps = !area.single_line;
         let mut style = Style::default();
         style.size.width = relative(1.).into();
@@ -271,6 +286,7 @@ impl Element for TextElement {
                 color: gpui::white(),
                 mark_color: gpui::white(),
                 chips: [(gpui::white(), gpui::white()); 5],
+                place: gpui::white(),
                 styles: styles.as_deref(),
             };
             let lines = shape(
@@ -327,7 +343,8 @@ impl Element for TextElement {
                 color,
                 mark_color: placeholder_color,
                 chips: self.chips,
-                styles: area.styles().as_deref(),
+                place: self.place,
+                styles: area.shown_styles().as_deref(),
             },
             &field_font(window),
             (!area.single_line).then_some(bounds.size.width),
@@ -374,6 +391,37 @@ impl Element for TextElement {
             px(0.)
         };
         let origin = bounds.origin - point(scroll_x, px(0.));
+        // Each file's or folder's icon, in the room its hidden `@` is drawn as, a space after it.
+        let font_size = field_font(window).1;
+        let styles = area.styles();
+        let icons = area
+            .places()
+            .iter()
+            .filter(|(_, len)| *len > 0 && !empty)
+            .filter_map(|&(pos, len)| {
+                let start = area.shown_offset(pos);
+                let a = at(start)?;
+                let room = at(start + len)
+                    .filter(|b| b.y == a.y)
+                    .map_or(font_size, |b| b.x - a.x);
+                let side = (font_size * 1.15).min(room * 0.8).min(line_height);
+                let corner = point(a.x, a.y + (line_height - side) / 2.);
+                let kind = styles
+                    .as_ref()
+                    .and_then(|s| s.get(pos))
+                    .map(|f| f & markdown::KIND);
+                let name = if kind == Some(markdown::FOLDER) {
+                    IconName::FolderSimple
+                } else {
+                    IconName::File
+                };
+                Some((
+                    Bounds::new(origin + corner, size(side, side)),
+                    name,
+                    self.place,
+                ))
+            })
+            .collect();
         let mut quads = Vec::new();
         if !selected.is_empty()
             && let (Some(a), Some(b)) = (at(selected.start), at(selected.end))
@@ -435,6 +483,7 @@ impl Element for TextElement {
         });
         Prepainted {
             lines,
+            icons,
             quads,
             caret,
             revealed,
@@ -494,6 +543,18 @@ impl Element for TextElement {
                     cx,
                 ) {
                     log::warn!(error:% = e; "could not draw the composer's text: {{error}}");
+                }
+            }
+            for (at, name, color) in prepaint.icons.drain(..) {
+                if let Err(e) = window.paint_svg(
+                    at,
+                    SharedString::new_static(name.asset_path()),
+                    None,
+                    gpui::TransformationMatrix::default(),
+                    color,
+                    cx,
+                ) {
+                    log::warn!(error:% = e; "could not draw a file's icon: {{error}}");
                 }
             }
             if focus.is_focused(window)

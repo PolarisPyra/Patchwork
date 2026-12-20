@@ -20,7 +20,7 @@ use super::file_links;
 use super::store::state_for;
 use super::tree::{self, TreeBlock};
 use crate::icons::{IconName, icon};
-use crate::text::links::{chat_link, clickable, open_link};
+use crate::text::links::{chat_link, clickable, open_link, system_path};
 use crate::text::selection::{Owner, claim};
 
 /// Markdown drawn by quilt-base's text view: selectable, its code highlighted, its links opening
@@ -262,7 +262,7 @@ fn extensions(chips: bool, cx: &mut App) -> MarkdownExtensions {
     chosen
 }
 
-/// A user message's chip: its text, the sigil it starts with, and the chat link it opens, if any.
+/// A user message's chip: its text, the sigil it starts with, and the link it opens, if any.
 struct Chip {
     text: SharedString,
     sigil: char,
@@ -284,7 +284,9 @@ impl MarkdownPlugin for Chips {
     ) -> Option<MarkdownNode> {
         let (text, link) = match node {
             markdown_ast::Node::InlineCode(code) => (code.value.clone(), None),
-            markdown_ast::Node::Link(link) if chat_link(&link.url).is_some() => {
+            markdown_ast::Node::Link(link)
+                if chat_link(&link.url).is_some() || system_path(&link.url).is_some() =>
+            {
                 let [markdown_ast::Node::InlineCode(code)] = link.children.as_slice() else {
                     return None;
                 };
@@ -313,10 +315,44 @@ impl MarkdownPlugin for Chips {
         cx: &mut App,
     ) -> Option<InlineElement> {
         let chip = node.data::<Chip>()?;
-        let (ink, background) = theme(cx).chip(chip.sigil);
         let font = context.text_style().font();
         let (size, height) = (context.font_size(), context.line_height());
         let id = ElementId::from(("chip", hash_of(node.as_markdown())));
+        // A file or folder reads as a link to it: its icon and name, with no background.
+        if let Some(url) = chip.link.clone().filter(|url| system_path(url).is_some()) {
+            let ink = theme(cx).accent_text;
+            let folder = chip.text.ends_with('/');
+            let name = chip.text.strip_prefix('@').unwrap_or(&chip.text);
+            let name = name.strip_suffix('/').unwrap_or(name).to_owned();
+            let element = div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(height)
+                .text_color(ink)
+                .font(font)
+                .text_size(size)
+                .line_height(height)
+                .cursor_pointer()
+                .hover(gpui::Styled::underline)
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| open_link(&url, window, cx))
+                .child(
+                    icon(
+                        if folder {
+                            IconName::FolderSimple
+                        } else {
+                            IconName::File
+                        },
+                        f32::from(size) * 1.15,
+                    )
+                    .text_color(ink),
+                )
+                .child(name);
+            return Some(InlineElement::new(element));
+        }
+        let (ink, background) = theme(cx).chip(chip.sigil);
         let element = div()
             .id(id)
             .h(height)

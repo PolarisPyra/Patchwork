@@ -19,7 +19,8 @@ use patchwork_client::local::core::orchestration::{Upkeep, upkeep};
 use crate::chat::ChatView;
 use crate::chat::transcript::message_list::text_key;
 use crate::chat::transcript::reply::pieces::{TEXT_PER_PIECE, clears_goal};
-use crate::chat::transcript::user_message::{shown_text, user_text_key};
+use crate::chat::transcript::user_message::{project_root, shown_text, user_text_key};
+use std::path::Path;
 use quilt::Disableable as _;
 use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::editor::{Input, InputEvent, TextArea};
@@ -93,6 +94,7 @@ fn matches(
         searched.notes = notes;
         searched.rows.clear();
     }
+    let root = project_root(chat, cx);
     let mut shown = 0;
     for (row, m) in chat.messages.iter().filter(|m| !m.queued).enumerate() {
         shown = row + 1;
@@ -103,7 +105,7 @@ fn matches(
         if kept {
             continue;
         }
-        let found = matches_in(row, m, notes, open, needle, cx);
+        let found = matches_in(row, m, root.as_deref(), notes, open, needle, cx);
         let settled = !m.is_streaming() && !found.1;
         let next = RowFound {
             of: settled.then(|| Arc::clone(m)),
@@ -128,6 +130,7 @@ fn matches(
 fn matches_in(
     row: usize,
     m: &Message,
+    root: Option<&Path>,
     notes: bool,
     expanded: bool,
     needle: &str,
@@ -151,7 +154,7 @@ fn matches_in(
             return (found, false);
         }
         let key = user_text_key(&m.id);
-        let text = shown_text(m, expanded, cx);
+        let text = shown_text(m, root, expanded, cx);
         let ranges = found_in(&key, &text, true, needle, cx);
         add(key, ranges, cx);
         return (found, parsing);

@@ -14,10 +14,13 @@ use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, ObjectFit, PromptLevel, SharedString, Window, div, img,
     prelude::*, px, relative,
 };
-use patchwork_client::local::core::chats::{Attachment, AttachmentKind, Message};
+use patchwork_client::local::core::chats::{Attachment, AttachmentKind, Chat, Message};
 
 use patchwork_ui::text::display_title;
-use patchwork_ui::text::markdown::{plain_with_chips, user_markdown};
+use patchwork_domain::composer::{attachment_mention, mentions};
+use patchwork_ui::text::links::{CHAT_SCHEME, system_link};
+use patchwork_ui::text::markdown::{chip_spans, plain_with_chips, user_markdown};
+use std::path::{Path, PathBuf};
 use crate::chat::composer::sigil_menu::chats::context_name;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_ui, fs_md, fs_xs, radius, radius_sm, Theme};
@@ -248,11 +251,57 @@ impl Workspace {
 /// The text a user message shows, as it was typed: all of it, or the first lines of a long one
 /// not expanded, with its chips and the chats it names as links to them. Find in chat searches
 /// the same text.
-pub(crate) fn shown_text(m: &Message, expanded: bool, cx: &App) -> String {
-    plain_with_chips(&cut_text(m, expanded), &named_chats(m, cx))
+pub(crate) fn shown_text(m: &Message, root: Option<&Path>, expanded: bool, cx: &App) -> String {
+    let mut named = named_chats(m, cx);
+    named.extend(
+        m.attachments.iter().filter_map(|a| {
+            written(a, &m.text).map(|mention| (mention, Some(system_link(&a.path))))
+        }),
+    );
+    if let Some(root) = root {
+        project_paths(&m.text, root, &mut named);
+    }
+    plain_with_chips(&cut_text(m, expanded), &named)
 }
 
-/// The chats a user message brought in, each as its `# Title` and its id while it is kept.
+/// Adds each `@path` in `text` that names a file or folder under `root`, as a link to open it.
+fn project_paths(text: &str, root: &Path, named: &mut Vec<(String, Option<String>)>) {
+    for line in text.lines() {
+        for (range, sigil) in chip_spans(line) {
+            let word = &line[range];
+            if sigil != '@' || named.iter().any(|(n, _)| n == word) {
+                continue;
+            }
+            let path = root.join(&word[1..]);
+            if path.exists() {
+                let link = system_link(&path.to_string_lossy());
+                named.push((word.to_owned(), Some(link)));
+            }
+        }
+    }
+}
+
+/// The folder on this computer the chat's project is in; none for a chat with no project, or
+/// one on another machine.
+pub(crate) fn project_root(chat: &Chat, cx: &App) -> Option<PathBuf> {
+    let id = chat.project_id.as_deref()?;
+    let project = AppState::get(cx)
+        .settings
+        .projects
+        .iter()
+        .find(|p| p.id == id)?;
+    project
+        .host()
+        .is_none()
+        .then(|| PathBuf::from(&project.path))
+}
+
+/// The `@name` a file or folder is written as in `text`, if it is.
+fn written(a: &Attachment, text: &str) -> Option<String> {
+    attachment_mention(a).filter(|m| mentions(text, m))
+}
+
+/// The chats a user message brought in, each as its `# Title` and a link to it while it is kept.
 fn named_chats(m: &Message, cx: &App) -> Vec<(String, Option<String>)> {
     let attached: Vec<&str> = m
         .attachments
@@ -270,7 +319,10 @@ fn named_chats(m: &Message, cx: &App) -> Vec<(String, Option<String>)> {
             |name| match chats.iter().find(|c| context_name(c) == name) {
                 Some(chat) => (
                     format!("# {}", display_title(chat.title.trim())),
-                    Some(chat.id.clone()),
+                    chat.id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+                        .then(|| format!("{CHAT_SCHEME}{}", chat.id)),
                 ),
                 None => (format!("# {}", name.trim_end_matches(" chat.md")), None),
             },
@@ -338,7 +390,8 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
     let full_len = without_image_markdown(&m.text).len();
     let long = full_len > LONG_MESSAGE_CHARS;
     let expanded = w.transcript.user.expanded.contains(&m.id);
-    let text = shown_text(m, expanded, cx);
+    let root = w.chat.as_ref().and_then(|c| project_root(c, cx));
+    let text = shown_text(m, root.as_deref(), expanded, cx);
     let working = w.chat.as_ref().is_some_and(is_working);
     let action = |id: String, label: SharedString, glyph: Option<IconName>| {
         patchwork_ui::button(SharedString::from(id))
@@ -374,7 +427,8 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
             cx.listener(move |w, _, window, cx| w.restore_checkpoint(&message_id, window, cx)),
         )
     });
-    // A chat brought in shows as its `# Title` chip in the text, which opens it, not as a file.
+    // A chat brought in shows as its `# Title` chip in the text, which opens it, not as a file,
+    // and a file or folder written in the text as its `@name` chip.
     let chats = &AppState::get(cx).chats;
     let files: Vec<(usize, &Attachment)> = m
         .attachments
@@ -382,6 +436,7 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
         .enumerate()
         .filter(|(_, a)| {
             !(a.name.ends_with(" chat.md") && chats.iter().any(|c| context_name(c) == a.name))
+                && written(a, &m.text).is_none()
         })
         .collect();
     let attachments = (!files.is_empty()).then(|| {
