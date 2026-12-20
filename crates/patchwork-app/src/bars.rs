@@ -349,52 +349,23 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The activity bar's icon `id`: the motion's own view while it is the last one clicked.
     fn bar_icon(&self, id: &'static str, name: IconName, cx: &App) -> gpui::AnyElement {
-        let p = (!cx.reduce_motion())
-            .then_some(self.bar_motion)
-            .flatten()
-            .filter(|(moved, _)| *moved == id)
-            .map(|(_, start)| start.elapsed().as_secs_f32() / BAR_MOTION.as_secs_f32())
-            .filter(|p| *p < 1.);
-        let parts = p
-            .map(|p| crate::settings::nav_motion::parts(id, p, BAR_ICON))
-            .unwrap_or_default();
-        if parts.is_empty() {
-            return icon(name, BAR_ICON).into_any_element();
+        if self.bar_motion.read(cx).plays(id) {
+            return self.bar_motion.clone().into_any_element();
         }
-        div()
-            .relative()
-            .flex_none()
-            .size(px(BAR_ICON))
-            .children(parts.into_iter().map(|(path, moved)| {
-                quilt::Icon::empty()
-                    .path(path)
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size(px(BAR_ICON))
-                    .transform(moved)
-            }))
-            .into_any_element()
+        icon(name, BAR_ICON).into_any_element()
     }
 
-    fn play_bar_motion(&mut self, id: &'static str) {
-        self.bar_motion = Some((id, std::time::Instant::now()));
+    fn play_bar_motion(&mut self, id: &'static str, name: IconName, cx: &mut Context<Self>) {
+        self.bar_motion.update(cx, |motion, cx| {
+            motion.playing = Some((id, name, std::time::Instant::now()));
+            cx.notify();
+        });
     }
 
-    pub(crate) fn activity_bar(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(crate) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
-        if self
-            .bar_motion
-            .is_some_and(|(_, start)| start.elapsed() < BAR_MOTION)
-            && !cx.reduce_motion()
-        {
-            window.request_animation_frame();
-        }
         let entry = |view: View,
                      label: &'static str,
                      name: IconName,
@@ -412,7 +383,7 @@ impl Workspace {
                 .toggled(active)
                 .child(self.bar_icon(motion, name, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.play_bar_motion(motion);
+                    this.play_bar_motion(motion, name, cx);
                     // From the orchestrator page, a view's icon goes to that view.
                     this.view = if this.page == Page::Chats && this.sidebar_view() == Some(view) {
                         None
@@ -455,7 +426,7 @@ impl Workspace {
                     .toggled(on_page)
                     .child(self.bar_icon("bar-board", IconName::ListChecks, cx))
                     .on_click(cx.listener(|this, e, window, cx| {
-                        this.play_bar_motion("bar-board");
+                        this.play_bar_motion("bar-board", IconName::ListChecks, cx);
                         // A click leaves the focus on nothing, so typing goes to the pill. A
                         // key press keeps it here.
                         if matches!(e, gpui::ClickEvent::Mouse(_)) {
@@ -493,7 +464,7 @@ impl Workspace {
                     .mt_auto()
                     .child(self.bar_icon("bar-settings", IconName::GearSix, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.play_bar_motion("bar-settings");
+                        this.play_bar_motion("bar-settings", IconName::GearSix, cx);
                         this.open_settings(None, window, cx);
                     })),
             )
@@ -724,4 +695,54 @@ fn bare_button(id: &'static str, open: bool, cx: &App) -> quilt::button::Button 
                 .hover_foreground(t.text),
         )
         .active(move |s| s.text_color(t.text))
+}
+
+/// The activity bar icon clicked last, and its motion while it plays.
+///
+/// A view of its own so that each frame of the motion draws only this icon. A frame asked for
+/// from the workspace's render notifies the workspace, and the chat, its backdrop and the
+/// status bar observe it, so every frame drew the whole open chat again; with a long chat
+/// open that took long enough to drop the motion to a few frames a second.
+#[derive(Debug, Default)]
+pub(crate) struct BarMotion {
+    playing: Option<(&'static str, IconName, std::time::Instant)>,
+}
+
+impl BarMotion {
+    /// Whether the icon `id` is the one this view draws.
+    fn plays(&self, id: &str) -> bool {
+        self.playing.is_some_and(|(playing, _, _)| playing == id)
+    }
+}
+
+impl Render for BarMotion {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let Some((id, name, start)) = self.playing else {
+            return div().into_any_element();
+        };
+        let p = start.elapsed().as_secs_f32() / BAR_MOTION.as_secs_f32();
+        let parts = if cx.reduce_motion() || p >= 1. {
+            Vec::new()
+        } else {
+            crate::settings::nav_motion::parts(id, p, BAR_ICON)
+        };
+        if parts.is_empty() {
+            return icon(name, BAR_ICON).into_any_element();
+        }
+        window.request_animation_frame();
+        div()
+            .relative()
+            .flex_none()
+            .size(px(BAR_ICON))
+            .children(parts.into_iter().map(|(path, moved)| {
+                quilt::Icon::empty()
+                    .path(path)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(px(BAR_ICON))
+                    .transform(moved)
+            }))
+            .into_any_element()
+    }
 }
