@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.71] - 2026-12-21
+
+## What's Changed
+* fix(sidebar): let a working task be reordered within its own list by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/820
+* fix(chat): show the handoff brief a sent message brought a chat in with by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/819
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.70...26.12.71
+
 ## [26.12.70] - 2026-12-21
 
 ## What's Changed
