@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top.
 
+## [26.12.75] - 2026-12-21
+
+## What's Changed
+* chore(deps): bump taiki-e/install-action from 2.91.1 to 2.91.3 in the actions group by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/827
+* chore(deps): bump the cargo-minor-patch group across 1 directory with 4 updates by @dependabot[bot] in https://github.com/PolarisPyra/Patchwork/pull/828
+* ci: fix release channels, speed up builds, and add post-stable hotfixes by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/829
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.74...26.12.75
+
 ## [26.12.74] - 2026-12-21
 
 ## What's Changed
