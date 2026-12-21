@@ -31,6 +31,7 @@ use patchwork_ui::text::format_clock;
 use patchwork_ui::icons::icon;
 use patchwork_ui::chat::image_markdown::without_image_markdown;
 use crate::chat::window::{is_working};
+use crate::chat::transcript::sent_brief;
 
 /// User messages longer than this show their first lines until expanded: laying out all of one
 /// is slow each time it is drawn.
@@ -52,6 +53,10 @@ pub struct UserState {
     /// Each sent image's width and height by path, once read: `None` while it is read, or if it
     /// cannot be.
     image_sizes: HashMap<String, Option<(u32, u32)>>,
+    /// Each sent handoff brief by path, once read: `None` while it is read, or if it cannot be.
+    pub(crate) briefs: HashMap<String, Option<crate::chat::transcript::sent_brief::Loaded>>,
+    /// The sent briefs opened in full, by message id and attachment index.
+    pub(crate) briefs_open: HashSet<String>,
 }
 
 /// A sent image shown large, as a thumbnail; its chip if it cannot be read. With its `size` read,
@@ -435,10 +440,12 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
         .iter()
         .enumerate()
         .filter(|(_, a)| {
-            !(a.name.ends_with(" chat.md") && chats.iter().any(|c| context_name(c) == a.name))
-                && written(a, &m.text).is_none()
+            let known =
+                a.name.ends_with(" chat.md") && chats.iter().any(|c| context_name(c) == a.name);
+            !known && !sent_brief::shown_as_panel(w, a, known) && written(a, &m.text).is_none()
         })
         .collect();
+    let briefs = sent_brief::brief_panels(w, m, t, cx);
     let attachments = (!files.is_empty()).then(|| {
         div()
             .flex()
@@ -506,6 +513,7 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
                     .child(header),
             )
             .children(attachments)
+            .children(briefs)
             .when(full_len > 0, |d| {
                 d.child(bubble(
                     (t.bubble, t.text),
