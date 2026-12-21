@@ -103,8 +103,11 @@ impl Core {
         if chat.parent.is_some() || chat.archived_at.is_some() || chat.pinned || chat.favorite {
             return Err("this chat cannot be moved from the sidebar".into());
         }
-        if self.turn_live(id) {
-            return Err("a chat with a running turn cannot be moved".into());
+        // A chat whose turn runs may be reordered where it is, never moved out of its list.
+        if self.turn_live(id)
+            && (chat.project_id.as_deref() != project_id || chat.folder_id.as_deref() != folder_id)
+        {
+            return Err("a chat with a running turn can only be reordered in its own list".into());
         }
         if let Some(project_id) = project_id {
             self.project_root(project_id)?;
