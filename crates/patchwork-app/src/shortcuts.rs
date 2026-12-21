@@ -455,15 +455,19 @@ impl Workspace {
             Some(Action::NewTask(id)) => self.new_chat_in(Some(id), None, window, cx),
             Some(Action::NewWorktreeTask(id)) => self.new_task_in_worktree(id, window, cx),
             Some(Action::RunChecks(id)) => self.rerun_checks(id, cx),
+            // These dialogs read the workspace as they open, which panics while it is still
+            // being updated here, so they open once this update has ended.
             Some(Action::PrepareHandoff) => {
-                crate::dialogs::handoff::open_handoff(cx.entity().downgrade(), window, cx);
+                let workspace = cx.entity().downgrade();
+                window.defer(cx, move |window, cx| {
+                    crate::dialogs::handoff::open_handoff(workspace, window, cx);
+                });
             }
             Some(Action::ActivityReplay) => {
-                crate::dialogs::activity_replay::open_activity_replay(
-                    cx.entity().downgrade(),
-                    window,
-                    cx,
-                );
+                let workspace = cx.entity().downgrade();
+                window.defer(cx, move |window, cx| {
+                    crate::dialogs::activity_replay::open_activity_replay(workspace, window, cx);
+                });
             }
             Some(Action::Workflows) => {
                 crate::dialogs::workflows::open_workflows(cx.entity().downgrade(), window, cx);

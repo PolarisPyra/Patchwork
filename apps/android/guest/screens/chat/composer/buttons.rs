@@ -22,7 +22,16 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
         .h(DISC)
         .justify("center")
         .radius(DISC / 2.0);
-    if has {
+    if state.handoff_held {
+        disc.bg(t.bg_selected_muted)
+            .press(t.bg_hover)
+            .label("Waiting for handoff. Tap to keep editing")
+            .with_child(icon("x", SEND_GLYPH, t.text).with_key("send-waiting"))
+            .tap(|shell, _| {
+                shell.screens.chat.handoff_held = false;
+                shell.refresh();
+            })
+    } else if has {
         disc.bg(t.text)
             .press(t.text_muted)
             .label(if busy {

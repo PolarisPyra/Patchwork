@@ -10,6 +10,7 @@ mod desktop_update;
 mod devices;
 mod drafts;
 pub(crate) use drafts::DraftSync;
+mod handoffs;
 mod messages;
 pub use messages::{AttachmentLoadError, LoadedAttachment};
 mod projects;

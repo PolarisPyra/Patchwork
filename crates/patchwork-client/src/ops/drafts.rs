@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Task};
 use patchwork_protocol::Features;
-use patchwork_protocol::chats::{Chat, NewChatParams, UpdateChatParams};
+use patchwork_protocol::chats::{Chat, ChatMention, NewChatParams, UpdateChatParams};
 use patchwork_protocol::methods::{CreateChat, UpdateChat};
 
 use crate::session::Session;
@@ -17,31 +17,34 @@ const SEND_AFTER: Duration = Duration::from_millis(400);
 /// How long a chat's text typed here outweighs the Patchwork's, which may not have it yet.
 const TYPED_LASTS: Duration = Duration::from_secs(3);
 
+/// A composer's text and the chats it brings in.
+type Written = (String, Vec<ChatMention>);
+
 /// Composer text not yet sent to the Patchwork.
 #[derive(Debug, Default)]
 pub(crate) struct DraftSync {
-    /// The chat, `None` while it is being made, and its text.
-    pending: Option<(Option<String>, String)>,
+    /// The chat, `None` while it is being made, and what is written in it.
+    pending: Option<(Option<String>, Written)>,
     timer: Option<Task<()>>,
-    /// The text last typed in each chat, and when.
-    typed: HashMap<String, (Option<String>, Instant)>,
+    /// What was last typed in each chat, `None` once cleared, and when.
+    typed: HashMap<String, (Option<Written>, Instant)>,
 }
 
 impl DraftSync {
-    fn type_in(&mut self, chat_id: &str, text: &str) {
+    fn type_in(&mut self, chat_id: &str, written: &Written) {
         let now = Instant::now();
         self.typed
             .retain(|_, (_, at)| now.duration_since(*at) < TYPED_LASTS);
-        let kept = (!text.trim().is_empty()).then(|| text.to_owned());
+        let kept = (!written.0.trim().is_empty()).then(|| written.clone());
         self.typed.insert(chat_id.to_owned(), (kept, now));
     }
 
-    /// Keeps the text just typed in `chat` over the Patchwork's, which may not have it yet.
+    /// Keeps what was just typed in `chat` over the Patchwork's, which may not have it yet.
     pub(crate) fn keep_typed(&self, chat: &mut Chat) {
-        if let Some((text, at)) = self.typed.get(&chat.id)
+        if let Some((written, at)) = self.typed.get(&chat.id)
             && at.elapsed() < TYPED_LASTS
         {
-            chat.draft.clone_from(text);
+            put(chat, written.clone());
         }
     }
 
@@ -49,8 +52,19 @@ impl DraftSync {
     pub(crate) fn sent(&mut self, chat_id: &str) {
         self.pending
             .take_if(|(id, _)| id.as_deref() == Some(chat_id));
-        self.type_in(chat_id, "");
+        self.type_in(chat_id, &Written::default());
     }
+}
+
+/// Shows `written` as `chat`'s draft; `None` clears it.
+fn put(chat: &mut Chat, written: Option<Written>) {
+    let (text, mentions) = written
+        .filter(|(text, _)| !text.trim().is_empty())
+        .map_or((None, Vec::new()), |(text, mentions)| {
+            (Some(text), mentions)
+        });
+    chat.draft = text;
+    chat.draft_mentions = mentions;
 }
 
 impl Session {
@@ -62,9 +76,12 @@ impl Session {
             .is_some_and(|s| s.capabilities.has_feature(Features::DRAFTS))
     }
 
-    /// Keeps `text` as the open chat's draft, and sends it to the Patchwork once the composer
-    /// rests. A chat being begun is made as soon as it holds text, so the computer lists it.
-    pub fn set_draft(text: String, cx: &mut App) {
+    /// Keeps `text` as the open chat's draft, with the chats it brings in, and sends both to
+    /// the Patchwork once the composer rests.
+    ///
+    /// `mentions` holds only the chats the text still names. A chat being begun is made as soon
+    /// as it holds text, so the computer lists it.
+    pub fn set_draft(text: String, mentions: Vec<ChatMention>, cx: &mut App) {
         if !Self::get(cx).shares_drafts() {
             return;
         }
@@ -82,21 +99,21 @@ impl Session {
                 .pending
                 .take()
                 .filter(|(id, _)| id.is_some() && *id != open);
+            let written = (text, mentions);
             if let Some(id) = &open {
-                session.drafts.type_in(id, &text);
-                let kept = (!text.trim().is_empty()).then(|| text.clone());
-                session.chats.update(id, |c| c.draft = kept);
+                session.drafts.type_in(id, &written);
+                session.chats.update(id, |c| put(c, Some(written.clone())));
             }
             let begin = if open.is_none() && !making {
                 session.chats.draft.take()
             } else {
                 None
             };
-            session.drafts.pending = Some((open, text));
+            session.drafts.pending = Some((open, written));
             (flush, begin)
         });
-        if let Some((Some(chat_id), text)) = flush {
-            Self::send_draft_text(chat_id, text, cx);
+        if let Some((Some(chat_id), written)) = flush {
+            Self::send_draft_text(chat_id, written, cx);
         }
         if let Some(draft) = begin {
             Self::make_drafted_chat(draft, cx);
@@ -114,15 +131,16 @@ impl Session {
         let pending = cx.update_global::<Self, _>(|session, _| {
             session.drafts.pending.take_if(|(id, _)| id.is_some())
         });
-        if let Some((Some(chat_id), text)) = pending {
-            Self::send_draft_text(chat_id, text, cx);
+        if let Some((Some(chat_id), written)) = pending {
+            Self::send_draft_text(chat_id, written, cx);
         }
     }
 
-    fn send_draft_text(chat_id: String, text: String, cx: &mut App) {
+    fn send_draft_text(chat_id: String, (text, mentions): Written, cx: &mut App) {
         let params = UpdateChatParams {
             chat_id,
             draft: Some(text),
+            draft_mentions: Some(mentions),
             ..Default::default()
         };
         Self::change::<UpdateChat>(params, cx);
@@ -159,12 +177,11 @@ impl Session {
                         let chat_id = chat.id.clone();
                         cx.update_global::<Self, _>(|session, _| {
                             session.made_from_draft(chat);
-                            if let Some((made @ None, text)) = &mut session.drafts.pending {
+                            if let Some((made @ None, written)) = &mut session.drafts.pending {
                                 *made = Some(chat_id.clone());
-                                let text = text.clone();
-                                session.drafts.type_in(&chat_id, &text);
-                                let kept = (!text.trim().is_empty()).then_some(text);
-                                session.chats.update(&chat_id, |c| c.draft = kept);
+                                let written = written.clone();
+                                session.drafts.type_in(&chat_id, &written);
+                                session.chats.update(&chat_id, |c| put(c, Some(written)));
                             }
                         });
                         Self::flush_draft(cx);

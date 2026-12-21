@@ -315,6 +315,9 @@ impl Composer {
         {
             return Some(self.voice_button(t, cx));
         }
+        if self.handoffs.holding() {
+            return Some(self.waiting_button(t, cx));
+        }
         let shown = s.answering || !(s.working && s.empty);
         if shown && !self.motion.was_send_shown {
             self.motion.send_show_seq = self.motion.send_show_seq.wrapping_add(1);
@@ -454,6 +457,38 @@ impl Composer {
         } else {
             Some(group.into_any_element())
         }
+    }
+}
+
+impl Composer {
+    /// The send button while a message waits for its handoffs: a spinner, which gives the
+    /// message back when pressed.
+    fn waiting_button(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let label = "Waiting for handoff. Press to keep editing";
+        let look = ButtonCustomVariant::new(cx)
+            .foreground(t.text)
+            .hover(t.bg_hover)
+            .active(t.bg_hover);
+        div()
+            .relative()
+            .ml_1()
+            .flex_none()
+            .child(
+                patchwork_ui::button("send-waiting")
+                    .custom(look)
+                    .accessibility_label("Waiting for handoff")
+                    .tooltip(label)
+                    .size(px(DISC))
+                    .p_0()
+                    .rounded_full()
+                    .bg(t.bg_selected_muted)
+                    .text_color(t.text)
+                    .child(quilt::Spinner::new().color(t.text_muted))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.release_held(cx);
+                    })),
+            )
+            .into_any_element()
     }
 }
 

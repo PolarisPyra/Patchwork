@@ -238,9 +238,11 @@ pub enum ChatEvent {
     /// The chat's agent, model or access was changed from a chat app, or it was set
     /// there to resume once its usage limit resets.
     OptionsChanged,
-    /// The chat's unsent composer text changed; empty once it is cleared.
+    /// The chat's unsent composer text changed, or the chats it brings in; empty once it is
+    /// cleared.
     DraftChanged {
         text: String,
+        mentions: Vec<patchwork_domain::handoff::ChatMention>,
     },
 }
 

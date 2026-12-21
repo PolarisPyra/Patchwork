@@ -93,7 +93,10 @@ impl Session {
         };
         cx.update_global::<Self, _>(|session, _| {
             session.drafts.sent(&chat_id);
-            session.chats.update(&chat_id, |c| c.draft = None);
+            session.chats.update(&chat_id, |c| {
+                c.draft = None;
+                c.draft_mentions.clear();
+            });
         });
         let params = Self::with_send_id(
             SendParams {

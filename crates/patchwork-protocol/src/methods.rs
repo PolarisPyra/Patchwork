@@ -8,7 +8,7 @@ use crate::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate, ModelInfo,
     ProjectInfo, ProjectParams, ServerInfo, Settings,
 };
-use crate::chats::{ArchiveParams, Chat, ChatParams, NewChatParams, UpdateChatParams};
+use crate::chats::{ArchiveParams, Chat, ChatParams, Handoff, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
 use crate::messages::{AttachmentData, AttachmentParams, Message};
 use crate::turns::{AnswerParams, PendingApprovals, QueuedParams, SendParams, Sent};
@@ -90,6 +90,24 @@ method!(
     "chats.delete",
     ChatParams,
     ()
+);
+method!(
+    /// `chats.handoff`: the brief a model writes of a chat, for another chat to carry on from.
+    /// It can take a minute or more the first time; the brief is kept until the chat moves on.
+    GetHandoff,
+    "chats.handoff",
+    ChatParams,
+    Handoff
+);
+method!(
+    /// `chats.keptHandoff`: the brief `chats.handoff` wrote of a chat, while it still holds.
+    ///
+    /// It holds while the chat has not moved on and the settings choose the same writer. It
+    /// writes nothing, so it answers at once; `None` means a new brief must be written.
+    GetKeptHandoff,
+    "chats.keptHandoff",
+    ChatParams,
+    Option<Handoff>
 );
 method!(
     /// `projects.remove`: removes a project and its chats from Patchwork; its folder stays.

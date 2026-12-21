@@ -49,7 +49,7 @@ pub struct Writer {
 }
 
 /// Whether the API model `model`, or the default one, runs on a local provider.
-fn runs_locally(model: Option<&str>) -> bool {
+pub(crate) fn runs_locally(model: Option<&str>) -> bool {
     model
         .map(String::from)
         .or_else(crate::core::provider::api::default_model)
@@ -102,9 +102,16 @@ pub(crate) fn ask(
     model: Option<&str>,
     writer: &Writer,
 ) -> Option<Value> {
+    let tried = |model: &Model<'_>| {
+        ask_model(request, model, TIMEOUT)
+            .inspect_err(
+                |error| log::warn!(error:% = error; "a one-off model call failed: {{error}}"),
+            )
+            .ok()
+    };
     if let Some(writer_model) = writer.model.as_deref()
         && (!writer.local_only || runs_locally(Some(writer_model)))
-        && let Some(answer) = from_api(request, Some(writer_model))
+        && let Some(answer) = tried(&Model::Api(Some(writer_model)))
     {
         return Some(answer);
     }
@@ -112,33 +119,85 @@ pub(crate) fn ask(
     if writer.local_only && !chat_is_local {
         return None;
     }
-    if agent == Some(AgentKind::Api) {
-        return from_api(request, model);
+    let account = writer.account.as_ref();
+    match agent {
+        Some(AgentKind::Api) => tried(&Model::Api(model)),
+        Some(AgentKind::Claude) => tried(&Model::Claude(account)),
+        Some(AgentKind::Codex) => tried(&Model::Codex(model)),
+        _ => tried(&Model::Claude(account)).or_else(|| tried(&Model::Codex(None))),
     }
-    let prompt = format!(
-        "{}\n\n{}:\n{}",
-        request.prompt, request.label, request.input
-    );
-    // A folder of its own, so the model reads no project instructions.
+}
+
+/// The one model a one-off call goes to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Model<'a> {
+    /// An OpenAI-compatible endpoint with this model, or the default API model with None.
+    Api(Option<&'a str>),
+    /// Claude's small model on this account, or on Claude Code's own with None.
+    Claude(Option<&'a ClaudeAccount>),
+    /// Codex with this model at low effort, or its default model with None.
+    Codex(Option<&'a str>),
+}
+
+/// The answer `model` gives to `request`, as [`ask`] returns it, within `timeout`.
+///
+/// # Errors
+///
+/// Returns why the model gave no answer: it could not be reached or started, it failed, it ran
+/// past `timeout`, or its reply was not the answer asked for.
+pub(crate) fn ask_model(
+    request: &Request,
+    model: &Model<'_>,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let prompt = || {
+        format!(
+            "{}\n\n{}:\n{}",
+            request.prompt, request.label, request.input
+        )
+    };
+    match *model {
+        Model::Api(model) => from_api(request, model, timeout),
+        Model::Claude(account) => {
+            in_own_folder(|dir| from_claude(&prompt(), request.schema, dir, account, timeout))
+        }
+        Model::Codex(model) => {
+            in_own_folder(|dir| from_codex(&prompt(), request.schema, dir, model, timeout))
+        }
+    }
+}
+
+/// What `call` returns, run in an empty folder of its own, so the model reads no project
+/// instructions; the folder is removed after.
+fn in_own_folder(
+    call: impl FnOnce(&std::path::Path) -> Result<Value, String>,
+) -> Result<Value, String> {
     let dir =
         std::env::temp_dir().join(format!("patchwork-title-{}", crate::core::system::new_id()));
-    std::fs::create_dir_all(&dir).ok()?;
-    let schema = request.schema;
-    let account = writer.account.as_ref();
-    let answer = match agent {
-        Some(AgentKind::Claude) => from_claude(&prompt, schema, &dir, account),
-        Some(AgentKind::Codex) => from_codex(&prompt, schema, &dir, model),
-        _ => from_claude(&prompt, schema, &dir, account)
-            .or_else(|| from_codex(&prompt, schema, &dir, None)),
-    };
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not make a folder for the call: {e}"))?;
+    let answer = call(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     answer
 }
 
+/// The last 600 characters of what a failed call said, on one line.
+fn said(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = text.chars().count();
+    if count <= 600 {
+        return text;
+    }
+    text.chars().skip(count - 600).collect()
+}
+
 /// Asks the chat's OpenAI-compatible endpoint, such as DeepSeek's, with the chat's model.
-fn from_api(request: &Request, model: Option<&str>) -> Option<Value> {
-    let connection = crate::core::provider::api::connection(model).ok()?;
-    let base = connection["baseUrl"].as_str()?.trim_end_matches('/');
+fn from_api(request: &Request, model: Option<&str>, timeout: Duration) -> Result<Value, String> {
+    let connection = crate::core::provider::api::connection(model).map_err(|e| e.to_string())?;
+    let base = connection["baseUrl"]
+        .as_str()
+        .ok_or("the API provider has no address")?
+        .trim_end_matches('/');
     let body = json!({
         "model": connection["model"],
         "messages": [
@@ -148,7 +207,7 @@ fn from_api(request: &Request, model: Option<&str>) -> Option<Value> {
         "stream": false,
     });
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .build()
         .into();
@@ -161,14 +220,25 @@ fn from_api(request: &Request, model: Option<&str>) -> Option<Value> {
     for (name, value) in connection["headers"].as_object().into_iter().flatten() {
         request = request.header(name, value.as_str().unwrap_or_default());
     }
-    let mut response = request.send(body.to_string()).ok()?;
+    let mut response = request
+        .send(body.to_string())
+        .map_err(|e| format!("could not reach {base}: {e}"))?;
     let text = response.body_mut().read_to_string().unwrap_or_default();
     if !response.status().is_success() {
-        log::warn!(error = text.trim(); "a one-off model call failed: {{error}}");
-        return None;
+        return Err(format!(
+            "{base} answered {}: {}",
+            response.status(),
+            said(&text)
+        ));
     }
-    let reply: Value = serde_json::from_str(&text).ok()?;
-    let content = reply["choices"][0]["message"]["content"].as_str()?.trim();
+    let reply: Value = serde_json::from_str(&text).map_err(|error| {
+        format!("{base} answered with something other than a chat reply: {error}")
+    })?;
+    let content = reply["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::trim)
+        .filter(|content| !content.is_empty())
+        .ok_or("the model's reply was empty")?;
     // The JSON asked for, maybe in a code fence; a model that answers in plain text is taken
     // at its word.
     let unfenced = content
@@ -177,8 +247,8 @@ fn from_api(request: &Request, model: Option<&str>) -> Option<Value> {
         .trim_end_matches("```")
         .trim();
     match serde_json::from_str::<Value>(unfenced) {
-        Ok(value) if value.is_object() => Some(value),
-        _ => Some(Value::String(content.to_string())),
+        Ok(value) if value.is_object() => Ok(value),
+        _ => Ok(Value::String(content.to_string())),
     }
 }
 
@@ -187,7 +257,8 @@ fn from_claude(
     schema: &str,
     dir: &std::path::Path,
     account: Option<&ClaudeAccount>,
-) -> Option<Value> {
+    timeout: Duration,
+) -> Result<Value, String> {
     let args = [
         "-p",
         prompt,
@@ -207,13 +278,29 @@ fn from_claude(
         "--permission-mode",
         "dontAsk",
     ];
-    let out = provider::probe_claude(account, &args, dir, TIMEOUT)?;
-    if !out.success {
-        log::warn!(error = out.stderr.trim(); "a one-off model call failed: {{error}}");
-        return None;
+    let out = provider::probe_claude(account, &args, dir, timeout).ok_or_else(|| {
+        format!(
+            "Claude Code could not be started, or gave no answer within {} s",
+            timeout.as_secs()
+        )
+    })?;
+    let value: Option<Value> = serde_json::from_str(&out.stdout).ok();
+    let reported = value
+        .as_ref()
+        .filter(|v| v["is_error"].as_bool() == Some(true))
+        .and_then(|v| v["result"].as_str());
+    if !out.success || reported.is_some() {
+        let cause = reported.map_or_else(|| said(&out.stderr), said);
+        return Err(if cause.is_empty() {
+            "Claude Code failed without saying why".to_string()
+        } else {
+            cause
+        });
     }
-    let mut value: Value = serde_json::from_str(&out.stdout).ok()?;
-    Some(value["structured_output"].take()).filter(Value::is_object)
+    let mut value = value.ok_or("Claude Code's reply was not JSON")?;
+    Some(value["structured_output"].take())
+        .filter(Value::is_object)
+        .ok_or_else(|| "Claude Code answered without the JSON asked for".to_string())
 }
 
 /// With the chat's model when it has one, at low effort, else Codex's default model.
@@ -222,10 +309,18 @@ fn from_codex(
     schema_text: &str,
     dir: &std::path::Path,
     model: Option<&str>,
-) -> Option<Value> {
+    timeout: Duration,
+) -> Result<Value, String> {
     let schema = dir.join("schema.json");
     let answer = dir.join("answer.json");
-    std::fs::write(&schema, schema_text).ok()?;
+    std::fs::write(&schema, schema_text)
+        .map_err(|e| format!("could not write the answer's schema: {e}"))?;
+    let folder = |path: &std::path::Path| {
+        path.to_str()
+            .map(String::from)
+            .ok_or_else(|| "the temporary folder's path is not UTF-8".to_string())
+    };
+    let (schema, answer_path) = (folder(&schema)?, folder(&answer)?);
     let mut args = vec![
         "exec",
         "--ephemeral",
@@ -235,22 +330,34 @@ fn from_codex(
         "-c",
         "model_reasoning_effort=\"low\"",
         "--output-schema",
-        schema.to_str()?,
+        &schema,
         "--output-last-message",
-        answer.to_str()?,
+        &answer_path,
     ];
     if let Some(model) = model {
         args.extend(["-m", model]);
     }
     args.push(prompt);
-    let out = provider::probe_in(AgentKind::Codex, &args, dir, TIMEOUT)?;
+    let out = provider::probe_in(AgentKind::Codex, &args, dir, timeout).ok_or_else(|| {
+        format!(
+            "Codex could not be started, or gave no answer within {} s",
+            timeout.as_secs()
+        )
+    })?;
     if !out.success {
-        log::warn!(error = out.stderr.trim(); "a one-off model call failed: {{error}}");
-        return None;
+        let cause = said(&out.stderr);
+        return Err(if cause.is_empty() {
+            "Codex failed without saying why".to_string()
+        } else {
+            cause
+        });
     }
-    serde_json::from_str::<Value>(&std::fs::read_to_string(&answer).ok()?)
+    let text = std::fs::read_to_string(&answer)
+        .map_err(|error| format!("Codex finished without writing an answer: {error}"))?;
+    serde_json::from_str::<Value>(&text)
         .ok()
         .filter(Value::is_object)
+        .ok_or_else(|| "Codex answered without the JSON asked for".to_string())
 }
 
 /// One line without wrapping quotes or a trailing period, at most 120 characters.

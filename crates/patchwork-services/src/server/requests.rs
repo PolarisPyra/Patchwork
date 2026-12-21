@@ -19,10 +19,10 @@ use patchwork_protocol::chats::{
 };
 use patchwork_protocol::messages::{AttachmentData, AttachmentParams};
 use patchwork_protocol::methods::{
-    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetServerInfo, GetSettings,
-    GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals, ListChats, ListMessages,
-    ListModels, ListProjects, ListProviders, RemoveProject, SendTurn, SetDefaultEffort,
-    SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetHandoff, GetKeptHandoff,
+    GetServerInfo, GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals,
+    ListChats, ListMessages, ListModels, ListProjects, ListProviders, RemoveProject, SendTurn,
+    SetDefaultEffort, SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -54,12 +54,14 @@ impl Core {
             ListProjects::NAME => answer::<ListProjects>(params, |_| Ok(projects(core))),
             ListChats::NAME => answer::<ListChats>(params, |_| {
                 let mut drafts = core.chat_drafts();
+                let mut mentions = core.chat_draft_mentions_all();
                 Ok(core
                     .list_chats()
                     .iter()
                     .filter(|c| c.parent.is_none())
                     .map(|c| patchwork_protocol::chats::Chat {
                         draft: drafts.remove(&c.id),
+                        draft_mentions: mentions.remove(&c.id).unwrap_or_default(),
                         ..client_chat_as(c, core.turn_live(&c.id))
                     })
                     .collect())
@@ -129,12 +131,19 @@ impl Core {
                     core.chats().set_unread(&p.chat_id, unread)?;
                 }
                 if let Some(draft) = &p.draft {
-                    core.set_chat_draft(&p.chat_id, draft)?;
+                    let mentions = p.draft_mentions.as_deref().unwrap_or_default();
+                    core.set_chat_draft(&p.chat_id, draft, mentions)?;
                 }
                 Ok(())
             }),
             DeleteChat::NAME => answer::<DeleteChat>(params, |ChatParams { chat_id }| {
                 core.chats().delete(&chat_id)
+            }),
+            GetHandoff::NAME => answer::<GetHandoff>(params, |ChatParams { chat_id }| {
+                Ok(handoff(core.handoff_brief(&chat_id)?))
+            }),
+            GetKeptHandoff::NAME => answer::<GetKeptHandoff>(params, |ChatParams { chat_id }| {
+                Ok(core.kept_handoff(&chat_id)?.map(handoff))
             }),
             RemoveProject::NAME => {
                 answer::<RemoveProject>(params, |ProjectParams { project_id }| {
@@ -162,7 +171,7 @@ impl Core {
                     })
                     .collect::<Result<Vec<_>, Error>>()?;
                 let message = core.chats().send(&chat_id, text, attachments, queue)?;
-                core.set_chat_draft(&chat_id, "")?;
+                core.set_chat_draft(&chat_id, "", &[])?;
                 Ok(Sent {
                     message_id: message.id,
                     steered: message.steer,
@@ -574,5 +583,14 @@ fn probe_agent_usage(core: &Core, kind: AgentKind, refresh: bool) -> AgentUsage 
         error,
         updated_at,
         retry_at,
+    }
+}
+
+/// A kept brief as the clients read it.
+fn handoff(brief: patchwork_domain::handoff::Brief) -> client::Handoff {
+    client::Handoff {
+        header: brief.header,
+        body: brief.body,
+        writer: brief.writer,
     }
 }

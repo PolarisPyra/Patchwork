@@ -43,6 +43,7 @@ impl Render for Composer {
 
 impl Composer {
     fn render_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.start_missing_handoffs(window, cx);
         let t = *theme(cx);
         let host = std::rc::Rc::clone(&self.host);
         let (agent, model, working, vision_set) = {
@@ -440,6 +441,10 @@ impl Composer {
                     if this.sigil_escape(window, cx) {
                         return cx.stop_propagation();
                     }
+                    // A message waiting for its handoffs goes back to edit.
+                    if this.release_held(cx) {
+                        return cx.stop_propagation();
+                    }
                     if this.expanded && this.editor.focus_handle(cx).is_focused(window) {
                         this.expanded = false;
                         cx.notify();
@@ -517,6 +522,7 @@ impl Composer {
         });
         let max_width = if composer_wide { MAX_W_WIDE } else { MAX_W };
         let secret_notice = self.secret_notice(&t, cx);
+        let handoffs = self.handoff_box(&t, cx);
         div()
             .id("composer")
             .role(Role::Group)
@@ -527,6 +533,7 @@ impl Composer {
             .flex()
             .flex_col()
             .children(notice)
+            .children(handoffs)
             .children(secret_notice)
             .children(worktree_told)
             .children(worktree_files)

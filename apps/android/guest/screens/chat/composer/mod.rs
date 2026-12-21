@@ -3,7 +3,7 @@
 
 mod activity;
 mod attach;
-mod send;
+pub(in crate::screens::chat) mod send;
 mod dock;
 mod buttons;
 
@@ -83,6 +83,9 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     if let Some(menu) = commands::menu(shell, cx) {
         out = out.with_child(menu);
     }
+    if let Some(briefs) = mention::previews(shell, cx) {
+        out = out.with_child(briefs);
+    }
     let busy = super::running(cx);
     let talking = state.talk.is_some();
     let typed = !state.draft.trim().is_empty() || state.files.iter().any(|f| f.data.is_ok());
@@ -109,7 +112,11 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .on_text(|shell, words, cx| {
             let state = &mut shell.screens.chat;
             if state.draft != words {
-                state.draft = words;
+                let before = std::mem::replace(&mut state.draft, words);
+                // A chat name pasted in is taken in as if it had been picked.
+                super::mention::adopt_inserted(state, &before, cx);
+                // Editing gives back a message waiting for its handoffs.
+                state.handoff_held = false;
                 super::share_draft(state, cx);
                 shell.refresh();
             }

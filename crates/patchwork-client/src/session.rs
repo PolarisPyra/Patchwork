@@ -54,6 +54,8 @@ pub struct Session {
     pub usage: UsageStore,
     /// The agents new chats can start on, and their models as pickers load them.
     pub agents: AgentsStore,
+    /// The briefs of the chats brought into a message.
+    pub handoffs: crate::stores::HandoffsStore,
     /// The Patchwork's version and platform, loaded on each connect.
     pub server: Option<ServerInfo>,
     /// Where updating Patchwork on the computer stands, once loaded.

@@ -13,10 +13,13 @@ use std::time::Duration;
 
 use gpui::{App, Task, prelude::*};
 use patchwork_client::local::core::chats::{Attachment, Message};
+use patchwork_domain::handoff::ChatMention;
 
 use crate::chat::window::{is_working};
 
 type Draft = (String, Vec<Attachment>);
+/// A draft's text and the chats it brings in, as they are saved.
+type Written = (String, Vec<ChatMention>);
 
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 
@@ -28,8 +31,10 @@ fn unblank(text: &str) -> &str {
 pub struct ChatDrafts {
     shown: Option<String>,
     kept: HashMap<Option<String>, (patchwork_ui::editor::EditorDraft, Vec<Attachment>)>,
-    synced: HashMap<String, String>,
-    echoes: Vec<(String, String)>,
+    /// The chats each kept draft brings in, by chat id; the open chat's are the composer's.
+    mentions: HashMap<String, Vec<ChatMention>>,
+    synced: HashMap<String, Written>,
+    echoes: Vec<(String, Written)>,
     saving: Option<Task<()>>,
 }
 
@@ -81,6 +86,7 @@ impl Workspace {
     }
 
     pub(crate) fn restore_chat_drafts(&mut self) {
+        let mut mentions = self.core.chat_draft_mentions_all();
         for (id, text) in self.core.chat_drafts() {
             if !text.trim().is_empty() {
                 self.chat_drafts.kept.insert(
@@ -90,7 +96,13 @@ impl Workspace {
                         Vec::new(),
                     ),
                 );
-                self.chat_drafts.synced.insert(id, text);
+                let brought = mentions.remove(&id).unwrap_or_default();
+                if !brought.is_empty() {
+                    self.chat_drafts
+                        .mentions
+                        .insert(id.clone(), brought.clone());
+                }
+                self.chat_drafts.synced.insert(id, (text, brought));
             }
         }
     }
@@ -103,14 +115,21 @@ impl Workspace {
         }));
     }
 
-    /// Saves each chat's draft text that changed since it was last saved or heard.
+    /// Saves each chat's draft text, and the chats it brings in, that changed since it was
+    /// last saved or heard.
     pub(crate) fn save_chat_drafts(&mut self, cx: &App) {
-        let mut texts: HashMap<String, String> = HashMap::new();
+        let mut texts: HashMap<String, Written> = HashMap::new();
         for (key, (draft, _)) in &self.chat_drafts.kept {
             if let Some(id) = key
                 && !draft.text().trim().is_empty()
             {
-                texts.insert(id.clone(), draft.text().to_owned());
+                let brought = self
+                    .chat_drafts
+                    .mentions
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_default();
+                texts.insert(id.clone(), (draft.text().to_owned(), brought));
             }
         }
         if let Some(open_id) = self.chat.as_ref().map(|c| &c.id) {
@@ -118,7 +137,8 @@ impl Workspace {
             if text.trim().is_empty() {
                 texts.remove(open_id);
             } else {
-                texts.insert(open_id.clone(), text);
+                let brought = self.composer.read(cx).draft_mentions(cx);
+                texts.insert(open_id.clone(), (text, brought));
             }
         }
         let mut ids: Vec<String> = texts.keys().cloned().collect();
@@ -130,19 +150,26 @@ impl Workspace {
                 .cloned(),
         );
         for id in ids {
-            let text = texts.get(&id).map_or("", String::as_str);
-            if self.chat_drafts.synced.get(&id).map_or("", String::as_str) == text {
+            let written = texts.remove(&id).unwrap_or_default();
+            if self
+                .chat_drafts
+                .synced
+                .get(&id)
+                .cloned()
+                .unwrap_or_default()
+                == written
+            {
                 continue;
             }
-            match self.core.set_chat_draft(&id, text) {
+            match self.core.set_chat_draft(&id, &written.0, &written.1) {
                 Ok(changed) => {
                     if changed {
-                        self.chat_drafts.echoes.push((id.clone(), text.to_owned()));
+                        self.chat_drafts.echoes.push((id.clone(), written.clone()));
                     }
-                    if text.is_empty() {
+                    if written.0.is_empty() {
                         self.chat_drafts.synced.remove(&id);
                     } else {
-                        self.chat_drafts.synced.insert(id, text.to_owned());
+                        self.chat_drafts.synced.insert(id, written);
                     }
                 }
                 Err(e) => {
@@ -153,25 +180,37 @@ impl Workspace {
         }
     }
 
-    /// Takes in a draft another device wrote, unless this window changed it since they last
-    /// agreed.
-    pub(crate) fn take_remote_draft(&mut self, chat_id: &str, text: &str, cx: &mut Context<Self>) {
+    /// Takes in a draft another device wrote, with the chats it brings in, unless this window
+    /// changed it since they last agreed.
+    pub(crate) fn take_remote_draft(
+        &mut self,
+        chat_id: &str,
+        text: &str,
+        mentions: &[ChatMention],
+        cx: &mut Context<Self>,
+    ) {
         let drafts = &mut self.chat_drafts;
         if let Some(at) = drafts
             .echoes
             .iter()
-            .position(|(id, sent)| id == chat_id && sent == text)
+            .position(|(id, (sent, brought))| id == chat_id && sent == text && brought == mentions)
         {
             drafts.echoes.remove(at);
             return;
         }
-        let synced = drafts.synced.get(chat_id).cloned().unwrap_or_default();
+        let synced = drafts
+            .synced
+            .get(chat_id)
+            .map(|(text, _)| text.clone())
+            .unwrap_or_default();
         if self.chat.as_ref().is_some_and(|c| c.id == chat_id) {
             let (now, atts) = self.composer_draft(cx);
             if unblank(&now) != synced {
                 return;
             }
             self.set_composer_draft((text.to_owned(), atts), cx);
+            self.composer
+                .update(cx, |c, cx| c.add_mentions(mentions, cx));
         } else {
             let key = Some(chat_id.to_owned());
             let (now, atts) = self
@@ -191,13 +230,20 @@ impl Workspace {
             if !agreed {
                 return;
             }
+            if mentions.is_empty() {
+                self.chat_drafts.mentions.remove(chat_id);
+            } else {
+                self.chat_drafts
+                    .mentions
+                    .insert(chat_id.to_owned(), mentions.to_vec());
+            }
         }
         if text.is_empty() {
             self.chat_drafts.synced.remove(chat_id);
         } else {
             self.chat_drafts
                 .synced
-                .insert(chat_id.to_owned(), text.to_owned());
+                .insert(chat_id.to_owned(), (text.to_owned(), mentions.to_vec()));
         }
         cx.notify();
     }
@@ -226,6 +272,7 @@ impl Workspace {
     }
 
     pub(crate) fn keep_chat_draft(&mut self, chat_id: &str, text: &str) {
+        self.chat_drafts.mentions.remove(chat_id);
         self.chat_drafts.kept.insert(
             Some(chat_id.to_owned()),
             (
@@ -247,7 +294,23 @@ impl Workspace {
                     return;
                 }
                 let next = this.chat_drafts.kept.remove(&now).unwrap_or_default();
+                let leaving = this.composer.read(cx).draft_mentions(cx);
                 let left = this.composer.update(cx, |c, cx| c.swap_draft(next, cx));
+                if let Some(id) = this.chat_drafts.shown.clone() {
+                    if leaving.is_empty() {
+                        this.chat_drafts.mentions.remove(&id);
+                    } else {
+                        this.chat_drafts.mentions.insert(id, leaving);
+                    }
+                }
+                if let Some(brought) = now
+                    .as_ref()
+                    .and_then(|id| this.chat_drafts.mentions.get(id))
+                {
+                    let brought = brought.clone();
+                    this.composer
+                        .update(cx, |c, cx| c.add_mentions(&brought, cx));
+                }
                 let was = std::mem::replace(&mut this.chat_drafts.shown, now);
                 if !left.0.is_empty() || !left.1.is_empty() {
                     this.chat_drafts.kept.insert(was, left);

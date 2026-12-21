@@ -180,7 +180,8 @@ impl Composer {
             name = format!("# {}", name.get(1..).unwrap_or_default());
             if let Some(id) = id {
                 self.sigil.picked_chats.retain(|(n, _)| *n != name);
-                self.sigil.picked_chats.push((name.clone(), id));
+                self.sigil.picked_chats.push((name.clone(), id.clone()));
+                self.start_handoff(id, window, cx);
             }
             self.sync_mentions(cx);
         } else if tk.kind == SigilKind::Files {

@@ -32,8 +32,8 @@ pub use patchwork_protocol::devices::DeviceAbout;
 pub use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Features};
 pub use session::Session;
 pub use stores::{
-    ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, Draft, MessagesStore, Pairing,
-    PendingApproval, RemoteProjectsStore, UsageStore,
+    ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, Draft, HandoffState, HandoffsStore,
+    MessagesStore, Pairing, PendingApproval, RemoteProjectsStore, UsageStore,
 };
 pub use transport::{ClientError, RemoteTransport, Transport};
 
