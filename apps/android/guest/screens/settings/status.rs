@@ -2,6 +2,7 @@
 
 use gpui::App;
 use patchwork_client::{AppRelease, Capabilities, Compatibility, Features, Session, is_newer};
+use crate::shared::channel::{self, Offer};
 use crate::shared::compat::{self, VERSION};
 use crate::shared::install::Progress;
 use crate::shared::time::short_ms;
@@ -34,8 +35,8 @@ pub(super) enum Update {
     },
     /// Compatible, and a release newer than both this app and the computer's is out.
     Newer(AppRelease),
-    /// Compatible, and the computer is on an older release.
-    DesktopOlder(String),
+    /// Compatible, and the computer is on a release this app doesn't move to.
+    Compatible(String),
     /// Incompatible: this app requires a newer capability version than the computer speaks.
     DesktopTooOld(String),
 }
@@ -56,7 +57,7 @@ impl Update {
                 } else if is_newer(desktop, app) {
                     Self::Available(AppRelease::of(desktop))
                 } else {
-                    Self::DesktopOlder(desktop.to_string())
+                    Self::Compatible(desktop.to_string())
                 }
             }
         }
@@ -69,7 +70,7 @@ impl Update {
             return self;
         };
         match self {
-            Self::UpToDate | Self::DesktopOlder(_) => Self::Newer(AppRelease::of(latest)),
+            Self::UpToDate | Self::Compatible(_) => Self::Newer(AppRelease::of(latest)),
             Self::Required {
                 release: None,
                 desktop,
@@ -81,18 +82,41 @@ impl Update {
         }
     }
 
-    /// How this app stands against the Patchwork in the session.
+    /// Offers `offer`, the build on this app's update channel that Android will install over it,
+    /// in place of the computer's version, which may be on another channel and lower in Android's
+    /// order. A required update falls back to the computer's version when the channel has none.
+    fn on_channel(self, offer: Option<AppRelease>) -> Self {
+        match (self, offer) {
+            (Self::Required { release, desktop }, offer) => Self::Required {
+                release: offer.or(release),
+                desktop,
+            },
+            (Self::Available(_) | Self::UpToDate | Self::Compatible(_), Some(offer)) => {
+                Self::Newer(offer)
+            }
+            (Self::Available(release), None) => Self::Compatible(release.version),
+            (other, _) => other,
+        }
+    }
+
+    /// How this app stands against the Patchwork in the session and its update channel. Until
+    /// the channel answers, it follows the computer's version.
     pub(super) fn now(cx: &App) -> Self {
+        let offer = channel::offer(cx);
         let session = Session::get(cx);
         let Some(server) = session.server.as_ref() else {
-            return Self::Unknown;
+            return offer.build().map_or(Self::Unknown, Self::Newer);
         };
         let compatibility = Capabilities::current().check(server.capabilities);
+        let stands = Self::of(VERSION, &server.version, compatibility);
+        if offer != Offer::Asking {
+            return stands.on_channel(offer.build());
+        }
         let latest = session
             .desktop_update
             .as_ref()
             .and_then(|update| update.latest());
-        Self::of(VERSION, &server.version, compatibility).or_newer(VERSION, latest)
+        stands.or_newer(VERSION, latest)
     }
 
     /// The release this app can download and install, if one is offered.
@@ -100,7 +124,7 @@ impl Update {
         match self {
             Self::Available(release) | Self::Newer(release) => Some(release),
             Self::Required { release, .. } => release.as_ref(),
-            Self::Unknown | Self::UpToDate | Self::DesktopOlder(_) | Self::DesktopTooOld(_) => None,
+            Self::Unknown | Self::UpToDate | Self::Compatible(_) | Self::DesktopTooOld(_) => None,
         }
     }
 
@@ -120,7 +144,7 @@ impl Update {
             Self::Required { desktop, .. } => {
                 format!("Update required \u{b7} your computer has {desktop}")
             }
-            Self::DesktopOlder(desktop) => format!("Compatible \u{b7} your computer has {desktop}"),
+            Self::Compatible(desktop) => format!("Compatible \u{b7} your computer has {desktop}"),
             Self::DesktopTooOld(desktop) => {
                 format!("Your computer has {desktop}. Update Patchwork there to keep talking")
             }
@@ -153,7 +177,7 @@ pub(super) fn about_tone(update: &Update, progress: Option<&Progress>) -> Tone {
     match update {
         Update::Required { .. } | Update::DesktopTooOld(_) => Tone::Warning,
         Update::Available(_) | Update::Newer(_) => Tone::Accent,
-        Update::Unknown | Update::UpToDate | Update::DesktopOlder(_) => Tone::Muted,
+        Update::Unknown | Update::UpToDate | Update::Compatible(_) => Tone::Muted,
     }
 }
 

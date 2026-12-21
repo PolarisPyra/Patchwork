@@ -10,7 +10,7 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_ui::theme;
-use crate::shared::{Haptic, haptic, install};
+use crate::shared::{Haptic, channel, haptic, install};
 
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, scroll, top_bar};
@@ -120,6 +120,7 @@ pub(crate) fn show(shell: &mut Shell, cx: &mut Cx<'_>) {
     Session::load_devices(cx);
     Session::load_server_info(cx);
     Session::load_desktop_update(cx);
+    channel::check(cx);
     shell.refresh();
 }
 
@@ -130,10 +131,12 @@ pub(crate) fn offered_update(cx: &App) -> Option<String> {
         .map(|release| release.version.clone())
 }
 
-/// What Settings follows besides the session: how an install of this app is going.
+/// What Settings follows besides the session: how an install of this app is going, and what its
+/// update channel offers.
 pub(crate) fn subscribe(cx: &mut Cx<'_>) -> Vec<gpui::Subscription> {
     vec![
         install::observe(cx),
+        channel::observe(cx),
         cx.observe_self(|shell, _| shell.refresh()),
     ]
 }

@@ -5190,6 +5190,7 @@ dependencies = [
 name = "patchwork-domain"
 version = "26.12.68"
 dependencies = [
+ "semver",
  "serde",
  "serde_json",
 ]

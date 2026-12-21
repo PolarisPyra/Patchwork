@@ -2,12 +2,25 @@
 //!
 //! The app updates to the version of the Patchwork it is paired with rather than past it, whether
 //! the update is optional (same capability range) or required after a breaking capability bump.
+//! It also reads an update channel's latest.json for the APK built on that channel, which Android
+//! installs only over a build with a lower version code.
+
+use std::time::Duration;
+
+use patchwork_domain::update_channel::UpdateChannel;
+use serde::Deserialize;
 
 /// Where the releases' files download from, one folder for each version's tag.
 const RELEASES: &str = "https://github.com/PolarisPyra/Patchwork/releases/download";
 
 /// The name the release gives the Android app.
 const APK: &str = "Patchwork_android.apk";
+
+/// The most a channel's latest.json may take up.
+const MAX_MANIFEST: u64 = 1 << 20;
+
+/// How long reading a channel's latest.json may take.
+const FEED_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// A release of the Android app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,4 +54,67 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
         (Some(latest), Some(current)) => latest.pre.is_empty() && latest > current,
         _ => false,
     }
+}
+
+/// The Android build a channel's latest.json lists, and the version code Android orders it by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelBuild {
+    /// The build's version and where its APK downloads from.
+    pub release: AppRelease,
+    /// Android installs it only over a build whose version code is lower.
+    pub version_code: u32,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    tag_name: String,
+    #[serde(default)]
+    assets: Vec<ManifestAsset>,
+}
+
+#[derive(Deserialize)]
+struct ManifestAsset {
+    name: String,
+    browser_download_url: Option<String>,
+    version_code: Option<u32>,
+}
+
+/// Reads `channel`'s latest.json for the Android build on it.
+///
+/// It blocks while it downloads, so call it off the UI thread. A channel whose latest build lists
+/// no APK with a version code, as builds before channels had one did not, offers nothing.
+///
+/// # Errors
+///
+/// Returns why the latest.json could not be downloaded or read.
+pub fn channel_build(channel: UpdateChannel) -> Result<Option<ChannelBuild>, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(FEED_TIMEOUT))
+        .build()
+        .into();
+    let body = agent
+        .get(channel.manifest_url())
+        .call()
+        .map_err(|e| format!("Couldn't reach the {channel} channel: {e}"))?
+        .body_mut()
+        .with_config()
+        .limit(MAX_MANIFEST)
+        .read_to_vec()
+        .map_err(|e| format!("Couldn't read the {channel} channel: {e}"))?;
+    let manifest: Manifest = serde_json::from_slice(&body)
+        .map_err(|e| format!("The {channel} channel sent an unreadable release: {e}"))?;
+    let version = manifest.tag_name.trim_start_matches('v').to_string();
+    Ok(manifest
+        .assets
+        .into_iter()
+        .find(|asset| asset.name == APK)
+        .and_then(|asset| {
+            Some(ChannelBuild {
+                release: AppRelease {
+                    version,
+                    download_url: asset.browser_download_url?,
+                },
+                version_code: asset.version_code?,
+            })
+        }))
 }

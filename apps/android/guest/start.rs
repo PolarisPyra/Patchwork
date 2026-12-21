@@ -56,6 +56,7 @@ pub fn run(files: PathBuf) {
         crate::device::crashes::keep(&files);
         crate::device::phone::connect(cx);
         keep_prefs(files.clone(), cx);
+        crate::shared::channel::check(cx);
         keep_cache(&files, cx);
         keep_pairing(files, cx);
         patchwork_ui::apply(MobilePrefs::get(cx).applied(), appearance(), cx);

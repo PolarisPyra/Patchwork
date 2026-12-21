@@ -6,7 +6,8 @@ use patchwork_client::{Capabilities, Compatibility, Features, Pairing, Session};
 use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, theme};
 use crate::shared::compat::VERSION;
 use crate::shared::prefs::{ColorMode, MobilePrefs};
-use crate::shared::{DEV_BUILD, Haptic, haptic, install};
+use crate::shared::{DEV_BUILD, Haptic, channel, haptic, install};
+use patchwork_domain::update_channel::UpdateChannel;
 use patchwork_domain::themes::TextSize;
 use patchwork_protocol::app::DesktopUpdateState;
 
@@ -16,8 +17,8 @@ use super::status::{
     version_copy_text,
 };
 use super::{Page, open};
-use crate::shell::Shell;
-use crate::ui::{Cx, Ui as _, col, compat_banner, icon_button, row, text};
+use crate::shell::{Menu, MenuItem, Shell};
+use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, row, text};
 
 /// The list's sections, top to bottom.
 pub(super) fn view(cx: &App) -> Vec<Element> {
@@ -31,7 +32,12 @@ pub(super) fn view(cx: &App) -> Vec<Element> {
         group("This phone", phone(cx, t), t),
         group(
             "About",
-            vec![version_row(cx, t), desktop_row(cx, t), diagnostics_row(t)],
+            vec![
+                version_row(cx, t),
+                channel_row(cx, t),
+                desktop_row(cx, t),
+                diagnostics_row(t),
+            ],
             t,
         ),
     ]);
@@ -403,8 +409,18 @@ fn version_row(cx: &App, t: &Theme) -> Element {
     let busy = install::busy(progress.as_ref());
     let failed = matches!(progress, Some(install::Progress::Failed(_)));
     let release = update.release().filter(|_| !busy);
+    let chosen = channel::chosen(cx);
+    let waiting = release.is_none()
+        && progress.is_none()
+        && chosen != channel::installed()
+        && channel::offer(cx) != channel::Offer::Asking
+        && !matches!(update, Update::Required { .. } | Update::DesktopTooOld(_));
     let (detail, tone) = match release {
         Some(release) if !failed => (format!("Update to {}", release.version), Tone::Accent),
+        None if waiting => (
+            format!("Moves to {chosen} with its next build"),
+            Tone::Muted,
+        ),
         _ => (
             about_detail(&update, progress.as_ref()),
             about_tone(&update, progress.as_ref()),
@@ -426,6 +442,40 @@ fn version_row(cx: &App, t: &Theme) -> Element {
         }
         None => item,
     }
+}
+
+/// The channel this app takes its updates from, picked from a menu.
+fn channel_row(cx: &App, t: &Theme) -> Element {
+    let chosen = channel::chosen(cx);
+    plain(
+        "Update channel",
+        Vec::new(),
+        vec![
+            text(chosen.label()).size(fs_sm()).fg(t.text_muted).lines(1),
+            icon("caret-down", 16.0, t.text_muted),
+        ],
+        t,
+    )
+    .label(&format!("Update channel, {chosen}"))
+    .press(t.bg_hover)
+    .tap(move |shell, cx| {
+        haptic(Haptic::VirtualKey, cx);
+        shell.show_menu(
+            Menu {
+                title: Some("Update channel".to_string()),
+                items: UpdateChannel::ALL
+                    .into_iter()
+                    .map(|choice| {
+                        MenuItem::new(choice.label(), move |_, cx| {
+                            set(cx, |prefs| prefs.update_channel = Some(choice));
+                            channel::check(cx);
+                        })
+                    })
+                    .collect(),
+            },
+            cx,
+        );
+    })
 }
 
 /// Copies both sides' versions, protocols and features, for a bug report.

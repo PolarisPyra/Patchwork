@@ -20,4 +20,5 @@ pub mod provider;
 pub mod secrets;
 pub mod terminal;
 pub mod themes;
+pub mod update_channel;
 pub mod workflows;
