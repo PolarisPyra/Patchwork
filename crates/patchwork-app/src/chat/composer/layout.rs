@@ -12,7 +12,7 @@ use gpui::{
 };
 use quilt::button::ButtonVariants as _;
 use quilt::menu::{ContextMenuExt as _, PopupMenuItem};
-use patchwork_ui::editor::{Paste, TextArea};
+use patchwork_ui::editor::{Paste, PastePlain, TextArea};
 use quilt::ScrollableElement as _;
 use patchwork_ui::{fs_lg, fs_xs, line_height, radius_xl, theme};
 use patchwork_ui::text::format_tokens;
@@ -508,6 +508,12 @@ impl Composer {
             }))
             // A picture or a file on the clipboard is attached; text is the editor's to paste.
             .capture_action(cx.listener(|this, _: &Paste, _, cx| {
+                if this.paste_attachments(cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            // Ctrl+Shift+V attaches the same way; only text short enough for the field goes in plain.
+            .capture_action(cx.listener(|this, _: &PastePlain, _, cx| {
                 if this.paste_attachments(cx) {
                     cx.stop_propagation();
                 }

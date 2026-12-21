@@ -131,7 +131,7 @@ fn upload_name(name: &str) -> String {
 }
 
 /// The most characters a paste puts in the message field; a longer one is attached as a file.
-const LONG_PASTE: usize = 5_000;
+const LONG_PASTE: usize = 20_000;
 
 /// How many hex digits of a paste's SHA-256 name its file.
 const HASH_DIGITS: usize = 16;
