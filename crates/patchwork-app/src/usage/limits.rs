@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui::{EventEmitter, Hsla, prelude::*};
@@ -23,6 +23,11 @@ pub(super) const SHOWN_AGENTS: [AgentKind; 4] = [
 ];
 /// How long "Up to date" stands in for the plan badge before the badge comes back.
 pub(super) const UP_TO_DATE: Duration = Duration::from_millis(1200);
+/// How long an agent's install and sign-in check is trusted before opening the popover runs the
+/// CLI again. A sign-in change is followed sooner, by watching the CLI's sign-in files.
+const STATUS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
+/// How often the open popover redraws, so "5m ago" and "resets in" keep up with the clock.
+pub(super) const CLOCK_TICK: Duration = Duration::from_secs(15);
 
 /// What is known of one agent: whether it can be asked, and its numbers once read.
 #[derive(Default)]
@@ -44,6 +49,14 @@ pub struct Usage {
     pub(super) entries: HashMap<AgentKind, Entry>,
     /// Agents whose usage is still being read; each one finishes on its own.
     pub(super) pending: HashSet<AgentKind>,
+    /// The agents the person asked to refresh, still being read; only these show "Refreshing…".
+    /// A read the popover starts on opening runs quietly behind the numbers already known.
+    pub(super) refreshing: HashSet<AgentKind>,
+    /// When each agent's install and sign-in were last checked.
+    probed: HashMap<AgentKind, Instant>,
+    /// When the popover last opened, for its fade and rise into place. None until it first opens,
+    /// and until then the button's caret rests without turning.
+    pub(super) opened_at: Option<Instant>,
     /// The agent whose last refresh brought nothing new, while "Up to date" shows for it.
     pub(super) up_to_date: Option<AgentKind>,
     /// Whether an API provider is switched on and can run a task.
@@ -73,6 +86,9 @@ impl Usage {
             open: false,
             entries: HashMap::new(),
             pending: HashSet::new(),
+            refreshing: HashSet::new(),
+            probed: HashMap::new(),
+            opened_at: None,
             up_to_date: None,
             api_usable: false,
             ticking: false,
@@ -225,6 +241,7 @@ impl Usage {
             return;
         }
         self.open = true;
+        self.opened_at = Some(Instant::now());
         let shown = self.shown_agents(cx);
         self.load(false, &shown, cx);
         let task = cx.background_spawn(async {
@@ -258,13 +275,14 @@ impl Usage {
         cx.notify();
     }
 
-    /// Draws the popover again in a second, to count a rate limit's wait down.
-    pub(super) fn tick_each_second(&mut self, cx: &mut Context<Self>) {
+    /// Draws the open popover again after `delay`: each second to count a rate limit's wait
+    /// down, else every `CLOCK_TICK` so the times it shows stay current.
+    pub(super) fn tick_after(&mut self, delay: Duration, cx: &mut Context<Self>) {
         if self.ticking {
             return;
         }
         self.ticking = true;
-        patchwork_ui::tasks::after(cx, Duration::from_secs(1), |this, cx| {
+        patchwork_ui::tasks::after(cx, delay, |this, cx| {
             this.ticking = false;
             cx.notify();
         });
@@ -283,25 +301,35 @@ impl Usage {
     pub(super) fn load(&mut self, refresh: bool, kinds: &[AgentKind], cx: &mut Context<Self>) {
         for &kind in kinds {
             // What the core already knows shows at once, so the popover never opens empty
-            // while a probe runs: the numbers it brings back replace these.
-            if !refresh
-                && self
-                    .entries
-                    .get(&kind)
-                    .is_none_or(|entry| entry.usage.is_none())
-                && let Some(known) = AppState::get(cx).core().usage.known(kind)
-            {
-                self.entries.insert(
-                    kind,
-                    Entry {
-                        status: None,
-                        usage: Some(known),
-                    },
-                );
+            // while a probe runs: the numbers it brings back replace these. The core's copy can
+            // be newer than the popover's, from a turn's report while it was closed.
+            if !refresh && let Some(known) = AppState::get(cx).core().usage.known(kind) {
+                let entry = self.entries.entry(kind).or_default();
+                let newer = entry
+                    .usage
+                    .as_ref()
+                    .is_none_or(|shown| known.updated_at >= shown.updated_at);
+                if newer {
+                    entry.usage = Some(known);
+                }
+            }
+            if refresh {
+                self.refreshing.insert(kind);
             }
             if !self.pending.insert(kind) {
                 continue;
             }
+            // Running the CLI to check its install and sign-in takes a while; a recent answer
+            // stands, so opening the popover asks only for the numbers.
+            let known_status = (!refresh)
+                .then(|| self.entries.get(&kind).and_then(|e| e.status.clone()))
+                .flatten()
+                .filter(|_| {
+                    self.probed
+                        .get(&kind)
+                        .is_some_and(|at| at.elapsed() < STATUS_FRESH_FOR)
+                });
+            let probing = known_status.is_none();
             let core = Arc::clone(AppState::get(cx).core());
             patchwork_ui::tasks::off_thread(
                 cx,
@@ -311,14 +339,17 @@ impl Usage {
                     if kind == AgentKind::Antigravity {
                         let (status, usage) = std::thread::scope(|s| {
                             let usage = s.spawn(|| core.usage.get(kind, refresh));
-                            (detect_agent(kind), usage.join())
+                            (
+                                known_status.unwrap_or_else(|| detect_agent(kind)),
+                                usage.join(),
+                            )
                         });
                         return Entry {
                             usage: usage.ok().filter(|_| status.installed && status.signed_in),
                             status: Some(status),
                         };
                     }
-                    let status = detect_agent(kind);
+                    let status = known_status.unwrap_or_else(|| detect_agent(kind));
                     let usage = (status.installed && status.signed_in)
                         .then(|| core.usage.get(kind, refresh));
                     Entry {
@@ -345,8 +376,17 @@ impl Usage {
                             }
                         });
                     }
+                    if probing {
+                        this.probed.insert(kind, Instant::now());
+                    }
                     this.entries.insert(kind, entry);
                     this.pending.remove(&kind);
+                    // Refresh was pressed while the quiet read from opening ran: ask again now.
+                    if !refresh && this.refreshing.contains(&kind) {
+                        this.load(true, &[kind], cx);
+                        return;
+                    }
+                    this.refreshing.remove(&kind);
                     cx.notify();
                 },
             );
