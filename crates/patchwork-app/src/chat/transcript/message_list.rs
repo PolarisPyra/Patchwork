@@ -77,7 +77,7 @@ pub struct Pieces {
 pub(crate) fn plan_for<'a>(
     w: &'a crate::chat::ChatUi,
     m: &Message,
-    notes: bool,
+    notes: patchwork_ui::chat::turn_contents::StepView,
 ) -> Option<&'a StepPlan> {
     w.transcript
         .pieces
@@ -173,7 +173,7 @@ pub fn sync_transcript(w: &mut Workspace, cx: &mut gpui::App) {
 }
 
 fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
-    let notes = w.shows_notes(cx);
+    let notes = w.step_view(cx);
     let compact = AppState::get(cx).settings.compact_tools;
     let w: &mut crate::chat::ChatUi = w;
     let Some(chat) = &w.chat else {
@@ -515,7 +515,7 @@ pub fn transcript(
             .iter()
             .filter_map(|&at| chat.messages.get(at).cloned())
             .collect(),
-        w.shows_notes(cx),
+        w.step_view(cx),
     );
     quilt_base::TextSelection::set_section_text(
         sections.clone(),

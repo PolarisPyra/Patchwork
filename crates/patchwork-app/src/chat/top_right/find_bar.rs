@@ -56,7 +56,7 @@ pub struct FindState {
 struct Searched {
     needle: String,
     chat: String,
-    notes: bool,
+    notes: patchwork_ui::chat::turn_contents::StepView,
     rows: Vec<RowFound>,
 }
 
@@ -82,7 +82,7 @@ struct Match {
 fn matches(
     searched: &mut Searched,
     chat: &Chat,
-    notes: bool,
+    notes: patchwork_ui::chat::turn_contents::StepView,
     expanded: &HashSet<String>,
     needle: &str,
     cx: &mut App,
@@ -131,7 +131,7 @@ fn matches_in(
     row: usize,
     m: &Message,
     root: Option<&Path>,
-    notes: bool,
+    notes: patchwork_ui::chat::turn_contents::StepView,
     expanded: bool,
     needle: &str,
     cx: &mut App,
@@ -251,7 +251,7 @@ impl ChatView {
     pub fn mark_find(
         &mut self,
         chat: Option<&Chat>,
-        notes: bool,
+        notes: patchwork_ui::chat::turn_contents::StepView,
         expanded: &HashSet<String>,
         cx: &mut App,
     ) {
