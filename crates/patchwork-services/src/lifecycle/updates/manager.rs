@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::platform::Locked;
 
-use super::channel::UpdateChannel;
+use super::UpdateChannel;
 use super::install;
 use super::release;
 use super::status::{ReleaseNotes, UpdateState, UpdateStatus};

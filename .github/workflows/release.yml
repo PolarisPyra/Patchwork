@@ -20,7 +20,8 @@ name: Release
 # A manual `mode=preview` run builds main as YY.M.N-pre.K, publishes it as its own prerelease, and
 # points the `preview` release's latest.json at it. The daily run, or a manual `mode=nightly` one,
 # builds main for the Nightly channel, moves the `nightly` tag to it, and skips when the tag
-# already points at main.
+# already points at main. Both build the Android APK too and list it in the channel's latest.json with
+# its version code, which the phone compares with its own before it offers the update.
 # stages/04_release/references/channels.md explains the channels.
 #
 # A manual `mode=withdraw` run with `version` set pulls that Stable release: the release before it
@@ -375,8 +376,8 @@ jobs:
   # `preview` release holds the channel's latest.json; a nightly replaces the files on the
   # `nightly` prerelease. Either way the channel's tag moves to the commit it built.
   prerelease:
-    if: always() && needs.notes.outputs.channel != '' && needs.notes.outputs.skip != 'true' && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
-    needs: [notes, linux, macos, windows]
+    if: always() && needs.notes.outputs.channel != '' && needs.notes.outputs.skip != 'true' && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.android.result == 'success'
+    needs: [notes, linux, macos, windows, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -385,6 +386,7 @@ jobs:
       CHANNEL: ${{ needs.notes.outputs.channel }}
       VERSION: ${{ needs.notes.outputs.prerelease }}
       SHA: ${{ needs.notes.outputs.sha }}
+      ANDROID_VERSION_CODE: ${{ needs.android.outputs.version_code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -439,6 +441,13 @@ jobs:
               --arg hash "sha256:$(sha256sum < "$name" | cut -d' ' -f1)" \
               '. + [{name:$name,signature:$sig,digest:$hash,browser_download_url:$url}]' <<< "$assets")
           done
+          # The phone installs the APK only when its version code is above its own.
+          sign Patchwork_android.apk
+          assets=$(jq -c --arg name Patchwork_android.apk --rawfile sig Patchwork_android.apk.minisig \
+            --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$release/Patchwork_android.apk" \
+            --arg hash "sha256:$(sha256sum < Patchwork_android.apk | cut -d' ' -f1)" \
+            --argjson code "$ANDROID_VERSION_CODE" \
+            '. + [{name:$name,signature:$sig,digest:$hash,browser_download_url:$url,version_code:$code}]' <<< "$assets")
           # The SSH host helpers, which the app fetches from this version's release (see helper in
           # crates/patchwork-services/src/lifecycle/updates/release.rs).
           helper_assets='[]'
@@ -482,7 +491,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
-          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg)
+          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg Patchwork_android.apk)
           # Every build keeps its SSH host helpers and a latest.json listing them for good, so any copy
           # can fetch the helpers it was built with (helper in
           # crates/patchwork-services/src/lifecycle/updates/release.rs). A preview keeps them in its
@@ -788,10 +797,12 @@ jobs:
   android:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !((github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') || inputs.mode == 'preview' || inputs.mode == 'withdraw') && !failure() && !cancelled() && needs.notes.outputs.skip != 'true' }}
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
     # The runner image has the Android SDK, an NDK and a JDK, which the Gradle build in apps/android finds.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      version_code: ${{ steps.apk.outputs.version_code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -821,15 +832,25 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Set the prerelease build version
+        if: needs.notes.outputs.prerelease != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.notes.outputs.prerelease }}
+        run: .github/scripts/set-version.sh "$VERSION"
+
       # A release is signed with the Android release key (the ANDROID_KEYSTORE secret, base64, with
       # ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS), so each release installs over the last.
       # A build check without the key signs with a throwaway debug key instead.
+      # The version code counts minutes since 2026, above the YY.M.N codes before it, so every
+      # channel's builds rise together and the phone can move from one channel to another.
       - name: Build the APK
+        id: apk
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           PATCHWORK_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           PATCHWORK_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          RELEASING: ${{ needs.notes.outputs.version != '' }}
+          RELEASING: ${{ needs.notes.outputs.version != '' || needs.notes.outputs.prerelease != '' }}
         run: |
           if [ -n "$ANDROID_KEYSTORE" ]; then
             echo "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
@@ -842,9 +863,11 @@ jobs:
           fi
           export JAVA_HOME=$JAVA_HOME_21_X64
           export ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME
+          code=$((27000000 + ($(date +%s) - 1767225600) / 60))
+          echo "version_code=$code" >> "$GITHUB_OUTPUT"
           (
             cd apps/android
-            args=(assembleRelease -Pabis=arm64-v8a --console=plain)
+            args=(assembleRelease -Pabis=arm64-v8a "-Ppatchwork.versionCode=$code" --console=plain)
             log="$RUNNER_TEMP/android-build.log"
             set -o pipefail
             if ! ./gradlew "${args[@]}" 2>&1 | tee "$log"; then
@@ -981,6 +1004,7 @@ jobs:
       # own file.
       - name: Sign the files
         env:
+          ANDROID_VERSION_CODE: ${{ needs.android.outputs.version_code }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
@@ -1007,11 +1031,14 @@ jobs:
           assets='[]'
           for name in Patchwork_amd64.AppImage Patchwork_amd64.tar.xz Patchwork_amd64.deb Patchwork_x86_64.rpm Patchwork_x86_64.flatpak PKGBUILD Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg Patchwork_android.apk; do
             sign "$name"
+            code=null
+            [ "$name" != Patchwork_android.apk ] || code=$ANDROID_VERSION_CODE
             assets=$(jq -c --arg name "$name" \
               --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$name" \
               --arg digest "sha256:$(sha256sum "$name" | cut -d' ' -f1)" \
               --rawfile signature "$name.minisig" \
-              '. + [{name: $name, browser_download_url: $url, digest: $digest, signature: $signature}]' \
+              --argjson code "$code" \
+              '. + [{name: $name, browser_download_url: $url, digest: $digest, signature: $signature} + (if $code then {version_code: $code} else {} end)]' \
               <<< "$assets")
           done
           helper_assets='[]'

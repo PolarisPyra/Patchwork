@@ -1,3 +1,4 @@
+pub(crate) mod channel;
 pub(crate) mod compat;
 pub(crate) mod install;
 pub(crate) mod lists;

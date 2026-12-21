@@ -9,12 +9,10 @@ use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::channel::UpdateChannel;
+use super::UpdateChannel;
 use super::status::ReleaseNotes;
 use crate::platform::Error;
 
-const LATEST_RELEASE: &str =
-    "https://github.com/PolarisPyra/Patchwork/releases/latest/download/latest.json";
 /// The page a copy that cannot install updates sends the user to for the download.
 pub const RELEASES_URL: &str = "https://github.com/PolarisPyra/Patchwork/releases/latest";
 const LATEST_TAG: &str = "https://patchworkeditor.com/latest.txt";
@@ -226,15 +224,7 @@ pub(super) fn latest(channel: UpdateChannel) -> Result<Release, Error> {
             .read_to_vec()
             .map_err(|e| format!("The update server sent an unreadable release: {e}"))
     };
-    let url = match channel {
-        UpdateChannel::Stable => LATEST_RELEASE,
-        UpdateChannel::Preview => {
-            "https://github.com/PolarisPyra/Patchwork/releases/download/preview/latest.json"
-        }
-        UpdateChannel::Nightly => {
-            "https://github.com/PolarisPyra/Patchwork/releases/download/nightly/latest.json"
-        }
-    };
+    let url = channel.manifest_url();
     let manifest = fetch(url)?;
     let signature = fetch(&format!("{url}.minisig"))
         .map_err(|e| format!("Could not read the signature of the release's description: {e}"))?;

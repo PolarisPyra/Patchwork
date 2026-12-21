@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::channel::UpdateChannel;
+use super::UpdateChannel;
 use crate::platform::Error;
 
 /// Whether this copy can replace itself: a release build that runs from an AppImage, a managed

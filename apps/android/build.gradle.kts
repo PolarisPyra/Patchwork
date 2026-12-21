@@ -1,5 +1,7 @@
 import java.io.ByteArrayOutputStream
 import javax.inject.Inject
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
 
 plugins {
     id("com.android.application") version "9.5.3"
@@ -14,9 +16,14 @@ val workspaceVersion: String = run {
         ?: throw GradleException("no version in [workspace.package] of Cargo.toml")
 }
 
-val versionParts: List<Int> = Regex("""^(\d+)\.(\d+)\.(\d+)$""").find(workspaceVersion)
-    ?.groupValues?.drop(1)?.map(String::toInt)
-    ?: throw GradleException("workspace version $workspaceVersion is not YY.M.N")
+abstract class MinutesSince2026 : ValueSource<Int, ValueSourceParameters.None> {
+    override fun obtain(): Int =
+        27_000_000 + ((System.currentTimeMillis() / 1000 - 1_767_225_600) / 60).toInt()
+}
+
+val appVersionCode: Int = providers.gradleProperty("patchwork.versionCode").map(String::toInt)
+    .orElse(providers.of(MinutesSince2026::class) {})
+    .get()
 
 val minApiLevel = 30
 
@@ -29,7 +36,7 @@ android {
         minSdk = minApiLevel
         targetSdk = 36
         versionName = workspaceVersion
-        versionCode = versionParts[0] * 1_000_000 + versionParts[1] * 10_000 + versionParts[2]
+        versionCode = appVersionCode
         manifestPlaceholders["appLabel"] = "Patchwork"
     }
 
@@ -87,6 +94,7 @@ abstract class CargoBuild @Inject constructor(private val exec: ExecOperations) 
     @get:Input abstract val workspace: Property<String>
     @get:Input abstract val ndk: Property<String>
     @get:Input abstract val minApi: Property<Int>
+    @get:Input abstract val versionCode: Property<Int>
     @get:OutputDirectory abstract val jniLibs: DirectoryProperty
 
     @TaskAction
@@ -119,6 +127,7 @@ abstract class CargoBuild @Inject constructor(private val exec: ExecOperations) 
         exec.exec {
             workingDir = root
             environment("ANDROID_NDK_HOME", ndk.get())
+            environment("PATCHWORK_ANDROID_VERSION_CODE", versionCode.get().toString())
             for ((_, triple) in targets) {
                 val envTriple = triple.replace('-', '_')
                 val clang = File(toolchain, "$triple${minApi.get()}-clang").path
@@ -170,6 +179,7 @@ androidComponents {
             workspace.set(workspaceDir.path)
             ndk.set(ndkDir)
             minApi.set(minApiLevel)
+            versionCode.set(appVersionCode)
             jniLibs.set(layout.buildDirectory.dir("cargo/${variant.name}"))
             outputs.upToDateWhen { false }
         }

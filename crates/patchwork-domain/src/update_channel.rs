@@ -48,12 +48,37 @@ impl UpdateChannel {
         }
     }
 
+    /// Where the channel's latest.json downloads from: the latest release's for Stable, and the
+    /// release named after the channel for the others.
+    #[must_use]
+    pub const fn manifest_url(self) -> &'static str {
+        match self {
+            Self::Stable => {
+                "https://github.com/PolarisPyra/Patchwork/releases/latest/download/latest.json"
+            }
+            Self::Preview => {
+                "https://github.com/PolarisPyra/Patchwork/releases/download/preview/latest.json"
+            }
+            Self::Nightly => {
+                "https://github.com/PolarisPyra/Patchwork/releases/download/nightly/latest.json"
+            }
+        }
+    }
+
     /// The channel a saved name stands for.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|channel| channel.as_str() == name.trim())
+    }
+
+    /// The channel a version written out, such as `26.12.67-pre.2`, was built for, or Stable when
+    /// it is not a version.
+    #[must_use]
+    pub fn of_version_name(version: &str) -> Self {
+        Version::parse(version.trim_start_matches('v'))
+            .map_or(Self::Stable, |version| Self::of_version(&version))
     }
 
     /// The channel a version was built for: `-nightly.*` is Nightly, `-pre.*` is Preview, and a
