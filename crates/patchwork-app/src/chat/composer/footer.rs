@@ -409,7 +409,7 @@ impl Composer {
         } else {
             "Steer message"
         };
-        let blocked = s.folder_missing || s.empty;
+        let blocked = s.folder_missing || s.empty || self.generating_handoff(cx);
         let split = s.working && !s.answering;
         let show_mode = split && !s.empty;
         if show_mode && !self.motion.was_split_mode {
