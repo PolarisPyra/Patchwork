@@ -174,26 +174,29 @@ fn work_strip(
             None => (work_summary(entries), t.text_subtle),
         };
         let hover = t.text;
-        div()
-            .id(SharedString::from(format!("{key}-strip")))
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .min_w_0()
-            .cursor_pointer()
-            .text_size(px(fs_sm()))
-            .text_color(color)
-            .hover(move |s| s.text_color(hover))
-            .on_click(toggle)
-            .child(icon(
-                if open {
-                    IconName::CaretDown
-                } else {
-                    IconName::CaretRight
-                },
-                12.,
-            ))
-            .child(div().flex_1().min_w_0().truncate().child(label))
+        // The head is only as wide as its caret and label, so only they take the hover and click.
+        div().flex().min_w_0().child(
+            div()
+                .id(SharedString::from(format!("{key}-strip")))
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .min_w_0()
+                .cursor_pointer()
+                .text_size(px(fs_sm()))
+                .text_color(color)
+                .hover(move |s| s.text_color(hover))
+                .on_click(toggle)
+                .child(icon(
+                    if open {
+                        IconName::CaretDown
+                    } else {
+                        IconName::CaretRight
+                    },
+                    12.,
+                ))
+                .child(div().min_w_0().truncate().child(label)),
+        )
     });
     let rows: Vec<Div> = if open {
         entries
