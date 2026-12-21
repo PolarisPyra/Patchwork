@@ -60,7 +60,9 @@ impl Dock {
             .track_focus(&self.focus)
             .relative()
             .size_full()
+            .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .bg(t.bg_editor)
@@ -88,6 +90,8 @@ impl Dock {
                 .right_2()
                 // Its edges are set, so its width is what they leave.
                 .w_auto()
+                .max_h_full()
+                .overflow_hidden()
                 // The alert's own fill is a tint, and the view under it would show through.
                 .rounded(px(radius()))
                 .bg(t.bg_editor)

@@ -113,6 +113,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     });
     let header = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap_2()
         // The pane starts here, without a row's own space above it.
@@ -121,8 +122,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .child(metric)
         .child(picker)
         .children(clear)
-        .child(div().flex_1())
-        .child(export);
+        .child(div().ml_auto().child(export));
     if report.all.replies == 0 {
         return empty("No replies with token counts yet", &t).into_any_element();
     }
@@ -133,6 +133,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         .role(Role::Group)
         .aria_label("Overview")
         .flex()
+        .flex_wrap()
         .gap_6()
         .p_4()
         .rounded(px(radius_lg()))

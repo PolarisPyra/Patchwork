@@ -193,17 +193,19 @@ impl SettingsDialog {
                 errors.push((format!("install-error-{key}"), e.clone().into()));
             }
             let title = div()
-                .min_w(px(fs(TITLE_MIN_W)))
+                .min_w_0()
                 .flex_1()
                 .flex()
                 .flex_col()
                 .child(
                     div()
                         .flex()
+                        .min_w_0()
                         .items_center()
                         .gap_2()
                         .child(
                             div()
+                                .min_w_0()
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(label),
@@ -361,29 +363,48 @@ impl SettingsDialog {
 
             let row = div()
                 .flex()
+                .flex_wrap()
+                .min_w_0()
                 .items_center()
-                .gap_3()
+                .gap_x_3()
+                .gap_y_1p5()
                 .px_4()
                 .py_2p5()
-                .child(agent_logo(kind, None, 20.))
-                .child(title)
-                .child(lane(ACTION_W).children(action))
-                .child(more_menu(format!("more-{key}"), label, entries, cx))
                 .child(
-                    switch(format!("connect-{key}"), format!("Connect {label}"), on, &t)
-                        .when(locked, |s| s.opacity(0.5).cursor_default())
-                        .when(!locked, |s| {
-                            s.on_click(cx.listener(move |d, _, _, cx| {
-                                d.update(
-                                    |s| {
-                                        let on = !s.agents.contains(&kind);
-                                        s.set_agent_connected(kind, on);
-                                    },
-                                    cx,
-                                );
-                                d.load_vision_models(cx);
-                            }))
-                        }),
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(fs(TITLE_MIN_W)))
+                        .items_center()
+                        .gap_3()
+                        .child(agent_logo(kind, None, 20.))
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_3()
+                        .child(lane(ACTION_W).children(action))
+                        .child(more_menu(format!("more-{key}"), label, entries, cx))
+                        .child(
+                            switch(format!("connect-{key}"), format!("Connect {label}"), on, &t)
+                                .when(locked, |s| s.opacity(0.5).cursor_default())
+                                .when(!locked, |s| {
+                                    s.on_click(cx.listener(move |d, _, _, cx| {
+                                        d.update(
+                                            |s| {
+                                                let on = !s.agents.contains(&kind);
+                                                s.set_agent_connected(kind, on);
+                                            },
+                                            cx,
+                                        );
+                                        d.load_vision_models(cx);
+                                    }))
+                                }),
+                        ),
                 );
             rows.push(row.into_any_element());
             if kind == AgentKind::Antigravity
@@ -415,6 +436,7 @@ impl SettingsDialog {
             .is_some_and(|x| x.of == PromptOf::Api(p.id.clone()));
         let row = div()
             .flex()
+            .min_w_0()
             .items_center()
             .gap_3()
             .px_4()

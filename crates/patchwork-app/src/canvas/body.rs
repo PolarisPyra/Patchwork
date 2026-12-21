@@ -352,25 +352,34 @@ impl Canvas {
             "Stage file"
         };
         let state = if conflicted {
-            div().text_color(t.text_muted).child(if unsettled {
-                change.conflict.unwrap_or_else(|| "In conflict".into())
-            } else {
-                "Conflicts settled".into()
-            })
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(t.text_muted)
+                .child(if unsettled {
+                    change.conflict.unwrap_or_else(|| "In conflict".into())
+                } else {
+                    "Conflicts settled".into()
+                })
         } else if change.staged {
             div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .gap_1p5()
-                .child(icon(IconName::Check, 14.).text_color(t.success))
+                .child(icon(IconName::Check, 14.).flex_none().text_color(t.success))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.success)
                         .child("Changes applied"),
                 )
         } else {
             div()
+                .min_w_0()
+                .truncate()
                 .text_color(t.text_muted)
                 .font_features(tabular_figures())
                 .child(format!(
@@ -381,21 +390,34 @@ impl Canvas {
         Some(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap_2()
+                .gap_x_2()
+                .gap_y_1p5()
                 .flex_none()
-                .py_3()
-                .px_5()
+                .min_w_0()
+                .py_2p5()
+                .px_4()
                 .border_t_1()
                 .border_color(t.border)
                 .bg(t.bg_panel)
-                .child(div().min_w_0().text_size(px(fs_sm())).child(state))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w(px(96.))
+                        .text_size(px(fs_sm()))
+                        .child(state),
+                )
+                .child(
+                    div()
+                        .ml_auto()
                         .flex()
-                        .flex_none()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
                         .gap_2()
+                        .max_w_full()
                         .child(
                             patchwork_ui::button("reject-file")
                                 .danger()

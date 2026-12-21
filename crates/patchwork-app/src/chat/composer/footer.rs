@@ -12,14 +12,14 @@ use gpui::{
     prelude::*, px,
 };
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_md, fs_xs, tabular_figures};
+use patchwork_ui::{Theme, fs_md, fs_sm, fs_xs, tabular_figures};
 use quilt::Disableable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 
 use super::account_picker::account_label;
 use super::chips::{chip, fill_ring, trigger};
-use super::draft::{Composer, Picks};
+use super::draft::{Composer, ComposerWidth, Picks};
 use super::menus::Menu;
 
 /// The send and stop discs, as the web's `size-7`.
@@ -50,6 +50,7 @@ pub(super) struct FooterState {
     pub queue_next: bool,
     pub can_compact: bool,
     pub compact_layout: bool,
+    pub width: ComposerWidth,
     pub draft_words: usize,
 }
 
@@ -64,6 +65,11 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let picks = &s.picks;
+        let dense = s.width.is_dense();
+        let tight = s.width.is_tight();
+        let ultra_tight = s.width.is_ultra_tight();
+        let has_tasks = tasks.is_some();
+        let account_name = account_label(&AppState::get(cx).settings, picks);
         let attach = {
             let (hover, fg) = (t.bg_hover, t.text);
             let sigils = cx.try_global::<Sigils>().cloned().unwrap_or_default();
@@ -87,13 +93,17 @@ impl Composer {
                 .text_color(t.text_muted)
                 .child(icon(IconName::Plus, 16.));
             self.chip_with_menu(Menu::Attach, plus, picks, s.can_compact, t, window, cx)
+                .flex_none()
         };
+        let show_effort = !(ultra_tight || tight && account_name.is_some());
         let model = {
-            let button = model_trigger(
+            let button = model_trigger_sized(
                 picks.agent,
                 picks.model.as_deref(),
                 &s.model_label,
                 s.effort.as_deref(),
+                dense,
+                show_effort,
                 t,
                 cx,
             );
@@ -101,20 +111,40 @@ impl Composer {
         };
         // The agent role the chat runs as: Rust's own, kept beside the model.
         let role = picks.role.clone();
-        let agent_role = self.chip_with_menu(
-            Menu::Agent,
-            chip(
+        let icon_only_role = role.is_none() && (ultra_tight || (tight && account_name.is_some()));
+        let role_aria = match &role {
+            Some(role) => format!("Agent: {role}"),
+            None => "Agent: none".into(),
+        };
+        let role_button = if icon_only_role {
+            trigger(
                 "agent-role",
-                match &role {
-                    Some(role) => format!("Agent: {role}"),
-                    None => "Agent: none".into(),
-                },
-                icon(IconName::Robot, 14.).into_any_element(),
-                role.unwrap_or_else(|| "Agent".into()),
+                role_aria.clone(),
+                div().child(icon(IconName::Robot, 14.).flex_none()).child(
+                    icon(IconName::CaretDown, 12.)
+                        .flex_none()
+                        .text_color(t.text_muted),
+                ),
+                dense,
                 t,
                 cx,
             )
-            .flex_shrink(1.),
+            .tooltip(role_aria)
+        } else {
+            chip(
+                "agent-role",
+                role_aria,
+                icon(IconName::Robot, 14.).into_any_element(),
+                role.unwrap_or_else(|| "Agent".into()),
+                dense,
+                t,
+                cx,
+            )
+            .flex_shrink(1.)
+        };
+        let agent_role = self.chip_with_menu(
+            Menu::Agent,
+            role_button,
             picks,
             s.can_compact,
             t,
@@ -122,12 +152,13 @@ impl Composer {
             cx,
         );
         // The Claude account the chat runs on, once there is more than one to pick from.
-        let account = account_label(&AppState::get(cx).settings, picks).map(|name| {
+        let account = account_name.map(|name| {
             let button = chip(
                 "account",
                 format!("Account: {name}"),
                 icon(IconName::Key, 14.).into_any_element(),
                 name,
+                dense,
                 t,
                 cx,
             )
@@ -136,18 +167,43 @@ impl Composer {
         });
         let context = self.context_trigger(s, t, window, cx);
         let (access, access_icon) = s.access;
-        let access = self.chip_with_menu(
-            Menu::Access,
+        let icon_only_access = ultra_tight || (tight && (s.busy || has_tasks));
+        let access_aria = format!("Access: {access}");
+        let access_button = if icon_only_access {
             trigger(
                 "access",
-                format!("Access: {access}"),
-                div()
-                    .child(icon(access_icon, 14.))
-                    .child(div().min_w_0().max_w_32().truncate().child(access))
-                    .child(icon(IconName::CaretDown, 14.).text_color(t.text_muted)),
+                access_aria.clone(),
+                div().child(icon(access_icon, 14.).flex_none()).child(
+                    icon(IconName::CaretDown, 12.)
+                        .flex_none()
+                        .text_color(t.text_muted),
+                ),
+                dense,
                 t,
                 cx,
-            ),
+            )
+            .tooltip(access_aria)
+        } else {
+            trigger(
+                "access",
+                access_aria,
+                div()
+                    .child(icon(access_icon, 14.).flex_none())
+                    .child(div().min_w_0().max_w_32().truncate().child(access))
+                    .child(
+                        icon(IconName::CaretDown, if dense { 12. } else { 14. })
+                            .flex_none()
+                            .text_color(t.text_muted),
+                    ),
+                dense,
+                t,
+                cx,
+            )
+            .flex_shrink(1.)
+        };
+        let access = self.chip_with_menu(
+            Menu::Access,
+            access_button,
             picks,
             s.can_compact,
             t,
@@ -197,7 +253,7 @@ impl Composer {
                 )
         });
         let send = self.send_controls(s, t, window, cx);
-        let draft_count = (s.draft_words > 0).then(|| {
+        let draft_count = (!dense && s.draft_words > 0).then(|| {
             let word_label = if s.draft_words == 1 { "word" } else { "words" };
             div()
                 .flex_none()
@@ -207,24 +263,29 @@ impl Composer {
                 .font_features(tabular_figures())
                 .child(format!("{} {word_label}", s.draft_words))
         });
+        let compact_vertical = s.compact_layout || tight;
         div()
             .id("composer-controls")
             .role(Role::Toolbar)
             .aria_label("Composer controls")
             .w_full()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_1()
-            .px_2()
-            .when(s.compact_layout, |d| d.pt_0p5().pb_1())
-            .when(!s.compact_layout, |d| d.pt_1().pb_2())
+            .gap_x_1()
+            .when(dense, |d| d.gap_y_0p5().px_1p5())
+            .when(!dense, |d| d.gap_y_1().px_2())
+            .when(compact_vertical, |d| d.pt_0p5().pb_1())
+            .when(!compact_vertical, |d| d.pt_1().pb_2())
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
+                    .max_w_full()
                     .flex()
                     .items_center()
+                    .when(dense, gpui::Styled::gap_x_0p5)
                     .child(attach)
                     .child(model)
                     .child(agent_role)
@@ -232,9 +293,13 @@ impl Composer {
             )
             .child(
                 div()
-                    .flex_none()
+                    .ml_auto()
+                    .min_w_0()
+                    .max_w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap_0p5()
                     .children(draft_count)
                     .children(tasks)
@@ -254,6 +319,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Popup {
         let compact = &s.compact;
+        let dense = s.width.is_dense();
         let button = match &s.context {
             Some((used, tokens, detail)) => trigger(
                 "compact",
@@ -261,18 +327,21 @@ impl Composer {
                 div()
                     .child(fill_ring(*used, t))
                     .child(patchwork_ui::text::format_tokens(*tokens)),
+                dense,
                 t,
                 cx,
             )
             .tooltip(detail.clone())
             .h(px(DISC))
-            .px_2()
+            .when(dense, gpui::Styled::px_1p5)
+            .when(!dense, gpui::Styled::px_2)
             .text_color(t.text_muted),
             None => chip(
                 "compact",
                 format!("Context usage unavailable. Compact at {compact}"),
                 icon(IconName::ArrowsInSimple, 14.).into_any_element(),
                 compact.clone(),
+                dense,
                 t,
                 cx,
             )
@@ -383,7 +452,9 @@ impl Composer {
             .h(px(DISC))
             .rounded(px(0.))
             .map(|b| {
-                if split {
+                if split && s.width.is_dense() {
+                    b.pl_1p5().pr_1().rounded_l_full()
+                } else if split {
                     b.pl_2().pr_1().rounded_l_full()
                 } else {
                     b.w(px(DISC)).px_0().rounded_full()
@@ -441,7 +512,7 @@ impl Composer {
             .flex()
             .flex_none()
             .items_center()
-            .text_size(px(fs_md()))
+            .text_size(px(if s.width.is_dense() { fs_sm() } else { fs_md() }))
             .child(disc)
             .children(mode);
         if self.motion.send_show_seq > 1 {
@@ -500,6 +571,23 @@ pub(super) fn model_trigger(
     t: &Theme,
     cx: &gpui::App,
 ) -> quilt::button::Button {
+    model_trigger_sized(agent, model, label, effort, false, true, t, cx)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate piece of the model chip and its narrow-pane density"
+)]
+fn model_trigger_sized(
+    agent: patchwork_domain::provider::AgentKind,
+    model: Option<&str>,
+    label: &str,
+    effort: Option<&str>,
+    dense: bool,
+    show_effort: bool,
+    t: &Theme,
+    cx: &gpui::App,
+) -> quilt::button::Button {
     let mut aria = format!("Choose model: {label}");
     if let Some(effort) = effort {
         aria = format!("{aria}, effort {effort}");
@@ -514,7 +602,9 @@ pub(super) fn model_trigger(
                 .child(label.to_owned()),
         )
         .children(
-            effort
+            show_effort
+                .then_some(effort)
+                .flatten()
                 .map(str::to_owned)
                 .map(|effort| div().flex_none().text_color(t.text_muted).child(effort)),
         )
@@ -523,5 +613,14 @@ pub(super) fn model_trigger(
                 .flex_none()
                 .text_color(t.text_muted),
         );
-    trigger("model", aria, row, t, cx).flex_shrink(1.)
+    let button = trigger("model", aria, row, dense, t, cx).flex_shrink(1.);
+    if !show_effort || dense {
+        let tip = match effort {
+            Some(effort) => format!("{label} ({effort})"),
+            None => label.to_owned(),
+        };
+        button.tooltip(tip)
+    } else {
+        button
+    }
 }

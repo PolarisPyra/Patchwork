@@ -86,12 +86,15 @@ pub(super) fn strip(
     t: &Theme,
 ) -> AnyElement {
     let border = t.border;
+    let cell_bg = t.bg_elevated;
     div()
         .id(id)
         .role(Role::Group)
         .aria_label(label)
-        .grid()
-        .grid_cols(cells.len() as u16)
+        .flex()
+        .flex_wrap()
+        .gap(px(1.))
+        .bg(border)
         .overflow_hidden()
         .rounded(px(radius()))
         .border_1()
@@ -106,14 +109,17 @@ pub(super) fn strip(
                 )))
                 .flex()
                 .flex_col()
+                .flex_1()
                 .items_center()
                 .gap_0p5()
-                .min_w_0()
+                .min_w(px(108.))
+                .bg(cell_bg)
                 .px_2()
                 .py_3()
-                .when(i > 0, |d| d.border_l_1().border_color(border))
                 .child(
                     div()
+                        .max_w_full()
+                        .truncate()
                         .text_size(px(fs_lg()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(c.value),

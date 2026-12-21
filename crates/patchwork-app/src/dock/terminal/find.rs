@@ -267,7 +267,8 @@ impl Dock {
                 .role(Role::Search)
                 .aria_label("Find in terminal")
                 .flex()
-                .flex_none()
+                .min_w_0()
+                .flex_shrink(1.)
                 .items_center()
                 .gap_1()
                 .pr_1()
@@ -286,7 +287,9 @@ impl Dock {
                                 .text_color(t.text_subtle)
                                 .child(icon(IconName::MagnifyingGlass, 12.)),
                         )
+                        .min_w(px(64.))
                         .w(px(FIELD_W))
+                        .flex_shrink(1.)
                         .aria_label("Find in terminal"),
                 )
                 .child(

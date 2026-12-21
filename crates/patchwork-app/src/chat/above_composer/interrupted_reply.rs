@@ -171,7 +171,9 @@ pub fn resume_row(
     });
     Some(
         div()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .children(retry)

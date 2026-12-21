@@ -102,39 +102,54 @@ impl Canvas {
             .map_or(0, |r| r.notes(&self.project_id).len());
         div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_x_3()
+            .gap_y_1p5()
             .flex_none()
+            .min_w_0()
             .py_3()
-            .px_5()
-            .children(self.file_navigation(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .id("canvas-name")
-                            .text_size(px(fs_lg()))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(name),
-                    )
-                    .children(subtitle.map(|s| {
-                        div()
-                            .truncate()
-                            .text_size(px(fs_sm()))
-                            .text_color(t.text_muted)
-                            .font_features(tabular_figures())
-                            .child(s)
-                    })),
-            )
+            .px_4()
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .flex_none()
+                    .flex_1()
+                    .min_w(px(96.))
+                    .children(self.file_navigation(cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .id("canvas-name")
+                                    .text_size(px(fs_lg()))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .children(subtitle.map(|s| {
+                                div()
+                                    .truncate()
+                                    .text_size(px(fs_sm()))
+                                    .text_color(t.text_muted)
+                                    .font_features(tabular_figures())
+                                    .child(s)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_end()
+                    .gap_1p5()
+                    .min_w_0()
+                    .max_w_full()
                     .when(review > 0, |d| {
                         d.child(
                             patchwork_ui::button("send-review")
@@ -238,8 +253,10 @@ impl Canvas {
         let bar = div()
             .id("canvas-tabs")
             .flex()
+            .flex_wrap()
             .items_center()
-            .flex_none()
+            .min_w_0()
+            .max_w_full()
             .gap_0p5()
             .p(px(3.))
             .rounded(px(radius()))
@@ -265,7 +282,7 @@ impl Canvas {
                     // pointer. The button sets its own hover style; a second one panics.
                     .selected(on)
                     .h(px(26.))
-                    .px_4()
+                    .px_3()
                     .rounded(px(radius_sm()))
                     .text_sm()
                     .text_color(if on { t.text } else { t.text_muted })
@@ -296,9 +313,12 @@ impl Canvas {
             }));
         div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_1()
+            .gap_x_1()
+            .gap_y_1p5()
             .flex_none()
+            .min_w_0()
             // The header above ends in the same space, so the tabs sit evenly between it and the
             // line below.
             .pb_3()
@@ -320,17 +340,28 @@ impl Canvas {
             })
             .when(active == CanvasTab::Code && !self.outside(), |d| {
                 let on = self.blame_on;
-                d.child(div().ml_auto().children(self.conflict_nav(t, cx)))
-                    .child(
-                        patchwork_ui::button("toggle-blame")
-                            .small()
-                            .accessibility_label("Blame")
-                            .toggled(on)
-                            .when(on, |b| b.bg(selected).text_color(fg))
-                            .child(icon(IconName::GitCommit, 14.))
-                            .child("Blame")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_blame(cx))),
-                    )
+                d.child(
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_end()
+                        .gap_1()
+                        .min_w_0()
+                        .max_w_full()
+                        .children(self.conflict_nav(t, cx))
+                        .child(
+                            patchwork_ui::button("toggle-blame")
+                                .small()
+                                .accessibility_label("Blame")
+                                .toggled(on)
+                                .when(on, |b| b.bg(selected).text_color(fg))
+                                .child(icon(IconName::GitCommit, 14.))
+                                .child("Blame")
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_blame(cx))),
+                        ),
+                )
             })
     }
 

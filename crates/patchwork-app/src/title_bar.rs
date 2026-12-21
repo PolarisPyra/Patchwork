@@ -282,7 +282,8 @@ impl RenderOnce for TitleBar {
                     .items_center()
                     .h_full()
                     .justify_between()
-                    .flex_shrink_0()
+                    .min_w_0()
+                    .overflow_hidden()
                     .flex_1()
                     .when(!cfg!(target_family = "wasm"), |bar| {
                         bar.window_control_area(WindowControlArea::Drag)

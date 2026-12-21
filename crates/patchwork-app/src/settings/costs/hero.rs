@@ -102,7 +102,9 @@ pub(super) fn hero(report: &CostReport, by_cost: bool, t: &Theme) -> Div {
         .flex_col()
         .gap_3()
         .w(px(220.))
-        .flex_none()
+        .min_w_0()
+        .max_w_full()
+        .flex_shrink(1.)
         .child(
             div()
                 .flex()

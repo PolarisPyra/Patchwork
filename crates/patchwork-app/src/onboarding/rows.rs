@@ -58,6 +58,8 @@ pub(super) fn choice_row(
         .child(
             div()
                 .flex()
+                .flex_1()
+                .min_w_0()
                 .items_center()
                 .gap_4()
                 .child(

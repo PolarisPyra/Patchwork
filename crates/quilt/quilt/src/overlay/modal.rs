@@ -239,7 +239,8 @@ fn close_if(
 
 impl RenderOnce for Modal {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let viewport = window.viewport_size();
+        let paddings = crate::window::window_paddings(window);
+        let viewport = crate::window::window_inner_size(window);
         let context = if self.keyboard {
             format!("{MODAL_CONTEXT} {MODAL_KEYS_CONTEXT}")
         } else {
@@ -259,7 +260,7 @@ impl RenderOnce for Modal {
                 .absolute()
                 .inset_0()
                 .on_any_mouse_down(move |event, window, cx| {
-                    if event.position.y < dismiss_below_y {
+                    if event.position.y < paddings.top + dismiss_below_y {
                         return;
                     }
                     cx.stop_propagation();
@@ -275,8 +276,8 @@ impl RenderOnce for Modal {
         let mut host = div()
             .id(("quilt-modal", self.layer))
             .absolute()
-            .top_0()
-            .left_0()
+            .top(paddings.top)
+            .left(paddings.left)
             .w(viewport.width)
             .h(viewport.height)
             // A popup in the flow lands in the middle; the caller's style can lay it out otherwise.

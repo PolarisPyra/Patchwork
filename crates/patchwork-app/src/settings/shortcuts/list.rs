@@ -460,8 +460,10 @@ pub fn render(
                     row.child(
                         div()
                             .id("shortcut-inspector")
-                            .flex_none()
+                            .min_w_0()
+                            .flex_shrink(1.)
                             .w(px(300.))
+                            .max_w(gpui::relative(0.45))
                             .overflow_y_scrollbar()
                             .rounded(px(radius()))
                             .border_1()
@@ -572,7 +574,9 @@ fn chips(
     };
     div()
         .flex()
+        .flex_wrap()
         .flex_none()
+        .min_w_0()
         .items_center()
         .gap_1p5()
         .child(bar("shortcut-pages", pages))

@@ -84,6 +84,8 @@ impl ChangesView {
                                 .top(px(9.))
                                 .left(px(11.))
                                 .right_7()
+                                .bottom_1()
+                                .overflow_hidden()
                                 .text_size(px(fs_md()))
                                 .line_height(gpui::rems(1.25))
                                 .text_color(t.text_subtle)
@@ -135,10 +137,11 @@ impl ChangesView {
                                             .color(t.text_on_accent)
                                             .into_any_element()
                                     } else {
-                                        icon(lead_icon, 14.).into_any_element()
+                                        icon(lead_icon, 14.).flex_none().into_any_element()
                                     })
                                     .child(
                                         div()
+                                            .min_w_0()
                                             .truncate()
                                             .child(self.busy.clone().unwrap_or(primary_label)),
                                     ),
@@ -152,6 +155,7 @@ impl ChangesView {
                     .child(
                         patchwork_ui::button("commit-actions")
                             .primary()
+                            .flex_none()
                             .accessibility_label("More actions")
                             .disabled(!menu_enabled)
                             .h_7()
@@ -245,10 +249,13 @@ impl ChangesView {
             .pb_2()
             .child(
                 div()
-                    .h_6()
+                    .min_h_6()
                     .flex()
+                    .flex_wrap()
+                    .min_w_0()
                     .items_center()
-                    .gap_1p5()
+                    .gap_x_1p5()
+                    .gap_y_1()
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
                     .font_features(tabular_figures())

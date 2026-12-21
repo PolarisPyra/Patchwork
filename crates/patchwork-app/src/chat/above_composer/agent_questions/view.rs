@@ -1,4 +1,5 @@
 use quilt::Disableable as _;
+use quilt::ScrollableElement as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*, px};
 use patchwork_ui::icons::{IconName, icon};
@@ -377,12 +378,16 @@ fn choice_panel(
         .py_3()
         .bg(t.bg_editor.opacity(0.35))
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap_x_3()
+        .gap_y_2()
+        .min_w_0()
         .child(
             div()
-                .min_w_0()
+                .flex_1()
+                .min_w(px(100.))
                 .truncate()
                 .text_size(px(fs_xs()))
                 .font_weight(if hint_emphasized {
@@ -399,10 +404,13 @@ fn choice_panel(
         )
         .child(
             div()
+                .ml_auto()
                 .flex()
+                .flex_wrap()
                 .items_center()
+                .justify_end()
                 .gap_2()
-                .flex_none()
+                .max_w_full()
                 .children(back_btn)
                 .child(primary_btn),
         );
@@ -421,8 +429,11 @@ fn choice_panel(
             .child(header)
             .child(
                 div()
+                    .id("choices-list")
                     .w_full()
                     .min_w_0()
+                    .max_h(px(260.))
+                    .overflow_y_scrollbar()
                     .p_2()
                     .flex()
                     .flex_col()

@@ -44,11 +44,21 @@ const PAGE_PAD: f32 = 32.;
 
 /// The dialog's width and height in `window`: as large as it is drawn, leaving a margin round it.
 pub(super) fn dialog_size(window: &Window) -> (f32, f32) {
-    let viewport = window.viewport_size();
+    let viewport = quilt::window_inner_size(window);
     (
-        (f32::from(viewport.width) - 48.).min(1040.),
-        (f32::from(viewport.height) - 48.).min(720.),
+        (f32::from(viewport.width) - 48.).clamp(0., 1040.),
+        (f32::from(viewport.height) - 48.).clamp(0., 720.),
     )
+}
+
+fn responsive_nav_width(dialog_width: f32) -> f32 {
+    NAV_WIDTH
+        .min((dialog_width * 0.32).max(140.))
+        .min((dialog_width * 0.45).max(0.))
+}
+
+fn responsive_page_pad(dialog_width: f32) -> f32 {
+    if dialog_width < 720. { 16. } else { PAGE_PAD }
 }
 
 impl SettingsDialog {
@@ -107,10 +117,13 @@ impl SettingsDialog {
         if !cx.reduce_motion() && controls::flashing() {
             window.request_animation_frame();
         }
+        let (dialog_w, _) = dialog_size(window);
+        let pad = responsive_page_pad(dialog_w);
         // The shortcuts page fills the height and scrolls its own list, so its search stays in view.
         let fills = self.section == "shortcuts";
         let body = div()
             .relative()
+            .min_w_0()
             .when(fills, |d| d.flex().flex_col().flex_1().min_h_0())
             .child(self.pane(window, cx));
         div()
@@ -118,6 +131,7 @@ impl SettingsDialog {
             .flex()
             .flex_col()
             .size_full()
+            .min_w_0()
             .min_h_0()
             .child(
                 div()
@@ -127,6 +141,7 @@ impl SettingsDialog {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
                     .map(|d| {
                         if fills {
@@ -139,8 +154,8 @@ impl SettingsDialog {
                     // The same padding whether the page scrolls or not: Quilt's scrollbar
                     // floats over the content and takes no room, and a page only knows it
                     // overflows after its first draw.
-                    .px(px(PAGE_PAD))
-                    .pb(px(PAGE_PAD))
+                    .px(px(pad))
+                    .pb(px(pad))
                     .children(
                         self.error
                             .clone()
@@ -262,6 +277,8 @@ impl Render for SettingsDialog {
         let list = self.nav_list(window, cx);
         let page_region = self.page_region(cx);
         let (width, height) = dialog_size(window);
+        let nav_width = responsive_nav_width(width);
+        let pad = responsive_page_pad(width);
         let this = cx.entity().downgrade();
         // Quilt's modal holds the focus and keeps Tab inside; Escape stays with `on_key`, which
         // closes a form or the search before the dialog.
@@ -310,7 +327,7 @@ impl Render for SettingsDialog {
                             .flex()
                             .flex_col()
                             .flex_none()
-                            .w(px(NAV_WIDTH))
+                            .w(px(nav_width))
                             .border_r_1()
                             .border_color(t.border)
                             // The popup's `overflow_hidden` clips to a rectangle, so the column
@@ -341,13 +358,15 @@ impl Render for SettingsDialog {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
+                            .min_h_0()
+                            .overflow_hidden()
                             .child(
                                 div()
                                     .flex()
                                     .flex_none()
                                     .items_start()
                                     .gap_3()
-                                    .px(px(PAGE_PAD))
+                                    .px(px(pad))
                                     .pt_6()
                                     .pb_4()
                                     .child(

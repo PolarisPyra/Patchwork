@@ -306,6 +306,7 @@ impl Dock {
             .relative()
             .size_full()
             .min_w_0()
+            .overflow_hidden()
             .cursor_text()
             .on_key_down(cx.listener(Self::on_output_key))
             .on_mouse_down(

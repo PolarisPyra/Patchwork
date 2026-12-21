@@ -22,6 +22,8 @@ pub(super) struct WorkspaceState {
     pub goal_seconds: Option<u64>,
     /// The tasks button, while the turn has a plan.
     pub plan: Option<AnyElement>,
+    pub tight: bool,
+    pub compact_layout: bool,
 }
 
 impl Composer {
@@ -35,6 +37,8 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Div {
         let fg = t.text;
+        let tight = s.tight;
+        let compact = tight || s.compact_layout;
         let name = match &s.project {
             Some((name, _)) => name.clone(),
             None => "No project".to_owned(),
@@ -42,9 +46,9 @@ impl Composer {
         let project = patchwork_ui::button("project")
             .custom(ButtonCustomVariant::new(cx).foreground(fg))
             .accessibility_label(format!("Select project, current: {name}"))
-            .h(px(TRIGGER_H))
+            .h(px(if compact { 26. } else { TRIGGER_H }))
             .min_w_0()
-            .max_w(px(300.))
+            .max_w(px(if tight { 120. } else { 300. }))
             .px_1p5()
             .rounded(px(8.))
             .line_height(px(16.))
@@ -101,30 +105,41 @@ impl Composer {
                 .child(child)
         };
         div()
-            .h_10()
+            .when(compact, |d| d.min_h_8().py_0p5())
+            .when(!compact, |d| d.min_h_10().py_1())
             .flex_none()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_1()
+            .gap_x_1()
+            .when(tight, gpui::Styled::gap_y_0p5)
+            .when(!tight, gpui::Styled::gap_y_1)
             .pl_1()
             .pr_1p5()
             .child(
                 div()
-                    .flex_1()
                     .min_w_0()
+                    .max_w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .when(tight, |d| d.gap_x_1p5().gap_y_0p5())
+                    .when(!tight, |d| d.gap_x_2().gap_y_1())
                     .children(project)
                     .child(small(s.worktree_pick))
                     .children(s.worktree.map(small)),
             )
             .child(
                 div()
-                    .flex_none()
+                    .ml_auto()
+                    .min_w_0()
+                    .max_w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap_2()
                     .children(s.plan)
                     .children(goal)

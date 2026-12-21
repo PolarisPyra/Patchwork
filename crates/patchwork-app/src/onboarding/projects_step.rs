@@ -230,6 +230,7 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
         };
         div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .rounded(px(radius_lg()))
             .bg(t.bg_panel)
@@ -243,10 +244,10 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
                 }
             }))
             .child(
-                Input::new(&this.name)
-                    .xsmall()
+                div()
                     .flex_1()
-                    .aria_label("Project name"),
+                    .min_w(px(140.))
+                    .child(Input::new(&this.name).xsmall().aria_label("Project name")),
             )
             .child(go)
     });
@@ -317,7 +318,7 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
         .flex()
         .flex_col()
         .gap_4()
-        .child(div().flex().gap_3().child(open).child(new))
+        .child(div().flex().flex_wrap().gap_3().child(open).child(new))
         .children(create)
         .when_some(this.project_error.clone(), |d, e| {
             d.child(

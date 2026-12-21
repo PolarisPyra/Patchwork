@@ -284,6 +284,8 @@ pub fn tab_strip(
         .suffix(
             div()
                 .flex()
+                .min_w_0()
+                .flex_shrink(1.)
                 .items_center()
                 .gap_1()
                 .px_2()
@@ -298,6 +300,8 @@ pub fn tab_strip(
     let strip = div()
         .id(SharedString::from(format!("chat-tab-strip-{pane}")))
         .flex_none()
+        .min_w_0()
+        .overflow_hidden()
         .bg(strip_bg)
         .border_b_1()
         .border_color(t.border)
@@ -375,6 +379,8 @@ fn broadcast_pill(t: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
     patchwork_ui::button("chat-broadcast")
         .custom(look)
         .accessibility_label("Sending to every pane. Stop")
+        .min_w_0()
+        .flex_shrink(1.)
         .h_6()
         .px_2()
         .rounded(px(radius()))
@@ -385,12 +391,13 @@ fn broadcast_pill(t: &Theme, cx: &mut Context<Workspace>) -> impl IntoElement {
         .child(
             div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .gap_1p5()
                 .text_size(px(fs_sm()))
-                .child(icon(IconName::PaperPlaneRight, 12.))
-                .child("To every pane")
-                .child(icon(IconName::X, 10.)),
+                .child(icon(IconName::PaperPlaneRight, 12.).flex_none())
+                .child(div().min_w_0().truncate().child("To every pane"))
+                .child(icon(IconName::X, 10.).flex_none()),
         )
         .on_click(cx.listener(|w, _, _, cx| w.toggle_broadcast(cx)))
 }

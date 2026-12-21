@@ -239,6 +239,7 @@ impl Render for HandoffEditor {
         div().flex().flex_col().gap_3().child(body).child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_end()
                 .gap_2()

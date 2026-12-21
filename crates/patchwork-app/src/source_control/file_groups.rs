@@ -152,6 +152,8 @@ pub(super) fn group_header(
             .aria_label(title)
             .h_6()
             .flex()
+            .min_w_0()
+            .overflow_hidden()
             .items_center()
             .gap_1()
             .px_1()
@@ -160,6 +162,7 @@ pub(super) fn group_header(
             .children(actions)
             .child(
                 div()
+                    .flex_none()
                     .min_w_5()
                     .rounded_full()
                     .bg(t.bg_selected_muted)

@@ -182,6 +182,8 @@ pub fn secret_card(
         .id(SharedString::from(format!("secret-{id}")))
         .role(Role::Form)
         .aria_label(a.title.clone())
+        .min_w_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap_2()
@@ -194,6 +196,7 @@ pub fn secret_card(
         .text_size(px(fs_sm()))
         .child(
             div()
+                .min_w_0()
                 .flex()
                 .items_center()
                 .gap_1p5()
@@ -209,7 +212,12 @@ pub fn secret_card(
                 ),
         )
         .when(!a.detail.is_empty(), |d| {
-            d.child(div().text_color(t.text_muted).child(a.detail.clone()))
+            d.child(
+                div()
+                    .min_w_0()
+                    .text_color(t.text_muted)
+                    .child(a.detail.clone()),
+            )
         })
         .child(
             div()
@@ -234,12 +242,15 @@ pub fn secret_card(
             div()
                 .id(SharedString::from(format!("secret-error-{id}")))
                 .role(Role::Alert)
+                .min_w_0()
                 .text_color(t.danger)
                 .child(e.clone())
         }))
         .child(
             div()
+                .min_w_0()
                 .flex()
+                .flex_wrap()
                 .justify_end()
                 .gap_1p5()
                 .child(if busy {

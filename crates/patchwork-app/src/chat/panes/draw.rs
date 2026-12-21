@@ -93,6 +93,7 @@ fn node(
             .flex_basis(relative(0.))
             .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .when(i > 0 && row, gpui::Styled::border_l_1)
             .when(i > 0 && !row, gpui::Styled::border_t_1)
             .border_color(t.border)
@@ -240,6 +241,7 @@ fn pane(
         .flex_1()
         .min_w_0()
         .min_h_0()
+        .overflow_hidden()
         .when(!focused, |d| {
             d.capture_any_mouse_down(cx.listener(move |w, _, _, cx| w.focus_pane(id, cx)))
         })
@@ -292,12 +294,14 @@ fn other_pane(
         // first, so the answer goes to its chat.
         let banner = w
             .approval_banner(cx)
-            .map(|b| div().px(px(16.)).pb(px(12.)).child(b));
+            .map(|b| div().min_w_0().px(px(16.)).pb(px(12.)).child(b));
         div()
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .child(body)
             .children(banner)
             .into_any_element()
@@ -327,55 +331,56 @@ fn quiet(text: &'static str, t: &Theme) -> Empty {
     )
 }
 
-/// How far below the tabs the places to dock a tab start, so a tab dragged along the strip to
-/// reorder it can stray under the strip without lighting them.
-const DOCK_CLEARANCE: f32 = 25.;
-
 /// Where a tab dragged over pane `id` can drop, clear of its tabs: each edge splits the pane
 /// there, and the middle joins its tabs. Each lights up while a tab is over it.
 fn drop_zones(id: PaneId, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let quarter = relative(0.25);
     div()
         .absolute()
-        .top(px(STRIP_HEIGHT + DOCK_CLEARANCE))
-        // The same band on the other three sides, so the places sit evenly in the pane.
-        .left(px(DOCK_CLEARANCE))
-        .right(px(DOCK_CLEARANCE))
-        .bottom(px(DOCK_CLEARANCE))
+        .top(px(STRIP_HEIGHT))
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .p(px(12.))
         .child(
-            zone(id, Zone::Left, t, cx)
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(quarter),
-        )
-        .child(
-            zone(id, Zone::Right, t, cx)
-                .top_0()
-                .bottom_0()
-                .right_0()
-                .w(quarter),
-        )
-        .child(
-            zone(id, Zone::Top, t, cx)
-                .top_0()
-                .left(quarter)
-                .right(quarter)
-                .h(quarter),
-        )
-        .child(
-            zone(id, Zone::Bottom, t, cx)
-                .bottom_0()
-                .left(quarter)
-                .right(quarter)
-                .h(quarter),
-        )
-        .child(
-            zone(id, Zone::Middle, t, cx)
-                .top(quarter)
-                .bottom(quarter)
-                .left(quarter)
-                .right(quarter),
+            div()
+                .relative()
+                .size_full()
+                .child(
+                    zone(id, Zone::Left, t, cx)
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(quarter),
+                )
+                .child(
+                    zone(id, Zone::Right, t, cx)
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(quarter),
+                )
+                .child(
+                    zone(id, Zone::Top, t, cx)
+                        .top_0()
+                        .left(quarter)
+                        .right(quarter)
+                        .h(quarter),
+                )
+                .child(
+                    zone(id, Zone::Bottom, t, cx)
+                        .bottom_0()
+                        .left(quarter)
+                        .right(quarter)
+                        .h(quarter),
+                )
+                .child(
+                    zone(id, Zone::Middle, t, cx)
+                        .top(quarter)
+                        .bottom(quarter)
+                        .left(quarter)
+                        .right(quarter),
+                ),
         )
 }
 

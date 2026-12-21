@@ -368,7 +368,8 @@ impl Render for BranchSwitcherDialog {
 
         div()
             .track_focus(&self.focus)
-            .w(px(WIDTH))
+            .w_full()
+            .min_w_0()
             .bg(t.bg_elevated)
             .rounded(px(radius()))
             .overflow_hidden()

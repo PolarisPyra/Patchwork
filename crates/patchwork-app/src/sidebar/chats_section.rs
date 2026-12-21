@@ -25,6 +25,7 @@ pub(crate) fn chats_section(
     let open = !w.collapsed.contains(CHATS_SECTION);
     let new_chat = patchwork_ui::button("new-single-chat")
         .ghost()
+        .flex_none()
         .size_6()
         .p_0()
         .icon(IconName::Plus)
@@ -61,12 +62,15 @@ pub(crate) fn chats_section(
         .child(
             div()
                 .flex()
+                .flex_1()
+                .min_w_0()
                 .items_center()
                 .gap_1()
                 .child(
                     patchwork_ui::button("toggle-chats-section")
                         .ghost()
                         .small()
+                        .flex_none()
                         .icon(if open {
                             IconName::CaretDown
                         } else {
@@ -83,7 +87,7 @@ pub(crate) fn chats_section(
                             this.toggle_collapsed(CHATS_SECTION, cx);
                         })),
                 )
-                .child("UNASSIGNED CHATS"),
+                .child(div().min_w_0().truncate().child("UNASSIGNED CHATS")),
         )
         .child(new_chat);
     let heading = heading

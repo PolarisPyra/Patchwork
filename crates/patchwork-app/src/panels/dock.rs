@@ -24,9 +24,9 @@ const DETAILS_WIDTH_KEY: &str = "patchwork-details-width";
 /// The narrowest the details start at, before the user has resized them.
 const DETAILS_DEFAULT_MIN: f32 = 420.;
 /// The narrowest the chat is drawn beside the details; a wider kept width gives way to it.
-const CHAT_MIN: f32 = 360.;
+pub(super) const CHAT_MIN: f32 = 360.;
 /// The narrowest the details are drawn, even when that leaves the chat less than [`CHAT_MIN`].
-const DETAILS_LEAST: f32 = 280.;
+pub(super) const DETAILS_LEAST: f32 = 280.;
 /// How long the sizes hold still before they are kept.
 const KEEP_SIZES_AFTER: Duration = Duration::from_millis(500);
 
@@ -128,8 +128,8 @@ impl ChatDock {
 /// The details' width as the user left it, else 46% of the room beside the sidebar, at least
 /// [`DETAILS_DEFAULT_MIN`].
 fn details_width(core: &Core, sidebar_width: f32, window: &Window) -> Pixels {
-    let body =
-        f32::from(window.viewport_size().width) - patchwork_ui::ACTIVITY_BAR_W - sidebar_width;
+    let inner_w = f32::from(quilt::window::window_inner_size(window).width);
+    let body = (inner_w - patchwork_ui::ACTIVITY_BAR_W - sidebar_width).max(0.);
     px(kept_width(core.state(DETAILS_WIDTH_KEY).as_deref())
         .unwrap_or_else(|| (body * 0.46).max(DETAILS_DEFAULT_MIN)))
 }

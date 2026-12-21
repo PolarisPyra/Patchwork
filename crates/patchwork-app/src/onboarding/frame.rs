@@ -37,8 +37,9 @@ fn stepper(this: &Onboarding, cx: &mut Context<Onboarding>) -> impl IntoElement 
         .id("setup-steps")
         .role(Role::Navigation)
         .aria_label("Setup steps")
-        .flex_none()
-        .w_128()
+        .flex_1()
+        .min_w_0()
+        .max_w_128()
         .child(quilt::stepper(this.step, items))
 }
 
@@ -66,8 +67,12 @@ impl Render for Onboarding {
         let header = div()
             .flex_none()
             .flex()
+            .flex_wrap()
             .items_center()
-            .h(px(88.))
+            .gap_x_3()
+            .gap_y_2()
+            .min_h(px(88.))
+            .py_3()
             .px_6()
             .border_b_1()
             .border_color(t.border)
@@ -75,6 +80,7 @@ impl Render for Onboarding {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_3()
@@ -85,6 +91,8 @@ impl Render for Onboarding {
                     )
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(fs_xl()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Patchwork"),
@@ -94,6 +102,7 @@ impl Render for Onboarding {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .justify_end()
@@ -186,7 +195,8 @@ impl Render for Onboarding {
         };
         let footer = div()
             .flex_none()
-            .h(px(84.))
+            .min_h(px(84.))
+            .py_3()
             .border_t_1()
             .border_color(t.border)
             .bg(t.bg_app)
@@ -196,14 +206,16 @@ impl Render for Onboarding {
                     .max_w(px(820.))
                     .mx_auto()
                     .px_6()
-                    .h_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_end()
                     .gap_4()
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
+                            .justify_end()
                             .gap_2()
                             .when(step > 0, |row| {
                                 row.child(
@@ -243,7 +255,7 @@ impl Render for Onboarding {
                                         .disabled(!can_continue)
                                         .accessibility_label(continue_label),
                                 )
-                                .min_w(px(190.))
+                                .min_w(px(140.))
                                 .child(continue_label)
                                 .child(if self.saving {
                                     Spinner::new()

@@ -15,6 +15,8 @@ impl Render for Dock {
             .position(|(key, _)| *key == self.tab)
             .unwrap_or_default();
         let tools = quilt::h_flex()
+            .min_w_0()
+            .overflow_hidden()
             .children(self.header_tools(cx))
             .child(
                 button("zoom-dock")
@@ -65,13 +67,18 @@ impl Render for Dock {
             }));
         quilt::v_flex()
             .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
             .bg(t.bg_panel)
             .child(tabs)
             .child(
                 div()
                     .flex()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
+                    .overflow_hidden()
                     .child(self.panel_body(self.tab, window, cx)),
             )
     }
