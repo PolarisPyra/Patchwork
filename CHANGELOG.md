@@ -3,6 +3,18 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.70] - 2026-12-21
+
+## What's Changed
+* fix(release): run the publish job only for a release, not a preview or nightly by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/814
+* fix(android): a lighter New chat button and a line above the menu footer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/818
+* fix(usage): open the popover at once on known numbers, and keep its times current by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/815
+* fix(composer): stop a running reply only on a second Escape by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/816
+* fix(chat): highlight a folded step strip only over its caret and label by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/817
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.69...26.12.70
+
 ## [26.12.69] - 2026-12-21
 
 ## What's Changed
