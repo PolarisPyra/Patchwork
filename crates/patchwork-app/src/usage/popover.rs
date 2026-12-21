@@ -109,7 +109,7 @@ fn footer(w: &mut Usage, t: &Theme, window: &mut Window, cx: &mut Context<Usage>
                                 .items_center()
                                 .gap_2()
                                 .text_size(px(fs_sm()))
-                                .child(div().flex_none().child(icon(IconName::Gauge, 16.)))
+                                .child(div().flex_none().child(icon(IconName::ChartBar, 15.)))
                                 .child("Usage"),
                         ),
                 )
