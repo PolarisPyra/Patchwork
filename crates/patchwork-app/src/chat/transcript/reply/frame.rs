@@ -473,7 +473,7 @@ fn current_activity(m: &Message) -> Option<String> {
 /// The reply's head line: "Working for 12s" while it streams, else its fold.
 pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let streaming = m.is_streaming();
-    let notes = w.shows_notes(cx);
+    let notes = w.step_view(cx);
     let steps = crate::chat::transcript::message_list::plan_for(w, m, notes)
         .and_then(|plan| plan.steps(m))
         .unwrap_or_else(|| steps_of(m, notes));

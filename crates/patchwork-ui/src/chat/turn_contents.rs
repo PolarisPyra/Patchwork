@@ -91,11 +91,20 @@ const HIDDEN_TOOLS: [&str; 5] = [
     "TaskGet",
 ];
 
+/// How a chat's replies are cut into steps, which depends on the chat and its agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepView {
+    /// Each Patchwork tool is a [`Step::Note`] of its own, as a chat app's dispatcher shows them.
+    pub notes: bool,
+    /// Each thought is a [`Step::Text`] between the calls, for an agent that talks in its
+    /// thoughts rather than in text.
+    pub thoughts: bool,
+}
+
 /// The reply's parts as steps. A reply saved before parts were kept shows its calls, then its text.
-/// With `notes`, each Patchwork tool is a [`Step::Note`] of its own.
 #[must_use]
-pub fn steps_of(message: &Message, notes: bool) -> Vec<Step<'_>> {
-    StepPlan::of(message, notes)
+pub fn steps_of(message: &Message, view: StepView) -> Vec<Step<'_>> {
+    StepPlan::of(message, view)
         .steps(message)
         .unwrap_or_default()
 }
@@ -104,13 +113,15 @@ pub fn steps_of(message: &Message, notes: bool) -> Vec<Step<'_>> {
 #[derive(Debug)]
 pub struct StepPlan {
     steps: Vec<StepAt>,
-    notes: bool,
+    view: StepView,
     shape: [usize; 5],
 }
 
 #[derive(Debug)]
 enum StepAt {
     Text(usize),
+    /// A thought shown as text.
+    Thought(usize),
     WholeText,
     Work(Vec<EntryAt>),
     Agents(Vec<usize>),
@@ -145,7 +156,8 @@ fn shape_of(message: &Message) -> [usize; 5] {
 impl StepPlan {
     /// The steps of `message` as `steps_of` reads them.
     #[must_use]
-    pub fn of(message: &Message, notes: bool) -> Self {
+    pub fn of(message: &Message, view: StepView) -> Self {
+        let notes = view.notes;
         // By id, as a long turn has hundreds of calls to look up.
         let mut tools = std::collections::HashMap::new();
         for (i, t) in message.tools.iter().enumerate() {
@@ -219,6 +231,10 @@ impl StepPlan {
                         if text.trim().is_empty() {
                             continue;
                         }
+                        if view.thoughts {
+                            steps.push(StepAt::Thought(index));
+                            continue;
+                        }
                         EntryAt::Thinking(index)
                     }
                     Part::Tool { id } => match tools.get(id.as_str()) {
@@ -231,15 +247,15 @@ impl StepPlan {
         }
         Self {
             steps,
-            notes,
+            view,
             shape: shape_of(message),
         }
     }
 
-    /// Whether the plan still reads `message` with `notes` as it was made.
+    /// Whether the plan still reads `message` with `view` as it was made.
     #[must_use]
-    pub fn fits(&self, message: &Message, notes: bool) -> bool {
-        self.notes == notes && self.shape == shape_of(message)
+    pub fn fits(&self, message: &Message, view: StepView) -> bool {
+        self.view == view && self.shape == shape_of(message)
     }
 
     /// Every step of `message`, or None when the plan no longer fits it.
@@ -288,6 +304,10 @@ fn step_at<'a>(message: &'a Message, at: &StepAt) -> Option<Step<'a>> {
                     last_text == Some(*index),
                 ))
             }
+            _ => return None,
+        },
+        StepAt::Thought(index) => match message.parts.get(*index)? {
+            Part::Thinking { text, .. } => Step::Text(text.trim()),
             _ => return None,
         },
         StepAt::WholeText => Step::Text(display_text(&message.text, message.status, true)),

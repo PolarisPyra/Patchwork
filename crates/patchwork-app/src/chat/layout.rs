@@ -110,7 +110,7 @@ pub fn focused_chat(
     if !held {
         sync_transcript(w, cx);
     }
-    let notes = w.shows_notes(cx);
+    let notes = w.step_view(cx);
     v.mark_find(w.chat.as_ref(), notes, &w.transcript.user.expanded, cx);
     let body = match &w.chat {
         Some(chat) if held && !chat.messages.is_empty() => div().flex_1().into_any_element(),

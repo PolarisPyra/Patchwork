@@ -453,10 +453,15 @@ impl Workspace {
         self.open_canvas_at(path, root, message, canvas_tab(diff), window, cx);
     }
 
-    pub(crate) fn shows_notes(&self, cx: &gpui::App) -> bool {
-        self.chat
-            .as_ref()
-            .is_some_and(|c| AppState::get(cx).chat_apps.dispatchers.contains(&c.id))
+    /// How the open chat's replies are cut into steps.
+    pub(crate) fn step_view(&self, cx: &gpui::App) -> patchwork_ui::chat::turn_contents::StepView {
+        let Some(chat) = self.chat.as_ref() else {
+            return patchwork_ui::chat::turn_contents::StepView::default();
+        };
+        patchwork_ui::chat::turn_contents::StepView {
+            notes: AppState::get(cx).chat_apps.dispatchers.contains(&chat.id),
+            thoughts: chat.agent.narrates_in_thoughts(),
+        }
     }
 }
 

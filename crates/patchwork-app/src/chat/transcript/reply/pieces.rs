@@ -53,7 +53,7 @@ pub(crate) const TEXT_PER_PIECE: usize = 600;
 #[must_use]
 pub fn pieces_of(
     w: &crate::chat::ChatUi,
-    notes: bool,
+    notes: patchwork_ui::chat::turn_contents::StepView,
     compact: bool,
     m: &Message,
 ) -> (Vec<Piece>, StepPlan) {
@@ -165,7 +165,7 @@ pub(super) fn goal_cleared(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
-    let notes = w.shows_notes(cx);
+    let notes = w.step_view(cx);
     let text = crate::chat::transcript::message_list::plan_for(w, m, notes)
         .and_then(|plan| plan.steps(m))
         .unwrap_or_else(|| steps_of(m, notes))

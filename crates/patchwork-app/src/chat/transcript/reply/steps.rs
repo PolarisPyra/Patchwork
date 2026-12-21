@@ -37,7 +37,7 @@ pub(super) fn reply_step(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
-    let notes = w.shows_notes(cx);
+    let notes = w.step_view(cx);
     let step = match crate::chat::transcript::message_list::plan_for(w, m, notes) {
         Some(plan) => plan.step(m, i),
         None => steps_of(m, notes).into_iter().nth(i),

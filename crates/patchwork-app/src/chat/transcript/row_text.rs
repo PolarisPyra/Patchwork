@@ -15,11 +15,15 @@ use super::message_list::{Piece, Row};
 pub struct RowTexts {
     rows: Vec<(usize, Piece)>,
     messages: Vec<Arc<Message>>,
-    notes: bool,
+    notes: patchwork_ui::chat::turn_contents::StepView,
 }
 
 impl RowTexts {
-    pub fn new(rows: &[Row], messages: Vec<Arc<Message>>, notes: bool) -> Self {
+    pub fn new(
+        rows: &[Row],
+        messages: Vec<Arc<Message>>,
+        notes: patchwork_ui::chat::turn_contents::StepView,
+    ) -> Self {
         Self {
             rows: rows.iter().map(|row| (row.message, row.piece)).collect(),
             messages,

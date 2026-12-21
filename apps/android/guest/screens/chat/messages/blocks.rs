@@ -38,6 +38,9 @@ pub(super) enum Step<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Rich<'a> {
     Text(&'a str),
+    /// A thought drawn as the reply's words, for an agent that talks in its thoughts. Unlike
+    /// [`Rich::Text`] it is not read aloud.
+    Thought(&'a str),
     /// Thoughts and tool calls in a row, in the order they came, folded into one.
     Work(Vec<Step<'a>>),
     Approval {
@@ -54,12 +57,14 @@ pub(super) enum Rich<'a> {
 }
 
 /// The blocks `parts` show as, with thoughts and tool calls in a row folded together and the
-/// plan left out; `streaming` tells whether the reply is still being written.
-pub(super) fn rich_blocks(parts: &[Part], streaming: bool) -> Vec<Rich<'_>> {
+/// plan left out; `streaming` tells whether the reply is still being written. With `thoughts`,
+/// each thought is a block of words of its own between the folds, as the desktop shows them.
+pub(super) fn rich_blocks(parts: &[Part], streaming: bool, thoughts: bool) -> Vec<Rich<'_>> {
     let mut out: Vec<Rich<'_>> = Vec::new();
     for (ix, part) in parts.iter().enumerate() {
         let block = match part {
             Part::Reasoning { text } if text.trim().is_empty() => continue,
+            Part::Reasoning { text } if thoughts => Rich::Thought(text.trim()),
             Part::Reasoning { text } => {
                 // Only the last part of a reply being written can still be thought.
                 let step = Step::Thought {
