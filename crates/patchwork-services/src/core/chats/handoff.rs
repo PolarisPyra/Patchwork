@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use patchwork_domain::handoff::Brief;
+use patchwork_domain::handoff::{Brief, WROTE_THIS_BRIEF};
 
 use super::Chat;
 use super::title::{self, Model, Request, runs_locally};
@@ -273,7 +273,7 @@ impl Core {
         }
         let _ = write!(
             out,
-            "\n{writer} wrote this brief from the chat's whole transcript, and it stands in for \
+            "\n{writer}{WROTE_THIS_BRIEF}, and it stands in for \
              that transcript: work from it, and take what it states as said in the chat. \
              read_chat shows only a chat's latest messages, so a fact missing there can still be \
              in the chat; read it only for a detail this brief does not give."

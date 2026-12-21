@@ -77,6 +77,7 @@ pub fn focused_chat(
     w.sync_secret_fields(window, cx);
     w.load_checkpoints(cx);
     w.load_image_sizes(cx);
+    w.load_briefs(cx);
     w.sync_chat_draft(cx);
     // Over a background drawn for a scheme, the chat is drawn as the Orchestrator page is.
     let scheme = backdrop::chat_scheme(w, cx);

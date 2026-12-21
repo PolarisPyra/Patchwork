@@ -26,8 +26,8 @@ use quilt::{ShimmerText, Skeleton};
 use super::Composer;
 use crate::chat::host::ChatEvent;
 
-/// How many lines of a brief show until it is expanded.
-const COLLAPSED_LINES: f32 = 6.;
+/// How many lines of a brief show until it is expanded, here and in a sent message.
+pub(crate) const COLLAPSED_LINES: f32 = 6.;
 
 /// The sections a brief is written in, which the placeholder is shaped after.
 const SECTIONS: usize = 4;
