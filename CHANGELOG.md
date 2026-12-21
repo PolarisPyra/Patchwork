@@ -3,6 +3,14 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.74] - 2026-12-21
+
+## What's Changed
+* fix(ui): keep panes, toolbars, dialogs and the narrow composer usable at every window size by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/826
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.73...26.12.74
+
 ## [26.12.73] - 2026-12-21
 
 ## What's Changed
