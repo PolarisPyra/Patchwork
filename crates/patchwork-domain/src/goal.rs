@@ -1,6 +1,18 @@
 //! Telling the messages the app sends on its own from work for the agent.
 
-use crate::provider::{GoalCommand, goal_command, is_compact_command};
+use crate::provider::{AgentKind, GoalCommand, goal_command, is_compact_command};
+
+/// Why `agent` cannot take a `/goal`, or None when it can.
+///
+/// Antigravity has no goals of its own, and the transcript review that stands in for them keeps
+/// an open-ended goal running long after the agent reports it done.
+#[must_use]
+pub fn goal_unavailable(agent: AgentKind) -> Option<&'static str> {
+    (agent == AgentKind::Antigravity).then_some(
+        "Goals are off in Antigravity chats for now: Antigravity has no goals of its own, and \
+         Patchwork's review cannot yet tell when its work is done, so a goal would not end.",
+    )
+}
 
 /// How the message that carries a goal on starts.
 pub const CONTINUE: &str = "Continue working toward the goal: ";

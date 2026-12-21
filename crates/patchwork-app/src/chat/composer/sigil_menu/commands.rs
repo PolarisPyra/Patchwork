@@ -268,7 +268,11 @@ pub(super) fn commands(agent: AgentKind, provider: &[ProviderSlashCommand]) -> V
         .iter()
         .map(|&(name, description, _)| Item {
             name: name.into(),
-            description: description.into(),
+            description: (name == "/goal")
+                .then(|| patchwork_domain::goal::goal_unavailable(agent))
+                .flatten()
+                .unwrap_or(description)
+                .into(),
         })
         .chain(provider.iter().filter_map(|c| {
             let name = c.name.strip_prefix('/').unwrap_or(&c.name);

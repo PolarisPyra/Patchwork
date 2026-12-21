@@ -374,6 +374,17 @@ impl Core {
         } else {
             text
         };
+        // A goal the agent cannot be held to is refused before anything is stored.
+        if matches!(
+            provider::goal_command(&text),
+            Some(provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)
+        ) && let Some(reason) = self
+            .store
+            .chat(chat_id)
+            .and_then(|chat| patchwork_domain::goal::goal_unavailable(chat.agent))
+        {
+            return Err(reason.into());
+        }
         // Refused before anything is stored: a turn still starting has no agent to write to.
         if self.runner.is_starting(chat_id) {
             return Err(crate::core::orchestration::turn::start::STILL_STARTING.into());
