@@ -55,7 +55,9 @@ impl Workspace {
         // The sidebar shares the room beside the activity bar with the page. The kit's group
         // keeps its width and draws the edge that drags it; a narrow window gives it at most
         // half the room, and the width set by dragging comes back as the window widens.
-        let beside = f32::from(window.viewport_size().width) - patchwork_ui::ACTIVITY_BAR_W;
+        let beside = (f32::from(quilt::window::window_inner_size(window).width)
+            - patchwork_ui::ACTIVITY_BAR_W)
+            .max(0.);
         let sidebar = self.sidebar_view().map(|_| {
             self.sidebar
                 .clone()
@@ -66,6 +68,13 @@ impl Workspace {
         if chat_shown {
             self.sync_details(cx);
         }
+        let main_min = if chat_shown && !self.chat_dock.details.read(cx).is_empty() {
+            dock::CHAT_MIN + dock::DETAILS_LEAST + 1.
+        } else if chat_shown {
+            dock::CHAT_MIN
+        } else {
+            0.
+        };
         let page: Vec<AnyElement> = orchestrating
             .then(|| self.home_panel(cx).into_any_element())
             .into_iter()
@@ -78,6 +87,8 @@ impl Workspace {
         keys::window_keys(root, cx)
             .relative()
             .size_full()
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .bg(t.bg_app)
@@ -94,20 +105,20 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
+                    .overflow_hidden()
                     .child(self.activity_bar(cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(crate::sidebar::sidebar_split(
-                                &self.sidebar_split,
-                                sidebar,
-                                page,
-                                beside,
-                                t.accent.opacity(0.4),
-                            )),
-                    ),
+                    .child(div().flex_1().min_w_0().min_h_0().overflow_hidden().child(
+                        crate::sidebar::sidebar_split(
+                            &self.sidebar_split,
+                            sidebar,
+                            page,
+                            beside,
+                            main_min,
+                            t.accent.opacity(0.4),
+                        ),
+                    )),
             )
             .child(
                 self.status_region.clone().cached(

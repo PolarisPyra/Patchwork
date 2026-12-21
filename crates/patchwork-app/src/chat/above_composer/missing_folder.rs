@@ -124,10 +124,13 @@ pub fn missing_folder(w: &mut Workspace, t: &Theme, cx: &mut Context<Workspace>)
             .child(
                 div()
                     .flex()
-                    .h_9()
+                    .flex_wrap()
+                    .min_h_9()
+                    .py_1()
                     .min_w_0()
                     .items_center()
-                    .gap_2()
+                    .gap_x_2()
+                    .gap_y_1()
                     // The strip's `overflow_hidden` clips to a rectangle, so the row rounds its
                     // own corners to match the strip's.
                     .rounded(px(radius_sm()))
@@ -140,8 +143,8 @@ pub fn missing_folder(w: &mut Workspace, t: &Theme, cx: &mut Context<Workspace>)
                     )
                     .child(
                         div()
-                            .flex_none()
-                            .whitespace_nowrap()
+                            .min_w_0()
+                            .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text)
                             .child("Folder not found"),
@@ -157,8 +160,10 @@ pub fn missing_folder(w: &mut Workspace, t: &Theme, cx: &mut Context<Workspace>)
                             .child(path),
                     )
                     .child(
-                        strip_action("change-folder", "Change folder", t)
-                            .on_click(cx.listener(|w, _, _, cx| w.relocate_project(cx))),
+                        div().ml_auto().flex_none().child(
+                            strip_action("change-folder", "Change folder", t)
+                                .on_click(cx.listener(|w, _, _, cx| w.relocate_project(cx))),
+                        ),
                     ),
             ),
     )

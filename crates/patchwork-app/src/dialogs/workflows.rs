@@ -142,11 +142,14 @@ impl Render for WorkflowPicker {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_4()
                     .child(
                         div()
                             .w(px(210.))
-                            .flex_none()
+                            .min_w(px(160.))
+                            .max_w_full()
+                            .flex_shrink(1.)
                             .flex()
                             .flex_col()
                             .gap_1()
@@ -155,7 +158,7 @@ impl Render for WorkflowPicker {
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(200.))
                             .flex()
                             .flex_col()
                             .gap_2()
@@ -184,6 +187,7 @@ impl Render for WorkflowPicker {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_end()
                     .gap_2()

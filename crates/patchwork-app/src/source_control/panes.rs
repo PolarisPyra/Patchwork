@@ -124,58 +124,74 @@ impl ChangesView {
             .aria_label(title)
             .flex()
             .flex_col()
+            .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .when(title == "Graph", |d| d.border_t_1().border_color(t.border))
             .map(|d| if open { d.flex_1() } else { d.flex_none() })
             .child(
                 Collapsible::new()
                     .open(open)
+                    .min_w_0()
                     .min_h_0()
                     .when(open, Styled::flex_1)
                     .child(
-                        div().h_6().flex_none().flex().items_center().pr_2().child(
-                            patchwork_ui::button(SharedString::from(format!("pane:{title}")))
-                                .ghost()
-                                .accessibility_label(title)
-                                .h_auto()
-                                .flex_1()
-                                .flex_shrink(1.)
-                                .min_w_0()
-                                .px_1()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.text)
-                                .aria_expanded(open)
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .text_size(px(fs_sm()))
-                                        .child(icon(caret, 12.))
-                                        .child(title)
-                                        .when(
-                                            title == "Changes" && !self.reviewed.is_empty(),
-                                            |row| {
-                                                row.child(div().text_color(t.text_muted).child(
-                                                    format!(
-                                                        "{} of {} reviewed",
-                                                        self.reviewed.len(),
-                                                        self.host.changes(cx).len()
-                                                    ),
-                                                ))
-                                            },
-                                        ),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if title == "Graph" {
-                                        this.graph_open = !this.graph_open;
-                                    } else {
-                                        this.changes_open = !this.changes_open;
-                                    }
-                                    cx.notify();
-                                })),
-                        ),
+                        div()
+                            .h_6()
+                            .flex_none()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .flex()
+                            .items_center()
+                            .pr_2()
+                            .child(
+                                patchwork_ui::button(SharedString::from(format!("pane:{title}")))
+                                    .ghost()
+                                    .accessibility_label(title)
+                                    .h_auto()
+                                    .flex_1()
+                                    .flex_shrink(1.)
+                                    .min_w_0()
+                                    .px_1()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text)
+                                    .aria_expanded(open)
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .text_size(px(fs_sm()))
+                                            .child(icon(caret, 12.).flex_none())
+                                            .child(div().min_w_0().truncate().child(title))
+                                            .when(
+                                                title == "Changes" && !self.reviewed.is_empty(),
+                                                |row| {
+                                                    row.child(
+                                                        div()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_color(t.text_muted)
+                                                            .child(format!(
+                                                                "{} of {} reviewed",
+                                                                self.reviewed.len(),
+                                                                self.host.changes(cx).len()
+                                                            )),
+                                                    )
+                                                },
+                                            ),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if title == "Graph" {
+                                            this.graph_open = !this.graph_open;
+                                        } else {
+                                            this.changes_open = !this.changes_open;
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .content(body),
             )
@@ -333,9 +349,11 @@ impl Render for ChangesView {
         let changes_body = div()
             .relative()
             .flex_1()
+            .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .child(
-                div().size_full().pr_2().child(
+                div().size_full().min_w_0().pr_2().child(
                     list(self.list.state().clone(), {
                         let entry = std::rc::Rc::clone(&entry);
                         move |ix, window, cx| entry(ix, window, cx)
@@ -351,9 +369,11 @@ impl Render for ChangesView {
         let graph_body = div()
             .flex()
             .flex_col()
+            .min_w_0()
+            .overflow_hidden()
             .when(has_project, |pane| {
                 pane.child(
-                    div().px_2().py_1().flex_none().child(
+                    div().px_2().py_1().flex_none().min_w_0().child(
                         patchwork_ui::editor::Input::new(&self.log_search)
                             .cleanable(true)
                             .aria_label("Search commit messages or use author:name"),
@@ -362,6 +382,7 @@ impl Render for ChangesView {
             })
             .relative()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .child(
                 div()
@@ -414,7 +435,9 @@ impl Render for ChangesView {
         let on_open = view.clone();
         div()
             .flex_1()
+            .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .child(
@@ -422,13 +445,15 @@ impl Render for ChangesView {
                     .mt_1p5()
                     .h_8()
                     .flex_none()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap_1()
                     .px_3()
                     .text_size(px(fs_md()))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Source control")
+                    .child(div().flex_1().min_w_0().truncate().child("Source control"))
                     .child(
                         div()
                             .flex()
@@ -469,7 +494,16 @@ impl Render for ChangesView {
                             }),
                     ),
             )
-            .child(div().flex_1().min_h_0().child(panes))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(panes),
+            )
             .into_any_element()
     }
 }

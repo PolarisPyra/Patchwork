@@ -62,10 +62,13 @@ pub fn in_terminal(w: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Opt
                     .id("in-terminal")
                     .role(Role::Status)
                     .flex()
-                    .h_9()
+                    .flex_wrap()
+                    .min_h_9()
+                    .py_1()
                     .min_w_0()
                     .items_center()
-                    .gap_2()
+                    .gap_x_2()
+                    .gap_y_1()
                     // The strip's `overflow_hidden` clips to a rectangle, so the row rounds its
                     // own corners to match the strip's.
                     .rounded(px(radius_sm()))
@@ -78,8 +81,8 @@ pub fn in_terminal(w: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Opt
                     )
                     .child(
                         div()
-                            .flex_none()
-                            .whitespace_nowrap()
+                            .min_w_0()
+                            .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.text)
                             .child(format!("Continued in {cli}")),
@@ -94,8 +97,10 @@ pub fn in_terminal(w: &Workspace, t: &Theme, cx: &mut Context<Workspace>) -> Opt
                             .child("Exit it in the terminal, then bring the chat back here"),
                     )
                     .child(
-                        strip_action("bring-back-from-cli", "Bring back", t)
-                            .on_click(cx.listener(|w, _, _, cx| w.bring_back_from_cli(cx))),
+                        div().ml_auto().flex_none().child(
+                            strip_action("bring-back-from-cli", "Bring back", t)
+                                .on_click(cx.listener(|w, _, _, cx| w.bring_back_from_cli(cx))),
+                        ),
                     ),
             ),
     )

@@ -563,6 +563,7 @@ pub fn run() -> i32 {
         let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(bounds),
+                window_min_size: Some(size(logical(480), logical(360))),
                 titlebar: Some(TitlebarOptions {
                     title: Some(app_title().into()),
                     appears_transparent: true,

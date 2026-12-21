@@ -1,5 +1,5 @@
 //! Geometry shared by the frame, app bars and full-window overlays.
-use gpui::{Corners, Decorations, Edges, Pixels, Window, px};
+use gpui::{Corners, Decorations, Edges, Pixels, Size, Window, px, size};
 
 pub const TITLE_BAR_HEIGHT: Pixels = px(34.);
 
@@ -40,4 +40,15 @@ pub fn window_paddings(window: &Window) -> Edges<Pixels> {
         left: side(tiling.left),
         right: side(tiling.right),
     }
+}
+
+/// The window's drawable area inside any client-drawn shadow insets.
+#[must_use]
+pub fn window_inner_size(window: &Window) -> Size<Pixels> {
+    let viewport = window.viewport_size();
+    let paddings = window_paddings(window);
+    size(
+        (viewport.width - paddings.left - paddings.right).max(px(0.)),
+        (viewport.height - paddings.top - paddings.bottom).max(px(0.)),
+    )
 }

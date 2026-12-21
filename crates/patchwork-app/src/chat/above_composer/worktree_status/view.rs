@@ -95,7 +95,9 @@ pub fn worktree_strip(
         .custom(ButtonCustomVariant::new(cx).foreground(fg))
         .accessibility_label(label.clone())
         .when(can_open, |b| b.aria_expanded(open))
-        .flex_none()
+        .flex_shrink(1.)
+        .min_w_0()
+        .max_w_full()
         .h_auto()
         .px_0()
         .line_height(px(16.))
@@ -103,6 +105,7 @@ pub fn worktree_strip(
         .child(
             div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .gap_1p5()
                 .text_size(px(fs_xs()))
@@ -176,6 +179,8 @@ pub fn worktree_strip(
         .p_0()
         .gap_2()
         .min_w_0()
+        .max_w_full()
+        .flex_wrap()
         .flex_shrink(1.)
         // Its buttons keep their own look and height, which hosting them as sized controls
         // would replace with the bar's.
@@ -296,6 +301,8 @@ pub fn worktree_strip(
     let actions = (can_queue && off_branch.is_none()).then(|| {
         div()
             .flex()
+            .flex_wrap()
+            .min_w_0()
             .justify_end()
             .gap_2()
             .px_2p5()

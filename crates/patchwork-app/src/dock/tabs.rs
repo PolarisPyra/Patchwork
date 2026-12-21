@@ -62,6 +62,8 @@ impl Dock {
                     patchwork_ui::button("terminal-chooser")
                         .ghost()
                         .accessibility_label("Open terminals")
+                        .min_w_0()
+                        .flex_shrink(1.)
                         .h(px(TOOL))
                         .px_1p5()
                         .rounded(px(radius_sm()))
@@ -69,13 +71,13 @@ impl Dock {
                         .child(
                             div()
                                 .flex()
+                                .min_w_0()
                                 .items_center()
                                 .gap_1p5()
                                 .text_size(px(fs_md()))
-                                .child(icon(IconName::TerminalWindow, 14.))
-                                // Wide enough for "Starting…" and "Terminal" alike, so the swap holds still.
-                                .child(div().min_w_16().max_w(px(140.)).truncate().child(name))
-                                .child(icon(IconName::CaretDown, 11.)),
+                                .child(icon(IconName::TerminalWindow, 14.).flex_none())
+                                .child(div().min_w_0().max_w(px(140.)).truncate().child(name))
+                                .child(icon(IconName::CaretDown, 11.).flex_none()),
                         )
                         .dropdown_menu_with_anchor(
                             gpui::Anchor::TopRight,
@@ -149,6 +151,8 @@ impl Dock {
                     patchwork_ui::button("output-log")
                         .ghost()
                         .small()
+                        .min_w_0()
+                        .flex_shrink(1.)
                         .accessibility_label(format!("Log: {}", name.as_deref().unwrap_or("none")))
                         .label(name.unwrap_or_else(|| "No logs yet".into()))
                         .dropdown_caret(true)
@@ -168,6 +172,8 @@ impl Dock {
                         patchwork_ui::button("output-level")
                             .ghost()
                             .small()
+                            .min_w_0()
+                            .flex_shrink(1.)
                             .accessibility_label(format!("{} log level: {current}", channel.name))
                             .label(current)
                             .dropdown_caret(true)
@@ -236,6 +242,7 @@ impl Dock {
                     .child(
                         div()
                             .id(("shell-tab-label", id as usize))
+                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .when(exited, |d| d.line_through().opacity(0.6))
@@ -274,6 +281,8 @@ impl Dock {
             .small()
             .max_width(px(200.))
             .flex_none()
+            .min_w_0()
+            .overflow_hidden()
             .bg(t.bg_panel)
             .when_some(selected, TabBar::selected_index)
             .children(tabs)

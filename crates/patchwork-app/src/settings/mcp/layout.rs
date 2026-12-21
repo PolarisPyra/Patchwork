@@ -163,10 +163,18 @@ pub fn render(
     );
     let tools = div()
         .flex()
+        .flex_wrap()
+        .min_w_0()
         .items_center()
         .gap_2()
         .child(picker)
-        .child(search_box(search).min_w_0().w(px(208.)))
+        .child(
+            search_box(search)
+                .min_w(px(120.))
+                .w(px(208.))
+                .max_w_full()
+                .flex_shrink(1.),
+        )
         .child(
             patchwork_ui::button("mcp-add")
                 .accessibility_label("Add server")

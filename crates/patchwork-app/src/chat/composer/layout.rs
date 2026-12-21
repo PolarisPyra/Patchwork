@@ -17,7 +17,7 @@ use quilt::ScrollableElement as _;
 use patchwork_ui::{fs_lg, fs_xs, line_height, radius_xl, theme};
 use patchwork_ui::text::format_tokens;
 
-use super::draft::{Composer, PLACEHOLDER};
+use super::draft::{Composer, ComposerWidth, PLACEHOLDER};
 use super::background::Tasks;
 use super::plan::TurnPlan;
 use super::queued::Queued;
@@ -156,21 +156,31 @@ impl Composer {
         let turn_plan = chat.and_then(TurnPlan::of);
         let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
         let (task_button, checklist) = self.plan_parts(turn_plan, &t, cx);
+        let inner = quilt::window::window_inner_size(window);
+        let (inner_w, inner_h) = (f32::from(inner.width), f32::from(inner.height));
+        let measured_w = self.motion.card_width.get();
+        let width = if measured_w > 0.5 {
+            ComposerWidth::of(measured_w)
+        } else {
+            ComposerWidth::from_window(inner_w)
+        };
+        let (composer_wide, composer_compact) = {
+            let settings = &AppState::get(cx).settings;
+            (settings.composer_wide, settings.composer_compact)
+        };
         let row = WorkspaceState {
             project,
             worktree_pick,
             worktree,
             goal_seconds,
             plan: task_button,
+            tight: width.is_tight(),
+            compact_layout: composer_compact,
         };
         let queued = self.queued_list(&queued, working, &t, cx);
         let editor = self.editor.read(cx);
         let empty = editor.content.trim().is_empty() && self.attachments.is_empty();
         let draft_words = editor.content.split_whitespace().count();
-        let (composer_wide, composer_compact) = {
-            let settings = &AppState::get(cx).settings;
-            (settings.composer_wide, settings.composer_compact)
-        };
         let editor_focus = editor.focus_handle(cx);
         let editor_scroll = editor.scroll.clone();
         let answering = host.answering(cx);
@@ -240,13 +250,14 @@ impl Composer {
             queue_next,
             can_compact,
             compact_layout: composer_compact,
+            width,
             draft_words,
         };
         let tasks = host
             .chat(cx)
             .map(|chat| Tasks::of(chat, &host.tasks_listed_elsewhere(cx)))
             .unwrap_or_default();
-        let tasks = self.tasks_chip(&tasks, &t, cx);
+        let tasks = self.tasks_chip(&tasks, width, &t, window, cx);
         if goal_active {
             self.tick_each_second(cx);
         }
@@ -340,14 +351,37 @@ impl Composer {
         let card_radius = radius_xl();
         let draft_size = fs_lg();
         let line = line_height(draft_size);
-        let available = (f32::from(window.viewport_size().height) * 0.45).max(line * 2.);
+        let short_window = inner_h < 500.;
+        let compact_editor = composer_compact || width.is_tight() || short_window;
+        let height_share = if short_window { 0.35 } else { 0.45 };
+        let available = (inner_h * height_share).max(line * 2.);
         let height = if self.expanded {
             available
         } else {
             (line * 13.).min(available)
         };
+        let card_width = Rc::clone(&self.motion.card_width);
+        let width_probe = canvas(
+            move |bounds, window, _| {
+                let next = f32::from(bounds.size.width);
+                let prev = card_width.get();
+                if (next - prev).abs() > 0.5 {
+                    let changed = prev <= 0.5 || ComposerWidth::of(next) != ComposerWidth::of(prev);
+                    card_width.set(next);
+                    if changed {
+                        window.refresh();
+                    }
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         let card = div()
             .relative()
+            .min_w_0()
             .flex()
             .flex_col()
             .cursor_text()
@@ -359,6 +393,7 @@ impl Composer {
                 t.border_tint()
             })
             .bg(t.bg_tint())
+            .child(width_probe)
             .children(sigil_menu)
             .children(attached)
             .child(
@@ -374,7 +409,7 @@ impl Composer {
                             .min_w_0()
                             .min_h(px(if self.expanded {
                                 height
-                            } else if composer_compact {
+                            } else if compact_editor {
                                 line * 1.5
                             } else {
                                 line * 2.
@@ -382,8 +417,8 @@ impl Composer {
                             .max_h(px(height))
                             .overflow_y_scroll()
                             .track_scroll(&editor_scroll)
-                            .when(composer_compact, |editor| editor.px_2p5().pt_1p5().pb_0p5())
-                            .when(!composer_compact, |editor| editor.px_3().pt_2p5().pb_0p5())
+                            .when(compact_editor, |editor| editor.px_2p5().pt_1p5().pb_0p5())
+                            .when(!compact_editor, |editor| editor.px_3().pt_2p5().pb_0p5())
                             .text_size(px(draft_size))
                             .line_height(px(line))
                             // The field is only as tall as its text; a right-click on the box around it
@@ -418,6 +453,7 @@ impl Composer {
         let frame = div()
             .id("composer-frame")
             .relative()
+            .min_w_0()
             .flex()
             .flex_col()
             .rounded(px(card_radius + 4.))
@@ -543,7 +579,9 @@ impl Composer {
         let usage = usage.map(|usage| {
             div()
                 .mb_1p5()
-                .px_4()
+                .when(width.is_tight(), gpui::Styled::px_1p5)
+                .when(width.is_dense() && !width.is_tight(), gpui::Styled::px_2)
+                .when(!width.is_dense(), gpui::Styled::px_4)
                 .flex()
                 .min_w_0()
                 .text_size(px(fs_xs()))
@@ -558,6 +596,7 @@ impl Composer {
             .role(Role::Group)
             .aria_label("Composer")
             .w_full()
+            .min_w_0()
             .max_w(px(max_width))
             .mx_auto()
             .flex()

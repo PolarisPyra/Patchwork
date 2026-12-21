@@ -179,7 +179,10 @@ pub(super) fn foot(
         out.push(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
+                .gap_y_1()
+                .min_w_0()
                 .when(streaming, gpui::Styled::invisible)
                 .child({
                     let window = cx.entity().downgrade();
@@ -495,8 +498,11 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
             // A row, so the fold's button takes its words' width and starts where "Working for"
             // did, not stretched across with its words in the middle.
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_x_3()
+            .gap_y_1()
+            .min_w_0()
             .mb_1p5()
             .border_b_1()
             .border_color(t.border)
@@ -510,8 +516,11 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
             div()
                 .id(SharedString::from(format!("status-{}", m.id)))
                 .role(Role::Status)
-                .h_6()
+                .min_h_6()
+                .min_w_0()
+                .max_w_full()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_1p5()
                 .text_size(px(fs_md()))
@@ -530,7 +539,13 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
                         .get(&m.id)
                         .map(|(_, notice)| notice_text(notice))
                         .or_else(|| current_activity(m))
-                        .map(|text| div().text_color(t.text_subtle).child(text)),
+                        .map(|text| {
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(t.text_subtle)
+                                .child(text)
+                        }),
                 )
                 .into_any_element(),
         )

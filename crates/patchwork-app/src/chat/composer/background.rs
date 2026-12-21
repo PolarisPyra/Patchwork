@@ -12,7 +12,9 @@ use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use quilt::overlay::Popover;
 use quilt::ScrollableElement as _;
-use gpui::{Anchor, AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px, relative};
+use gpui::{
+    Anchor, AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px, relative,
+};
 use patchwork_client::local::core::chats::{
     ApprovalStatus, BackgroundTask, Chat, Part, StepStatus, TaskStatus,
 };
@@ -22,7 +24,7 @@ use patchwork_ui::{Theme, fs_sm, fs_xs, radius};
 use patchwork_services::platform::now_ms;
 
 use super::chips::trigger;
-use super::draft::Composer;
+use super::draft::{Composer, ComposerWidth};
 use crate::chat::host::ChatEvent;
 use crate::chat::transcript::reply::background_tasks::{elapsed, kind_label};
 
@@ -210,7 +212,9 @@ impl Composer {
     pub(super) fn tasks_chip(
         &mut self,
         tasks: &Tasks,
+        width: ComposerWidth,
         t: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if tasks.is_empty() {
@@ -258,17 +262,26 @@ impl Composer {
         } else {
             t.text_muted
         };
+        let label = status_label(tasks.reply.as_ref(), live, stopped, elapsed_ms);
+        let dense = width.is_dense();
+        let label_max_w = match width {
+            ComposerWidth::Wide => None,
+            ComposerWidth::Narrow => Some(120.),
+            ComposerWidth::Tight => Some(82.),
+            ComposerWidth::UltraTight => Some(58.),
+        };
         let button = trigger(
             "background-tasks",
             status_aria(tasks.reply.as_ref(), live, stopped),
             div()
                 .child(div().flex_none().child(lead))
-                .child(div().flex_none().child(status_label(
-                    tasks.reply.as_ref(),
-                    live,
-                    stopped,
-                    elapsed_ms,
-                )))
+                .child(
+                    div()
+                        .min_w_0()
+                        .when_some(label_max_w, |d, w| d.max_w(px(w)))
+                        .truncate()
+                        .child(label.clone()),
+                )
                 .child(
                     icon(
                         if open {
@@ -281,12 +294,17 @@ impl Composer {
                     .flex_none()
                     .text_color(t.text_muted),
                 ),
+            dense,
             t,
             cx,
         )
+        .flex_shrink(1.)
+        .when(dense, |b| b.tooltip(label))
         .text_color(text_color);
         let body = open.then(|| self.tasks_body(tasks, now, t, cx));
         let composer = cx.entity().downgrade();
+        let popover_w = (f32::from(quilt::window::window_inner_size(window).width) - 24.)
+            .clamp(200., POPOVER_W);
         Some(
             Popover::new("background-tasks-popover")
                 .anchor(Anchor::BottomRight)
@@ -299,7 +317,7 @@ impl Composer {
                     });
                 })
                 .trigger(button)
-                .w(px(POPOVER_W))
+                .w(px(popover_w))
                 .p_0()
                 .overflow_hidden()
                 .text_color(t.text)

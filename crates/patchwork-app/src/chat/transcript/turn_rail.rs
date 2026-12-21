@@ -292,15 +292,16 @@ pub fn turn_rail(
     if !has_rail(w, rows) || view == 0. {
         return None;
     }
-    let height = f32::from(window.viewport_size().height);
-    let middle = height / 2. - f32::from(bounds.top());
-    let reach = middle.min(height / 2.);
+    let max_run = view - ROOM - 2. * PAD;
+    if max_run < MIN_RUN {
+        return None;
+    }
     let run = ((count - 1) as f32 * SPACING)
         .max(MIN_RUN)
-        .min(2. * reach - ROOM - 2. * PAD)
+        .min(max_run)
         .floor();
     let tall = run + 2. * PAD;
-    let top = (middle - tall / 2.).round();
+    let top = ((view - tall) / 2.).max(0.).round();
     let past_end = w.transcript.list.logical_scroll_top().item_ix >= w.transcript.rows.1.len();
     let seen = seen_rows(rows_in_view(w), past_end, w.transcript.rail.seen.get());
     w.transcript.rail.seen.set(seen);
@@ -397,6 +398,7 @@ pub fn turn_rail(
         }
     }
 
+    let card_w = (f32::from(bounds.size.width) - PILL - MARGIN * 3.).clamp(160., 384.);
     let preview = shown.map(|index| {
         let turn = &turns[index];
         div()
@@ -416,7 +418,7 @@ pub fn turn_rail(
                 }
             })
             .child(
-                glass(div().flex_none().w(px(384.)), CARD_FILL, t)
+                glass(div().flex_none().w(px(card_w)), CARD_FILL, t)
                     .rounded(px(radius_lg()))
                     .px(px(16.))
                     .py(px(12.))

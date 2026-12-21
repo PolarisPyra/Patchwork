@@ -95,9 +95,64 @@ impl HeightEase {
     }
 }
 
+/// Width tiers measured from the composer card, so the footer and workspace row stay compact
+/// without wrapping into tall stacks in narrow panes or minimum-size windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ComposerWidth {
+    /// Plenty of room (>= 460px): full desktop layout.
+    #[default]
+    Wide,
+    /// Narrow pane (300..460px): compact chips and tighter spacing; hides draft word count.
+    Narrow,
+    /// Minimum-size window with sidebar (235..300px): compact chrome, tight workspace row, and
+    /// icon-only access when busy so the footer stays on two clean rows.
+    Tight,
+    /// Extreme narrow or split pane (< 235px): hides inline effort and collapses secondary chip
+    /// labels to icon + caret with full tooltips.
+    UltraTight,
+}
+
+impl ComposerWidth {
+    pub(super) fn of(width: f32) -> Self {
+        if width >= 460. {
+            Self::Wide
+        } else if width >= 300. {
+            Self::Narrow
+        } else if width >= 235. {
+            Self::Tight
+        } else {
+            Self::UltraTight
+        }
+    }
+
+    /// Initial estimate before the first layout frame measures the card directly.
+    pub(super) fn from_window(window_width: f32) -> Self {
+        if window_width >= 760. {
+            Self::Wide
+        } else if window_width >= 560. {
+            Self::Narrow
+        } else {
+            Self::Tight
+        }
+    }
+
+    pub(super) const fn is_dense(self) -> bool {
+        !matches!(self, Self::Wide)
+    }
+
+    pub(super) const fn is_tight(self) -> bool {
+        matches!(self, Self::Tight | Self::UltraTight)
+    }
+
+    pub(super) const fn is_ultra_tight(self) -> bool {
+        matches!(self, Self::UltraTight)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ComposerMotion {
     pub(super) attachments_grow: Rc<Cell<HeightEase>>,
+    pub(super) card_width: Rc<Cell<f32>>,
     pub(super) attachment_ids: HashMap<String, u64>,
     pub(super) next_attachment_id: u64,
     pub(super) stop_seq: u64,

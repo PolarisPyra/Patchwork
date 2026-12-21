@@ -167,8 +167,10 @@ impl Orchestrator {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_baseline()
-                                    .gap_2()
+                                    .gap_x_2()
+                                    .gap_y_0p5()
                                     .min_w_0()
                                     .child(
                                         div()
@@ -179,7 +181,8 @@ impl Orchestrator {
                                     )
                                     .child(
                                         div()
-                                            .flex_none()
+                                            .min_w_0()
+                                            .truncate()
                                             .text_size(px(fs_sm()))
                                             .text_color(ink(0.6))
                                             .child(entry.action),

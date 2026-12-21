@@ -81,6 +81,8 @@ pub(crate) fn render(
                             .accessibility_label("Search…")
                             .h_8()
                             .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
                             .rounded(px(radius_sm()))
                             .bg(t.bg_input)
                             .px_2()
@@ -88,16 +90,17 @@ pub(crate) fn render(
                             .child(
                                 div()
                                     .size_full()
+                                    .min_w_0()
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
                                     .text_size(px(fs_md()))
-                                    .child(icon(IconName::MagnifyingGlass, 18.))
-                                    .child("Search…")
+                                    .child(icon(IconName::MagnifyingGlass, 18.).flex_none())
+                                    .child(div().min_w_0().truncate().child("Search…"))
                                     .children(
                                         gpui::Keystroke::parse("ctrl-k")
                                             .ok()
-                                            .map(|stroke| Kbd::new(stroke).ml_auto()),
+                                            .map(|stroke| Kbd::new(stroke).ml_auto().flex_none()),
                                     ),
                             )
                             .on_click(cx.listener(|_, e: &ClickEvent, window, cx| {
@@ -118,7 +121,8 @@ pub(crate) fn render(
 /// It is the kit's [`Empty`] drawn as one muted line, left-aligned like the rows it stands in for.
 pub(crate) fn empty_row(text: &'static str, t: &Theme) -> Empty {
     Empty::new()
-        .h(px(patchwork_ui::roomy(28.)))
+        .min_h(px(patchwork_ui::roomy(28.)))
+        .min_w_0()
         .flex_none()
         .items_start()
         .gap_0()
@@ -135,16 +139,24 @@ pub(crate) fn empty_row(text: &'static str, t: &Theme) -> Empty {
 pub(crate) fn section_label(text: &str, first: bool, action: Option<AnyElement>, t: &Theme) -> Div {
     div()
         .flex_none()
+        .min_w_0()
         .mr(px(-2.))
         .flex()
         .items_center()
         .justify_between()
+        .gap_1()
         .pt(px(if first { 4. } else { 10. }))
         .pl_0p5()
         .text_size(px(fs_sm()))
         .font_weight(FontWeight::BOLD)
         .text_color(t.text_subtle)
-        .child(div().child(text.to_uppercase()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(text.to_uppercase()),
+        )
         .children(action)
 }
 

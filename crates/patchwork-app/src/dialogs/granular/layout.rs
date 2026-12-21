@@ -84,6 +84,7 @@ impl GranularDialog {
         let row = |title: &'static str, field: gpui::Div| {
             div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .gap_2()
                 .child(
@@ -94,7 +95,7 @@ impl GranularDialog {
                         .text_color(t.text_muted)
                         .child(title),
                 )
-                .child(field.flex_1())
+                .child(field.flex_1().min_w_0())
                 .into_any_element()
         };
         // A slot's model and effort, each a named row. Nothing for a slot that cannot be set.
@@ -132,6 +133,7 @@ impl GranularDialog {
             // A started conversation stays with its agent, so it is shown, not picked.
             div()
                 .flex()
+                .min_w_0()
                 .items_center()
                 .h(px(SELECT_HEIGHT))
                 .gap_2()
@@ -207,14 +209,14 @@ impl Render for GranularDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dialog = &*self;
         let t = *theme(cx);
-        let viewport = window.viewport_size();
+        let viewport = quilt::window_inner_size(window);
         // Stacked, the card can outgrow the window, so its panels scroll under the title.
         let panels = div()
             .id("granular-panels")
             .flex()
             .flex_col()
             .gap_3()
-            .max_h(viewport.height - px(180.))
+            .max_h((viewport.height - px(180.)).max(px(120.)))
             .overflow_y_scrollbar()
             .child(dialog.panel(Slot::Main, &t, cx))
             .child(dialog.panel(Slot::Executor, &t, cx));
@@ -250,6 +252,7 @@ impl Render for GranularDialog {
         });
         let buttons = div()
             .flex()
+            .flex_wrap()
             .justify_end()
             .gap_2()
             .child(

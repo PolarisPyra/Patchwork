@@ -310,12 +310,15 @@ fn collect_items(cx: &App) -> Vec<AttentionItem> {
 }
 
 impl Render for AttentionInboxDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
         let pad = roomy(12.);
+        let list_max_h =
+            (f32::from(quilt::window_inner_size(window).height) * 0.5).clamp(140., 380.);
 
         let tabs = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(4.))
             .px(px(pad))
@@ -367,7 +370,7 @@ impl Render for AttentionInboxDialog {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .max_h(px(380.))
+                .max_h(px(list_max_h))
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .px(px(pad - 2.))
@@ -437,9 +440,11 @@ impl Render for AttentionInboxDialog {
                     div()
                         .id(("attention-inbox-row", idx))
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
-                        .gap(px(10.))
+                        .gap_x(px(10.))
+                        .gap_y(px(6.))
                         .px(px(10.))
                         .py(px(8.))
                         .rounded(px(radius()))
@@ -486,7 +491,9 @@ impl Render for AttentionInboxDialog {
                                                 )
                                                 .child(
                                                     div()
-                                                        .flex_none()
+                                                        .min_w_0()
+                                                        .flex_shrink(1.)
+                                                        .truncate()
                                                         .text_size(px(fs_xs()))
                                                         .text_color(t.text_muted)
                                                         .child(meta),

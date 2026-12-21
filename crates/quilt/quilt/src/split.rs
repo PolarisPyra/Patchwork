@@ -11,6 +11,7 @@ pub type ResizeHandleRenderer = Rc<dyn Fn(Axis, &mut Window, &mut App) -> Option
 pub struct ResizableState {
     preferred: Option<Pixels>,
     measured: Pixels,
+    total: Option<Pixels>,
     drag: Option<(Pixels, Pixels)>,
     hovered: bool,
     limits: Range<Pixels>,
@@ -30,12 +31,47 @@ impl ResizableState {
         self.preferred.unwrap_or(initial)
     }
     pub fn resize(&mut self, size: Pixels, cx: &mut Context<Self>) {
-        self.preferred = Some(size.clamp(self.limits.start, self.limits.end));
+        let clamped = if self.limits.end > px(0.) && self.limits.end >= self.limits.start {
+            size.clamp(self.limits.start, self.limits.end)
+        } else {
+            size.max(px(0.))
+        };
+        self.preferred = Some(clamped);
         cx.notify();
     }
     #[must_use]
     pub fn highlighted(&self) -> bool {
         self.hovered || self.drag.is_some()
+    }
+}
+
+/// Effective `(fixed_min, fixed_max, flexible_min)` for a split of `total` pixels.
+///
+/// When `total` is smaller than the sum of both minimums plus the 1px divider, both minimums
+/// scale down proportionally so neither pane overflows the container.
+fn effective_bounds(
+    total: Option<Pixels>,
+    limits: &Range<Pixels>,
+    flexible_min: Pixels,
+) -> (Pixels, Pixels, Pixels) {
+    let lo = limits.start.max(px(0.));
+    let hi = limits.end.max(lo);
+    let fmin = flexible_min.max(px(0.));
+    let Some(total) = total.filter(|&t| t > px(0.)) else {
+        return (lo, hi, fmin);
+    };
+    let avail = (total - px(1.)).max(px(0.));
+    let needed = lo + fmin;
+    if needed <= avail {
+        let max = (avail - fmin).min(hi).max(lo);
+        (lo, max, fmin)
+    } else if needed > px(0.) {
+        let scale = f32::from(avail) / f32::from(needed);
+        let fixed_min = px((f32::from(lo) * scale).floor()).min(avail);
+        let flex_min = (avail - fixed_min).max(px(0.));
+        (fixed_min, fixed_min, flex_min)
+    } else {
+        (px(0.), avail.min(hi), px(0.))
     }
 }
 
@@ -61,6 +97,7 @@ impl RenderOnce for Split {
             .size_full()
             .min_h_0()
             .min_w_0()
+            .overflow_hidden()
             .when(!horizontal, gpui::Styled::flex_col);
         let flexible = div()
             .flex()
@@ -74,17 +111,20 @@ impl RenderOnce for Split {
             return root.child(flexible);
         };
         let state = self.state;
+        let (eff_min, eff_max, eff_flex_min) =
+            effective_bounds(state.read(cx).total, &self.limits, self.flexible_min);
         let size = state
             .read(cx)
             .preferred
             .unwrap_or(self.initial)
-            .clamp(self.limits.start, self.limits.end);
+            .clamp(eff_min, eff_max);
         let coordinate = move |point: Point<Pixels>| {
             let p = if horizontal { point.x } else { point.y };
             if self.leading { p } else { -p }
         };
         let measure = state.clone();
         let moving = state.clone();
+        let releasing = state.clone();
         let fixed = div()
             .relative()
             .flex()
@@ -93,9 +133,9 @@ impl RenderOnce for Split {
             .flex_shrink(1.)
             .map(|el| {
                 if horizontal {
-                    el.w(size).h_full().min_w(self.limits.start)
+                    el.w(size).h_full().min_w(eff_min)
                 } else {
-                    el.h(size).w_full().min_h(self.limits.start)
+                    el.h(size).w_full().min_h(eff_min)
                 }
             })
             .child(content)
@@ -125,23 +165,46 @@ impl RenderOnce for Split {
                                 window.refresh();
                             }
                         });
+                        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                            if phase.capture()
+                                && e.button == MouseButton::Left
+                                && releasing.read(cx).drag.is_some()
+                            {
+                                releasing.update(cx, |s, _| s.drag = None);
+                                window.refresh();
+                            }
+                        });
                     },
                 )
                 .absolute()
                 .size_full(),
             );
         let limit = state.clone();
+        let limits = self.limits.clone();
+        let flexible_min = self.flexible_min;
         let watch = canvas(
-            move |bounds, _, cx| {
+            move |bounds, window, cx| {
                 let total = if horizontal {
                     bounds.size.width
                 } else {
                     bounds.size.height
                 };
-                let max = (total - self.flexible_min - px(1.))
-                    .min(self.limits.end)
-                    .max(self.limits.start);
-                limit.update(cx, |s, _| s.limits = self.limits.start..max);
+                let (next_min, next_max, _) = effective_bounds(Some(total), &limits, flexible_min);
+                let mut needs_refresh = false;
+                limit.update(cx, |s, _| {
+                    let total_changed = s
+                        .total
+                        .is_none_or(|p| (f32::from(p) - f32::from(total)).abs() > 0.5);
+                    let limits_changed = (f32::from(s.limits.start) - f32::from(next_min)).abs()
+                        > 0.5
+                        || (f32::from(s.limits.end) - f32::from(next_max)).abs() > 0.5;
+                    s.total = Some(total);
+                    s.limits = next_min..next_max;
+                    needs_refresh = total_changed || limits_changed;
+                });
+                if needs_refresh {
+                    window.refresh();
+                }
             },
             |_, (), _, _| {},
         )
@@ -181,7 +244,12 @@ impl RenderOnce for Split {
             })
             .on_mouse_down(MouseButton::Left, move |e, window, cx| {
                 state.update(cx, |s, _| {
-                    s.drag = Some((coordinate(e.position), s.measured));
+                    let start_extent = if s.measured > px(0.) {
+                        s.measured
+                    } else {
+                        size
+                    };
+                    s.drag = Some((coordinate(e.position), start_extent));
                 });
                 window.refresh();
             })
@@ -189,9 +257,9 @@ impl RenderOnce for Split {
             .on_mouse_up_out(MouseButton::Left, finish);
         let flexible = flexible.map(|el| {
             if horizontal {
-                el.min_w(self.flexible_min)
+                el.min_w(eff_flex_min)
             } else {
-                el.min_h(self.flexible_min)
+                el.min_h(eff_flex_min)
             }
         });
         root = root.child(watch);

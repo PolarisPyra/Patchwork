@@ -403,8 +403,9 @@ fn row(label: String, hint: Option<String>, subtle: gpui::Hsla) -> impl IntoElem
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(hint.map(|hint| {
             div()
-                .flex_none()
-                .max_w_56()
+                .min_w_0()
+                .flex_shrink(1.)
+                .max_w(gpui::relative(0.45))
                 .truncate()
                 .text_size(px(fs_xs()))
                 .text_color(subtle)
@@ -461,7 +462,7 @@ impl Render for Palette {
             .into_any_element()
         } else {
             let height = (self.visible.len() as f32 * 48.)
-                .min(f32::from(window.viewport_size().height) * 0.6 - 96.)
+                .min(f32::from(quilt::window_inner_size(window).height) * 0.6 - 96.)
                 .max(48.);
             list(
                 self.results.clone(),
@@ -496,10 +497,13 @@ impl Render for Palette {
             .child({
                 div()
                     .flex()
+                    .flex_wrap()
                     .flex_none()
-                    .h_9()
+                    .min_h_9()
+                    .py_1p5()
                     .items_center()
-                    .gap_4()
+                    .gap_x_4()
+                    .gap_y_1()
                     .px_5()
                     .border_t_1()
                     .border_color(t.border)

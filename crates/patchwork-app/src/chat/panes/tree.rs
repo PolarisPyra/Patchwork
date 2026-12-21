@@ -46,11 +46,19 @@ impl Split {
     /// Scales the shares to add up to 1, and makes one per part.
     pub(super) fn normalize(&mut self) {
         self.sizes.resize(self.parts.len(), MIN_SHARE);
+        for size in &mut self.sizes {
+            if !size.is_finite() || *size <= 0. {
+                *size = MIN_SHARE;
+            }
+        }
         let total: f32 = self.sizes.iter().sum();
-        if total > 0. {
+        if total.is_finite() && total > 0. {
             for size in &mut self.sizes {
                 *size /= total;
             }
+        } else {
+            let share = 1. / self.parts.len().max(1) as f32;
+            self.sizes.fill(share);
         }
     }
 }

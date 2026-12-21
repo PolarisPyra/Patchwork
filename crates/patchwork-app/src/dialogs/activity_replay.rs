@@ -190,12 +190,14 @@ pub(crate) fn open_activity_replay(
     let markdown = export_markdown(&title, &entries);
     let entries = std::sync::Arc::new(entries);
 
-    window.open_dialog(cx, move |dialog: Dialog, _, cx| {
+    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
         let t = *theme(cx);
         let mono = font_mono();
         let entries_list = std::sync::Arc::clone(&entries);
         let markdown_copy = markdown.clone();
         let ws = workspace.clone();
+        let list_max_h =
+            (f32::from(quilt::window_inner_size(window).height) * 0.55).clamp(140., 420.);
 
         let rows: Vec<_> = entries_list
             .iter()
@@ -283,7 +285,7 @@ pub(crate) fn open_activity_replay(
         } else {
             div()
                 .id("activity-replay-scroll")
-                .max_h(px(420.))
+                .max_h(px(list_max_h))
                 .overflow_y_scrollbar()
                 .flex()
                 .flex_col()
@@ -302,6 +304,7 @@ pub(crate) fn open_activity_replay(
                 div()
                     .w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_end()
                     .gap_2()

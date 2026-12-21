@@ -127,6 +127,7 @@ pub fn focused_chat(
     let centred = || {
         div()
             .w_full()
+            .min_w_0()
             .max_w(px(crate::chat::composer::layout::MAX_W))
             .mx_auto()
     };
@@ -138,6 +139,7 @@ pub fn focused_chat(
     let parent = subagent_footer(w, &t, cx);
     let header = (!is_new).then(|| header(w, v, &t, window, cx));
     w.reveal_find(v, window, cx);
+    let narrow_window = quilt::window::window_inner_size(window).width < px(640.);
     let composer = w.composer.clone();
     let content = div()
         .relative()
@@ -146,6 +148,7 @@ pub fn focused_chat(
         .flex_1()
         .min_w_0()
         .min_h_0()
+        .overflow_hidden()
         .when(is_new, gpui::Styled::justify_center)
         .child(body)
         .children(header)
@@ -155,14 +158,20 @@ pub fn focused_chat(
                 composer.update(cx, |c, cx| c.drop_paths(files.paths(), None, window, cx));
             })
             .child(
-                div().w_full().flex_none().px_6().pb_4().child(
-                    centred()
-                        .children(banner)
-                        .children(missing)
-                        .children(away)
-                        .children(prompt)
-                        .child(w.composer.clone()),
-                ),
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_none()
+                    .when(narrow_window, |d| d.px_2().pb_2())
+                    .when(!narrow_window, |d| d.px_4().pb_4())
+                    .child(
+                        centred()
+                            .children(banner)
+                            .children(missing)
+                            .children(away)
+                            .children(prompt)
+                            .child(w.composer.clone()),
+                    ),
             )
             .child(drop_overlay(&t))
         });
@@ -264,12 +273,14 @@ fn read_only_bar(
     div()
         .flex()
         .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .flex_none()
         .items_center()
         .gap_2()
         .border_t_1()
         .border_color(t.border)
-        .px_6()
+        .px_4()
         .py_2p5()
         .text_size(px(fs_sm()))
         .text_color(t.text_muted)
@@ -333,12 +344,15 @@ pub(super) fn empty_chat(w: &Workspace, t: &Theme, cx: &gpui::App) -> Div {
         .hover(t.bg_hover)
         .active(t.bg_hover);
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap_4()
         .p_6()
+        .text_center()
         .child(agent_logo(
             agent,
             w.chat.as_ref().and_then(|t| t.model.as_deref()),

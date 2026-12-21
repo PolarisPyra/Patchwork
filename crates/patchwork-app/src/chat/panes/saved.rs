@@ -189,7 +189,7 @@ pub(super) fn node_from(value: &Value) -> Option<Node> {
         })
         .unwrap_or_default();
     let mut split = Split::even(axis, parts);
-    if sizes.len() == split.parts.len() && sizes.iter().all(|s| *s > 0.) {
+    if sizes.len() == split.parts.len() && sizes.iter().all(|s| s.is_finite() && *s > 0.) {
         split.sizes = sizes;
         split.normalize();
     }

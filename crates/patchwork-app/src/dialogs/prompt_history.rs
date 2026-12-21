@@ -197,8 +197,9 @@ fn first_line(text: &str) -> String {
 }
 
 impl Render for PromptHistoryDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let pane_h = (f32::from(quilt::window_inner_size(window).height) * 0.45).clamp(140., 320.);
         let indices = self.filtered(cx);
         let active_pos = self.selected.min(indices.len().saturating_sub(1));
         let active_entry = indices.get(active_pos).map(|&ix| self.entries[ix].clone());
@@ -225,7 +226,7 @@ impl Render for PromptHistoryDialog {
             .id("prompt-history-list")
             .flex_1()
             .min_w_0()
-            .h(px(320.))
+            .h(px(pane_h))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .flex()
@@ -293,9 +294,10 @@ impl Render for PromptHistoryDialog {
 
         let preview = div()
             .id("prompt-history-preview")
-            .w(px(300.))
-            .flex_none()
-            .h(px(320.))
+            .flex_1()
+            .min_w(px(180.))
+            .max_w(px(300.))
+            .h(px(pane_h))
             .rounded(px(radius()))
             .bg(t.bg_panel)
             .p_3()
@@ -343,8 +345,10 @@ impl Render for PromptHistoryDialog {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .child(
                         div()
                             .text_size(px(fs_md()))
@@ -375,13 +379,14 @@ impl Render for PromptHistoryDialog {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_start()
                     .gap_3()
                     .child(
                         div()
                             .relative()
                             .flex_1()
-                            .min_w_0()
+                            .min_w(px(180.))
                             .child(list)
                             .vertical_scrollbar(&self.scroll),
                     )
@@ -390,6 +395,7 @@ impl Render for PromptHistoryDialog {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_end()
                     .gap_2()

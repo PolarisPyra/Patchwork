@@ -119,6 +119,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
     let project_ids: Vec<String> = here.iter().map(|p| p.id.clone()).collect();
     let projects_action = div()
         .flex()
+        .flex_none()
         .items_center()
         .child(
             patchwork_ui::button("collapse-projects")
@@ -179,12 +180,15 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .child(
             div()
                 .flex()
+                .flex_1()
+                .min_w_0()
                 .items_center()
                 .gap_1()
                 .child(
                     patchwork_ui::button("toggle-projects-section")
                         .ghost()
                         .small()
+                        .flex_none()
                         .icon(if projects_open {
                             IconName::CaretDown
                         } else {
@@ -201,7 +205,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                             this.toggle_collapsed(PROJECTS_SECTION, cx);
                         })),
                 )
-                .child("PROJECTS"),
+                .child(div().min_w_0().truncate().child("PROJECTS")),
         )
         .child(projects_action);
     tree = tree.child(projects_heading);
@@ -393,7 +397,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     })),
             )
             .child(name)
-            .child(div().flex_1())
+            .when(!is_renaming, |row| row.child(div().flex_1()))
             .child(actions)
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 hover_row(this, *over, &hover_id, cx);

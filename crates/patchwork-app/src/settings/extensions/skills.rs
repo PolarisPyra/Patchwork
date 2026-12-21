@@ -248,6 +248,8 @@ pub fn render(
     let open_dir = dir.clone();
     let tools = div()
         .flex()
+        .flex_wrap()
+        .min_w_0()
         .items_center()
         .gap_2()
         .child(filter)

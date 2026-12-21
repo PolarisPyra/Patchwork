@@ -169,13 +169,18 @@ impl DialogPlacement {
     pub fn frame(self, view: Size<Pixels>) -> DialogFrame {
         #[expect(clippy::cast_precision_loss, reason = "a handful of stacked dialogs")]
         let offset = DIALOG_STACK_STEP * self.depth as f32;
-        let (anchor, y) = if self.centered {
-            (Anchor::LeftCenter, view.height / 2.)
+        let (anchor, y, max_height) = if self.centered {
+            let max_y = (view.height - DIALOG_MARGIN).max(px(0.));
+            let y = (view.height / 2. + offset).min(max_y);
+            let max_height = (view.height - DIALOG_MARGIN * 2. - offset * 2.).max(px(0.));
+            (Anchor::LeftCenter, y, max_height)
         } else {
-            (
-                Anchor::TopLeft,
-                self.margin_top.unwrap_or(view.height / 10.),
-            )
+            let max_top = (view.height - DIALOG_MARGIN).max(px(0.));
+            let top = (self.margin_top.unwrap_or(view.height / 10.) + offset)
+                .max(DIALOG_MARGIN.min(max_top))
+                .min(max_top);
+            let max_height = (view.height - top - DIALOG_MARGIN).max(px(0.));
+            (Anchor::TopLeft, top, max_height)
         };
         // `max_width` caps the width, so the width centered is the one drawn.
         let width = self
@@ -185,9 +190,9 @@ impl DialogPlacement {
         DialogFrame {
             anchor,
             x: (view.width - width) / 2.,
-            y: y + offset,
+            y,
             width,
-            max_height: (view.height - DIALOG_MARGIN * 2. - offset).max(px(0.)),
+            max_height,
         }
     }
 }

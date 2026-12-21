@@ -7,7 +7,7 @@ use super::view::{DiffInlineUnit, DiffMode};
 use patchwork_ui::editor::Input;
 use quilt::menu::{DropdownMenu as _, PopupMenuItem};
 use quilt::Sizable as _;
-use gpui::{AnyElement, Role, div, prelude::*, rems};
+use gpui::{AnyElement, Role, div, prelude::*, px, rems};
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, tabular_figures};
 
@@ -188,38 +188,56 @@ impl Canvas {
             .role(Role::Toolbar)
             .aria_label("Diff")
             .flex()
+            .flex_wrap()
             .flex_none()
+            .min_w_0()
             .items_center()
-            .gap_2()
+            .gap_x_2()
+            .gap_y_1p5()
             .child(nav)
-            .child(div().flex_1())
-            .when(searching, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .text_sm()
-                        .text_color(t.text_muted)
-                        .font_features(tabular_figures())
-                        .child(match matches {
-                            0 => "No matches".to_string(),
-                            1 => "1 match".to_string(),
-                            n => format!("{n} matches"),
-                        }),
-                )
-            })
             .child(
-                div().w(rems(14.)).flex_none().child(
-                    Input::new(&self.diff_find)
-                        .prefix(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .min_w_0()
+                    .max_w_full()
+                    .when(searching, |d| {
+                        d.child(
                             div()
-                                .text_color(t.text_subtle)
-                                .child(icon(IconName::MagnifyingGlass, 14.)),
+                                .flex_none()
+                                .text_sm()
+                                .text_color(t.text_muted)
+                                .font_features(tabular_figures())
+                                .child(match matches {
+                                    0 => "No matches".to_string(),
+                                    1 => "1 match".to_string(),
+                                    n => format!("{n} matches"),
+                                }),
                         )
-                        .cleanable(true)
-                        .aria_label("Find in the diff"),
-                ),
+                    })
+                    .child(
+                        div()
+                            .min_w(px(100.))
+                            .w(rems(14.))
+                            .max_w_full()
+                            .flex_shrink(1.)
+                            .child(
+                                Input::new(&self.diff_find)
+                                    .prefix(
+                                        div()
+                                            .text_color(t.text_subtle)
+                                            .child(icon(IconName::MagnifyingGlass, 14.)),
+                                    )
+                                    .cleanable(true)
+                                    .aria_label("Find in the diff"),
+                            ),
+                    )
+                    .child(options),
             )
-            .child(options)
             .into_any_element()
     }
 }

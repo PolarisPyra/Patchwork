@@ -80,7 +80,7 @@ impl Styled for StatusBar {
 
 /// One of the bar's three regions.
 fn region() -> Div {
-    h_flex().overflow_hidden().items_center().gap_2()
+    h_flex().min_w_0().overflow_hidden().items_center().gap_2()
 }
 
 impl RenderOnce for StatusBar {
@@ -90,6 +90,8 @@ impl RenderOnce for StatusBar {
         let has_right = !self.right.is_empty();
 
         h_flex()
+            .min_w_0()
+            .overflow_hidden()
             .items_center()
             .gap_2()
             .py_1()
@@ -108,6 +110,8 @@ impl RenderOnce for StatusBar {
                     .when(has_left && !has_right, Styled::justify_end)
                     .children(self.children),
             )
-            .when(has_right, |this| this.child(region().children(self.right)))
+            .when(has_right, |this| {
+                this.child(region().flex_none().children(self.right))
+            })
     }
 }

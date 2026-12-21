@@ -259,12 +259,14 @@ pub(crate) fn chat_row(
     let mark: Option<AnyElement> = if th.favorite {
         Some(
             icon(IconName::StarFill, 13.)
+                .flex_none()
                 .text_color(t.text_muted)
                 .into_any_element(),
         )
     } else if th.pinned {
         Some(
             icon(IconName::PushPinFill, 13.)
+                .flex_none()
                 .text_color(t.text_muted)
                 .into_any_element(),
         )
@@ -465,7 +467,7 @@ pub(crate) fn chat_row(
                         })
                         .child(
                             div()
-                                .w_5()
+                                .min_w_5()
                                 .flex_none()
                                 .flex()
                                 .items_center()

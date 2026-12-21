@@ -403,7 +403,13 @@ pub fn find_field(v: &ChatView, t: &Theme, cx: &mut Context<Workspace>) -> State
         .aria_label("Find in chat")
         .flex()
         .h_7()
-        .w(px(if open { 288. } else { 28. }))
+        .map(|d| {
+            if open {
+                d.w(px(288.)).max_w_full().min_w_0().flex_shrink(1.)
+            } else {
+                d.w(px(28.)).flex_none()
+            }
+        })
         .items_center()
         .overflow_hidden()
         .rounded(px(radius()))

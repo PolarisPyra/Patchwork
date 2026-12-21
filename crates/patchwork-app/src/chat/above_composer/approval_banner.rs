@@ -137,6 +137,8 @@ impl Workspace {
                 .role(Role::Group)
                 .aria_label(format!("Approval request from {source}"))
                 .mb_1p5()
+                .min_w_0()
+                .overflow_hidden()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -146,11 +148,12 @@ impl Workspace {
                 .text_size(px(fs_sm()))
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap_1p5()
                         .text_color(t.warning)
-                        .child(icon(IconName::ShieldWarning, 15.))
+                        .child(icon(IconName::ShieldWarning, 15.).flex_none())
                         .child(
                             div()
                                 .min_w_0()
@@ -169,11 +172,18 @@ impl Workspace {
                             )
                         }),
                 )
-                .child(div().text_color(t.text_muted).child(source))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.text_muted)
+                        .child(source),
+                )
                 .when(!a.detail.is_empty(), |c| {
                     c.child(
                         div()
                             .id("approval-detail")
+                            .min_w_0()
                             .max_h_40()
                             .overflow_y_scrollbar()
                             .child(code_block(&a.detail, &t)),
@@ -181,7 +191,9 @@ impl Workspace {
                 })
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
+                        .flex_wrap()
                         .justify_end()
                         .gap_2()
                         .child(deny)

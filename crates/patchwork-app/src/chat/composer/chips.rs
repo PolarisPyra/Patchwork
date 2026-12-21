@@ -10,7 +10,7 @@ use gpui::{
     Anchor, AnyElement, App, ClickEvent, DismissEvent, Div, Focusable, Window, div, prelude::*, px,
 };
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_md, radius_lg};
+use patchwork_ui::{Theme, fs_md, fs_sm, radius_lg};
 use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::{Choice, fill_menu, menu_shape};
@@ -25,6 +25,8 @@ const MENU_GAP: f32 = 4.;
 
 /// The height of a picker button in the footer, as the web composer's `h-8`.
 pub(super) const TRIGGER_H: f32 = 32.;
+/// The compact height used in narrow composer panes, matching the 28px send/stop discs.
+pub(super) const TRIGGER_H_DENSE: f32 = 28.;
 
 impl Composer {
     /// A chip was clicked: opens its menu, or closes it if it is open. The press that just
@@ -358,6 +360,7 @@ fn over_chip(menu: Menu, chip: impl IntoElement, body: Option<impl IntoElement>)
         .relative()
         .flex()
         .min_w_0()
+        .max_w_full()
         .when_some(body, Popup::content)
 }
 
@@ -368,6 +371,7 @@ pub(super) fn chip(
     aria: String,
     lead: AnyElement,
     label: String,
+    dense: bool,
     t: &Theme,
     cx: &App,
 ) -> Button {
@@ -382,14 +386,24 @@ pub(super) fn chip(
                     .flex_none()
                     .text_color(t.text_muted),
             ),
+        dense,
         t,
         cx,
     )
 }
 
 /// The bare button a picker opens from, holding `row`, which it lays out as a row.
-pub(super) fn trigger(id: &'static str, aria: String, row: Div, t: &Theme, cx: &App) -> Button {
+pub(super) fn trigger(
+    id: &'static str,
+    aria: String,
+    row: Div,
+    dense: bool,
+    t: &Theme,
+    cx: &App,
+) -> Button {
     let hover = t.bg_hover;
+    let height = if dense { TRIGGER_H_DENSE } else { TRIGGER_H };
+    let text_size = if dense { fs_sm() } else { fs_md() };
     patchwork_ui::button(id)
         .custom(
             ButtonCustomVariant::new(cx)
@@ -398,11 +412,12 @@ pub(super) fn trigger(id: &'static str, aria: String, row: Div, t: &Theme, cx: &
                 .active(hover),
         )
         .accessibility_label(aria)
-        .h(px(TRIGGER_H))
+        .h(px(height))
         .flex_none()
         .min_w_0()
-        .pl_2p5()
-        .pr_2()
+        .max_w_full()
+        .when(dense, gpui::Styled::px_1p5)
+        .when(!dense, |b| b.pl_2p5().pr_2())
         .rounded(px(radius_lg()))
         .text_color(t.text)
         .child(
@@ -410,8 +425,9 @@ pub(super) fn trigger(id: &'static str, aria: String, row: Div, t: &Theme, cx: &
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap_1p5()
-                .text_size(px(fs_md())),
+                .when(dense, gpui::Styled::gap_1)
+                .when(!dense, gpui::Styled::gap_1p5)
+                .text_size(px(text_size)),
         )
 }
 

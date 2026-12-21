@@ -163,17 +163,20 @@ impl Workspace {
             .child(
                 div().flex_1().flex_basis(px(0.)).min_w_0().flex().child(
                     // Keep presses and double-clicks off the draggable title bar.
-                    div().flex().occlude().child(
+                    div().flex().min_w_0().max_w_full().occlude().child(
                         bare_button("machine", menu_open, cx)
                             .accessibility_label(format!("Machine: {name}"))
                             .h(px(MACHINE_BUTTON))
-                            .min_w(px(MACHINE_BUTTON))
+                            .min_w_0()
+                            .max_w_full()
+                            .flex_shrink(1.)
                             .rounded(px(radius()))
                             .pl(px((MACHINE_BUTTON - 20.) / 2.))
                             .pr_1p5()
                             .aria_expanded(menu_open)
                             .child(
                                 div()
+                                    .min_w_0()
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
@@ -189,12 +192,13 @@ impl Workspace {
                                     )
                                     .child(
                                         div()
+                                            .min_w_0()
                                             .max_w(px(180.))
                                             .truncate()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(name),
                                     )
-                                    .child(icon(IconName::CaretDown, 14.)),
+                                    .child(icon(IconName::CaretDown, 14.).flex_none()),
                             )
                             .dropdown_menu(move |menu, _, cx| {
                                 let items = items_of
@@ -216,7 +220,7 @@ impl Workspace {
             )
             .child(
                 div()
-                    .flex_none()
+                    .flex_shrink(1.)
                     .max_w_1_2()
                     .min_w_0()
                     .flex()
@@ -233,6 +237,7 @@ impl Workspace {
                     }))
                     .child(
                         div()
+                            .min_w_0()
                             .truncate()
                             .text_size(px(fs_md()))
                             .text_color(t.text)
@@ -488,7 +493,7 @@ impl Workspace {
                 .items_center()
                 .gap_1p5()
                 .child(div().flex_none().child(icon(mark, 12.)))
-                .child(div().max_w(px(280.)).truncate().child(text))
+                .child(div().min_w_0().max_w(px(280.)).truncate().child(text))
         };
         let git = (self.page != Page::Orchestrator).then(|| GitModel::read(cx));
         let branch = git.as_ref().and_then(|model| model.branch.clone());

@@ -709,6 +709,7 @@ impl Orchestrator {
         div()
             .w_full()
             .flex()
+            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_2()
@@ -716,18 +717,25 @@ impl Orchestrator {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .min_w_0()
+                    .max_w_full()
                     .items_center()
-                    .gap_5()
+                    .gap_x_5()
+                    .gap_y_1p5()
                     .child(project_menu)
                     .child(switch),
             )
             .child(
                 div()
+                    .ml_auto()
                     .flex()
+                    .flex_wrap()
                     .items_center()
+                    .justify_end()
                     .gap_2()
                     .min_w_0()
+                    .max_w_full()
                     .when(!self.showing_activity, |row| row.child(self.controls(cx)))
                     .when(!self.showing_activity, |row| {
                         row.child(
@@ -2206,7 +2214,7 @@ impl TicketEditor {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.comment)))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.comment)))
                     .child(
                         patchwork_ui::button("ticket-comment")
                             .ghost()
@@ -2221,7 +2229,9 @@ impl TicketEditor {
 }
 
 impl Render for TicketEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let editor_max_h =
+            (f32::from(quilt::window_inner_size(window).height) - 160.).clamp(200., 640.);
         let ticket = self.id.as_ref().and_then(|id| {
             self.page
                 .upgrade()
@@ -2263,7 +2273,7 @@ impl Render for TicketEditor {
                     this.save_and_close(window, cx);
                 }
             }))
-            .max_h(px(640.))
+            .max_h(px(editor_max_h))
             .overflow_y_scrollbar()
             .flex()
             .flex_col()
@@ -2274,6 +2284,7 @@ impl Render for TicketEditor {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_1()
                     .child(
@@ -2294,6 +2305,7 @@ impl Render for TicketEditor {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -2314,8 +2326,11 @@ impl Render for TicketEditor {
                     }))
                     .child(
                         div()
+                            .ml_auto()
                             .flex()
+                            .flex_wrap()
                             .items_center()
+                            .justify_end()
                             .gap_2()
                             .when(
                                 ticket.as_ref().is_some_and(|t| {
@@ -2392,6 +2407,7 @@ impl TicketEditor {
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(120.))
                     .child(Input::new(&self.group).aria_label("Group")),
             )
             .children(self.group_menu(cx));

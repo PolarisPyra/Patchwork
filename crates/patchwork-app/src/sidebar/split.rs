@@ -13,11 +13,12 @@ const STEP: f32 = 16.;
 
 /// The widths the sidebar takes where `room` is the width it shares with what is beside it.
 ///
-/// A narrow window gives the sidebar at most half the room, and never under 160, so the chat
-/// keeps the rest.
+/// A narrow window gives the sidebar at most half the room so the main pane keeps the rest.
 fn width_range(room: f32) -> Range<f32> {
-    let most = SIDEBAR_MAX.min((room / 2.).max(160.));
-    SIDEBAR_MIN.min(most)..most
+    let half = (room / 2.).max(0.);
+    let most = SIDEBAR_MAX.min(half);
+    let least = SIDEBAR_MIN.min(most);
+    least..most
 }
 
 /// The sidebar's width in `state`: the one it was dragged to, or the one it starts at.
@@ -103,6 +104,7 @@ pub fn sidebar_split(
     sidebar: Option<AnyElement>,
     main: impl IntoIterator<Item = AnyElement>,
     room: f32,
+    flexible_min: f32,
     focused: Hsla,
 ) -> Split {
     let range = width_range(room);
@@ -112,9 +114,16 @@ pub fn sidebar_split(
         axis: gpui::Axis::Horizontal,
         initial: px(SIDEBAR_WIDTH),
         limits: px(range.start)..px(range.end),
-        flexible_min: px(0.),
+        flexible_min: px(flexible_min),
         handle: edge(state, room, focused),
         fixed: sidebar,
-        flexible: div().flex().size_full().children(main).into_any_element(),
+        flexible: div()
+            .flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .children(main)
+            .into_any_element(),
     }
 }

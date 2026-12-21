@@ -19,6 +19,7 @@ pub mod tab;
 pub mod tree;
 pub mod split;
 pub mod window;
+pub use window::window_inner_size;
 pub use quilt_seam::{focus_ring, is_focus_visible};
 mod message;
 pub mod overlay;

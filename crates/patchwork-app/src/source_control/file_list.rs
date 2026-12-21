@@ -166,6 +166,8 @@ impl ChangesView {
                     patchwork_ui::button("branch-compare")
                         .ghost()
                         .small()
+                        .min_w_0()
+                        .flex_shrink(1.)
                         .accessibility_label(format!("Changes since {base}"))
                         .aria_expanded(open)
                         .h_auto()
@@ -173,15 +175,24 @@ impl ChangesView {
                         .px_1p5()
                         .py_0p5()
                         .text_color(t.text_muted)
-                        .child(div().text_size(px(fs_sm())).child(base.clone()))
-                        .child(icon(
-                            if open {
-                                IconName::CaretDown
-                            } else {
-                                IconName::CaretRight
-                            },
-                            12.,
-                        ))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(fs_sm()))
+                                .child(base.clone()),
+                        )
+                        .child(
+                            icon(
+                                if open {
+                                    IconName::CaretDown
+                                } else {
+                                    IconName::CaretRight
+                                },
+                                12.,
+                            )
+                            .flex_none(),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.compare_open = !this.compare_open;
                             cx.notify();
@@ -284,6 +295,9 @@ impl ChangesView {
         patchwork_ui::button(SharedString::from(format!("reply-file:{path}")))
             .ghost()
             .accessibility_label(path.to_string())
+            .w_full()
+            .min_w_0()
+            .flex_shrink(1.)
             .h_6()
             .rounded(px(radius_sm()))
             .pr_1p5()
@@ -292,6 +306,7 @@ impl ChangesView {
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_1p5()

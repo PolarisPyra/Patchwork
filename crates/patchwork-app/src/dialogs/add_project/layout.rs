@@ -65,7 +65,8 @@ impl Render for AddProject {
                 .text_color(t.text)
         };
         let line = || h_flex().w_full().min_w_0().items_center().gap_3();
-        let viewport = window.viewport_size();
+        let viewport = quilt::window_inner_size(window);
+        let folders_h = (f32::from(viewport.height) * 0.6 - 140.).clamp(100., 320.);
         let error = self.error.clone().map(|e| {
             div()
                 .id("add-project-error")
@@ -216,7 +217,7 @@ impl Render for AddProject {
                         .aria_label("Folders")
                         .flex()
                         .flex_col()
-                        .h_80()
+                        .h(px(folders_h))
                         .min_h_0()
                         .p_2()
                         .overflow_y_scroll()
@@ -229,10 +230,12 @@ impl Render for AddProject {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .flex_none()
                         .pt_4()
                         .items_center()
-                        .gap_4()
+                        .gap_x_4()
+                        .gap_y_2()
                         .px_5()
                         .border_t_1()
                         .border_color(t.border)
@@ -244,6 +247,8 @@ impl Render for AddProject {
                         .child(
                             h_flex()
                                 .ml_auto()
+                                .flex_wrap()
+                                .justify_end()
                                 .gap_2()
                                 .child(
                                     patchwork_ui::action_button("create-project")
