@@ -955,6 +955,8 @@ jobs:
 
   publish:
     needs: [notes, linux, windows, macos, android]
+    # Only a release publishes here; a preview or nightly publishes in prerelease.
+    if: needs.notes.outputs.channel == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
