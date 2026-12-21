@@ -3,6 +3,16 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.73] - 2026-12-21
+
+## What's Changed
+* fix(composer): attach long pastes on Ctrl+Shift+V too, and raise the limit to 20,000 by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/824
+* fix(usage): bring back the bar chart icon on the Usage button by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/823
+* fix(goal): turn /goal off in Antigravity chats for now by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/825
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.72...26.12.73
+
 ## [26.12.72] - 2026-12-21
 
 ## What's Changed
