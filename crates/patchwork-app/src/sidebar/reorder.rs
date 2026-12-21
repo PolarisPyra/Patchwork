@@ -71,8 +71,28 @@ impl Sidebar {
         id != onto.id
             && movable(onto)
             && movable(source)
-            && !self.core.turn_live(id)
+            && self.stays_if_live(
+                id,
+                onto.project_id.as_deref(),
+                onto.folder_id.as_deref(),
+                cx,
+            )
             && (source.project_id == onto.project_id || !self.core.has_worktree_record(id))
+    }
+
+    /// Whether task `id` may go into folder `folder` of `project` while its turn runs: only
+    /// to the list it is in already, so a working task is reordered but never moved out.
+    fn stays_if_live(
+        &self,
+        id: &str,
+        project: Option<&str>,
+        folder: Option<&str>,
+        cx: &gpui::App,
+    ) -> bool {
+        !self.core.turn_live(id)
+            || self.chat_by_id(id, cx).is_some_and(|c| {
+                c.project_id.as_deref() == project && c.folder_id.as_deref() == folder
+            })
     }
 
     /// Moves task `id` beside task `onto`, into `onto`'s folder.
@@ -114,11 +134,19 @@ impl Sidebar {
     }
 
     pub(crate) fn drop_task_in_project(&mut self, id: &str, project: &str, cx: &mut Context<Self>) {
-        self.move_chat(id, Some(project), None, None, cx);
+        if self.stays_if_live(id, Some(project), None, cx) {
+            self.move_chat(id, Some(project), None, None, cx);
+        } else {
+            self.task_drop = None;
+        }
     }
 
     pub(crate) fn drop_task_in_unassigned(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.move_chat(id, None, None, None, cx);
+        if self.stays_if_live(id, None, None, cx) {
+            self.move_chat(id, None, None, None, cx);
+        } else {
+            self.task_drop = None;
+        }
     }
 
     /// Moves task `id` to the end of folder `folder` of project `project`.
@@ -133,7 +161,7 @@ impl Sidebar {
         let fits = self.chat_by_id(id, cx).is_some_and(|c| {
             movable(&c)
                 && (c.project_id.as_deref() == Some(project) || !self.core.has_worktree_record(id))
-        });
+        }) && self.stays_if_live(id, Some(project), Some(folder), cx);
         if !fits {
             return;
         }
