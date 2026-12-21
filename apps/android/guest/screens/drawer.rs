@@ -23,6 +23,8 @@ use crate::ui::{
 const ROW: f32 = TOUCH;
 const HEADING: f32 = TOUCH;
 const THREAD: f32 = TOUCH;
+/// The height of the New chat button in the footer, below the row height so it sits light.
+const NEW_CHAT: f32 = 36.0;
 /// The width of a chat row's trailing time or count.
 const TRAILING: f32 = 36.0;
 /// The width of a heading's caret, or its check while picking.
@@ -857,8 +859,11 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         )
     };
     let mut footer = row()
-        .pad(12.0)
-        .gap(8.0)
+        .pad_left(4.0)
+        .pad_right(12.0)
+        .pad_v(8.0)
+        .gap(4.0)
+        .align("center")
         .with_child(icon_button(
             "gear-six",
             "Settings",
@@ -868,24 +873,33 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                 shell.go_to(Place::Settings, cx);
             },
         ))
-        .with_child(icon_button("gauge", "Usage", t.text, cx, |shell, cx| {
-            if gate(shell, "check usage limits", Features::USAGE, cx) {
-                shell.go_to(Place::Usage, cx);
-            }
-        }));
+        .with_child(icon_button(
+            "chart-bar",
+            "Usage",
+            t.text,
+            cx,
+            |shell, cx| {
+                if gate(shell, "check usage limits", Features::USAGE, cx) {
+                    shell.go_to(Place::Usage, cx);
+                }
+            },
+        ));
     if DEV_BUILD {
         footer = footer.with_child(text("Dev").size(fs_sm()).fg(t.text_muted));
     }
     footer = footer.with_child(spacer()).with_child(
         row()
-            .h(TOUCH)
-            .pad_h(16.0)
-            .gap(8.0)
+            .h(NEW_CHAT)
+            .pad_left(10.0)
+            .pad_right(12.0)
+            .gap(6.0)
+            .align("center")
             .radius(radius())
             .bg(t.text)
             .press(t.text_muted)
-            .with_child(icon("plus", 18.0, t.bg_app))
-            .with_child(text("New chat").size(fs_md()).bold().fg(t.bg_app))
+            .label("New chat")
+            .with_child(icon("plus", 16.0, t.bg_app))
+            .with_child(text("New chat").size(fs_sm()).bold().fg(t.bg_app))
             .tap(|shell, cx| shell.go_to(Place::NewChat(None, None), cx)),
     );
     col()
@@ -901,6 +915,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                     .with_children(body),
             ),
         )
+        .with_child(col().h(1.0).bg(t.border))
         .with_child(footer)
 }
 
