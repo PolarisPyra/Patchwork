@@ -11,7 +11,7 @@ use quilt_base::SelectableText;
 use gpui::{Div, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{Message, StepStatus};
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{font_mono, fs_md, fs_sm, fs_xs, radius_sm, Theme};
+use patchwork_ui::{font_mono, fs_md, fs_sm, radius_sm, Theme};
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::text::{markdown::markdown, markdown::markdown_part};
@@ -19,7 +19,7 @@ use patchwork_ui::chat::{
     turn_contents::CommandResult, turn_contents::Entry, turn_contents::Step,
     turn_contents::action_of, turn_contents::command_result, turn_contents::details_of,
     turn_contents::entry_active, turn_contents::entry_label, turn_contents::lines_of,
-    turn_contents::local_url, turn_contents::count_of, turn_contents::steps_of,
+    turn_contents::local_url, turn_contents::steps_of, turn_contents::work_summary,
     turn_contents::work_key,
 };
 use super::{approvals, subagent_cards, tool_cards};
@@ -133,14 +133,8 @@ pub(super) fn work_group_key(m: &Message, entries: &[Entry]) -> String {
         .map_or_else(|| m.id.clone(), |e| format!("work:{}", work_key(m, e)))
 }
 
-fn work_heading(tools: usize, entries: usize) -> String {
-    match (tools, entries) {
-        (1, 1) => "Ran 1 tool".into(),
-        (n, total) if n == total => format!("Ran {n} tools"),
-        (_, total) => count_of(total),
-    }
-}
-
+/// A group of calls and reasoning between two of the reply's texts, as one quiet line: what runs
+/// now while the reply streams, else what the group did. A click opens its rows.
 fn work_strip(
     w: &Workspace,
     m: &Message,
@@ -151,8 +145,6 @@ fn work_strip(
 ) -> Div {
     let key = work_group_key(m, entries);
     let open = w.transcript.open_work.contains(&key);
-    let compact = AppState::get(cx).settings.compact_tools;
-    let active = entries.iter().any(entry_active);
     let toggle = {
         let key = key.clone();
         cx.listener(move |w, _: &gpui::ClickEvent, _, cx| {
@@ -163,11 +155,6 @@ fn work_strip(
             cx.notify();
         })
     };
-    let tools = entries
-        .iter()
-        .filter(|e| matches!(e, Entry::Tool(_)))
-        .count();
-    // A dev server a shell command started, under the group's last part.
     let preview = (part.end >= entries.len())
         .then(|| {
             entries.iter().rev().find_map(|e| match e {
@@ -177,53 +164,27 @@ fn work_strip(
         })
         .flatten()
         .map(|url| div().mt_1().flex().child(preview_link(&key, url, t, cx)));
-    if compact && !open && !active {
-        let summary = work_heading(tools, entries.len());
-        let last_label = entries.last().map(entry_label);
-        return div()
-            .when(part.start == 0, gpui::Styled::pt_0p5)
-            .when(part.end >= entries.len(), gpui::Styled::pb_1)
-            .child(
-                div()
-                    .id(SharedString::from(format!("{key}-compact")))
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .text_size(px(fs_xs()))
-                    .text_color(t.text_subtle)
-                    .hover(|s| s.text_color(t.text_muted))
-                    .on_click(toggle)
-                    .child(icon(IconName::CaretRight, 12.))
-                    .child(div().flex_none().child(summary))
-                    .children(last_label.map(|label| {
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(font_mono())
-                            .text_color(t.text_muted)
-                            .child(format!("· {label}"))
-                    })),
-            )
-            .children(preview);
-    }
-    let (head_click, strip_click) = if open {
-        (Some(toggle), None)
-    } else {
-        (None, Some(toggle))
-    };
-    let heading = (part.start == 0).then(|| {
+    let live = (m.is_streaming() && !open)
+        .then(|| entries.iter().rev().find(|e| entry_active(e)))
+        .flatten()
+        .map(entry_label);
+    let head = (part.start == 0).then(|| {
+        let (label, color) = match live {
+            Some(label) => (label, t.text_muted),
+            None => (work_summary(entries), t.text_subtle),
+        };
+        let hover = t.text;
         div()
-            .id(SharedString::from(format!("{key}-heading")))
+            .id(SharedString::from(format!("{key}-strip")))
             .flex()
             .items_center()
-            .gap_1()
-            .text_size(px(fs_xs()))
-            .text_color(t.text_subtle)
+            .gap_1p5()
+            .min_w_0()
             .cursor_pointer()
-            .child(work_heading(tools, entries.len()))
+            .text_size(px(fs_sm()))
+            .text_color(color)
+            .hover(move |s| s.text_color(hover))
+            .on_click(toggle)
             .child(icon(
                 if open {
                     IconName::CaretDown
@@ -232,14 +193,7 @@ fn work_strip(
                 },
                 12.,
             ))
-    });
-    let last = (!open).then(|| {
-        div()
-            .truncate()
-            .font_family(font_mono())
-            .text_size(px(fs_xs()))
-            .text_color(t.text_muted)
-            .children(entries.last().map(entry_label))
+            .child(div().flex_1().min_w_0().truncate().child(label))
     });
     let rows: Vec<Div> = if open {
         entries
@@ -251,37 +205,20 @@ fn work_strip(
     } else {
         Vec::new()
     };
-    let strip = div()
-        .id(SharedString::from(format!("{key}-strip")))
-        .flex()
-        .items_stretch()
-        .min_w_0()
-        .gap_3()
-        .child(
-            div()
-                .flex_none()
-                .w(px(2.))
-                .rounded_full()
-                .bg(t.border_strong),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .when(part.start == 0, gpui::Styled::pt_0p5)
-                .when(part.end >= entries.len(), gpui::Styled::pb_0p5)
-                .children(heading.map(|h| h.when_some(head_click, |h, f| h.on_click(f))))
-                .children(last)
-                .children(rows),
-        )
-        .when_some(strip_click, |d, f| d.cursor_pointer().on_click(f));
     div()
-        .when(part.start == 0, gpui::Styled::pt_1)
+        .when(part.start == 0, gpui::Styled::pt_0p5)
         .when(part.end >= entries.len(), gpui::Styled::pb_2)
-        .child(strip)
+        .children(head)
+        .when(open, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .when(part.start == 0, gpui::Styled::pt_1)
+                    .children(rows),
+            )
+        })
         .children(preview)
 }
 
@@ -344,15 +281,11 @@ pub(super) fn entry_row(
         Entry::Thinking { .. } => IconName::Brain,
         Entry::Tool(tool) => action_of(tool).icon(),
     };
-    let pill = |text: String, color: gpui::Hsla| {
+    let figure = |text: String, color: gpui::Hsla| {
         div()
             .flex_none()
-            .rounded(px(radius_sm()))
-            .bg(t.text_tint_8)
-            .px_1p5()
             .font_family(font_mono())
-            .text_size(px(fs_xs()))
-            .line_height(px(18.))
+            .text_size(px(fs_sm()))
             .text_color(color)
             .child(text)
     };
@@ -363,14 +296,14 @@ pub(super) fn entry_row(
                     div()
                         .flex()
                         .gap_1()
-                        .child(pill(format!("+{added}"), t.success))
-                        .child(pill(format!("−{removed}"), t.danger))
+                        .child(figure(format!("+{added}"), t.success))
+                        .child(figure(format!("−{removed}"), t.danger))
                         .into_any_element(),
                 )
             } else {
                 command_result(tool).map(|r| match r {
                     CommandResult::Exit(code) => {
-                        pill(format!("exit {code}"), t.danger).into_any_element()
+                        figure(format!("exit {code}"), t.danger).into_any_element()
                     }
                     CommandResult::Tests { passed, failed } => {
                         let (text, color) = if failed > 0 {
@@ -378,7 +311,7 @@ pub(super) fn entry_row(
                         } else {
                             (format!("{passed} passed"), t.success)
                         };
-                        pill(text, color).into_any_element()
+                        figure(text, color).into_any_element()
                     }
                 })
             }

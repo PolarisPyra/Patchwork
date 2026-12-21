@@ -40,7 +40,7 @@ pub enum Step<'a> {
     /// A Patchwork tool whose result is a card: a file, an image, findings, a schedule.
     Card(&'a ToolCall),
     /// What the agent told the person with its message tool while it worked, drawn as the
-    /// reply's text. Unlike [`Step::Text`] it stays shown when the finished turn folds.
+    /// reply's text. Unlike [`Step::Text`] it stays shown when a reply a steer cut short folds.
     Said(&'a str),
 }
 
@@ -399,25 +399,18 @@ pub struct FoldLayout {
     pub actions: usize,
 }
 
+/// Whether a settled reply folds, which only one a steer cut short does, whole.
+///
+/// A reply's words are never folded away: each text stays in the chat between the groups of work
+/// around it, and each group folds on its own. A stopped reply keeps a head line that says so.
 pub fn fold_layout_of(message: &Message, steps: &[Step], streaming: bool) -> FoldLayout {
-    // The final text stays out, with any work after it. A failed reply stays open.
-    let last_text = steps
-        .iter()
-        .rposition(|s| matches!(s, Step::Text(_) | Step::Plan(_)));
-    let before_text = last_text.unwrap_or(steps.len());
-    // A reply a steer cut short folds whole.
-    let hidden = if message.cut_off {
-        steps.len()
-    } else {
-        before_text
-    };
+    let hidden = if message.cut_off { steps.len() } else { 0 };
     let cancelled = matches!(
         message.status,
         MessageStatus::Cancelled | MessageStatus::Interrupted
     );
-    let folds = !streaming
-        && message.status != MessageStatus::Error
-        && (hidden > 0 || cancelled || message.cut_off);
+    let folds =
+        !streaming && message.status != MessageStatus::Error && (cancelled || message.cut_off);
     FoldLayout {
         folds,
         hidden,
@@ -536,7 +529,13 @@ pub fn action_of(tool: &ToolCall) -> Action {
     if tool.subagent.is_some() {
         return Action::Agent;
     }
-    let action = match tool.name.as_str() {
+    action_named(&tool.name, &tool.summary)
+}
+
+/// The action a call named `name` with summary `summary` does, for a call known only by those.
+#[must_use]
+pub fn action_named(name: &str, summary: &str) -> Action {
+    let action = match name {
         "Bash" | "BashOutput" | "Shell" | "shell" | "run_command" | "execute_command"
         | "exec_command" | "execute" => Action::Command,
         "Read" | "NotebookRead" | "view_file" => Action::Read,
@@ -553,7 +552,7 @@ pub fn action_of(tool: &ToolCall) -> Action {
         _ => Action::Other,
     };
     // Agents without a skill tool load a skill by reading its SKILL.md.
-    let skill_file = tool.summary == "SKILL.md" || tool.summary.ends_with("/SKILL.md");
+    let skill_file = summary == "SKILL.md" || summary.ends_with("/SKILL.md");
     if action == Action::Read && skill_file {
         Action::Skill
     } else {
@@ -575,17 +574,38 @@ fn created(tool: &ToolCall) -> bool {
 }
 
 /// A row's label: what the call does while it runs, and what it did once done.
+#[must_use]
 pub fn tool_label(tool: &ToolCall) -> String {
-    let summary = tool.summary.as_str();
-    let running = is_running(tool);
+    if action_of(tool) == Action::Agent {
+        return tool
+            .subagent
+            .as_ref()
+            .map(|s| {
+                if s.description.is_empty() {
+                    s.kind.clone()
+                } else {
+                    s.description.clone()
+                }
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| tool.name.clone());
+    }
+    label_named(&tool.name, &tool.summary, tool.status, created(tool))
+}
+
+/// The label of a call known only by its `name`, `summary` and `status`, worded as
+/// [`tool_label`] words it; `created` says an edit made a new file.
+#[must_use]
+pub fn label_named(name: &str, summary: &str, status: StepStatus, created: bool) -> String {
+    let running = matches!(status, StepStatus::Running | StepStatus::Pending);
     let verb = |doing: &str, done: &str| if running { doing } else { done }.to_string();
-    match action_of(tool) {
+    match action_named(name, summary) {
         Action::Command => {
             if running {
                 let word = summary.split_whitespace().next().unwrap_or("");
                 let program = word.rsplit('/').next().filter(|w| !w.is_empty());
                 format!("Running {}", program.unwrap_or("command"))
-            } else if tool.status == StepStatus::Error {
+            } else if status == StepStatus::Error {
                 if summary.is_empty() {
                     "Failed command".into()
                 } else {
@@ -601,29 +621,18 @@ pub fn tool_label(tool: &ToolCall) -> String {
         Action::Read => format!("{} {summary}", verb("Reading", "Read")),
         Action::Edit if summary.is_empty() => "Changed file".into(),
         Action::Edit => {
-            let done = if created(tool) { "Created" } else { "Changed" };
+            let done = if created { "Created" } else { "Changed" };
             format!("{} {summary}", verb("Editing", done))
         }
         Action::Search if summary.is_empty() => "Searched files".into(),
-        Action::Web if tool.name == "WebFetch" => {
+        Action::Web if name == "WebFetch" => {
             format!("{} {summary}", verb("Fetching", "Fetched"))
         }
         Action::Web if summary.is_empty() => "Searched web".into(),
         Action::Search | Action::Web => format!("{} {summary}", verb("Searching", "Searched")),
-        Action::Agent => tool
-            .subagent
-            .as_ref()
-            .map(|s| {
-                if s.description.is_empty() {
-                    s.kind.clone()
-                } else {
-                    s.description.clone()
-                }
-            })
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| tool.name.clone()),
+        Action::Agent => name.to_string(),
         Action::Skill => {
-            let name = if tool.name == "Skill" {
+            let skill = if name == "Skill" {
                 summary
                     .strip_prefix("claude:")
                     .unwrap_or(summary)
@@ -637,23 +646,73 @@ pub fn tool_label(tool: &ToolCall) -> String {
                     .map(std::string::ToString::to_string)
                     .unwrap_or_default()
             };
-            if name.is_empty() {
+            if skill.is_empty() {
                 verb("Loading skill", "Used skill")
             } else {
-                format!("{} the {name} skill", verb("Loading", "Used"))
+                format!("{} the {skill} skill", verb("Loading", "Used"))
             }
         }
         Action::Other => {
-            let name = if tool.name.starts_with("mcp__") {
-                tool.name.rsplit("__").next().unwrap_or(&tool.name)
-            } else if tool.name == "MCP" {
+            let tool = if name.starts_with("mcp__") {
+                name.rsplit("__").next().unwrap_or(name)
+            } else if name == "MCP" {
                 summary.rsplit('.').next().unwrap_or(summary)
             } else {
-                &tool.name
+                name
             };
-            format!("{} {name}", verb("Using", "Used"))
+            format!("{} {tool}", verb("Using", "Used"))
         }
     }
+}
+
+/// A group of calls in a few words, by what they did in the order each kind first came:
+/// "Read 3 files, ran 2 commands".
+#[must_use]
+pub fn work_summary(entries: &[Entry]) -> String {
+    kinds_summary(entries.iter().map(|entry| match entry {
+        Entry::Thinking { .. } => None,
+        Entry::Tool(tool) => Some(action_of(tool)),
+    }))
+}
+
+/// Steps in a few words, each an action or `None` for a thought, as [`work_summary`] words them.
+#[must_use]
+pub fn kinds_summary(steps: impl IntoIterator<Item = Option<Action>>) -> String {
+    let mut kinds: Vec<(Option<Action>, usize)> = Vec::new();
+    for kind in steps {
+        match kinds.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => *n += 1,
+            None => kinds.push((kind, 1)),
+        }
+    }
+    let summary = kinds
+        .iter()
+        .map(|&(kind, n)| {
+            let (verb, noun) = match kind {
+                None => return "thought".to_string(),
+                Some(Action::Read) => ("read", "file"),
+                Some(Action::Edit) => ("edited", "file"),
+                Some(Action::Command) => ("ran", "command"),
+                Some(Action::Search) => ("ran", "search"),
+                Some(Action::Web) => ("ran", "web lookup"),
+                Some(Action::Agent) => ("started", "subagent"),
+                Some(Action::Skill) => ("used", "skill"),
+                Some(Action::Other) => ("used", "tool"),
+            };
+            let plural = match (n, noun.ends_with("ch")) {
+                (1, _) => String::new(),
+                (_, true) => "es".into(),
+                (_, false) => "s".into(),
+            };
+            format!("{verb} {n} {noun}{plural}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut chars = summary.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 /// A row's label.

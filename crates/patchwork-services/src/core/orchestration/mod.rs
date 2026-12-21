@@ -28,7 +28,7 @@ pub use messages::dispatch::{Dispatched, Route, Target};
 pub use messages::queue::{FollowUpInput, QueueHold};
 pub(crate) use output::log::{log_command, log_event};
 pub(crate) use output::stream::publish;
-pub(crate) use turn::instructions::{PREVIEW_INSTRUCTIONS, agent_instructions, system_prompt};
+pub(crate) use turn::instructions::{agent_instructions, shared_instructions};
 #[doc(inline)]
 pub use turn::runner::{Delivery, Runner};
 #[doc(inline)]

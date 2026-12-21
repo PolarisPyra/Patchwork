@@ -164,7 +164,7 @@ pub(super) fn working_items(messages: &[Message], busy: bool, now: u64) -> Vec<W
                             summary,
                             ..
                         } if !is_message_call(name, summary) => Some(WorkItem {
-                            label: tool_label(name, summary),
+                            label: tool_label(name, summary, ToolStatus::Running),
                             detail: None,
                             tone: Tone::Working,
                             elapsed: None,

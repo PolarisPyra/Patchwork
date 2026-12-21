@@ -2,11 +2,13 @@ use std::collections::{BTreeMap};
 use gpui::{App};
 use loom_core::{Element};
 use patchwork_ui::chat::image_markdown::{without_image_markdown};
+use patchwork_ui::chat::turn_contents::{action_named, kinds_summary};
 use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius_sm, theme};
-use crate::shared::{TOUCH, count};
+use crate::shared::TOUCH;
 use patchwork_domain::chats::is_message_call;
 use patchwork_protocol::messages::{ApprovalState, Part, Question, ToolStatus};
 use crate::shell::{Shell};
+use patchwork_client::Session;
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
 
 use super::text::{tool_label, clip_tool_output};
@@ -21,12 +23,23 @@ pub(super) struct ToolCall<'a> {
     pub(super) output: &'a str,
 }
 
+/// One step of a fold: a stretch of the agent's reasoning or a tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Step<'a> {
+    /// What the agent thought; `live` while it is still thinking it.
+    Thought {
+        text: &'a str,
+        live: bool,
+    },
+    Call(ToolCall<'a>),
+}
+
 /// A block of the agent's reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Rich<'a> {
     Text(&'a str),
-    /// Tool calls in a row, folded into one.
-    Tools(Vec<ToolCall<'a>>),
+    /// Thoughts and tool calls in a row, in the order they came, folded into one.
+    Work(Vec<Step<'a>>),
     Approval {
         id: &'a str,
         title: &'a str,
@@ -40,12 +53,25 @@ pub(super) enum Rich<'a> {
     Unsupported,
 }
 
-/// The blocks `parts` show as, with tool calls in a row folded together and the reasoning and
-/// plan left out.
-pub(super) fn rich_blocks(parts: &[Part]) -> Vec<Rich<'_>> {
+/// The blocks `parts` show as, with thoughts and tool calls in a row folded together and the
+/// plan left out; `streaming` tells whether the reply is still being written.
+pub(super) fn rich_blocks(parts: &[Part], streaming: bool) -> Vec<Rich<'_>> {
     let mut out: Vec<Rich<'_>> = Vec::new();
-    for part in parts {
+    for (ix, part) in parts.iter().enumerate() {
         let block = match part {
+            Part::Reasoning { text } if text.trim().is_empty() => continue,
+            Part::Reasoning { text } => {
+                // Only the last part of a reply being written can still be thought.
+                let step = Step::Thought {
+                    text,
+                    live: streaming && ix + 1 == parts.len(),
+                };
+                if let Some(Rich::Work(steps)) = out.last_mut() {
+                    steps.push(step);
+                    continue;
+                }
+                Rich::Work(vec![step])
+            }
             Part::Text { text } => Rich::Text(text),
             // A message to the person whose words have not arrived yet is a reply on its way,
             // which the activity line says, not a row.
@@ -68,11 +94,11 @@ pub(super) fn rich_blocks(parts: &[Part]) -> Vec<Rich<'_>> {
                     status: *status,
                     output,
                 };
-                if let Some(Rich::Tools(calls)) = out.last_mut() {
-                    calls.push(call);
+                if let Some(Rich::Work(steps)) = out.last_mut() {
+                    steps.push(Step::Call(call));
                     continue;
                 }
-                Rich::Tools(vec![call])
+                Rich::Work(vec![Step::Call(call)])
             }
             Part::Approval {
                 id,
@@ -93,7 +119,7 @@ pub(super) fn rich_blocks(parts: &[Part]) -> Vec<Rich<'_>> {
             },
             Part::Error { text } => Rich::Error(text),
             Part::Unknown { .. } => Rich::Unsupported,
-            Part::Reasoning { .. } | Part::Plan { .. } => continue,
+            Part::Plan { .. } => continue,
         };
         out.push(block);
     }
@@ -114,28 +140,35 @@ pub(super) fn toggle(shell: &mut Shell, key: &str) {
     shell.refresh();
 }
 
-/// A run of tool calls, `key` naming it: a heading that opens it, then its last call, or every
-/// call while open.
-pub(super) fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) -> Element {
+/// A run of thoughts and tool calls, `key` naming it: one quiet line, the step under way while
+/// the run is live and what it did once done, that opens to every step. A thought shows open when
+/// the person asked to see thoughts.
+pub(super) fn work(shell: &Shell, key: &str, steps: &[Step<'_>], cx: &App) -> Element {
     let t = theme(cx);
     let open = shell.screens.chat.open.contains(key);
-    let live = calls.iter().any(|c| c.status == ToolStatus::Running);
-    let failed = calls
-        .iter()
-        .filter(|c| c.status == ToolStatus::Failed)
-        .count();
-    let total = count(calls.len(), "tool", "tools");
+    let live = steps.iter().rev().find_map(|s| match s {
+        Step::Thought { live: true, .. } => Some("Thinking".to_string()),
+        Step::Call(call) if call.status == ToolStatus::Running => {
+            Some(tool_label(call.name, call.summary, call.status))
+        }
+        _ => None,
+    });
+    let summary = live.clone().unwrap_or_else(|| {
+        kinds_summary(steps.iter().map(|s| match s {
+            Step::Thought { .. } => None,
+            Step::Call(call) => Some(action_named(call.name, call.summary)),
+        }))
+    });
     let heading_label = format!(
-        "{} {total}{}, {}",
-        if live { "Running" } else { "Ran" },
-        if failed > 0 {
-            format!(", {failed} failed")
-        } else {
-            String::new()
-        },
-        if open { "hide tools" } else { "show tools" }
+        "{summary}, {}",
+        if open { "hide steps" } else { "show steps" }
     );
-    let mut heading = row()
+    let tint = if live.is_some() {
+        t.text_muted
+    } else {
+        t.text_subtle
+    };
+    let heading = row()
         .min_h(TOUCH)
         .gap(8.0)
         .press(t.bg_hover)
@@ -143,30 +176,25 @@ pub(super) fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) 
         .with_child(icon(
             if open { "caret-down" } else { "caret-right" },
             14.0,
-            t.text_subtle,
+            tint,
         ))
-        .with_child(
-            text(if live {
-                format!("Running {total}")
-            } else {
-                format!("Ran {total}")
-            })
-            .size(fs_sm())
-            .fg(t.text_muted),
-        );
-    if failed > 0 {
-        heading = heading.with_child(text(format!("{failed} failed")).size(fs_sm()).fg(t.danger));
-    }
+        .with_child(text(summary).size(fs_sm()).fg(tint).lines(1).grow(1.0));
     let toggled = key.to_string();
     let mut block = col()
         .gap(4.0)
         .with_child(heading.tap(move |shell, _| toggle(shell, &toggled)));
-    let first = if open {
-        0
-    } else {
-        calls.len().saturating_sub(1)
-    };
-    for (ix, call) in calls.iter().enumerate().skip(first) {
+    if !open {
+        return block;
+    }
+    let shown = Session::get(cx).agents.show_thoughts;
+    for (ix, step) in steps.iter().enumerate() {
+        let call = match step {
+            Step::Thought { text: words, live } => {
+                block = thought(shell, key, ix, words, *live, shown, block, cx);
+                continue;
+            }
+            Step::Call(call) => call,
+        };
         let out_key = format!("{key}:out:{ix}");
         let out_open = shell.screens.chat.open.contains(&out_key);
         let output = clip_tool_output(call.output);
@@ -181,7 +209,7 @@ pub(super) fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) 
             .with_key(format!("call-{ix}"))
             .with_child(icon(glyph, 14.0, tint))
             .with_child(
-                text(tool_label(call.name, call.summary))
+                text(tool_label(call.name, call.summary, call.status))
                     .prop("font_family", "mono")
                     .size(fs_xs())
                     .fg(fg)
@@ -193,7 +221,7 @@ pub(super) fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) 
                 .press(t.bg_hover)
                 .label(&format!(
                     "{}, {}",
-                    tool_label(call.name, call.summary),
+                    tool_label(call.name, call.summary, call.status),
                     if out_open {
                         "hide output"
                     } else {
@@ -246,6 +274,66 @@ pub(super) fn tools(shell: &Shell, key: &str, calls: &[ToolCall<'_>], cx: &App) 
         }
     }
     block
+}
+
+/// Thought `ix` of run `key` added to `block`: a Brain row that opens to what the agent thought,
+/// open from the start when `shown`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one row of a fold, drawn from its parts"
+)]
+fn thought(
+    shell: &Shell,
+    key: &str,
+    ix: usize,
+    words: &str,
+    live: bool,
+    shown: bool,
+    block: Element,
+    cx: &App,
+) -> Element {
+    let t = theme(cx);
+    let thought_key = format!("{key}:out:{ix}");
+    // With thoughts shown, a tap closes a thought instead of opening it.
+    let open = shell.screens.chat.open.contains(&thought_key) != shown;
+    let label = if live { "Thinking" } else { "Thought" };
+    let thought_row = row()
+        .min_h(TOUCH)
+        .gap(8.0)
+        .with_key(format!("call-{ix}"))
+        .press(t.bg_hover)
+        .label(&format!(
+            "{label}, {}",
+            if open { "hide thought" } else { "show thought" }
+        ))
+        .with_child(icon(
+            "brain",
+            14.0,
+            if live { t.accent_text } else { t.text_subtle },
+        ))
+        .with_child(text(label).size(fs_xs()).fg(t.text_muted).grow(1.0))
+        .with_child(icon(
+            if open { "caret-down" } else { "caret-right" },
+            14.0,
+            t.text_subtle,
+        ))
+        .tap(move |shell, _| toggle(shell, &thought_key));
+    let block = block.with_child(thought_row);
+    if !open {
+        return block;
+    }
+    block.with_child(
+        col()
+            .pad_left(22.0)
+            .gap(6.0)
+            .with_children(markdown::blocks(
+                words.trim(),
+                fs_sm(),
+                t.text_muted,
+                true,
+                cx,
+            )),
+    )
 }
 
 pub(super) fn show_all(key: String, full_open: bool, cx: &App) -> Element {

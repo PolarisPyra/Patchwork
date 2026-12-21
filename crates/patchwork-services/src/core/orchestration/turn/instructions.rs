@@ -1,5 +1,6 @@
 //! What an agent is told when it starts: to keep its checklist with its own tool, which shell
-//! runs its commands, and the system prompt the user gave it.
+//! runs its commands, how to talk with the user while it works, and the system prompt the user
+//! gave it.
 
 use std::fmt::Write as _;
 use crate::core::provider::{AgentKind, ProviderKind};
@@ -7,13 +8,12 @@ use crate::core::settings::Settings;
 
 /// What an agent that takes instructions at launch is told: to keep its task list with its own
 /// tool, so the Tasks badge fills in, then which shells are installed and which one runs its
-/// commands, then the user's own system prompt for it.
+/// commands, then what every agent is told.
 pub(crate) fn agent_instructions(settings: &Settings, agent: AgentKind) -> String {
     [
         checklist_instructions(agent),
         Some(shell_instructions(agent)),
-        Some(PREVIEW_INSTRUCTIONS.to_string()),
-        system_prompt(settings, agent).map(str::to_string),
+        Some(shared_instructions(settings, agent)),
     ]
     .into_iter()
     .flatten()
@@ -22,8 +22,23 @@ pub(crate) fn agent_instructions(settings: &Settings, agent: AgentKind) -> Strin
     .join("\n\n")
 }
 
+/// What every agent that takes instructions is told, whichever way its CLI takes them: how to
+/// talk with the user while it works, to run sites through the preview tools, and the user's own
+/// system prompt for it, last so it can change the rest.
+pub(crate) fn shared_instructions(settings: &Settings, agent: AgentKind) -> String {
+    [
+        Some(CONVERSATION_INSTRUCTIONS),
+        Some(PREVIEW_INSTRUCTIONS),
+        system_prompt(settings, agent),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n\n")
+}
+
 /// The system prompt the user gave `agent` in Settings, if any and the agent may take one.
-pub(crate) fn system_prompt(settings: &Settings, agent: AgentKind) -> Option<&str> {
+fn system_prompt(settings: &Settings, agent: AgentKind) -> Option<&str> {
     if !agent.takes_persona() {
         return None;
     }
@@ -74,9 +89,23 @@ fn shell_instructions(agent: AgentKind) -> String {
     prompt.trim_start().to_string()
 }
 
+/// How an agent talks with the user while it works: in short messages at the points that matter,
+/// so the chat reads as a conversation and its tool calls stay in the background.
+const CONVERSATION_INSTRUCTIONS: &str = "Work with the user like a teammate pairing one on one, \
+     and keep them with you as you work instead of going quiet behind long runs of tool calls. \
+     Before you start an investigation or an edit across several files, say in one or two \
+     sentences what you are about to do. Talk in findings and decisions, not tool logs: the chat \
+     already shows every file you read and every command you run, so never narrate a tool call \
+     or its arguments. Check in with one or two plain sentences at real turning points: when you \
+     find the root cause, when you move from investigating to editing, when you start verifying, \
+     and when you hit a snag or change the plan. When something blocks you or the request can be \
+     read two ways, say so in the chat early instead of retrying in silence. Keep every message \
+     natural and short: no status headers such as \"Status:\" or \"Next steps:\", no filler \
+     openers, no walls of text partway through a task, and no em dashes.";
+
 /// The line that sends an agent's dev servers through Patchwork's preview tools, so every
 /// provider's sites open in the chat's browser and stop with the chat.
-pub(crate) const PREVIEW_INSTRUCTIONS: &str = "To run a website or web app, use the preview_start \
+const PREVIEW_INSTRUCTIONS: &str = "To run a website or web app, use the preview_start \
      tool when you have it instead of starting a dev server in the shell: it starts the server, \
      shows the site to the user in Patchwork's browser, and the other preview tools can look at \
      and use it. A project's servers can be named in .patchwork/launch.json.";

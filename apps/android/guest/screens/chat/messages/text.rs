@@ -1,7 +1,9 @@
 use std::borrow::{Cow};
 use patchwork_ui::text::{format_tokens};
 use patchwork_domain::goal::{Upkeep, upkeep};
-use patchwork_protocol::messages::{Message, MessageStatus, Part, Role};
+use patchwork_domain::chats::StepStatus;
+use patchwork_protocol::messages::{Message, MessageStatus, Part, Role, ToolStatus};
+use patchwork_ui::chat::turn_contents::label_named;
 
 use super::{TOOL_OUTPUT_MAX};
 
@@ -128,18 +130,19 @@ pub(in crate::screens::chat) fn single_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// What a tool call shows: its summary, else its name.
-pub(in crate::screens::chat) fn tool_label(name: &str, summary: &str) -> String {
-    let s = single_line(summary);
-    if !s.is_empty() {
-        return s;
-    }
-    let n = single_line(name);
-    if n.is_empty() {
-        "Running tool\u{2026}".to_string()
-    } else {
-        n
-    }
+/// What a tool call shows, worded as the desktop words it: what it does while it runs, and what
+/// it did once done.
+pub(in crate::screens::chat) fn tool_label(
+    name: &str,
+    summary: &str,
+    status: ToolStatus,
+) -> String {
+    let status = match status {
+        ToolStatus::Running => StepStatus::Running,
+        ToolStatus::Failed => StepStatus::Error,
+        ToolStatus::Done | ToolStatus::Unknown => StepStatus::Done,
+    };
+    label_named(&single_line(name), &single_line(summary), status, false)
 }
 
 /// A tool's output, trimmed and cut at `TOOL_OUTPUT_MAX` bytes.

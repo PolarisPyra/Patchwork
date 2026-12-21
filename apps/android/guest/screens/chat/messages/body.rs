@@ -15,7 +15,7 @@ use super::text::{
     message_text, is_compact_message, next_non_queued, prev_non_queued, compaction_state,
     is_hidden_compaction_reply, context_before, compaction_text, is_image_name,
 };
-use super::blocks::{Rich, rich_blocks, formatted, tools};
+use super::blocks::{Rich, rich_blocks, formatted, work};
 use super::approval::{ApprovalView, approval};
 use super::BUBBLE_INSET;
 
@@ -177,13 +177,16 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
     let mut blocks = col().gap(12.0);
     // While the phone reads this reply aloud, its words show plain and light up as they are read.
     let mut reading = talk::reading(&shell.screens.chat, m).map(Vec::into_iter);
-    for (ix, block) in rich_blocks(&m.parts).into_iter().enumerate() {
+    for (ix, block) in rich_blocks(&m.parts, m.status == MessageStatus::Streaming)
+        .into_iter()
+        .enumerate()
+    {
         let element = match block {
             Rich::Text(source) => match reading.as_mut().and_then(Iterator::next) {
                 Some((words, lit)) => talk::spoken_text(&words, lit, cx),
                 None => col().gap(8.0).with_children(formatted(source, cx)),
             },
-            Rich::Tools(calls) => tools(shell, &format!("{}:{ix}", m.id), &calls, cx),
+            Rich::Work(steps) => work(shell, &format!("{}:{ix}", m.id), &steps, cx),
             Rich::Approval {
                 id,
                 title,

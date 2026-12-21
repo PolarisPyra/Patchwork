@@ -251,7 +251,7 @@ impl Core {
                 Ok(Settings {
                     default_agent: agent_id(core.store().settings().default_agent()),
                     default_access_mode: AccessMode::default(),
-                    show_thoughts: true,
+                    show_thoughts: core.store().settings().show_thoughts,
                     terminal_shell: None,
                     terminal_font_size: 12,
                     default_models: core
