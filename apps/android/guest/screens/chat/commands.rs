@@ -4,6 +4,8 @@
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
+use patchwork_domain::goal::goal_unavailable;
+use patchwork_domain::provider::DISPLAY_ORDER;
 use patchwork_ui::{fs_md, fs_sm, radius_lg, theme};
 use crate::shared::{Haptic, TOUCH, haptic};
 
@@ -68,8 +70,19 @@ pub(super) fn menu(shell: &Shell, cx: &App) -> Option<Element> {
         return None;
     }
     let t = theme(cx);
+    // Goals are off for some agents, and `/goal` says why, as on the desktop.
+    let unavailable = models::choice(cx).and_then(|(_, agent, _)| {
+        DISPLAY_ORDER
+            .into_iter()
+            .find(|kind| kind.identity().id == agent)
+            .and_then(goal_unavailable)
+    });
     let mut rows = col().pad(4.0);
     for (name, about) in offered {
+        let about = match unavailable {
+            Some(reason) if name == "/goal" => reason,
+            _ => about,
+        };
         rows = rows.with_child(
             row()
                 .with_key(format!("command-{name}"))
