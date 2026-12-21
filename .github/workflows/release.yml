@@ -1,28 +1,30 @@
 name: Release
 
-# Triggering a release (via `gh workflow run release.yml` or pushing a tag YY.M.N) runs three steps:
+# Triggering a release (via `gh workflow run release.yml` or pushing a tag YY.M.N) runs:
 #
-#   notes  →  linux, windows, macos, android  →  publish
+#   notes  →  linux-app + linux-helpers → linux, windows, macos, android  →  publish
 #
 # notes picks the next YY.M.N version when started by hand, writes the release notes and updates
-# the version for the builds. The four builds run side by side. publish waits for all four, signs
-# everything, publishes the GitHub release (creating the tag if needed) with the latest.json the
-# app's update check reads, announces it on Discord and commits "Release YY.M.N" to main. Nothing
-# is published until every platform is built, so a release is never missing a download. A Mac
-# runner that never starts is re-run by retry.yml. stages/04_release/references/release.md explains it.
+# the version for the builds. The platform builds run side by side. publish waits for all four,
+# signs everything, publishes the GitHub release (creating the tag if needed) with the latest.json
+# the app's update check reads, announces it on Discord and commits "Release YY.M.N [skip ci]" to
+# main. Nothing is published until every platform is built, so a release is never missing a
+# download. A Mac runner that never starts is re-run by retry.yml.
 #
 # Tags are the record of what shipped. A release promotes a preview (source=preview, the default),
 # so Stable only ships what Preview users already ran: the weekly run (Tuesday 16:00 UTC) takes the
 # newest preview at least 48 hours old and skips when there is none or it already shipped; a manual
-# release takes the newest preview. source=branch builds the branch the run was started on, such as
-# a release/YY.M.N hotfix branch.
+# release takes the newest preview. source=branch builds the branch the run was started on.
+#
+# A manual `mode=hotfix` run (with `branch=hotfix/<base>`, dispatched from main) builds and
+# publishes a post-stable hotfix off that branch as the next YY.M.N without pulling in newer main
+# commits or downgrading Preview users.
 #
 # A manual `mode=preview` run builds main as YY.M.N-pre.K, publishes it as its own prerelease, and
 # points the `preview` release's latest.json at it. The daily run, or a manual `mode=nightly` one,
 # builds main for the Nightly channel, moves the `nightly` tag to it, and skips when the tag
 # already points at main. Both build the Android APK too and list it in the channel's latest.json with
 # its version code, which the phone compares with its own before it offers the update.
-# stages/04_release/references/channels.md explains the channels.
 #
 # A manual `mode=withdraw` run with `version` set pulls that Stable release: the release before it
 # becomes the latest again, its latest.json lists the pulled version as withdrawn, and copies
@@ -38,6 +40,7 @@ run-name: >-
     (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'Desktop nightly'
     || inputs.mode == 'preview' && 'Desktop preview'
     || inputs.mode == 'withdraw' && format('Withdraw {0}', inputs.version)
+    || inputs.mode == 'hotfix' && format('Hotfix {0}', inputs.branch || 'branch')
     || github.ref_type == 'tag' && format('Release {0}', github.ref_name)
     || github.event.schedule == '0 16 * * 2' && 'Weekly release'
     || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'
@@ -61,6 +64,7 @@ on:
         type: choice
         options:
           - release
+          - hotfix
           - check
           - preview
           - nightly
@@ -73,6 +77,10 @@ on:
         options:
           - preview
           - branch
+      branch:
+        description: "Hotfix branch to release (e.g. hotfix/26.12.74). Required for mode=hotfix."
+        required: false
+        type: string
       version:
         description: "Version override (YY.M.N). Blank picks the next version this month. For withdraw, the release to pull."
         required: false
@@ -81,18 +89,18 @@ on:
 permissions:
   contents: read
 
-# Build checks supersede older checks. Releases and previews are never cancelled, and each kind
-# serializes so two runs cannot pick the same version.
+# Build checks supersede older checks. Releases, hotfixes and previews are never cancelled, and
+# each kind serializes so two runs cannot pick the same version.
 concurrency:
   group: >-
     release-${{
       (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'nightly' ||
       inputs.mode == 'preview' && 'preview' ||
-      (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'withdraw')))
+      (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'hotfix' || inputs.mode == 'withdraw')))
       && (github.ref_type == 'tag' && github.ref_name || 'publish')
       || 'check'
     }}
-  cancel-in-progress: ${{ !(inputs.mode == 'preview' || inputs.mode == 'withdraw' || (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
+  cancel-in-progress: ${{ !(inputs.mode == 'preview' || inputs.mode == 'withdraw' || inputs.mode == 'hotfix' || (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
 
 env:
   # Avoid serial whole-program LLVM optimization on every release.
@@ -122,6 +130,8 @@ jobs:
       prerelease: ${{ steps.source.outputs.prerelease }}
       # preview or nightly; empty for a release.
       channel: ${{ steps.source.outputs.channel }}
+      # true when shipping a post-stable hotfix branch.
+      hotfix: ${{ steps.source.outputs.hotfix }}
       skip: ${{ steps.origin.outputs.skip || steps.source.outputs.skip }}
     steps:
       # A release started by hand pushes its own tag (publish says why), and that push starts this
@@ -150,15 +160,19 @@ jobs:
 
       # A tag builds itself. A release promotes a preview's commit, unless source=branch, and checks
       # it out so the notes edit that commit's files: the weekly run takes the newest preview at
-      # least 48 hours old, a manual release the newest. A preview or nightly builds main. A
-      # scheduled run with nothing new to ship, and a preview of a commit already previewed, stop here.
+      # least 48 hours old, a manual release the newest. A hotfix builds origin/<branch> (always
+      # dispatched from main so it uses the newest workflow and main's warm caches). A preview or
+      # nightly builds main. A scheduled run with nothing new to ship, and a preview of a commit
+      # already previewed, stop here.
       - name: Pick the commit to build
         if: steps.origin.outputs.skip != 'true'
         id: source
         env:
+          MODE: ${{ inputs.mode || 'release' }}
           CHANNEL: ${{ (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'nightly' || inputs.mode == 'preview' && 'preview' || '' }}
           WEEKLY: ${{ github.event.schedule == '0 16 * * 2' }}
           SOURCE: ${{ inputs.source || 'preview' }}
+          HOTFIX_BRANCH: ${{ inputs.branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$GITHUB_SHA
@@ -186,7 +200,19 @@ jobs:
               k=${last##*.}
               echo "prerelease=$next-pre.$(( ${k:-0} + 1 ))" >> "$GITHUB_OUTPUT" ;;
             *)
-              if [ "$GITHUB_REF_TYPE" != tag ] && [ "$SOURCE" = preview ]; then
+              if [ "$MODE" = hotfix ]; then
+                [[ "$HOTFIX_BRANCH" =~ ^hotfix/[0-9A-Za-z._-]+$ ]] \
+                  || { echo "::error::Set branch to a hotfix branch (e.g. hotfix/26.12.74)"; exit 1; }
+                git fetch -q origin "refs/heads/$HOTFIX_BRANCH:refs/remotes/origin/$HOTFIX_BRANCH" \
+                  || { echo "::error::Branch $HOTFIX_BRANCH does not exist on origin"; exit 1; }
+                sha=$(git rev-parse "refs/remotes/origin/$HOTFIX_BRANCH")
+                base=$(git describe --tags --abbrev=0 --match '[0-9]*.*.*' --exclude '*-*' "$sha" 2> /dev/null || true)
+                [ -n "$base" ] \
+                  || { echo "::error::$HOTFIX_BRANCH does not descend from a Stable release tag"; exit 1; }
+                echo "Hotfixing $base from $HOTFIX_BRANCH" >> "$GITHUB_STEP_SUMMARY"
+                echo "hotfix=true" >> "$GITHUB_OUTPUT"
+                git checkout -q --detach "$sha"
+              elif [ "$GITHUB_REF_TYPE" != tag ] && [ "$SOURCE" = preview ]; then
                 [ "$GITHUB_REF" = refs/heads/main ] \
                   || { echo "::error::A release from $GITHUB_REF_NAME builds that branch: pass -f source=branch"; exit 1; }
                 age=0
@@ -211,6 +237,8 @@ jobs:
                 fi
                 echo "Promoting $picked" >> "$GITHUB_STEP_SUMMARY"
                 git checkout -q --detach "$sha"
+              elif [[ "$GITHUB_REF_NAME" == hotfix/* ]]; then
+                echo "hotfix=true" >> "$GITHUB_OUTPUT"
               fi
               echo "release=true" >> "$GITHUB_OUTPUT" ;;
           esac
@@ -244,14 +272,16 @@ jobs:
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           range="${previous:+$previous..}$SHA"
           if [ "$GITHUB_REF_TYPE" != "tag" ] \
-            && ! git log --format=%s "$range" | grep -qvE '^Release [0-9]+\.[0-9]+\.[0-9]+$'; then
+            && ! git log --format=%s "$range" | grep -qvE '^Release [0-9]+\.[0-9]+\.[0-9]+( \[skip ci\])?$'; then
             echo "::error::No unreleased changes since ${previous:-the start of history}"
             exit 1
           fi
           [ -n "$(git rev-list "$range")" ] \
             || { echo "::error::No commits in ${previous:+$previous..}$GITHUB_REF_NAME"; exit 1; }
 
-      # The notes are GitHub's generated notes for the range.
+      # The notes are GitHub's generated notes for the range. On a hotfix branch, commits are
+      # cherry-picks rather than PR merges, so fall back to their commit subjects when GitHub finds
+      # no PR bullets.
       - name: Write the release notes
         if: steps.source.outputs.release == 'true'
         env:
@@ -259,10 +289,21 @@ jobs:
           SHA: ${{ steps.source.outputs.sha }}
           VERSION: ${{ steps.changes.outputs.version }}
           PREVIOUS: ${{ steps.changes.outputs.previous }}
+          HOTFIX: ${{ steps.source.outputs.hotfix }}
         run: |
           args=(-f "tag_name=$VERSION" -f "target_commitish=$SHA")
           [ -z "$PREVIOUS" ] || args+=(-f "previous_tag_name=$PREVIOUS")
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" "${args[@]}" --jq .body > notes.md
+          if [ "$HOTFIX" = true ] && ! grep -qE '^[-*] ' notes.md; then
+            range="${PREVIOUS:+$PREVIOUS..}$SHA"
+            {
+              echo "## What's Changed"
+              git log --no-merges --format='* %s (%h)' "$range"
+              echo
+              cat notes.md
+            } > "$RUNNER_TEMP/notes.md"
+            mv "$RUNNER_TEMP/notes.md" notes.md
+          fi
           { echo "## [$VERSION] - $(date -u +%F)"; echo; cat notes.md; echo; } > section.md
           awk 'FNR == NR { section = section $0 "\n"; next }
             !done && /^## \[/ { printf "%s", section; done = 1 } { print }' \
@@ -283,18 +324,15 @@ jobs:
             CHANGELOG.md
           if-no-files-found: error
 
-  linux:
+  linux-app:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
     if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
-    # The oldest Ubuntu runner, so the AppImage links against an older glibc and runs on newer
+    # The oldest Ubuntu runner, so the binary links against an older glibc and runs on newer
     # distributions too.
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
-      # appimagetool is itself an AppImage; this lets it run without FUSE.
-      APPIMAGE_EXTRACT_AND_RUN: 1
-      # Scoped to the host Linux binary so cross-compiled zigbuild helpers keep zig's linker.
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
@@ -313,23 +351,22 @@ jobs:
         uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
         with:
           packages: >-
-            rpm flatpak clang libasound2-dev libdbus-1-dev libfontconfig-dev
+            clang libasound2-dev libdbus-1-dev libfontconfig-dev
             libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-zigbuild@0.23.4,mold@3.0.0
+          tool: mold@3.0.0
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          # The helpers for Linux and Windows SSH hosts.
-          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-pc-windows-gnu
 
       # Saved only by runs on main. A cache saved from a tag can be read by that tag alone, and each
-      # release's three filled the repository's 10 GB and pushed out the ones main had saved.
+      # release's caches filled the repository's 10 GB and pushed out the ones main had saved.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: linux-app
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Reset incomplete sherpa-onnx prebuilt cache
@@ -342,9 +379,70 @@ jobs:
             rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
           fi
 
+      - name: Set the prerelease build version
+        if: needs.notes.outputs.prerelease != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.notes.outputs.prerelease }}
+        run: .github/scripts/set-version.sh "$VERSION"
+
+      - name: Build the Linux app
+        run: cargo build --release -p patchwork
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-app
+          compression-level: 0
+          path: |
+            target/release/patchwork
+            Cargo.toml
+          if-no-files-found: error
+
+  linux-helpers:
+    needs: notes
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.notes.outputs.sha || github.sha }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.notes.outputs.version != ''
+        with:
+          name: notes
+
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-zigbuild@0.23.4
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          # The helpers for Linux and Windows SSH hosts.
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-pc-windows-gnu
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-helpers
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       # zig compiles the helpers' C (SQLite, ring) for both Linux architectures and Windows.
+      - name: Cache zig
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.zig-venv
+          key: zig-venv-0.15.2-${{ runner.os }}
+
       - name: Install zig
-        run: pip install ziglang==0.15.2
+        run: |
+          if [ ! -x "$HOME/.zig-venv/bin/zig" ]; then
+            python3 -m venv "$HOME/.zig-venv"
+            "$HOME/.zig-venv/bin/pip" install --no-cache-dir ziglang==0.15.2
+          fi
+          echo "$HOME/.zig-venv/bin" >> "$GITHUB_PATH"
 
       - name: Set the prerelease build version
         if: needs.notes.outputs.prerelease != ''
@@ -353,12 +451,73 @@ jobs:
           VERSION: ${{ needs.notes.outputs.prerelease }}
         run: .github/scripts/set-version.sh "$VERSION"
 
-      - name: Build Linux distributions
+      - name: Build SSH helpers
         run: |
-          .github/scripts/build.sh
-          .github/scripts/package-linux.sh
+          cargo zigbuild --release -p patchwork-runtime --bin patchwork-remote \
+            --target-dir target/remote \
+            --target x86_64-unknown-linux-musl \
+            --target aarch64-unknown-linux-musl \
+            --target x86_64-pc-windows-gnu
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-helpers
+          compression-level: 0
+          path: |
+            target/remote/x86_64-unknown-linux-musl/release/patchwork-remote
+            target/remote/aarch64-unknown-linux-musl/release/patchwork-remote
+            target/remote/x86_64-pc-windows-gnu/release/patchwork-remote.exe
+          if-no-files-found: error
+
+  linux:
+    needs: [notes, linux-app, linux-helpers]
+    if: ${{ always() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' && needs.linux-app.result == 'success' && needs.linux-helpers.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # appimagetool is itself an AppImage; this lets it run without FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: 1
+      CHANNEL: ${{ needs.notes.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.notes.outputs.sha || github.sha }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-app
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-helpers
+          path: target/remote
+
+      - name: Install Linux packaging tools
+        if: needs.notes.outputs.channel == ''
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: rpm flatpak
+
+      - name: Cache AppImage tooling
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/appimagetool
+            target/runtime-x86_64
+          key: appimagetool-1.9.1-20251108
+
+      - name: Package Linux distributions
+        run: |
+          .github/scripts/build.sh --package-only
+          if [ -n "$CHANNEL" ]; then
+            .github/scripts/package-linux.sh --archive-only
+          else
+            .github/scripts/package-linux.sh
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.notes.outputs.channel == ''
         with:
           name: release-linux
           path: |
@@ -368,6 +527,16 @@ jobs:
             target/release/Patchwork_x86_64.rpm
             target/release/Patchwork_x86_64.flatpak
             target/release/PKGBUILD
+            target/release/Patchwork.AppDir/usr/bin/patchwork-remote-*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.notes.outputs.channel != ''
+        with:
+          name: release-linux
+          path: |
+            target/release/Patchwork_amd64.AppImage
+            target/release/Patchwork_amd64.tar.xz
             target/release/Patchwork.AppDir/usr/bin/patchwork-remote-*
           if-no-files-found: error
 
@@ -396,10 +565,15 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: release
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y -o Acquire::Retries=3 minisign
-          npm ci --prefix .github/signer --ignore-scripts --no-audit --no-fund
+      - name: Install minisign
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: minisign
+
+      - name: Install the signer
+        working-directory: .github/signer
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Sign the files and the manifest
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -407,12 +581,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           key=$(sed -n "s/^key='\(.*\)'$/\1/p" site/install.sh)
-          # The notes: GitHub's generated notes for what changed since the channel's last build (the
-          # newest other preview, or the nightly tag before it moves), or since the latest release
-          # when there is none. The app shows them as the update's notes, as it does a release's.
+          # The notes: GitHub's generated notes for what changed since the channel's last build (for
+          # preview, the newest of the last preview or Stable tag in semver order; for nightly, the
+          # nightly tag before it moves), or since the latest release when there is none.
           tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/" --paginate --jq '.[].ref | ltrimstr("refs/tags/")')
           if [ "$CHANNEL" = preview ]; then
-            previous=$(grep -E -- '-pre\.[0-9]+$' <<< "$tags" | grep -vxF "$VERSION" | sort -V | tail -n 1 || true)
+            previous=$(grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-pre\.[0-9]+)?$' <<< "$tags" \
+              | grep -vxF "$VERSION" | sed 's/-/~/g' | sort -V | sed 's/~/-/g' | tail -n 1 || true)
           else
             previous=$(grep -xF nightly <<< "$tags" || true)
           fi
@@ -540,6 +715,11 @@ jobs:
         with:
           name: notes
 
+      - name: Exclude build directories from Windows Defender
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:USERPROFILE\.cargo", "$env:RUNNER_TEMP"
+
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -574,13 +754,19 @@ jobs:
           cargo build --release -p patchwork
           cp target/release/patchwork.exe Patchwork_x64.exe
 
+      - name: Cache WiX
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.dotnet/tools
+          key: wix-5.0.2-windows
+
       # The installer, from packaging/windows/Patchwork.wxs: the same exe, installed for the user
       # in %LOCALAPPDATA%\Programs\Patchwork with a Start menu entry and an uninstaller. WiX v5,
       # as v6 and later ask each build to accept the Open Source Maintenance Fee EULA.
       - name: Build the installer
         shell: bash
         run: |
-          dotnet tool install --global wix --version 5.0.2
+          command -v wix > /dev/null || dotnet tool install --global wix --version 5.0.2
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           # MSI versions are numbers only, so a preview or nightly installs as its release's number.
           wix build packaging/windows/Patchwork.wxs -arch x64 -d Version="${version%%-*}" \
@@ -594,17 +780,15 @@ jobs:
             Patchwork_x64.msi
           if-no-files-found: error
 
-  mac-app:
+  macos:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
     if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
-    # macos-15 runs on Apple silicon, so the build is native arm64. When GitHub has no arm64 Mac
-    # free, the job waits about 15 minutes and is cancelled with "The job was not acquired by
-    # Runner of type hosted even after multiple attempts". Nothing is published then, and
-    # retry.yml re-runs it. The wait doesn't count toward the timeout.
-    # A cold build takes about 17 minutes.
+    # macos-15 runs on Apple silicon, so the build is native arm64. Keeping the app, SSH helpers,
+    # and DMG packaging in one job avoids queuing for three separate Mac runners (which routinely
+    # adds 15+ minutes on Nightly) and lets retry.yml retry runner/packaging flakes cleanly.
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -624,9 +808,10 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       # Saved only by runs on main. A cache saved from a tag can be read by that tag alone, and each
-      # release's three filled the repository's 10 GB and pushed out the ones main had saved.
+      # release's caches filled the repository's 10 GB and pushed out the ones main had saved.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Reset incomplete sherpa-onnx prebuilt cache
@@ -647,83 +832,11 @@ jobs:
         run: .github/scripts/set-version.sh "$VERSION"
 
       - name: Build the app
-        run: cargo build --release -p patchwork
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: mac-app
-          compression-level: 0
-          path: |
-            target/release/patchwork
-            Cargo.toml
-
-  mac-helpers:
-    needs: notes
-    # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
-    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
-    # macos-15 runs on Apple silicon, so the build is native arm64. When GitHub has no arm64 Mac
-    # free, the job waits about 15 minutes and is cancelled with "The job was not acquired by
-    # Runner of type hosted even after multiple attempts". Nothing is published then, and
-    # retry.yml re-runs it. The wait doesn't count toward the timeout.
-    # A cold build takes about 17 minutes.
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.notes.outputs.sha || github.sha }}
-
-      # The release's version and notes, from the notes job.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.notes.outputs.version != ''
-        with:
-          name: notes
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          # The helpers for macOS SSH hosts on both architectures.
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      # Saved only by runs on main. A cache saved from a tag can be read by that tag alone, and each
-      # release's three filled the repository's 10 GB and pushed out the ones main had saved.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Set the prerelease build version
-        if: needs.notes.outputs.prerelease != ''
-        shell: bash
-        env:
-          VERSION: ${{ needs.notes.outputs.prerelease }}
-        run: .github/scripts/set-version.sh "$VERSION"
-
-      - name: Build SSH helpers
         run: |
+          cargo build --release -p patchwork
           cargo build --release -p patchwork-runtime --bin patchwork-remote \
+            --target-dir target/remote \
             --target aarch64-apple-darwin --target x86_64-apple-darwin
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: mac-helpers
-          path: target/*-apple-darwin/release/patchwork-remote
-
-  macos:
-    needs: [notes, mac-app, mac-helpers]
-    if: always() && needs.mac-app.result == 'success' && needs.mac-helpers.result == 'success'
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.notes.outputs.sha || github.sha }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: mac-app
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: mac-helpers
-          path: target/remote
-      - run: chmod +x target/release/patchwork target/remote/*/release/patchwork-remote
 
       # Patchwork.app holds the binary, its icon made from the logo, and the Info.plist naming
       # them. It is signed ad hoc, not with a developer certificate.
@@ -902,6 +1015,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
     env:
       PULLED: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -909,10 +1023,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y -o Acquire::Retries=3 minisign
-          npm ci --prefix .github/signer --ignore-scripts --no-audit --no-fund
+
+      - name: Install minisign
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: minisign
+
+      - name: Install the signer
+        working-directory: .github/signer
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Withdraw the release
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -928,9 +1048,10 @@ jobs:
           back=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' \
             | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$PULLED" | sort -V | tail -n 1)
           [ -n "$back" ] || { echo "::error::There is no earlier release to go back to"; exit 1; }
+          signer="$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri"
           key=$(sed -n "s/^key='\(.*\)'$/\1/p" site/install.sh)
           sign() {
-            .github/signer/node_modules/.bin/tauri signer sign --app-version "$back" "$1" > /dev/null
+            "$signer" signer sign --app-version "$back" "$1" > /dev/null
             base64 -d "$1.sig" > "$1.minisig"
             rm "$1.sig"
             minisign -Vq -P "$key" -m "$1" -x "$1.minisig"
@@ -952,6 +1073,7 @@ jobs:
             gh release upload preview --clobber withdraw/preview/latest.json withdraw/preview/latest.json.minisig
             echo "Preview points at $back again" >> "$GITHUB_STEP_SUMMARY"
           fi
+          gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main || true
 
   publish:
     needs: [notes, linux, windows, macos, android]
@@ -985,9 +1107,9 @@ jobs:
           path: release
 
       - name: Install minisign
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y -o Acquire::Retries=3 minisign
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: minisign
 
       # The signer is installed here, before the release key is in any step's environment, from
       # the lockfile in .github/signer: npm ci takes only the packages it records, each checked
@@ -1054,17 +1176,19 @@ jobs:
           done
           jq -n --arg tag "$TAG" --rawfile body "$RUNNER_TEMP/notes/notes.md" --argjson assets "$assets" \
             --argjson helpers "$helper_assets" \
-            '{tag_name: $tag, body: $body, withdrawn: [], assets: $assets, helpers: $helpers}' > latest.json
+            '{tag_name: $tag, channel: "stable", body: $body, withdrawn: [], assets: $assets, helpers: $helpers}' > latest.json
           sign latest.json
           # Every file's signature is in latest.json, which the app checks against latest.json.minisig,
           # so the release lists only that one signature beside its files.
           find . -maxdepth 1 -name '*.minisig' ! -name latest.json.minisig -delete
 
-      # The ruleset on main lets only this deploy key push without a PR.
+      # The ruleset on main lets only this deploy key push without a PR. Full history is fetched so
+      # the Preview channel update can check git ancestry accurately.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # zizmor: ignore[artipacked]
         with:
           ref: main
           path: main
+          fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       # The tag is pushed over SSH with the deploy key, as GITHUB_TOKEN may not make a ref on a
@@ -1099,8 +1223,10 @@ jobs:
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "latest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
-      # Preview users move to a Stable release when it is at least as new as their channel's
-      # latest, so the Preview channel's latest.json is pointed at it.
+      # Preview users move to a Stable release only when it actually contains everything already in
+      # Preview (checked by git ancestry), so a post-stable hotfix never downgrades Preview users.
+      # If Preview was on a colliding prerelease of this exact version (e.g. 26.12.75-pre.1 while
+      # hotfix 26.12.75 ships), trigger a fresh Preview from main so Preview advances to 26.12.76-pre.1.
       - name: Point the Preview channel at the release
         if: steps.release.outputs.latest == 'true'
         continue-on-error: true
@@ -1109,21 +1235,37 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          gh release view preview > /dev/null 2>&1 || { echo "There is no Preview channel yet."; exit 0; }
-          mkdir "$RUNNER_TEMP/preview"
-          cd "$RUNNER_TEMP/preview"
-          current=$(gh release download preview -p latest.json -O - | jq -r .tag_name)
+          gh release view preview --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || { echo "There is no Preview channel yet."; exit 0; }
+          mkdir -p "$RUNNER_TEMP/preview"
+          current=$(gh release download preview --repo "$GITHUB_REPOSITORY" -p latest.json -O - | jq -r .tag_name)
+          git -C main fetch -q origin "$SHA" 2> /dev/null || true
+          git -C main fetch -q origin tag preview 2> /dev/null || true
+          preview_sha=$(git -C main rev-parse -q --verify 'refs/tags/preview^{commit}' || true)
+          if [ -n "$preview_sha" ] && ! git -C main merge-base --is-ancestor "$preview_sha" "$SHA"; then
+            echo "Preview is on $current ($preview_sha), which has commits not in $VERSION ($SHA)."
+            if [ "${current%%-*}" = "$VERSION" ]; then
+              echo "Preview's base version collides with $VERSION; dispatching a fresh Preview from main."
+              gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=preview || true
+            fi
+            exit 0
+          fi
           if [ "$(printf '%s\n' "$VERSION" "${current%%-*}" | sort -V | tail -n 1)" != "$VERSION" ]; then
             echo "Preview is on $current, ahead of $VERSION."
             exit 0
           fi
           key=$(sed -n 's/^const SIGNING_KEY: &str = "\(.*\)";$/\1/p' \
             "$GITHUB_WORKSPACE/crates/patchwork-services/src/lifecycle/updates/release.rs")
-          jq '.channel = "preview"' "$GITHUB_WORKSPACE/release/latest.json" > latest.json
-          "$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" latest.json > /dev/null
-          base64 -d latest.json.sig > latest.json.minisig
-          minisign -Vq -P "$key" -m latest.json -x latest.json.minisig
-          gh release upload preview --clobber latest.json latest.json.minisig
+          jq '.channel = "preview"' "$GITHUB_WORKSPACE/release/latest.json" > "$RUNNER_TEMP/preview/latest.json"
+          (
+            cd "$RUNNER_TEMP/preview"
+            "$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" latest.json > /dev/null
+            base64 -d latest.json.sig > latest.json.minisig
+            minisign -Vq -P "$key" -m latest.json -x latest.json.minisig
+          )
+          gh release upload preview --repo "$GITHUB_REPOSITORY" --clobber \
+            "$RUNNER_TEMP/preview/latest.json" "$RUNNER_TEMP/preview/latest.json.minisig"
+          git -C main push --force origin "$SHA:refs/tags/preview"
 
       - name: Refresh the website's release tag
         if: steps.release.outputs.latest == 'true'
@@ -1172,7 +1314,7 @@ jobs:
             | curl -fsS --max-time 30 -H 'Content-Type: application/json' --data-binary @- \
               "${DISCORD_RELEASE_WEBHOOK_URL%/github}" > /dev/null
 
-      # The one commit a release makes: its version and its notes on main, as "Release YY.M.N".
+      # The one commit a release makes: its version and its notes on main, as "Release YY.M.N [skip ci]".
       # Skipped when main has the release's changelog section already. main can move while this
       # runs, so a rejected push rebases and tries again.
       - name: Commit the release to main
@@ -1186,10 +1328,13 @@ jobs:
             !done && /^## \[/ { printf "%s", section; done = 1 } { print }' \
             "$RUNNER_TEMP/notes/section.md" CHANGELOG.md > "$RUNNER_TEMP/changelog"
           mv "$RUNNER_TEMP/changelog" CHANGELOG.md
-          .github/scripts/set-version.sh "$VERSION"
+          current_version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ -z "$current_version" ] || [ "$(printf '%s\n' "$VERSION" "${current_version%%-*}" | sort -V | tail -n 1)" = "$VERSION" ]; then
+            .github/scripts/set-version.sh "$VERSION"
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -q -m "Release $TAG" -- CHANGELOG.md Cargo.toml Cargo.lock
+          git commit -q -m "Release $TAG [skip ci]" -- CHANGELOG.md Cargo.toml Cargo.lock
           for attempt in 1 2 3 4 5; do
             git push origin HEAD:main && exit 0
             echo "The push was turned down (attempt $attempt), so it rebases onto main."
@@ -1199,7 +1344,7 @@ jobs:
           exit 1
 
   prune-caches:
-    needs: [linux, windows, macos, android]
+    needs: [linux-app, linux-helpers, windows, macos, android]
     if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'withdraw'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -1,6 +1,6 @@
 name: CI
 
-# Checks every PR, every push to main, a run started by hand and a weekly run on main. Jobs run in
+# Checks every PR, every push to main or hotfix/**, a run started by hand and a weekly run on main. Jobs run in
 # parallel and skip unchanged areas on PRs so feedback is fast:
 #
 #   changes ─┬─► fmt            (rustfmt)
@@ -18,8 +18,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
-    paths-ignore: ["site/**", "_shared/**", "map/**", "stages/**", "**.md"]
+    branches: [main, "hotfix/**"]
+    paths-ignore: ["site/**", "**.md"]
   workflow_dispatch:
   schedule:
     - cron: "17 6 * * 1"
@@ -149,6 +149,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Exclude build directories from Windows Defender
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:USERPROFILE\.cargo", "$env:RUNNER_TEMP"
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:

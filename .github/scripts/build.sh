@@ -11,15 +11,22 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 # Build all three SSH helpers in one cargo-zigbuild invocation in a separate target dir so build
-# scripts and proc macros compile once and run alongside the main app's build.
-cargo zigbuild --release -p patchwork-runtime --bin patchwork-remote \
-  --target-dir target/remote \
-  --target x86_64-unknown-linux-musl \
-  --target aarch64-unknown-linux-musl \
-  --target x86_64-pc-windows-gnu &
-helpers=$!
-cargo build --release -p patchwork
-wait "$helpers"
+# scripts and proc macros compile once and run alongside the main app's build. Pass --package-only
+# in CI when separate jobs already built the app and helpers into target/.
+if [[ ${1:-} != --package-only ]]; then
+  cargo zigbuild --release -p patchwork-runtime --bin patchwork-remote \
+    --target-dir target/remote \
+    --target x86_64-unknown-linux-musl \
+    --target aarch64-unknown-linux-musl \
+    --target x86_64-pc-windows-gnu &
+  helpers=$!
+  cargo build --release -p patchwork
+  wait "$helpers"
+fi
+
+chmod +x target/release/patchwork \
+  target/remote/x86_64-unknown-linux-musl/release/patchwork-remote \
+  target/remote/aarch64-unknown-linux-musl/release/patchwork-remote
 
 app=target/release/Patchwork.AppDir
 rm -rf "$app"
