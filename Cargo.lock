@@ -3795,7 +3795,7 @@ dependencies = [
 
 [[package]]
 name = "loom-android"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "anyhow",
  "futures",
@@ -3808,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "loom-core"
-version = "26.12.76"
+version = "26.12.77"
 
 [[package]]
 name = "loop9"
@@ -5084,7 +5084,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "patchwork"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "embed-resource",
  "mimalloc",
@@ -5093,7 +5093,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-android"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "android_logger",
  "chrono",
@@ -5112,7 +5112,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-app"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5153,7 +5153,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-client"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -5176,7 +5176,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-domain"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "semver",
  "serde",
@@ -5185,7 +5185,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-protocol"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "patchwork-domain",
  "serde",
@@ -5194,7 +5194,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-runtime"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "async-io",
  "base64 0.22.1",
@@ -5226,7 +5226,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-services"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "arboard",
  "argon2",
@@ -5274,7 +5274,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-socket"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "log",
  "mio",
@@ -5283,11 +5283,11 @@ dependencies = [
 
 [[package]]
 name = "patchwork-startup"
-version = "26.12.76"
+version = "26.12.77"
 
 [[package]]
 name = "patchwork-storage"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "patchwork-domain",
  "rusqlite",
@@ -5296,7 +5296,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-ui"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5321,7 +5321,7 @@ dependencies = [
 
 [[package]]
 name = "patchwork-webview"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -5776,7 +5776,7 @@ dependencies = [
 
 [[package]]
 name = "quilt"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "gpui",
  "log",
@@ -5787,7 +5787,7 @@ dependencies = [
 
 [[package]]
 name = "quilt-base"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -5824,14 +5824,14 @@ dependencies = [
 
 [[package]]
 name = "quilt-seam"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "quilt-swatch"
-version = "26.12.76"
+version = "26.12.77"
 dependencies = [
  "gpui",
  "patchwork-domain",
