@@ -318,8 +318,8 @@ impl Workspace {
     /// window shows from the store, which saved it before sending it.
     pub(crate) fn on_event(&mut self, envelope: ChatEventEnvelope, cx: &mut Context<Self>) {
         match &envelope.event {
-            ChatEvent::DraftChanged { text } => {
-                self.take_remote_draft(&envelope.chat_id, text, cx);
+            ChatEvent::DraftChanged { text, mentions } => {
+                self.take_remote_draft(&envelope.chat_id, text, mentions, cx);
                 return;
             }
             ChatEvent::ApprovalResolved { approval_id, .. } => {

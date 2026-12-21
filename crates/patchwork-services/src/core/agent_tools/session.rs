@@ -123,7 +123,7 @@ pub(super) fn tools() -> Vec<Value> {
             HANDOFF,
             "Hand the work on to a new chat in this project, with a summary of where it stands, when this chat's context is full or the work changes course.",
             json!({
-                "summary": {"type": "string", "description": "What was done, what is left and what the new chat must know"},
+                "summary": {"type": "string", "description": "A Markdown brief under 400 words, in these sections: ## Goal, ## Decisions (and why), ## Done (files changed, state), ## Dead ends (what failed; don't retry), ## Open issues, ## Next step, ## Key paths (exact paths, commands and names)"},
                 "next": {"type": "string", "description": "What the new chat should do first"},
             }),
             &["summary"],
@@ -448,8 +448,11 @@ fn handoff(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let summary = required(args, "summary")?;
     let next = text(args, "next");
     let prompt = format!(
-        "This continues the chat \"{}\". Where it stands:\n\n{summary}{}",
+        "This continues the chat \"{}\" (id {}). The summary below stands in for its transcript; \
+         read_chat shows only that chat's latest messages, for a detail the summary does not \
+         give. Where it stands:\n\n{summary}{}",
         cx.chat.title,
+        cx.chat.id,
         if next.is_empty() {
             String::new()
         } else {

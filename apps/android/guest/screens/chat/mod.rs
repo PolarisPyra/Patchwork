@@ -128,6 +128,8 @@ pub(crate) struct State {
     pub(crate) next_file: u64,
     /// The chats mentioned with their sigil, by name and id.
     pub(crate) picked_chats: Vec<(String, String)>,
+    /// Whether a send waits for the briefs of the chats it brings in.
+    pub(crate) handoff_held: bool,
     pub(crate) drafts: HashMap<Option<String>, SavedDraft>,
     /// The open chat's draft as the computer and this phone last agreed on it.
     pub(crate) synced: String,
@@ -177,6 +179,7 @@ impl State {
         self.older = 0;
         self.scroll_end += 1;
         self.pending_open_image = None;
+        self.handoff_held = false;
         self.attachment_images
             .retain(|_, status| !matches!(status, AttachmentImage::Failed));
         if !keep_draft && previous != self.chat {
@@ -422,15 +425,20 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.refresh();
 }
 
-/// Takes the open chat's draft from the computer into the composer, unless the composer
-/// changed here since they last agreed.
-fn adopt_draft(state: &mut State, cx: &App) {
+/// Takes the open chat's draft from the computer into the composer, with the chats it brings
+/// in, unless the composer changed here since they last agreed.
+fn adopt_draft(state: &mut State, cx: &mut App) {
     let session = Session::get(cx);
-    let theirs = state
+    let (theirs, mentions) = state
         .chat
         .as_deref()
         .and_then(|id| session.chats.find(id))
-        .and_then(|chat| chat.draft.clone())
+        .map(|chat| {
+            (
+                chat.draft.clone().unwrap_or_default(),
+                chat.draft_mentions.clone(),
+            )
+        })
         .unwrap_or_default();
     if theirs == state.synced {
         return;
@@ -440,11 +448,13 @@ fn adopt_draft(state: &mut State, cx: &App) {
     } else {
         state.draft.as_str()
     };
-    if ours == state.synced {
-        state.draft.clone_from(&theirs);
-        state.seq += 1;
-    }
+    let adopt = ours == state.synced;
     state.synced = theirs;
+    if adopt {
+        state.draft.clone_from(&state.synced);
+        state.seq += 1;
+        mention::adopt_mentions(state, &mentions, cx);
+    }
 }
 
 /// Shares what the composer holds now with the computer.
@@ -454,7 +464,7 @@ pub(crate) fn share_draft(state: &mut State, cx: &mut Cx<'_>) {
     } else {
         state.draft.clone()
     };
-    Session::set_draft(state.draft.clone(), cx);
+    Session::set_draft(state.draft.clone(), mention::draft_mentions(state), cx);
 }
 
 /// Follows a change of chat, and keeps the clock going while a turn runs.
@@ -475,6 +485,7 @@ fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
     adopt_draft(state, cx);
     talk::follow_reply(shell, cx);
     load_visible_images(shell, cx);
+    mention::resume_held(shell, cx);
     tick(shell, cx);
 }
 
@@ -698,9 +709,11 @@ pub(super) fn open_attachment_image(
     fetch_attachment_image(shell, chat_id, message_id, index, Some(name), cx);
 }
 
-/// Redraws the screen each second while the open chat's turn runs, so its clock moves on.
+/// Redraws the screen each second while the open chat's turn runs or a handoff brief is being
+/// written, so their clocks move on.
 fn tick(shell: &mut Shell, cx: &mut Cx<'_>) {
-    if shell.screens.chat.ticking || !has_live_work(cx) {
+    if shell.screens.chat.ticking || !(has_live_work(cx) || Session::get(cx).handoffs.any_writing())
+    {
         return;
     }
     shell.screens.chat.ticking = true;
@@ -709,7 +722,8 @@ fn tick(shell: &mut Shell, cx: &mut Cx<'_>) {
             cx.background_executor().timer(TICK).await;
             let going = this
                 .update(cx, |shell, cx| {
-                    let going = shell.nav.shown == Screen::Chat && has_live_work(cx);
+                    let going = shell.nav.shown == Screen::Chat
+                        && (has_live_work(cx) || Session::get(cx).handoffs.any_writing());
                     if going {
                         shell.refresh();
                     } else {

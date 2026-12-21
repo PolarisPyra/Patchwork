@@ -3,78 +3,16 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::core::chats::{Chat, GoalStatus, Role, StepStatus, title};
+use crate::core::chats::transcript::transcript;
+use crate::core::chats::{GoalStatus, title};
 use crate::core::orchestration::goal::claude_review::{Outcome, precheck};
 use crate::core::orchestration::turn::start::Turn;
 use crate::core::provider::{AgentKind, ProviderKind};
 
 const REVIEW_SCHEMA: &str = r#"{"type":"object","properties":{"verdict":{"type":"string","enum":["done","continue","blocked","paused"]},"reason":{"type":"string","minLength":1}},"required":["verdict","reason"],"additionalProperties":false}"#;
-const MAX_TRANSCRIPT_CHARS: usize = 40_000;
-const MAX_TOOL_OUTPUT_CHARS: usize = 600;
-const START_MARGIN_MS: u64 = 60_000;
 
 fn reviews(agent: AgentKind) -> bool {
     agent != AgentKind::Claude && !agent.capabilities().native_goals
-}
-
-fn head(text: &str, limit: usize) -> String {
-    let mut cut: String = text.chars().take(limit).collect();
-    if cut.len() < text.len() {
-        cut.push_str(" [cut]");
-    }
-    cut
-}
-
-fn tail(text: &str, limit: usize) -> &str {
-    let count = text.chars().count();
-    if count <= limit {
-        return text;
-    }
-    let start = text
-        .char_indices()
-        .nth(count - limit)
-        .map_or(0, |(index, _)| index);
-    &text[start..]
-}
-
-fn transcript(chat: &Chat, since: u64) -> String {
-    let mut lines = Vec::new();
-    for message in chat
-        .messages
-        .iter()
-        .filter(|message| message.created_at + START_MARGIN_MS >= since && !message.queued)
-    {
-        let speaker = match message.role {
-            Role::User => "User",
-            Role::Assistant => "Agent",
-        };
-        if !message.text.trim().is_empty() {
-            lines.push(format!("{speaker}: {}", message.text.trim()));
-        }
-        for tool in &message.tools {
-            let status = match tool.status {
-                StepStatus::Pending => "pending",
-                StepStatus::Running => "running",
-                StepStatus::Done => "done",
-                StepStatus::Error => "failed",
-            };
-            lines.push(format!("Tool {} ({status}): {}", tool.name, tool.summary));
-            if let Some(output) = tool
-                .output
-                .as_deref()
-                .filter(|output| !output.trim().is_empty())
-            {
-                lines.push(format!(
-                    "Output: {}",
-                    head(output.trim(), MAX_TOOL_OUTPUT_CHARS)
-                ));
-            }
-        }
-        if let Some(error) = message.error.as_deref() {
-            lines.push(format!("Error: {error}"));
-        }
-    }
-    tail(&lines.join("\n"), MAX_TRANSCRIPT_CHARS).to_string()
 }
 
 fn verdict(answer: &serde_json::Value) -> Option<(GoalStatus, Option<String>)> {

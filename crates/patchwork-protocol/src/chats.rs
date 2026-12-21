@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 /// (`autoAcceptEdits`), and falls back to [`AccessMode::default`] for names added by a newer
 /// build.
 pub use patchwork_domain::chats::{AccessMode, ChatStatus};
+/// A chat a draft brings in by the `#name` written for it.
+pub use patchwork_domain::handoff::ChatMention;
 
 /// Forward-compatible wire serde for [`AccessMode`]: writes client names, and reads unknown
 /// future mode names as [`AccessMode::default`] instead of failing the payload.
@@ -104,6 +106,9 @@ pub struct Chat {
     /// What is written in the chat's composer and not yet sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<String>,
+    /// The chats [`Self::draft`] brings in, by the name written for each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft_mentions: Vec<ChatMention>,
 }
 
 /// Params naming one chat.
@@ -147,6 +152,9 @@ pub struct UpdateChatParams {
     /// What is written in the chat's composer and not yet sent; empty to clear it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<String>,
+    /// The chats [`Self::draft`] brings in; read only with it, and none when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_mentions: Option<Vec<ChatMention>>,
 }
 
 /// The params of `chats.create`; what is left out comes from the settings.
@@ -162,4 +170,25 @@ pub struct NewChatParams {
     /// An [`AccessMode`] name, read with [`AccessMode::named`] so a wrong one is named back.
     pub access_mode: Option<String>,
     pub effort: Option<String>,
+}
+
+/// A chat's handoff brief, as `chats.handoff` answers it: what a model wrote of the chat for
+/// another chat to carry on from, sent in place of its transcript.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Handoff {
+    /// The Markdown header that names the chat and how to read it in full.
+    pub header: String,
+    /// What the model wrote, in Markdown.
+    pub body: String,
+    /// The model that wrote it, such as `Claude Haiku`.
+    pub writer: String,
+}
+
+impl Handoff {
+    /// The brief as it is sent: the header, then `body`.
+    #[must_use]
+    pub fn text(&self, body: &str) -> String {
+        patchwork_domain::handoff::join(&self.header, body)
+    }
 }

@@ -22,7 +22,7 @@ impl SettingsDialog {
     /// The model that reads a message's images for an API chat. The first choice sends the
     /// images to the chat's own model; then each signed-in agent that can read them has a submenu
     /// of its models, and each API provider one of its own.
-    pub(super) fn vision_picker(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::settings) fn vision_picker(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = *theme(cx);
         let (current, _) = self.vision_menu(None, cx);
         let current = current.unwrap_or_else(|| OWN_MODEL.to_string());

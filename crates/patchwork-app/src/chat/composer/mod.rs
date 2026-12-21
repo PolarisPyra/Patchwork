@@ -10,6 +10,7 @@ pub mod background;
 pub mod agent_picker;
 pub mod chips;
 pub mod footer;
+pub mod handoff;
 pub mod menus;
 pub mod model_notice;
 pub mod model_picker;

@@ -40,6 +40,7 @@ const SECTIONS: &[&str] = &[
     "interface",
     "shortcuts",
     "providers",
+    "models",
     "tokens",
     "extensions",
     "permissions",

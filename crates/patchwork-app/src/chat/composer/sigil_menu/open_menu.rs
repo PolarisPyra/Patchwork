@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use super::rows::Picked;
 use quilt::menu::PopupMenu;
-use gpui::{DismissEvent, Entity, Subscription, Window, prelude::*};
+use gpui::{App, DismissEvent, Entity, Subscription, Window, prelude::*};
 use crate::chat::composer::Composer;
 use patchwork_ui::chat::sigils::SigilKind;
 
@@ -58,9 +58,11 @@ pub struct SigilMenu {
     /// The list of the entries, made the first time a menu shows.
     pub(super) list: Option<Rows>,
     pub(super) chat_ids: Vec<(String, String)>,
-    pub(super) picked_chats: Vec<(String, String)>,
+    pub(in crate::chat::composer) picked_chats: Vec<(String, String)>,
     /// The files and folders picked from the `@` menu, as written: `@path`, a folder ending in `/`.
     pub(super) picked_files: Vec<String>,
+    /// The draft as last seen, so each change can tell what it put in.
+    pub(super) seen: String,
 }
 
 /// The list of the open menu's entries, and the composer hearing a click on one.
@@ -94,6 +96,14 @@ impl Composer {
     /// The draft changed: the menu shows again, from the top, for the word now typed.
     pub(in crate::chat::composer) fn draft_changed(&mut self) {
         self.sigil.closed = false;
+        self.sigil.highlight = 0;
+    }
+
+    /// Another draft came in whole, such as another chat's: it is what later edits are told
+    /// apart from, and no menu opens for its last word until the person types.
+    pub(in crate::chat::composer) fn draft_swapped(&mut self, cx: &App) {
+        self.sigil.seen = self.editor.read(cx).content.clone();
+        self.sigil.closed = true;
         self.sigil.highlight = 0;
     }
 

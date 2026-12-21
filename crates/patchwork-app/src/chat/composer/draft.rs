@@ -187,6 +187,8 @@ pub struct Composer {
     pub(super) plan: super::plan::PlanState,
     pub(super) motion: ComposerMotion,
     pub(super) dismissed_secret_text: Option<String>,
+    /// The briefs of the chats picked into the draft, and a send waiting on them.
+    pub(super) handoffs: super::handoff::Handoffs,
 }
 
 impl std::fmt::Debug for Composer {
@@ -220,9 +222,13 @@ impl Composer {
                 }
                 this.send(alternate, window, cx);
             }),
-            cx.subscribe(&editor, |this, _, _: &Changed, cx| {
+            cx.subscribe_in(&editor, window, |this, _, _: &Changed, window, cx| {
                 this.prune_inline(cx);
+                // Editing the draft gives back a message waiting for its handoffs.
+                this.release_held(cx);
                 this.draft_changed();
+                // A chat name or a path pasted in is taken in as if it had been picked.
+                this.adopt_inserted(window, cx);
                 cx.notify();
             }),
             cx.subscribe_in(&editor, window, |this, _, e: &Arrow, window, cx| {
@@ -315,6 +321,7 @@ impl Composer {
             plan: super::plan::PlanState::default(),
             motion: ComposerMotion::default(),
             dismissed_secret_text: None,
+            handoffs: super::handoff::Handoffs::default(),
             prompts: Vec::new(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
@@ -521,7 +528,7 @@ impl Composer {
         self.inline.clear();
         self.adopt_inline(cx);
         self.recalled = None;
-        self.draft_changed();
+        self.draft_swapped(cx);
         cx.notify();
         (editor, attachments)
     }

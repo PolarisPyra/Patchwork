@@ -1,23 +1,3 @@
-use std::borrow::Cow;
-use std::fmt::Write as _;
-
-pub const CHAT_CONTEXT_LIMIT: usize = 60_000;
-
-#[derive(Debug, Clone, Copy)]
-pub struct ChatContextHeader<'a> {
-    pub id: &'a str,
-    pub title: &'a str,
-    pub agent_label: &'a str,
-    pub project: Option<&'a str>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ChatContextMessage<'a> {
-    pub from_user: bool,
-    pub text: Cow<'a, str>,
-    pub files: &'a [String],
-}
-
 /// The file a chat brought into a message is attached as.
 ///
 /// It leaves out the characters an upload's name drops (`:`, `*`, `?`, `"`, `<`, `>`, `|`
@@ -66,67 +46,6 @@ pub fn mentions(text: &str, mention: &str) -> bool {
                     .next()
                     .is_none_or(|c| c.is_whitespace() || ".,!?;:)".contains(c))
         })
-}
-
-#[must_use]
-pub fn format_chat_context(
-    header: &ChatContextHeader<'_>,
-    messages: Option<&[ChatContextMessage<'_>]>,
-) -> String {
-    let mut head = format!(
-        "# Context from the chat \"{}\"\n\nChat id: {}\nAgent: {}\n",
-        header.title, header.id, header.agent_label
-    );
-    if let Some(project) = header.project {
-        let _ = writeln!(head, "Project: {project}");
-    }
-    let Some(messages) = messages else {
-        head.push_str(
-            "\nIts messages were not loaded yet; read_chat with this chat id reads them.\n",
-        );
-        return head;
-    };
-    let blocks: Vec<String> = messages
-        .iter()
-        .filter_map(|m| {
-            let trimmed = m.text.trim();
-            if trimmed.is_empty() {
-                return None;
-            }
-            let from = if m.from_user { "Person" } else { "Agent" };
-            let mut block = format!("\n## {from}\n\n{trimmed}\n");
-            if !m.files.is_empty() {
-                let _ = writeln!(block, "\nFiles changed: {}", m.files.join(", "));
-            }
-            Some(block)
-        })
-        .collect();
-    let mut budget = CHAT_CONTEXT_LIMIT.saturating_sub(head.len());
-    let first = blocks.first();
-    if let Some(first) = first {
-        budget = budget.saturating_sub(first.len());
-    }
-    let mut kept: Vec<&str> = Vec::new();
-    let mut skipped = false;
-    for block in blocks.iter().skip(1).rev() {
-        if block.len() > budget {
-            skipped = true;
-            break;
-        }
-        budget -= block.len();
-        kept.push(block);
-    }
-    let mut out = head;
-    if let Some(first) = first {
-        out.push_str(first);
-    }
-    if skipped {
-        out.push_str("\n(Earlier messages left out.)\n");
-    }
-    for block in kept.into_iter().rev() {
-        out.push_str(block);
-    }
-    out
 }
 
 #[must_use]

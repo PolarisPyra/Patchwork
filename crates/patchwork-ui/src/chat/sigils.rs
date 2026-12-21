@@ -5,6 +5,7 @@
 //! kept in the app state under `sigils`.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use gpui::Global;
 
@@ -192,6 +193,73 @@ pub fn referenced_chats(text: &str, picked: &[(String, String)]) -> Vec<String> 
         }
     }
     ids
+}
+
+/// Where an edit of `old` into `new` put text in, as a range of `new`.
+///
+/// It is what lies between the text the two share at the start and at the end, so a paste, a
+/// drop or a whole draft set at once is one range, and a typed character is one character.
+#[must_use]
+pub fn inserted(old: &str, new: &str) -> Range<usize> {
+    let start: usize = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    let end: usize = old[start..]
+        .chars()
+        .rev()
+        .zip(new[start..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    start..new.len() - end
+}
+
+/// The chats written whole inside `within` of `text`, each as written and with its id.
+///
+/// `chats` gives each chat's id and title. A chat counts when `# Title` or `#Title` stands as
+/// words of their own, all inside `within`, so a chat name pasted from elsewhere is taken in as
+/// a picked one is, while typing a title out letter by letter is left to the menu. Longer titles
+/// are matched first, so a title inside another is not taken for it.
+#[must_use]
+pub fn named_chats(
+    text: &str,
+    within: &Range<usize>,
+    chats: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut chats: Vec<&(String, String)> = chats
+        .iter()
+        .filter(|(_, title)| !title.is_empty())
+        .collect();
+    chats.sort_by_key(|(_, title)| std::cmp::Reverse(title.len()));
+    let mut taken: Vec<Range<usize>> = Vec::new();
+    let mut found: Vec<(String, String)> = Vec::new();
+    for (id, title) in chats {
+        for name in [format!("# {title}"), format!("#{title}")] {
+            for (start, _) in text.match_indices(name.as_str()) {
+                let end = start + name.len();
+                let whole = text[..start]
+                    .chars()
+                    .next_back()
+                    .is_none_or(char::is_whitespace)
+                    && text[end..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| c.is_whitespace() || ".,!?;:)".contains(c));
+                let inside = within.start <= start && end <= within.end;
+                let free = taken.iter().all(|t| t.end <= start || t.start >= end);
+                if whole && inside && free {
+                    taken.push(start..end);
+                    if !found.iter().any(|(n, i)| *n == name && i == id) {
+                        found.push((name.clone(), id.clone()));
+                    }
+                }
+            }
+        }
+    }
+    found
 }
 
 #[must_use]

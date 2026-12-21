@@ -25,8 +25,9 @@ pub struct TerminalSettings {
     pub font_family: Option<String>,
     pub font_size: f32,
     pub line_height: f32,
-    pub letter_spacing: f32,
+    /// The regular text's weight: `normal`, `bold`, or a number such as `500`.
     pub font_weight: String,
+    /// The bold text's weight, in the same form as `font_weight`.
     pub font_weight_bold: String,
     pub cursor_style: CursorStyle,
     pub cursor_blinking: bool,
@@ -36,10 +37,8 @@ pub struct TerminalSettings {
     pub copy_on_selection: bool,
     pub right_click_behavior: RightClickBehavior,
     pub alt_click_moves_cursor: bool,
-    pub mac_option_is_meta: bool,
     pub draw_bold_text_in_bright_colors: bool,
     pub minimum_contrast_ratio: f32,
-    pub smooth_scrolling: bool,
     pub mouse_wheel_scroll_sensitivity: f32,
     /// The scroll multiplier while Alt is held.
     pub fast_scroll_sensitivity: f32,
@@ -56,7 +55,6 @@ impl Default for TerminalSettings {
             font_family: None,
             font_size: if mac { 12.0 } else { 14.0 },
             line_height: if cfg!(target_os = "linux") { 1.1 } else { 1.0 },
-            letter_spacing: 0.0,
             font_weight: "normal".into(),
             font_weight_bold: "bold".into(),
             cursor_style: CursorStyle::Block,
@@ -72,10 +70,8 @@ impl Default for TerminalSettings {
                 RightClickBehavior::Default
             },
             alt_click_moves_cursor: true,
-            mac_option_is_meta: false,
             draw_bold_text_in_bright_colors: true,
             minimum_contrast_ratio: 4.5,
-            smooth_scrolling: false,
             mouse_wheel_scroll_sensitivity: 1.0,
             fast_scroll_sensitivity: 5.0,
         }

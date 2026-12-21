@@ -9,6 +9,8 @@ mod lifecycle;
 mod list;
 mod options;
 pub(crate) mod title;
+pub(crate) mod transcript;
+pub(crate) mod handoff;
 mod types;
 
 #[doc(inline)]

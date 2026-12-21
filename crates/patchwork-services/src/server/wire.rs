@@ -23,9 +23,15 @@ pub(super) fn agent_id(agent: AgentKind) -> String {
 
 /// A chat as the web client's `Chat` type has it.
 pub(super) fn client_chat(core: &Core, chat: &Chat) -> client::Chat {
+    with_draft(core, client_chat_as(chat, core.turn_live(&chat.id)))
+}
+
+/// `chat` with its unsent composer text and the chats that text brings in.
+pub(super) fn with_draft(core: &Core, chat: client::Chat) -> client::Chat {
     client::Chat {
         draft: core.chat_draft(&chat.id),
-        ..client_chat_as(chat, core.turn_live(&chat.id))
+        draft_mentions: core.chat_draft_mentions(&chat.id),
+        ..chat
     }
 }
 
@@ -56,6 +62,7 @@ pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
             .is_some_and(|goal| goal.status == GoalStatus::Active),
         unread: chat.unread,
         draft: None,
+        draft_mentions: Vec::new(),
     }
 }
 

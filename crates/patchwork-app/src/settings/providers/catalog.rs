@@ -59,7 +59,7 @@ pub(super) enum UpdateStep {
 #[derive(Default)]
 pub struct ProvidersState {
     /// Whether the agents were read and the providers loaded since the dialog opened.
-    pub(super) started: bool,
+    pub(in crate::settings) started: bool,
     /// Each CLI's reading, by kind: missing while it is checked, None when it could not be.
     pub(super) status: HashMap<AgentKind, Option<AgentStatus>>,
     pub(super) installing: HashSet<AgentKind>,
@@ -79,7 +79,7 @@ pub struct ProvidersState {
 
 impl SettingsDialog {
     /// Reads each CLI again, and loads the providers, the first time the pane draws.
-    pub(super) fn start_providers(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn start_providers(&mut self, cx: &mut Context<Self>) {
         self.providers.started = true;
         for kind in cli_kinds() {
             self.detect(kind, cx);

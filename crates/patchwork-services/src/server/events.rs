@@ -2,11 +2,10 @@
 
 use std::sync::Arc;
 
-use patchwork_protocol::chats::Chat;
 use patchwork_protocol::pushes::{ChatGone, MessageGone, Push};
 
 use super::Touched;
-use super::wire::{client_chat_as, client_message};
+use super::wire::{client_chat_as, client_message, with_draft};
 use crate::core::Core;
 use crate::core::chats::Message;
 use crate::core::events::ChatEvent;
@@ -63,10 +62,7 @@ pub(super) fn client_pushes(core: &Core, touched: &Touched) -> Vec<Push> {
             .store()
             .with_chat(&parent_id, |c| client_chat_as(c, parent_running))
         {
-            pushes.push(Push::ChatUpserted(Chat {
-                draft: core.chat_draft(&parent_id),
-                ..parent
-            }));
+            pushes.push(Push::ChatUpserted(with_draft(core, parent)));
         }
         pushes.extend(
             changed
@@ -90,13 +86,7 @@ pub(super) fn client_pushes(core: &Core, touched: &Touched) -> Vec<Push> {
             id: id.clone(),
         })
     }));
-    pushes.insert(
-        0,
-        Push::ChatUpserted(Chat {
-            draft: core.chat_draft(&chat.id),
-            ..chat
-        }),
-    );
+    pushes.insert(0, Push::ChatUpserted(with_draft(core, chat)));
     pushes
 }
 

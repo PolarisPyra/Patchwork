@@ -121,6 +121,8 @@ pub struct Core {
     /// Whether the person is at Patchwork, for routing notifications.
     presence: notifications::Presence,
     approvals_version: std::sync::atomic::AtomicU64,
+    /// The handoff briefs being written now.
+    handoffs: chats::handoff::Writing,
     /// What else hears of every chat event and of each message the window sends, such as the
     /// server phones and browsers connect to.
     observers: std::sync::Mutex<Vec<Arc<events::Observer>>>,
@@ -235,6 +237,7 @@ impl Core {
             chat_app_records: std::sync::Mutex::default(),
             presence: notifications::Presence::default(),
             approvals_version: std::sync::atomic::AtomicU64::new(1),
+            handoffs: chats::handoff::Writing::default(),
             observers: std::sync::Mutex::default(),
             me: std::sync::Weak::clone(me),
         });

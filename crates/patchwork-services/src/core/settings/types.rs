@@ -525,6 +525,13 @@ pub struct TokenSettings {
     /// Titles are written only by a local model: `title_model`, or the chat's own model when it
     /// runs locally. Without one, a chat keeps its first line as its title.
     pub titles_local_only: bool,
+    /// An API model, `provider/model`, that writes every handoff brief: the summary a `#chat`
+    /// mention sends instead of the chat's transcript. None leaves each brief to the provider of
+    /// the chat it summarizes.
+    pub handoff_model: Option<String>,
+    /// Handoff briefs are written only by a local model: `handoff_model`, or the summarized
+    /// chat's own model when it runs locally. Without one, writing a brief fails and says why.
+    pub handoffs_local_only: bool,
 }
 
 impl Default for TokenSettings {
@@ -543,6 +550,8 @@ impl Default for TokenSettings {
             generate_titles: true,
             title_model: None,
             titles_local_only: false,
+            handoff_model: None,
+            handoffs_local_only: false,
         }
     }
 }

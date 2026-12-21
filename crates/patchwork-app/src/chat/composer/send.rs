@@ -55,6 +55,10 @@ impl Composer {
         if let Some(command) = sigil_menu::local_command(&text) {
             return self.run_local(command, None, window, cx);
         }
+        // A chat brought in goes as its brief, so the message waits until each is written.
+        if self.hold_for_handoffs(alternate, window, cx) {
+            return;
+        }
         let queue_next = self
             .queue_next
             .unwrap_or_else(|| queue_by_default(host.as_ref(), cx));
@@ -93,6 +97,7 @@ impl Composer {
         self.inline.clear();
         let mut attachments = std::mem::take(&mut self.attachments);
         attachments.extend(self.chat_context(&text, cx));
+        self.clear_handoffs();
         // The first-task permissions dialog reads this composer. Release its GPUI
         // update before dispatching the captured message on the same window.
         let host = std::rc::Rc::clone(&self.host);
