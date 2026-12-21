@@ -95,14 +95,16 @@ impl HeightEase {
     }
 }
 
-/// Width tiers measured from the composer card, so the footer and workspace row stay compact
-/// without wrapping into tall stacks in narrow panes or minimum-size windows.
+/// Width tiers measured from the composer card, so the footer and workspace row stay single-row
+/// at normal widths and wrap cleanly without tall stacks in narrow panes or minimum-size windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ComposerWidth {
-    /// Plenty of room (>= 460px): full desktop layout.
+    /// Full desktop layout (>= 660px): regular chips on one row.
     #[default]
     Wide,
-    /// Narrow pane (300..460px): compact chips and tighter spacing; hides draft word count.
+    /// Medium split pane (540..660px): compact chips on one row without wrapping.
+    Compact,
+    /// Narrow pane (300..540px): compact chips that wrap onto two rows when busy.
     Narrow,
     /// Minimum-size window with sidebar (235..300px): compact chrome, tight workspace row, and
     /// icon-only access when busy so the footer stays on two clean rows.
@@ -114,8 +116,10 @@ pub(super) enum ComposerWidth {
 
 impl ComposerWidth {
     pub(super) fn of(width: f32) -> Self {
-        if width >= 460. {
+        if width >= 660. {
             Self::Wide
+        } else if width >= 540. {
+            Self::Compact
         } else if width >= 300. {
             Self::Narrow
         } else if width >= 235. {
@@ -127,8 +131,10 @@ impl ComposerWidth {
 
     /// Initial estimate before the first layout frame measures the card directly.
     pub(super) fn from_window(window_width: f32) -> Self {
-        if window_width >= 760. {
+        if window_width >= 900. {
             Self::Wide
+        } else if window_width >= 740. {
+            Self::Compact
         } else if window_width >= 560. {
             Self::Narrow
         } else {
@@ -138,6 +144,10 @@ impl ComposerWidth {
 
     pub(super) const fn is_dense(self) -> bool {
         !matches!(self, Self::Wide)
+    }
+
+    pub(super) const fn wraps(self) -> bool {
+        matches!(self, Self::Narrow | Self::Tight | Self::UltraTight)
     }
 
     pub(super) const fn is_tight(self) -> bool {
