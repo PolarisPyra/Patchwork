@@ -266,7 +266,7 @@ impl Composer {
         let dense = width.is_dense();
         let label_max_w = match width {
             ComposerWidth::Wide => None,
-            ComposerWidth::Narrow => Some(120.),
+            ComposerWidth::Compact | ComposerWidth::Narrow => Some(120.),
             ComposerWidth::Tight => Some(82.),
             ComposerWidth::UltraTight => Some(58.),
         };

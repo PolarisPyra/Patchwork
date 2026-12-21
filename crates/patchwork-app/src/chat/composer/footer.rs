@@ -66,6 +66,7 @@ impl Composer {
     ) -> Stateful<Div> {
         let picks = &s.picks;
         let dense = s.width.is_dense();
+        let wrap = s.width.wraps();
         let tight = s.width.is_tight();
         let ultra_tight = s.width.is_ultra_tight();
         let has_tasks = tasks.is_some();
@@ -111,7 +112,8 @@ impl Composer {
         };
         // The agent role the chat runs as: Rust's own, kept beside the model.
         let role = picks.role.clone();
-        let icon_only_role = role.is_none() && (ultra_tight || (tight && account_name.is_some()));
+        let default_role = role.is_none();
+        let icon_only_role = default_role && (ultra_tight || (tight && account_name.is_some()));
         let role_aria = match &role {
             Some(role) => format!("Agent: {role}"),
             None => "Agent: none".into(),
@@ -142,15 +144,17 @@ impl Composer {
             )
             .flex_shrink(1.)
         };
-        let agent_role = self.chip_with_menu(
-            Menu::Agent,
-            role_button,
-            picks,
-            s.can_compact,
-            t,
-            window,
-            cx,
-        );
+        let agent_role = self
+            .chip_with_menu(
+                Menu::Agent,
+                role_button,
+                picks,
+                s.can_compact,
+                t,
+                window,
+                cx,
+            )
+            .when(!wrap && default_role, gpui::Styled::flex_none);
         // The Claude account the chat runs on, once there is more than one to pick from.
         let account = account_name.map(|name| {
             let button = chip(
@@ -253,7 +257,7 @@ impl Composer {
                 )
         });
         let send = self.send_controls(s, t, window, cx);
-        let draft_count = (!dense && s.draft_words > 0).then(|| {
+        let draft_count = (!dense && !s.working && !has_tasks && s.draft_words > 0).then(|| {
             let word_label = if s.draft_words == 1 { "word" } else { "words" };
             div()
                 .flex_none()
@@ -271,7 +275,7 @@ impl Composer {
             .w_full()
             .min_w_0()
             .flex()
-            .flex_wrap()
+            .when(wrap, gpui::Styled::flex_wrap)
             .items_center()
             .justify_between()
             .gap_x_1()
@@ -281,8 +285,9 @@ impl Composer {
             .when(!compact_vertical, |d| d.pt_1().pb_2())
             .child(
                 div()
+                    .when(!wrap, gpui::Styled::flex_1)
                     .min_w_0()
-                    .max_w_full()
+                    .when(wrap, gpui::Styled::max_w_full)
                     .flex()
                     .items_center()
                     .when(dense, gpui::Styled::gap_x_0p5)
@@ -293,13 +298,12 @@ impl Composer {
             )
             .child(
                 div()
-                    .ml_auto()
-                    .min_w_0()
-                    .max_w_full()
+                    .when(!wrap, gpui::Styled::flex_none)
+                    .when(wrap, |d| {
+                        d.ml_auto().min_w_0().max_w_full().flex_wrap().justify_end()
+                    })
                     .flex()
-                    .flex_wrap()
                     .items_center()
-                    .justify_end()
                     .gap_0p5()
                     .children(draft_count)
                     .children(tasks)
@@ -614,7 +618,7 @@ fn model_trigger_sized(
                 .text_color(t.text_muted),
         );
     let button = trigger("model", aria, row, dense, t, cx).flex_shrink(1.);
-    if !show_effort || dense {
+    if !show_effort || dense || label.len() > 16 {
         let tip = match effort {
             Some(effort) => format!("{label} ({effort})"),
             None => label.to_owned(),
