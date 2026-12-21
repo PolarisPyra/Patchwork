@@ -34,7 +34,14 @@ use crate::chat::host::ChatEvent;
 pub(crate) const MAX_W: f32 = 760.;
 const MAX_W_WIDE: f32 = 1040.;
 const CHIP_ENTER: Duration = Duration::from_millis(180);
+/// How long after a first Escape a second one stops the running reply.
+const STOP_AGAIN: Duration = Duration::from_secs(2);
 const CHIP_RISE: f32 = 6.;
+
+/// The id of the hint a first Escape shows, so the second takes it down.
+#[derive(Debug)]
+struct StopHint;
+
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_composer(window, cx)
@@ -450,13 +457,30 @@ impl Composer {
                         cx.notify();
                         return cx.stop_propagation();
                     }
-                    // As the web's: Escape in the draft stops a running reply.
+                    // Escape twice in the draft stops a running reply; the first press only says so,
+                    // since Escape also dismisses so much else.
                     let running = this
                         .host
                         .chat(cx)
                         .is_some_and(patchwork_client::local::core::chats::Chat::is_replying);
                     if running && this.editor.focus_handle(cx).is_focused(window) {
-                        cx.emit(ChatEvent::Stop);
+                        let armed = this
+                            .stop_armed
+                            .take()
+                            .is_some_and(|at| at.elapsed() < STOP_AGAIN);
+                        if armed {
+                            log::info!("composer: Escape pressed twice, stopping the reply");
+                            patchwork_ui::remove_toast::<StopHint>(window, cx);
+                            cx.emit(ChatEvent::Stop);
+                        } else {
+                            this.stop_armed = Some(Instant::now());
+                            patchwork_ui::push_toast(
+                                patchwork_ui::Toast::new("Press Esc again to stop the reply")
+                                    .id::<StopHint>(),
+                                window,
+                                cx,
+                            );
+                        }
                         cx.stop_propagation();
                     }
                     return;
