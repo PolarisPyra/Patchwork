@@ -70,13 +70,10 @@ pub trait AgentProvider: Send + Sync + Debug {
 
     /// The instructions the turn's spec carries, given the skills a skill-less agent is told of.
     fn instructions(&self, settings: &Settings, _skills: &[Skill]) -> Option<String> {
-        let preview = crate::core::orchestration::PREVIEW_INSTRUCTIONS;
-        Some(
-            match crate::core::orchestration::system_prompt(settings, self.kind()) {
-                Some(prompt) => format!("{preview}\n\n{prompt}"),
-                None => preview.to_string(),
-            },
-        )
+        Some(crate::core::orchestration::shared_instructions(
+            settings,
+            self.kind(),
+        ))
     }
 
     /// Clears a goal of the agent's own that session `session_id` would restore.

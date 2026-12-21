@@ -23,6 +23,7 @@ impl Session {
             if let Ok(settings) = answer {
                 session.agents.default_agent = Some(settings.default_agent);
                 session.agents.default_models = settings.default_models;
+                session.agents.show_thoughts = settings.show_thoughts;
             }
         });
     }

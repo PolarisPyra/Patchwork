@@ -269,9 +269,9 @@ pub(super) fn begin(spec: &TurnSpec, session_id: &str, session_result: &Value) -
         .map(Parsed::Send)
         .collect();
     let mut text = acp::own_command(spec.agent, prompt(spec));
-    // A listed agent takes no system prompt at launch, so a new session's first message has it.
-    if spec.agent.is_listed_acp()
-        && spec.session_id.is_none()
+    // An ACP agent takes no system prompt at launch, so a new session's first message carries
+    // Patchwork's instructions; agy's own instructions stay as they are.
+    if spec.session_id.is_none()
         && let Some(instructions) = spec.instructions.filter(|i| !i.trim().is_empty())
     {
         text = format!("{instructions}\n\n{text}");

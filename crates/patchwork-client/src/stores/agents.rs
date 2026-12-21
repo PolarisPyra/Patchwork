@@ -13,6 +13,8 @@ pub struct AgentsStore {
     pub default_agent: Option<String>,
     /// The model new chats on each agent start with, by agent id, once the settings load.
     pub default_models: HashMap<String, String>,
+    /// Whether agents' thoughts show open instead of waiting for a tap, once the settings load.
+    pub show_thoughts: bool,
     /// The models each agent offers, by agent id, its default first.
     pub models: HashMap<String, Vec<ModelInfo>>,
     /// Agent ids whose models are on their way.
