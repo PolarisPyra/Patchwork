@@ -3,6 +3,46 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.69] - 2026-12-21
+
+## What's Changed
+* fix(antigravity): only ask agy for usage once it is signed in by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/781
+* fix(android): dismiss a text selection when tapping outside it by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/782
+* fix(webview): enable raw-window-handle std so the crate builds alone by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/783
+* chore: remove all tests and add the no-tests rule by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/784
+* feat(ui): move to upstream gpui 0.3 and Quilt, and redesign the tab bar by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/785
+* fix(desktop): stabilize tab markers and reorder tasks in both directions by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/786
+* feat(agent): make remote reply idle timeouts optional by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/787
+* fix(settings): align choices and keep theme controls on one row by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/788
+* fix(search): use theme colors for command palette results and input by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/789
+* fix(desktop): restore native window edge and corner resizing by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/790
+* fix(ci): satisfy rustfmt and clippy on main by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/791
+* fix: sync composer drafts with the phone, one-press updates and phone send fixes by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/792
+* fix: run goals unattended, cut memory, settings field polish by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/793
+* fix(title-bar): keep a fixed slot for the update button so icons stay put by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/794
+* chore: keep the ICM docs out of git by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/795
+* chore: ignore every top-level _ folder by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/796
+* chore: move release scripts to .github/scripts and font licenses to assets by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/797
+* fix(title-bar): show a hover fill behind the inbox, help and update buttons by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/798
+* fix(title-bar): move the update button to the right of the inbox and help buttons by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/799
+* fix(android): keep the chat pinned while the composer opens by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/800
+* fix(title-bar): drop the empty update slot when no update is out by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/801
+* fix(chat): show an agent's send_message_to_user call as reply text for every provider by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/802
+* fix(sidebar): keep a chat row's actions menu open, and draw its button as bold dots with no fill by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/803
+* fix(chat): show a brought-in chat as an inline chip, and run a slash command typed anywhere in a message by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/804
+* fix(sidebar): draw a chat row's archive button with no fill by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/805
+* fix(chat): write dropped and picked files and folders inline as icon and name by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/806
+* fix(title-bar): draw the bell, help and update buttons as Lumina does by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/807
+* fix(spinner): keep the turning arc's edges out of sight by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/808
+* fix(title-bar): keep the update button in place when a download starts by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/810
+* perf(activity-bar): draw only the clicked icon on each frame of its motion by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/809
+* feat(chat, settings): send a written brief for each #chat, and give Terminal and Models their own pages by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/811
+* feat(chat): fold tools and thoughts into one quiet strip between the prose by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/812
+* feat(android): pick the update channel in Settings by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/813
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.68...26.12.69
+
 ## [26.12.68] - 2026-12-18
 
 ## What's Changed
