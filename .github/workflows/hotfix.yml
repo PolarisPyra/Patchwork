@@ -1,0 +1,139 @@
+name: Hotfix
+
+# Creates or updates a post-stable hotfix branch (hotfix/<base>) by cherry-picking one or more
+# merged fixes from main onto a Stable release tag. Pushing with the deploy key triggers CI on the
+# hotfix branch; once CI is green, ship it with:
+#
+#   gh workflow run release.yml -f mode=hotfix -f branch=hotfix/<base>
+#
+# Actions are pinned to commits; the comment after each names the version it was.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commits:
+        description: "PR number (e.g. 826) or space-separated commit SHAs from main to cherry-pick"
+        required: true
+        type: string
+      base:
+        description: "Base Stable tag (e.g. 26.12.74); leave empty for the latest Stable tag"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hotfix-${{ inputs.base || 'latest' }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # Pushing with the deploy key triggers CI on the hotfix branch and allows cherry-picking
+      # fixes that touch workflow files too.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # zizmor: ignore[artipacked]
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+
+      - name: Prepare and push hotfix branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base }}
+          COMMITS: ${{ inputs.commits }}
+        run: |
+          set -euo pipefail
+
+          base="$BASE"
+          if [ -z "$base" ]; then
+            base=$(git tag -l '[0-9]*.[0-9]*.[0-9]*' | grep -v -- - | sort -V | tail -n 1)
+            [ -n "$base" ] || { echo "::error::No Stable release tag found."; exit 1; }
+          fi
+
+          if ! printf '%s\n' "$base" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::base must be a Stable tag like 26.12.74 (got: $base)"
+            exit 1
+          fi
+          git rev-parse --verify "refs/tags/${base}^{commit}" > /dev/null 2>&1 \
+            || { echo "::error::Stable tag $base does not exist."; exit 1; }
+
+          read -r -a tokens <<< "$COMMITS"
+          if [ "${#tokens[@]}" -eq 0 ]; then
+            echo "::error::commits must contain at least one PR number or commit SHA."
+            exit 1
+          fi
+
+          shas=()
+          for tok in "${tokens[@]}"; do
+            if printf '%s\n' "$tok" | grep -qE '^#?[0-9]+$'; then
+              pr_num="${tok#\#}"
+              sha=$(gh pr view "$pr_num" --repo "$GITHUB_REPOSITORY" --json state,mergeCommit \
+                --jq 'if .state == "MERGED" and .mergeCommit.oid != null then .mergeCommit.oid else "" end')
+              if [ -z "$sha" ]; then
+                echo "::error::PR #$pr_num is not merged or has no merge commit."
+                exit 1
+              fi
+              shas+=("$sha")
+            else
+              sha=$(git rev-parse --verify "${tok}^{commit}" 2>/dev/null || true)
+              if [ -z "$sha" ]; then
+                echo "::error::Commit $tok was not found in the repository."
+                exit 1
+              fi
+              shas+=("$sha")
+            fi
+          done
+
+          branch="hotfix/$base"
+          if git rev-parse --verify "refs/remotes/origin/$branch" > /dev/null 2>&1; then
+            start_ref="origin/$branch"
+            git checkout -B "$branch" "refs/remotes/origin/$branch"
+            echo "Updating existing hotfix branch $branch at $(git rev-parse --short HEAD)."
+          else
+            start_ref="$base"
+            git checkout -B "$branch" "refs/tags/$base"
+            echo "Creating hotfix branch $branch from Stable tag $base."
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          applied=()
+          for sha in "${shas[@]}"; do
+            if ! git cherry-pick -x "$sha"; then
+              git cherry-pick --abort 2>/dev/null || true
+              echo "::error::Cherry-pick of $sha conflicted on $branch."
+              echo "Resolve locally and push:"
+              echo "  git fetch origin --tags"
+              echo "  git checkout -B $branch $start_ref"
+              echo "  git cherry-pick -x ${shas[*]}"
+              echo "  git push -u origin $branch"
+              exit 1
+            fi
+            applied+=("$(git log -1 --format='%h %s')")
+          done
+
+          git push origin "HEAD:refs/heads/$branch"
+
+          {
+            echo "## Hotfix branch ready: \`$branch\`"
+            echo ""
+            echo "Base: \`$start_ref\` -> \`$(git rev-parse --short HEAD)\`"
+            echo ""
+            echo "### Cherry-picked commits"
+            for entry in "${applied[@]}"; do
+              echo "- \`$entry\`"
+            done
+            echo ""
+            echo "CI is running on \`$branch\`. Once green, ship to Stable with:"
+            echo ""
+            echo '```bash'
+            echo "gh workflow run release.yml -f mode=hotfix -f branch=$branch"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

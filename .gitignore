@@ -17,9 +17,3 @@ __pycache__/
 /apps/android/.gradle
 /apps/android/.kotlin
 /apps/android/local.properties
-# The ICM docs and every top-level _ folder stay local. The scripts the release workflow runs
-# are in .github/scripts/ and the font licenses in assets/font-licenses/.
-/map/
-/stages/
-/CONTEXT.md
-/_*/

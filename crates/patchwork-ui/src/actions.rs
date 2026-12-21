@@ -72,7 +72,7 @@ pub const APP_NAME: &str = "Patchwork";
 
 /// The environment variable that labels a temporary or isolated instance.
 ///
-/// `_tools/isolated-run.sh` sets it, so a test window is never mistaken for the installed app.
+/// Set for isolated test runs so a test window is never mistaken for the installed app.
 pub const INSTANCE_LABEL_VAR: &str = "PATCHWORK_INSTANCE_LABEL";
 
 /// What marks this instance apart from the installed app, if anything.
