@@ -179,6 +179,9 @@ pub struct Composer {
     pub(super) favorites: Vec<String>,
     /// Where Up has stepped to among the messages sent in this chat.
     pub(super) expanded: bool,
+    /// When Escape in the draft last asked to stop the running reply: a second press soon after
+    /// stops it, so one stray Escape never does.
+    pub(super) stop_armed: Option<std::time::Instant>,
     pub(super) recalled: Option<super::recall::Recall>,
     /// The background tasks chip's state.
     pub(super) tasks: super::background::ChipState,
@@ -315,6 +318,7 @@ impl Composer {
             queues: false,
             sigil: sigil_menu::SigilMenu::default(),
             expanded: false,
+            stop_armed: None,
             recalled: None,
             tasks: super::background::ChipState::default(),
             queue_edit: None,
