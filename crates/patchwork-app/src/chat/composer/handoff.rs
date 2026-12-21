@@ -98,6 +98,13 @@ impl Composer {
             .collect()
     }
 
+    /// Whether a brief of a chat the draft brings in is still being written.
+    pub(super) fn generating_handoff(&self, cx: &App) -> bool {
+        self.handoff_chats(cx)
+            .iter()
+            .any(|(id, _)| matches!(self.handoffs.by_chat.get(id), Some(Handoff::Writing { .. })))
+    }
+
     /// Starts the brief of each chat the draft brings in that has none yet, such as the chats
     /// of a draft saved before the app last closed.
     pub(super) fn start_missing_handoffs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
