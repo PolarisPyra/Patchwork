@@ -54,8 +54,7 @@ pub struct Usage {
     pub(super) refreshing: HashSet<AgentKind>,
     /// When each agent's install and sign-in were last checked.
     probed: HashMap<AgentKind, Instant>,
-    /// When the popover last opened, for its fade and rise into place. None until it first opens,
-    /// and until then the button's caret rests without turning.
+    /// When the popover last opened, for its fade and rise into place. None until it first opens.
     pub(super) opened_at: Option<Instant>,
     /// The agent whose last refresh brought nothing new, while "Up to date" shows for it.
     pub(super) up_to_date: Option<AgentKind>,

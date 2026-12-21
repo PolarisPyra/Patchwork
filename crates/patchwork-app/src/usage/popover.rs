@@ -11,14 +11,10 @@ use quilt::Progress;
 use quilt::ScrollableElement as _;
 use quilt::Skeleton;
 use patchwork_ui::icons::Spinner;
-use gpui::{
-    Animation, AnimationExt as _, Anchor, AnyElement, FontWeight, Role, SharedString,
-    Transformation, Window, div, ease_out_quint, prelude::*, px, radians,
-};
-use std::f32::consts::PI;
+use gpui::{Anchor, AnyElement, FontWeight, Role, SharedString, Window, div, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_client::local::core::usage::UsageWindow;
-use patchwork_ui::icons::{Icon, IconName, icon};
+use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, fs_sm, fs_xs, radius, radius_lg, tabular_figures, theme};
 use patchwork_domain::provider::AgentKind;
 use patchwork_services::platform::now_ms;
@@ -51,10 +47,6 @@ const ROW_H: f32 = 28.;
 const GAP: f32 = 10.;
 use std::time::{Duration, Instant};
 
-/// The size of the button's caret.
-const CARET: f32 = 11.;
-/// How long the caret takes to turn over when the popover opens or closes.
-const CARET_TURN: Duration = Duration::from_millis(160);
 /// The width a used limit's bar keeps at the least, so a sliver of use still shows.
 const MIN_FILL: f64 = 2.;
 
@@ -97,38 +89,28 @@ fn footer(w: &mut Usage, t: &Theme, window: &mut Window, cx: &mut Context<Usage>
                 .trigger(
                     patchwork_ui::button("usage")
                         .custom({
-                            // Filled with the title bar buttons' grey, its text at full contrast.
-                            // Hovered, pressed and open share one lifted fill, so the press that
-                            // opens the popover does not flash another shade under the pointer.
-                            let lifted = t.bg_hover.blend(t.text.opacity(0.08));
+                            // Text alone, muted at rest and full while hovered or open.
+                            let clear = gpui::transparent_black();
+                            let rest = if open { t.text } else { t.text_muted };
                             ButtonCustomVariant::new(cx)
-                                .color(t.bg_hover)
-                                .hover(lifted)
-                                .active(lifted)
-                                .foreground(t.text)
+                                .color(clear)
+                                .hover(clear)
+                                .active(clear)
+                                .foreground(rest)
                                 .hover_foreground(t.text)
                         })
                         .accessibility_label("Usage")
                         .h(px(ROW_H))
-                        .pl_2()
-                        .pr_2p5()
+                        .px_2()
                         .rounded(px(radius()))
-                        // The rest fill only while closed: set while open, it would cover the
-                        // open look's lifted fill.
-                        .when(!open, |b| b.bg(t.bg_hover))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap_1p5()
+                                .gap_2()
                                 .text_size(px(fs_sm()))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(div().flex_none().child(icon(IconName::ChartBar, 15.)))
-                                .child("Usage")
-                                // Points the way the popover opens, and turns over while it is open.
-                                .child(div().flex_none().ml_0p5().text_color(t.text_muted).child(
-                                    caret(open, w.opened_at.is_none() || cx.reduce_motion()),
-                                )),
+                                .child(div().flex_none().child(icon(IconName::Gauge, 16.)))
+                                .child("Usage"),
                         ),
                 )
                 .w(px(WIDTH))
@@ -148,30 +130,6 @@ fn entrance(opened_at: Option<Instant>, reduce_motion: bool) -> f32 {
     };
     let p = (at.elapsed().as_secs_f32() / ENTER.as_secs_f32()).min(1.);
     1. - (1. - p).powi(3)
-}
-
-/// The button's caret: up while closed, turned half over while open. Each open and close turns
-/// it the rest of the way, eased; `still` rests it, before the first open and with Reduce motion.
-fn caret(open: bool, still: bool) -> AnyElement {
-    let glyph = icon(IconName::CaretUp, CARET);
-    let turned =
-        |glyph: Icon, turn: f32| glyph.transform(Transformation::rotate(radians(PI * turn)));
-    let end = if open { 1. } else { 0. };
-    if still {
-        return turned(glyph, end).into_any_element();
-    }
-    glyph
-        .with_animation(
-            // A new id on each change starts the turn over from the other side.
-            if open {
-                "usage-caret-open"
-            } else {
-                "usage-caret-closed"
-            },
-            Animation::new(CARET_TURN).with_easing(ease_out_quint()),
-            move |glyph, delta| turned(glyph, if open { delta } else { 1. - delta }),
-        )
-        .into_any_element()
 }
 
 /// The popover's body: a section per connected agent, or why there are none.
