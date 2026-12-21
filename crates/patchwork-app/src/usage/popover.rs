@@ -12,24 +12,31 @@ use quilt::ScrollableElement as _;
 use quilt::Skeleton;
 use patchwork_ui::icons::Spinner;
 use gpui::{
-    Anchor, AnyElement, FontWeight, Role, SharedString, StyleRefinement, Window, div, prelude::*,
-    px,
+    Animation, AnimationExt as _, Anchor, AnyElement, FontWeight, Role, SharedString,
+    Transformation, Window, div, ease_out_quint, prelude::*, px, radians,
 };
+use std::f32::consts::PI;
 use patchwork_client::AppState;
 use patchwork_client::local::core::usage::UsageWindow;
-use patchwork_ui::icons::{IconName, icon};
-use patchwork_ui::{Theme, fs_sm, fs_xs, radius, radius_lg, radius_sm, tabular_figures, theme};
+use patchwork_ui::icons::{Icon, IconName, icon};
+use patchwork_ui::{Theme, fs_sm, fs_xs, radius, radius_lg, tabular_figures, theme};
 use patchwork_domain::provider::AgentKind;
 use patchwork_services::platform::now_ms;
 use patchwork_ui::logos::{agent_label, agent_logo};
 
 use super::limits::{
-    Entry, RUNNING_LOW, ago, describe_agent, duration, fill_colour, limited_until, wait_left,
+    CLOCK_TICK, Entry, RUNNING_LOW, ago, describe_agent, duration, fill_colour, limited_until,
+    wait_left,
 };
 use super::limits::Usage;
 
-/// The popover's least width, so a narrow sidebar does not squeeze the limits' names away.
-const MIN_W: f32 = 300.;
+/// The popover's width, fixed so text that changes as numbers load never moves its edge, and
+/// wide enough that a narrow sidebar does not squeeze the limits' names away.
+const WIDTH: f32 = 300.;
+/// How long the popover takes to fade and rise into place.
+const ENTER: Duration = Duration::from_millis(150);
+/// How far below its place the popover starts its rise.
+const RISE: f32 = 6.;
 /// The padding around each agent's section.
 const PAD: f32 = 12.;
 /// The height of an agent's name line, which grows with the text size.
@@ -42,70 +49,127 @@ const MAX_H: f32 = 520.;
 const ROW_H: f32 = 28.;
 /// The space between the button and the popover above it.
 const GAP: f32 = 10.;
+use std::time::{Duration, Instant};
+
+/// The size of the button's caret.
+const CARET: f32 = 11.;
+/// How long the caret takes to turn over when the popover opens or closes.
+const CARET_TURN: Duration = Duration::from_millis(160);
 /// The width a used limit's bar keeps at the least, so a sliver of use still shows.
 const MIN_FILL: f64 = 2.;
 
 impl Render for Usage {
     /// The footer: the Usage button, with its popover above it while open.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
-        footer(self, &t, cx)
+        footer(self, &t, window, cx)
     }
 }
 
 /// The footer: the Usage button, which opens the Quilt popover above it.
-fn footer(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement {
+fn footer(w: &mut Usage, t: &Theme, window: &mut Window, cx: &mut Context<Usage>) -> AnyElement {
     let open = w.open;
+    let entered = entrance(w.opened_at, cx.reduce_motion());
+    if open && entered < 1. {
+        // Only this footer draws again for each frame of the entrance.
+        window.request_animation_frame();
+    }
     let body = open.then(|| popover_body(w, t, cx));
     let usage = cx.entity().downgrade();
     div()
         .flex_none()
+        // A line sets the sidebar's foot apart from the lists above it, as on the phone.
+        .border_t_1()
+        .border_color(t.border)
+        .flex()
         .py_1p5()
         .px_2()
         .child(
-            // Centred over the full-width button, so over the sidebar; a sidebar narrower than
-            // the popover leaves it clamped inside the window instead.
+            // The button is only as wide as its label, so only it takes the hover and the click;
+            // the popover opens from its left edge.
             Popover::new("usage-popover")
-                .anchor(Anchor::BottomCenter)
-                .offset(px(GAP))
+                .anchor(Anchor::BottomLeft)
+                .offset(px(GAP - RISE * (1. - entered)))
                 .open(open)
                 .on_open_change(move |&open, _, cx| {
                     _ = usage.update(cx, |w, cx| w.set_open(open, cx));
                 })
-                .trigger_style(StyleRefinement::default().w_full())
                 .trigger(
                     patchwork_ui::button("usage")
                         .custom({
-                            let clear = gpui::transparent_black();
-                            let rest = if open { t.text } else { t.text_muted };
+                            // Filled with the title bar buttons' grey, its text at full contrast.
+                            // Hovered, pressed and open share one lifted fill, so the press that
+                            // opens the popover does not flash another shade under the pointer.
+                            let lifted = t.bg_hover.blend(t.text.opacity(0.08));
                             ButtonCustomVariant::new(cx)
-                                .color(clear)
-                                .hover(clear)
-                                .active(clear)
-                                .foreground(rest)
+                                .color(t.bg_hover)
+                                .hover(lifted)
+                                .active(lifted)
+                                .foreground(t.text)
                                 .hover_foreground(t.text)
                         })
                         .accessibility_label("Usage")
-                        .w_full()
                         .h(px(ROW_H))
-                        .px_2()
-                        .rounded(px(radius_sm()))
+                        .pl_2()
+                        .pr_2p5()
+                        .rounded(px(radius()))
+                        // The rest fill only while closed: set while open, it would cover the
+                        // open look's lifted fill.
+                        .when(!open, |b| b.bg(t.bg_hover))
                         .child(
                             div()
-                                .w_full()
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .gap_1p5()
                                 .text_size(px(fs_sm()))
-                                .child(div().flex_none().child(icon(IconName::Gauge, 16.)))
-                                .child("Usage"),
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(div().flex_none().child(icon(IconName::ChartBar, 15.)))
+                                .child("Usage")
+                                // Points the way the popover opens, and turns over while it is open.
+                                .child(div().flex_none().ml_0p5().text_color(t.text_muted).child(
+                                    caret(open, w.opened_at.is_none() || cx.reduce_motion()),
+                                )),
                         ),
                 )
-                .min_w(px(MIN_W))
+                .w(px(WIDTH))
+                .opacity(entered)
                 .p_0()
                 .overflow_hidden()
                 .text_color(t.text)
                 .children(body),
+        )
+        .into_any_element()
+}
+
+/// How far the popover is into its entrance, 0 to 1, eased so it settles gently.
+fn entrance(opened_at: Option<Instant>, reduce_motion: bool) -> f32 {
+    let Some(at) = opened_at.filter(|_| !reduce_motion) else {
+        return 1.;
+    };
+    let p = (at.elapsed().as_secs_f32() / ENTER.as_secs_f32()).min(1.);
+    1. - (1. - p).powi(3)
+}
+
+/// The button's caret: up while closed, turned half over while open. Each open and close turns
+/// it the rest of the way, eased; `still` rests it, before the first open and with Reduce motion.
+fn caret(open: bool, still: bool) -> AnyElement {
+    let glyph = icon(IconName::CaretUp, CARET);
+    let turned =
+        |glyph: Icon, turn: f32| glyph.transform(Transformation::rotate(radians(PI * turn)));
+    let end = if open { 1. } else { 0. };
+    if still {
+        return turned(glyph, end).into_any_element();
+    }
+    glyph
+        .with_animation(
+            // A new id on each change starts the turn over from the other side.
+            if open {
+                "usage-caret-open"
+            } else {
+                "usage-caret-closed"
+            },
+            Animation::new(CARET_TURN).with_easing(ease_out_quint()),
+            move |glyph, delta| turned(glyph, if open { delta } else { 1. - delta }),
         )
         .into_any_element()
 }
@@ -124,13 +188,19 @@ fn popover_body(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement
                 .is_none_or(|s| s.installed)
         })
         .collect();
-    if agents
+    // Counts a rate limit's wait down each second; otherwise keeps "5m ago" and "resets in"
+    // current while the popover stays open.
+    let limited = agents
         .iter()
-        .any(|&kind| limited_until(w.entries.get(&kind), now).is_some())
-    {
-        // Counts the rate limit's wait down.
-        w.tick_each_second(cx);
-    }
+        .any(|&kind| limited_until(w.entries.get(&kind), now).is_some());
+    w.tick_after(
+        if limited {
+            Duration::from_secs(1)
+        } else {
+            CLOCK_TICK
+        },
+        cx,
+    );
     let body: Vec<AnyElement> = if agents.is_empty() {
         let connected_api =
             w.api_usable && AppState::get(cx).settings.agents.contains(&AgentKind::Api);
@@ -168,7 +238,7 @@ fn popover_body(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement
             .map(|(i, &kind)| {
                 let state = SectionState {
                     first: i == 0,
-                    busy: w.pending.contains(&kind),
+                    busy: w.refreshing.contains(&kind),
                     up_to_date: w.up_to_date == Some(kind),
                 };
                 agent_section(kind, w.entries.get(&kind), state, now, t, cx)
@@ -255,7 +325,7 @@ fn agent_section(
                 }
             })
             .on_click(cx.listener(move |w, _, _, cx| {
-                if !w.pending.contains(&kind) {
+                if !w.refreshing.contains(&kind) {
                     w.load(true, &[kind], cx);
                 }
             }))
