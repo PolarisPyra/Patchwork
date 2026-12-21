@@ -79,6 +79,31 @@ pub(crate) fn parts(id: &str, p: f32, side: f32) -> Vec<Part> {
             "icons/nav-general-gear.svg",
             g.turn((128., 128.), land(span(p, 0., 0.75)) * PI / 3.),
         )],
+        "terminal" => {
+            // The prompt nudges right as if typed, then the cursor blinks twice.
+            let nudge = 18. * there_and_back(span(p, 0., 0.4));
+            let blink = |a: f32| there_and_back(span(p, a, a + 0.15));
+            vec![
+                ("icons/nav-terminal-frame.svg", still),
+                ("icons/nav-terminal-prompt.svg", g.shift(nudge, 0.)),
+                (
+                    "icons/nav-terminal-cursor.svg",
+                    Transformation::alpha(1. - blink(0.4) - blink(0.7)),
+                ),
+            ]
+        }
+        "models" => {
+            // The cube's top lifts off and lands back with a small bounce.
+            let lift = there_and_back(span(p, 0., 0.5));
+            let settle = 6. * swing(span(p, 0.5, 1.), 1.5);
+            vec![
+                ("icons/nav-models-base.svg", still),
+                (
+                    "icons/nav-models-top.svg",
+                    g.shift(0., -28. * lift + settle),
+                ),
+            ]
+        }
         "appearance" => {
             let dot =
                 |at: (f32, f32), i: f32| pop(&g, at, span(p, 0.08 + 0.14 * i, 0.4 + 0.14 * i), 0.);

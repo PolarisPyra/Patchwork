@@ -111,6 +111,8 @@ pub struct SettingsDialog {
     pub(super) tokens: tokens::TokensState,
     pub(super) costs: costs::CostsState,
     pub(super) updates: updates::UpdatesState,
+    /// Whether the Terminal page's Advanced section is open.
+    pub(super) terminal_advanced: bool,
 }
 
 impl std::fmt::Debug for SettingsDialog {
@@ -184,6 +186,7 @@ impl SettingsDialog {
             tokens: tokens::TokensState::default(),
             costs: costs::CostsState::default(),
             updates: updates::UpdatesState::default(),
+            terminal_advanced: false,
         };
         if jump.is_some() {
             center_when_drawn(dialog.scroll.clone(), window);

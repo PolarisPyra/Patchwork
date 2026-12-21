@@ -1,5 +1,5 @@
-//! Settings → AI Tokenomics: ways to spend fewer tokens. What is shown,
-//! when to flag or compact a long context, and which model new tasks start with.
+//! Settings → Usage: ways to spend fewer tokens. What is shown, and when to flag or compact a
+//! long context. The models themselves are picked on the Models page (`models.rs`).
 
 use patchwork_ui::logos::{AGENT_KINDS, agent_label};
 use std::collections::{HashMap, HashSet};
@@ -78,7 +78,7 @@ impl SettingsDialog {
         clippy::too_many_arguments,
         reason = "each argument is a separate piece of what it draws"
     )]
-    fn default_model(
+    pub(in crate::settings) fn default_model(
         &mut self,
         kind: AgentKind,
         label: &str,
@@ -122,11 +122,7 @@ impl SettingsDialog {
     }
 }
 
-pub fn render(
-    d: &mut SettingsDialog,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) -> AnyElement {
+pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let t = *theme(cx);
     let tokens = d.settings.tokens.clone();
     let connected: Vec<AgentKind> = AGENT_KINDS
@@ -148,7 +144,7 @@ pub fn render(
         )
     };
 
-    let mut rows: Vec<AnyElement> = vec![
+    let rows: Vec<AnyElement> = vec![
         token_switch(
             "show-usage",
             "Show token counts",
@@ -168,42 +164,7 @@ pub fn render(
                 cx,
             ))
             .into_any_element(),
-        token_switch(
-            "generate-titles",
-            "Generate chat and task titles",
-            tokens.generate_titles,
-            |t, on| t.generate_titles = on,
-            cx,
-        )
-        .into_any_element(),
     ];
-    if tokens.generate_titles {
-        let picker = d.default_model(
-            AgentKind::Api,
-            "Write titles with",
-            "The chat's model",
-            tokens.title_model.as_deref(),
-            |s, id| s.tokens.title_model = id,
-            window,
-            cx,
-        );
-        rows.push(
-            token_row("Write titles with", &t)
-                .child(picker)
-                .into_any_element(),
-        );
-        rows.push(
-            token_switch(
-                "titles-local",
-                "Only local models write titles",
-                tokens.titles_local_only,
-                |t, on| t.titles_local_only = on,
-                cx,
-            )
-            .into_any_element(),
-        );
-    }
-    let titles = rows.split_off(2);
     let mut compacting: Vec<AnyElement> = Vec::new();
     // The listed ACP agents compact on their own, so they have no row.
     for &kind in connected.iter().filter(|k| !k.is_listed_acp()) {
@@ -234,41 +195,12 @@ pub fn render(
                 .into_any_element(),
         );
     }
-    let mut models: Vec<AnyElement> = Vec::new();
-    for &kind in &connected {
-        let name = agent_label(kind);
-        let picker = d.default_model(
-            kind,
-            &format!("{name} model for new tasks"),
-            "Default",
-            tokens.default_models.get(&kind).map(String::as_str),
-            move |s, id| match id {
-                Some(id) => {
-                    s.tokens.default_models.insert(kind, id);
-                }
-                None => {
-                    s.tokens.default_models.remove(&kind);
-                }
-            },
-            window,
-            cx,
-        );
-        models.push(
-            token_row(format!("{name} model"), &t)
-                .child(picker)
-                .into_any_element(),
-        );
-    }
     div()
         .flex()
         .flex_col()
         .child(Section::new("Saving tokens").children(rows))
-        .child(Section::new("Titles").children(titles))
         .when(!compacting.is_empty(), |d| {
             d.child(Section::new("Compacting").children(compacting))
-        })
-        .when(!models.is_empty(), |d| {
-            d.child(Section::new("Models for new tasks").children(models))
         })
         .into_any_element()
 }

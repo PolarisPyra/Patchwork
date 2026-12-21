@@ -21,6 +21,7 @@ use super::extensions;
 use super::gateway;
 use super::notifications;
 use super::mcp;
+use super::models;
 use super::permissions;
 use super::projects;
 use super::providers;
@@ -54,17 +55,15 @@ impl SettingsDialog {
     /// The open page's content, in the sections it is built from.
     pub(super) fn pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
-            "general" => {
-                let mut parts = chat::sections(self, window, cx);
-                parts.extend(terminal::sections(self, window, cx));
-                stack(parts)
-            }
+            "general" => stack(chat::sections(self, window, cx)),
+            "terminal" => stack(terminal::sections(self, window, cx)),
             "appearance" => themes::appearance(self, window, cx),
             "shortcuts" => shortcuts::render(self, window, cx),
             "notifications" => notifications::render(self, cx),
             #[cfg(feature = "voice")]
             "voice" => stack(super::voice::sections(self, window, cx)),
             "providers" => providers::render(self, window, cx),
+            "models" => models::render(self, window, cx),
             "permissions" => permissions::render(self, window, cx),
             "agents" => extensions::render(self, extensions::Tab::Agents, window, cx),
             "skills" => extensions::render(self, extensions::Tab::Skills, window, cx),
@@ -79,7 +78,7 @@ impl SettingsDialog {
             "ssh" => ssh::render(self, window, cx),
             "chat-apps" => gateway::render(self, window, cx),
             "usage" => stack(vec![
-                tokens::render(self, window, cx),
+                tokens::render(self, cx),
                 controls::Section::new("Costs")
                     .bare()
                     .child(costs::render(self, cx))
@@ -89,6 +88,14 @@ impl SettingsDialog {
             "logs" => logs::render(self, window, cx),
             "about" => updates::render(self, window, cx),
             _ => div().into_any_element(),
+        }
+    }
+
+    /// The control a page puts in its header, beside its title, for an action on the whole page.
+    fn page_action(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match self.section {
+            "terminal" => Some(terminal::reset_button(cx)),
+            _ => None,
         }
     }
 
@@ -361,6 +368,9 @@ impl Render for SettingsDialog {
                                                     .child(title),
                                             ),
                                     )
+                                    .children(self.page_action(cx).map(|action| {
+                                        div().flex_none().self_center().child(action)
+                                    }))
                                     .child(
                                         // Pulled up and out so the X sits in the corner, as on the web.
                                         div().mt(px(-4.)).mr(px(-12.)).child(

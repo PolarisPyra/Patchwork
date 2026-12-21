@@ -2,10 +2,8 @@
 
 use gpui::{AnyElement, Window, div, prelude::*};
 use patchwork_domain::provider::api::ProviderView;
-use patchwork_domain::provider::AgentKind;
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, alert, token_row};
-use patchwork_ui::theme;
+use crate::settings::controls::{Section, alert};
 use super::accounts;
 use super::cli;
 use super::desktop;
@@ -17,7 +15,6 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
-    let t = *theme(cx);
     if !d.providers.started {
         d.start_providers(cx);
     }
@@ -39,20 +36,12 @@ pub fn render(
     for view in &cloud {
         cloud_rows.extend(d.api_row(view, window, cx));
     }
-    let vision = d
-        .settings
-        .agents
-        .contains(&AgentKind::Api)
-        .then(|| token_row("Vision model", &t).child(d.vision_picker(cx)));
     let accounts = accounts::render(d, cx);
     let windows = desktop::render(cx);
     let presets = d.preset_grid(cx);
     let local = local::render(d, window, cx);
-    let cloud = (!cloud_rows.is_empty() || vision.is_some()).then(|| {
-        Section::new("API providers")
-            .children(cloud_rows)
-            .children(vision)
-    });
+    let cloud =
+        (!cloud_rows.is_empty()).then(|| Section::new("API providers").children(cloud_rows));
     div()
         .flex()
         .flex_col()

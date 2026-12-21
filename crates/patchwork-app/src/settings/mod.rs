@@ -21,6 +21,7 @@ mod gateway;
 mod general;
 mod logs;
 mod mcp;
+mod models;
 mod notifications;
 mod permissions;
 mod projects;
