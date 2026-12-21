@@ -3,6 +3,15 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top; see stages/04_release/references/release.md.
 
+## [26.12.72] - 2026-12-21
+
+## What's Changed
+* fix(chat): show Gemini's thoughts as its words between tool calls by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/821
+* fix(usage): make the Usage button plain text again, without its caret by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/822
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.71...26.12.72
+
 ## [26.12.71] - 2026-12-21
 
 ## What's Changed
