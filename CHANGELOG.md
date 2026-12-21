@@ -3,6 +3,13 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top.
 
+## [26.12.76] - 2026-12-21
+
+## What's Changed
+* fix(ui): keep composer toolbar on one row at normal widths (#830) (cefcc93b)
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.75...26.12.76
+
 ## [26.12.75] - 2026-12-21
 
 ## What's Changed
