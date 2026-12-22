@@ -156,14 +156,18 @@ pub(in crate::core::orchestration) struct Unsaved {
     pub(in crate::core::orchestration) thinking: bool,
 }
 
-/// Applies `event` to the stored chat. Removing a message moves the ones after it, so
-/// that goes through `update_chat`; every other event changes at most one message in place.
+/// Applies `event` to the stored chat. Removing a message, or taking one in or out of the queue,
+/// moves others, so that goes through `update_chat`; every other event changes at most one
+/// message in place.
 pub(in crate::core::orchestration) fn save_event(
     core: &Core,
     chat_id: &str,
     event: &ChatEvent,
 ) -> Result<(), Error> {
-    if let ChatEvent::MessageRemoved { .. } = event {
+    if let ChatEvent::MessageRemoved { .. }
+    | ChatEvent::MessageQueued { .. }
+    | ChatEvent::MessageSteered { .. } = event
+    {
         return core.store.update_chat(chat_id, |t| apply(t, event));
     }
     // These come many to a reply, so they are written in batches.
@@ -191,6 +195,31 @@ pub(in crate::core::orchestration) fn end_thinking(msg: &mut Message) {
     if let Some(Part::Thinking { ended_at, .. }) = msg.parts.last_mut() {
         ended_at.get_or_insert_with(now_ms);
     }
+}
+
+/// Marks the message `id` as waiting in the queue or not, and moves it to where that puts it.
+///
+/// A message leaving the queue goes to the end, below the replies that came while it waited, as
+/// its own reply is added after it. One put back goes before the queued messages sent after it,
+/// so the queue keeps its order. A message already as `queued` says stays where it is.
+pub(in crate::core::orchestration) fn mark_queued(chat: &mut Chat, id: &str, queued: bool) {
+    let Some(from) = chat.messages.iter().position(|m| m.id == id) else {
+        return;
+    };
+    if chat.messages[from].queued == queued {
+        return;
+    }
+    let mut message = chat.messages.remove(from);
+    let to = if queued {
+        chat.messages[..from]
+            .iter()
+            .position(|m| m.queued && m.created_at > message.created_at)
+            .unwrap_or(from)
+    } else {
+        chat.messages.len()
+    };
+    Arc::make_mut(&mut message).queued = queued;
+    chat.messages.insert(to, message);
 }
 
 pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) {
@@ -231,6 +260,8 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
             }
             return;
         }
+        ChatEvent::MessageQueued { message_id, queued } => mark_queued(chat, message_id, *queued),
+        ChatEvent::MessageSteered { message_id } => mark_queued(chat, message_id, false),
         _ => {}
     }
     let Some(message_id) = event.message_id() else {
@@ -328,16 +359,12 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
         ChatEvent::PlanUpdated { steps, .. } => msg.plan.clone_from(steps),
         ChatEvent::Usage { usage, .. } => msg.usage = Some(*usage),
         ChatEvent::MessageQueued { queued, .. } => {
-            msg.queued = *queued;
             // A message waiting in the queue was not taken by the agent, so it is not a steer.
             if *queued {
                 msg.steer = false;
             }
         }
-        ChatEvent::MessageSteered { .. } => {
-            msg.queued = false;
-            msg.steer = true;
-        }
+        ChatEvent::MessageSteered { .. } => msg.steer = true,
         ChatEvent::MessageCutOff { .. } => msg.cut_off = true,
         ChatEvent::Refused { refusal, .. } => msg.refusal = Some(refusal.clone()),
         ChatEvent::Cursor { cursor, .. } => msg.cursor = Some(cursor.clone()),

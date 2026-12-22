@@ -102,7 +102,7 @@ impl Runner {
                 } else {
                     chat.messages
                         .iter()
-                        .rposition(|m| m.role == Role::User)
+                        .rposition(|m| m.role == Role::User && !m.queued)
                         .unwrap_or(chat.messages.len())
                 };
                 crate::core::import::transcript(&chat.messages[..end])
@@ -156,7 +156,7 @@ impl Runner {
                     chat.messages
                         .iter()
                         .rev()
-                        .find(|m| m.role == Role::User)
+                        .find(|m| m.role == Role::User && !m.queued)
                         .map(|m| m.id.clone()),
                 ),
             )

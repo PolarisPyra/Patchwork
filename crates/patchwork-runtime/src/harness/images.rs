@@ -10,15 +10,15 @@ pub struct Image {
     pub data: String,
 }
 
-/// Largest image sent to an agent; the agents reject bigger ones.
-const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+/// Largest image sent to an agent; bigger ones are rejected before encoding.
+const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 
 /// Reads and encodes every image attachment.
 ///
 /// # Errors
 ///
 /// Returns an error when an image attachment is not a supported image type, cannot be read, or is
-/// larger than 5 MB.
+/// larger than 50 MB.
 pub fn load_images(attachments: &[Attachment]) -> Result<Vec<Image>, Error> {
     use base64::Engine;
     attachments
@@ -30,7 +30,7 @@ pub fn load_images(attachments: &[Attachment]) -> Result<Vec<Image>, Error> {
                 .map_err(|e| format!("{}: {e}", a.name))?
                 .len();
             if size > MAX_IMAGE_BYTES {
-                return Err(format!("{} is larger than 5 MB", a.name).into());
+                return Err(format!("{} is larger than 50 MB", a.name).into());
             }
             let bytes = std::fs::read(&a.path).map_err(|e| format!("{}: {e}", a.name))?;
             let data = base64::engine::general_purpose::STANDARD.encode(bytes);

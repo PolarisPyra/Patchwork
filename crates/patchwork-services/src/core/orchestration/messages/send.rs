@@ -283,7 +283,7 @@ impl Core {
     ///
     /// # Errors
     ///
-    /// Returns an error when an attachment image cannot be read or is over 5 MB, when the chat's
+    /// Returns an error when an attachment image cannot be read or is over 50 MB, when the chat's
     /// turn is still starting, when a `/goal` command is not allowed for the chat's agent or the
     /// current turn, or when the message cannot be saved or the turn cannot be started.
     pub(crate) fn send_message(

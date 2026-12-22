@@ -26,7 +26,7 @@ pub(super) use buttons::agent_mark;
 /// What the field shows while it is empty.
 const PLACEHOLDER: &str = "Ask anything";
 /// The most bytes the files of one message may hold.
-const MOST_UPLOAD: usize = 10 * 1024 * 1024;
+const MOST_UPLOAD: usize = 50 * 1024 * 1024;
 /// The width and height of the send button.
 const DISC: f32 = 36.0;
 /// How tall the row of buttons is: a touch target and a little room around it.

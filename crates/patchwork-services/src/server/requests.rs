@@ -71,7 +71,7 @@ impl Core {
                 Ok(client_messages(&chat.id, &chat.messages))
             }),
             GetAttachment::NAME => answer::<GetAttachment>(params, |p: AttachmentParams| {
-                const MAX_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
+                const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
                 let chat = core.chat(&p.chat_id)?;
                 let message = chat
                     .messages

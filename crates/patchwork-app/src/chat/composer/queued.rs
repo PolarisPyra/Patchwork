@@ -1,6 +1,6 @@
 //! The messages waiting for the running turn, listed right above the composer's text.
 //!
-//! Each message can be edited in place, steer the running turn, or be dropped. With no turn
+//! Each message can be edited in place, with its files, steer the running turn, or be dropped. With no turn
 //! running the list also sends them on.
 
 use quilt::Disableable as _;
@@ -9,13 +9,16 @@ use quilt::button::ButtonVariants as _;
 use patchwork_ui::editor::{InputEvent, Textarea, TextArea};
 use quilt::ScrollableElement as _;
 use gpui::{
-    AnyElement, Entity, Focusable as _, KeyDownEvent, Role, SharedString, Subscription, Window,
-    div, prelude::*, px, rems,
+    AnyElement, App, Entity, ExternalPaths, Focusable as _, KeyDownEvent, MouseButton, Role,
+    SharedString, Subscription, Window, div, prelude::*, px, rems,
 };
+use patchwork_client::local::core::chats::Attachment;
+use patchwork_ui::chat::attachment_chip;
 use patchwork_ui::icons::{IconName, icon};
-use patchwork_ui::{Theme, fs_sm, fs_xs, radius};
+use patchwork_ui::{Theme, fs_sm, fs_xs, radius, tabular_figures};
 
 use super::draft::Composer;
+use super::send::AttachTo;
 use crate::chat::host::ChatEvent;
 
 /// The list's greatest height; more messages than fit scroll inside it.
@@ -29,11 +32,14 @@ const LINE_H: f32 = 1.25;
 pub(super) struct Queued {
     pub id: String,
     pub text: String,
+    /// How many files and folders it holds.
+    pub files: usize,
 }
 
 pub(super) struct QueueEdit {
     id: String,
     field: Entity<TextArea>,
+    attachments: Vec<Attachment>,
     _enter: Subscription,
     _hold: patchwork_client::local::core::orchestration::QueueHold,
 }
@@ -53,18 +59,41 @@ impl Composer {
         {
             self.queue_edit = None;
         }
-        let editing = self
-            .queue_edit
-            .as_ref()
-            .map(|edit| (edit.id.clone(), edit.field.clone()));
-        (!queued.is_empty())
-            .then(|| queued_body(queued, working, editing.as_ref(), t, cx).into_any_element())
+        (!queued.is_empty()).then(|| {
+            queued_body(queued, working, self.queue_edit.as_ref(), t, cx).into_any_element()
+        })
     }
 
-    fn edit_queued(&mut self, id: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Where pasted and dropped files go: the queued message being typed in, else the draft.
+    pub(super) fn attach_target(&self, window: &Window, cx: &App) -> AttachTo {
+        self.queue_edit
+            .as_ref()
+            .filter(|edit| edit.field.read(cx).focus_handle(cx).is_focused(window))
+            .map_or(AttachTo::Draft, |edit| AttachTo::Queued(edit.id.clone()))
+    }
+
+    /// The files of the queued message `id`, while it is edited.
+    pub(super) fn queued_attachments(&mut self, id: &str) -> Option<&mut Vec<Attachment>> {
+        self.queue_edit
+            .as_mut()
+            .filter(|edit| edit.id == id)
+            .map(|edit| &mut edit.attachments)
+    }
+
+    fn focus_queued_edit(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edit) = &self.queue_edit {
+            window.focus(&edit.field.read(cx).focus_handle(cx), cx);
+        }
+    }
+
+    fn edit_queued(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.host.chat(cx) else {
             return;
         };
+        let Some(message) = chat.messages.iter().find(|m| m.queued && m.id == id) else {
+            return;
+        };
+        let (text, attachments) = (message.text.clone(), message.attachments.clone());
         let Some(hold) = patchwork_client::AppState::get(cx)
             .core()
             .begin_queue_edit(&chat.id, id)
@@ -75,7 +104,7 @@ impl Composer {
             TextArea::multi_line(cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
-                .default_value(text.to_string())
+                .default_value(text)
         });
         let enter = cx.subscribe_in(&field, window, |this, _, event: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = event {
@@ -86,6 +115,7 @@ impl Composer {
         self.queue_edit = Some(QueueEdit {
             id: id.to_string(),
             field,
+            attachments,
             _enter: enter,
             _hold: hold,
         });
@@ -101,15 +131,15 @@ impl Composer {
         if !self.editor.read(cx).content.trim().is_empty() || !self.attachments.is_empty() {
             return false;
         }
-        let Some((id, text)) = self.host.chat(cx).and_then(|chat| {
+        let Some(id) = self.host.chat(cx).and_then(|chat| {
             chat.messages
                 .iter()
                 .rfind(|m| m.queued)
-                .map(|m| (m.id.clone(), m.text.clone()))
+                .map(|m| m.id.clone())
         }) else {
             return false;
         };
-        self.edit_queued(&id, &text, window, cx);
+        self.edit_queued(&id, window, cx);
         true
     }
 
@@ -121,17 +151,17 @@ impl Composer {
         let Some(chat) = self.host.chat(cx) else {
             return;
         };
-        let Some(message) = chat.messages.iter().find(|m| m.queued && m.id == edit.id) else {
+        if !chat.messages.iter().any(|m| m.queued && m.id == edit.id) {
             return;
-        };
-        if text.is_empty() && message.attachments.is_empty() {
+        }
+        if text.is_empty() && edit.attachments.is_empty() {
             return;
         }
         if let Err(error) = patchwork_client::AppState::get(cx).core().edit_queued(
             &chat.id,
             &edit.id,
             text,
-            message.attachments.clone(),
+            edit.attachments.clone(),
         ) {
             patchwork_client::AppState::set_error(cx, Some(error.to_string()));
             return;
@@ -156,14 +186,14 @@ impl Composer {
 fn queued_body(
     queued: &[Queued],
     working: bool,
-    editing: Option<&(String, Entity<TextArea>)>,
+    editing: Option<&QueueEdit>,
     t: &Theme,
     cx: &mut Context<Composer>,
 ) -> impl IntoElement + use<> {
     let rows: Vec<AnyElement> = queued
         .iter()
-        .map(|m| match editing.filter(|(id, _)| *id == m.id) {
-            Some((_, field)) => editing_row(m, field, t, cx),
+        .map(|m| match editing.filter(|edit| edit.id == m.id) {
+            Some(edit) => editing_row(edit, t, cx),
             None => queued_row(m, working, t, cx),
         })
         .collect();
@@ -234,18 +264,89 @@ fn row(id: &str) -> gpui::Stateful<gpui::Div> {
         .rounded(px(radius()))
 }
 
-fn editing_row(
-    m: &Queued,
-    field: &Entity<TextArea>,
+/// The files of the queued message being edited, each with a button to take it off.
+fn edit_attachments(
+    edit: &QueueEdit,
     t: &Theme,
     cx: &mut Context<Composer>,
-) -> AnyElement {
-    let save = icon_button("save", &m.id, "Save queued message", IconName::Check, t)
+) -> Option<impl IntoElement + use<>> {
+    let chips: Vec<_> = edit
+        .attachments
+        .iter()
+        .map(|a| {
+            let (id, path) = (edit.id.clone(), a.path.clone());
+            attachment_chip(format!("queue-attachment-{}-{}", edit.id, a.path), a, t).child(
+                patchwork_ui::button(SharedString::from(format!(
+                    "queue-detach-{}-{}",
+                    edit.id, a.path
+                )))
+                .text()
+                .xsmall()
+                .text_color(t.text_muted)
+                .icon(IconName::X)
+                .accessibility_label("Remove attachment")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    // The chip under the button opens the file on a click.
+                    cx.stop_propagation();
+                    if let Some(held) = this.queued_attachments(&id) {
+                        held.retain(|a| a.path != path);
+                    }
+                    this.focus_queued_edit(window, cx);
+                    cx.notify();
+                })),
+            )
+        })
+        .collect();
+    (!chips.is_empty()).then(|| {
+        div()
+            .id("queue-attachments")
+            .role(Role::List)
+            .aria_label("Attachments")
+            .flex()
+            .flex_wrap()
+            .gap_1p5()
+            .pb_1()
+            .children(chips)
+    })
+}
+
+fn editing_row(edit: &QueueEdit, t: &Theme, cx: &mut Context<Composer>) -> AnyElement {
+    let attach = [
+        ("files", "Attach files", IconName::Paperclip, false),
+        ("folder", "Attach folder", IconName::Folder, true),
+    ]
+    .map(|(kind, label, name, folders)| {
+        let id = edit.id.clone();
+        icon_button(kind, &edit.id, label, name, t).on_click(cx.listener(
+            move |this, _, window, cx| {
+                this.focus_queued_edit(window, cx);
+                this.attach(AttachTo::Queued(id.clone()), folders, cx);
+            },
+        ))
+    });
+    let attachments = edit_attachments(edit, t, cx);
+    let dropped_on = edit.id.clone();
+    let save = icon_button("save", &edit.id, "Save queued message", IconName::Check, t)
         .on_click(cx.listener(|this, _, window, cx| this.save_queued_edit(window, cx)));
-    let cancel = icon_button("cancel", &m.id, "Cancel edit", IconName::X, t)
+    let cancel = icon_button("cancel", &edit.id, "Cancel edit", IconName::X, t)
         .on_click(cx.listener(|this, _, window, cx| this.cancel_queued_edit(window, cx)));
-    row(&m.id)
+    row(&edit.id)
         .bg(t.bg_editor)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                if window.default_prevented() {
+                    return;
+                }
+                this.focus_queued_edit(window, cx);
+                window.prevent_default();
+            }),
+        )
+        .on_drop(cx.listener(move |this, files: &ExternalPaths, window, cx| {
+            this.attach_paths_to(AttachTo::Queued(dropped_on.clone()), files.paths(), cx);
+            this.focus_queued_edit(window, cx);
+            cx.stop_propagation();
+        }))
         .child(
             div()
                 .flex_1()
@@ -257,13 +358,15 @@ fn editing_row(
                     }
                 }))
                 .child(
-                    Textarea::new(field)
+                    Textarea::new(&edit.field)
                         .appearance(false)
                         .text_size(px(fs_sm()))
                         .line_height(rems(LINE_H))
                         .aria_label("Edit queued message"),
-                ),
+                )
+                .children(attachments),
         )
+        .children(attach)
         .child(save)
         .child(cancel)
         .into_any_element()
@@ -277,7 +380,7 @@ fn queued_row(m: &Queued, working: bool, t: &Theme, cx: &mut Context<Composer>) 
         m.text.split_whitespace().collect::<Vec<_>>().join(" ")
     };
     let edit = {
-        let (id, text) = (m.id.clone(), m.text.clone());
+        let id = m.id.clone();
         icon_button(
             "edit",
             &m.id,
@@ -285,7 +388,7 @@ fn queued_row(m: &Queued, working: bool, t: &Theme, cx: &mut Context<Composer>) 
             IconName::PencilSimple,
             t,
         )
-        .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(&id, &text, window, cx)))
+        .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(&id, window, cx)))
     };
     let steer = {
         let id = m.id.clone();
@@ -318,6 +421,18 @@ fn queued_row(m: &Queued, working: bool, t: &Theme, cx: &mut Context<Composer>) 
             },
         ))
     };
+    let files = (m.files > 0).then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .text_size(px(fs_xs()))
+            .text_color(t.text_muted)
+            .font_features(tabular_figures())
+            .child(icon(IconName::Paperclip, 12.))
+            .child(m.files.to_string())
+    });
     row(&m.id)
         .child(
             div()
@@ -327,6 +442,7 @@ fn queued_row(m: &Queued, working: bool, t: &Theme, cx: &mut Context<Composer>) 
                 .truncate()
                 .child(text),
         )
+        .children(files)
         .child(steer)
         .child(edit)
         .child(remove)

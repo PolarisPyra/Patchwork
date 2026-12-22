@@ -41,7 +41,7 @@ pub(in crate::screens::chat) fn attach(state: &mut State, name: String, data: Op
     let data = match data {
         None => Err("Couldn't read this file. Remove it and pick it again"),
         Some(data) if held + data.len() > MOST_UPLOAD => {
-            Err("Over the 10 MB limit. Remove it to send")
+            Err("Over the 50 MB limit. Remove it to send")
         }
         Some(data) => Ok(data),
     };

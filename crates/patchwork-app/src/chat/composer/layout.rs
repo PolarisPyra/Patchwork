@@ -149,6 +149,7 @@ impl Composer {
                     .map(|m| Queued {
                         id: m.id.clone(),
                         text: m.text.clone(),
+                        files: m.attachments.len(),
                     })
                     .collect()
             })
@@ -543,14 +544,14 @@ impl Composer {
                 }
             }))
             // A picture or a file on the clipboard is attached; text is the editor's to paste.
-            .capture_action(cx.listener(|this, _: &Paste, _, cx| {
-                if this.paste_attachments(cx) {
+            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                if this.paste_attachments(window, cx) {
                     cx.stop_propagation();
                 }
             }))
             // Ctrl+Shift+V attaches the same way; only text short enough for the field goes in plain.
-            .capture_action(cx.listener(|this, _: &PastePlain, _, cx| {
-                if this.paste_attachments(cx) {
+            .capture_action(cx.listener(|this, _: &PastePlain, window, cx| {
+                if this.paste_attachments(window, cx) {
                     cx.stop_propagation();
                 }
             }))
