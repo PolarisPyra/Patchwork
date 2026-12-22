@@ -38,6 +38,8 @@ pub(crate) fn mirror(t: &Theme, blink: bool, cx: &mut App) {
     c.input = t.bg_input;
     c.ring = border_focus();
     c.selection = t.text_selection();
+    base.tokens.typography.sans = quilt_swatch::font_ui();
+    base.tokens.typography.mono = quilt_swatch::font_mono();
     slim_scrollbars(cx);
 }
 
