@@ -306,6 +306,14 @@ impl Settings {
         {
             self.vision = None;
         }
+        // Voice mode is opt-in for fresh installs, but existing users who already downloaded
+        // voice packs keep voice enabled once; toggling it off afterward stays off.
+        if !self.voice.opt_in_migrated {
+            self.voice.opt_in_migrated = true;
+            if !self.voice.enabled && existing_voice_packs_on_disk() {
+                self.voice.enabled = true;
+            }
+        }
     }
 
     /// Sets whether the project's new tasks edit its own folder rather than a worktree each.
@@ -622,6 +630,14 @@ impl TokenSettings {
     reason = "each is its own switch in Settings > Voice"
 )]
 pub struct VoiceSettings {
+    /// Opt-in gate for voice mode; off by default with no models pre-installed.
+    pub enabled: bool,
+    /// Set once the one-time check for pre-existing local voice packs has run.
+    #[serde(default)]
+    pub opt_in_migrated: bool,
+    pub engine: VoiceEngine,
+    pub gender: VoiceGender,
+    pub cadence: VoiceCadence,
     pub reply: ReplyVoice,
     pub speed: u16,
     pub volume: u16,
@@ -631,6 +647,8 @@ pub struct VoiceSettings {
     /// Whether the call's microphone listens only while it is held down.
     pub hold_to_record: bool,
     pub read_typed_replies: bool,
+    /// Whether live voice calls ask the agent for concise spoken-style replies.
+    pub conversational_replies: bool,
     pub microphone: Option<String>,
     pub speakers: Option<String>,
     /// The language dictation listens for: a Whisper code such as `fr`, `auto` to detect it,
@@ -641,6 +659,11 @@ pub struct VoiceSettings {
 impl Default for VoiceSettings {
     fn default() -> Self {
         Self {
+            enabled: false,
+            opt_in_migrated: false,
+            engine: VoiceEngine::default(),
+            gender: VoiceGender::default(),
+            cadence: VoiceCadence::default(),
             reply: ReplyVoice::default(),
             speed: 100,
             volume: 100,
@@ -649,6 +672,7 @@ impl Default for VoiceSettings {
             hands_free: true,
             hold_to_record: false,
             read_typed_replies: false,
+            conversational_replies: true,
             microphone: None,
             speakers: None,
             dictation_language: "en".into(),
@@ -656,19 +680,85 @@ impl Default for VoiceSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceEngine {
+    /// Kyutai Pocket TTS: fast, natural English cadence and expressive inflection.
+    #[default]
+    Pocket,
+    /// Kokoro v1.0: American, British, and multilingual voices.
+    Kokoro,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceGender {
+    #[default]
+    All,
+    Female,
+    Male,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VoiceCadence {
+    #[default]
+    Natural,
+    Calm,
+    Crisp,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReplyVoice {
+    // Pocket TTS preset voices
+    Alba,
     #[default]
+    Bria,
+    Fantine,
+    Cosette,
+    Eponine,
+    Marius,
+    Javert,
+    Jean,
+    Charles,
+    // Kokoro v1.0 voices (retains legacy v0.19 names for saved settings compatibility)
     Bella,
+    Heart,
     Michael,
     Blend,
     Nicole,
+    Nova,
+    River,
     Sarah,
     Sky,
     Adam,
+    Liam,
+    Onyx,
+    Alice,
     Emma,
     Isabella,
+    Daniel,
+    Fable,
     George,
     Lewis,
+}
+
+/// Checks whether an earlier Patchwork install already downloaded any local voice model packs.
+fn existing_voice_packs_on_disk() -> bool {
+    const PACK_DIRS: &[&str] = &[
+        "sherpa-onnx-pocket-tts-2026-01-26",
+        "sherpa-onnx-pocket-tts-int8-2026-01-26",
+        "kokoro-multi-lang-v1_0",
+        "kokoro-int8-multi-lang-v1_0",
+        "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06",
+        "sherpa-onnx-whisper-base",
+        "kokoro-en-v0_19",
+        "sherpa-onnx-streaming-zipformer-en-2023-06-26",
+        "vits-piper-en_US-lessac-medium",
+    ];
+    let Some(dir) = dirs::cache_dir().map(|base| base.join("patchwork/voice")) else {
+        return false;
+    };
+    PACK_DIRS.iter().any(|name| dir.join(name).is_dir())
 }

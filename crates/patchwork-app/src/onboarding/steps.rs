@@ -43,8 +43,8 @@ pub(super) const STEPS: &[Step] = &[
     #[cfg(feature = "voice")]
     Step {
         label: "Voice",
-        title: "Download voice packs",
-        subtitle: "Talk with your agents and hear their replies. Recognition and voices run on this computer after a one-time download.",
+        title: "Voice mode",
+        subtitle: "Voice is off by default and no models are pre-installed. Turn it on if you want to talk with your agents locally.",
     },
     Step {
         label: "Ready",

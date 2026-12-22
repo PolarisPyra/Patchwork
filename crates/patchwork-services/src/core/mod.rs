@@ -96,7 +96,8 @@ pub struct Core {
     /// The replies whose checks are running. Two runs for one reply would race each other for
     /// its card, and the one that finished first could be what it is left showing.
     checks_running: std::sync::Mutex<std::collections::HashSet<String>>,
-    /// One folder per agent, which holds the files it knows.
+    /// Active live voice call state for spoken-reply prompt hints.
+    voice_call: std::sync::Mutex<VoiceCall>,
     /// The window's end: every chat event and every window command reaches it.
     sink: Arc<dyn Fn(ToWindow) + Send + Sync>,
     /// The watcher on the folder Source Control shows for the active project.
@@ -223,6 +224,7 @@ impl Core {
             worktrees_dir: data_dir.join("worktrees"),
             worktree_steps: std::sync::Mutex::default(),
             checks_running: std::sync::Mutex::default(),
+            voice_call: std::sync::Mutex::default(),
             sink: Arc::from(sink),
             project_watch: std::sync::Mutex::default(),
             skills_watch: std::sync::Mutex::default(),
@@ -365,6 +367,46 @@ impl Core {
         (self.sink)(ToWindow::Event(event));
     }
 
+    /// Marks a live voice call active on `chat_id` (`None` before the first message creates a chat id).
+    pub fn set_voice_call(&self, chat_id: Option<String>) {
+        use crate::platform::Locked;
+        *self.voice_call.locked() = match chat_id {
+            Some(id) => VoiceCall::Chat(id),
+            None => VoiceCall::Starting,
+        };
+    }
+
+    /// Clears the active live voice call state.
+    pub fn clear_voice_call(&self) {
+        use crate::platform::Locked;
+        *self.voice_call.locked() = VoiceCall::Inactive;
+    }
+
+    /// Appends spoken-reply guidance when `chat_id` is in an active live voice call and
+    /// conversational replies are enabled in Settings > Voice.
+    pub(crate) fn voice_call_prompt(&self, chat_id: &str, text: String) -> String {
+        use crate::platform::Locked;
+        if !self.store.settings().voice.conversational_replies {
+            return text;
+        }
+        let active = match &*self.voice_call.locked() {
+            VoiceCall::Starting => true,
+            VoiceCall::Chat(id) => id == chat_id,
+            VoiceCall::Inactive => false,
+        };
+        if !active {
+            return text;
+        }
+        format!(
+            "{text}\n\n<voice-call>\n\
+             The user is in a live voice call and your reply will be read aloud. \
+             Answer in concise, natural spoken sentences like a teammate talking out loud. \
+             Avoid bullet walls, markdown tables, raw file paths, or reading syntax character by character. \
+             Put any code, commands, or diffs in fenced code blocks without narrating them line by line.\n\
+             </voice-call>"
+        )
+    }
+
     /// Tells the window the settings changed outside it, as when a phone removes a project, so it
     /// reads them again.
     pub fn reload_window_settings(&self) {
@@ -376,4 +418,12 @@ impl Core {
         orchestration::log_command(&command);
         (self.sink)(ToWindow::Command(command));
     }
+}
+
+#[derive(Default)]
+enum VoiceCall {
+    #[default]
+    Inactive,
+    Starting,
+    Chat(String),
 }
