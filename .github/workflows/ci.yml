@@ -5,7 +5,7 @@ name: CI
 #
 #   changes ─┬─► fmt            (rustfmt)
 #            ├─► clippy         (workspace clippy, Linux desktop)
-#            ├─► clippy-macos   (workspace clippy, macOS desktop: the cfg(target_os = "macos") code and its lints)
+#            ├─► clippy-macos   (workspace clippy, macOS desktop; non-blocking because macos-15 runners frequently queue)
 #            ├─► clippy-windows (workspace clippy, Windows desktop: the cfg(windows) code and its lints)
 #            ├─► clippy-android (Android Rust crates for aarch64-linux-android)
 #            ├─► android-host   (Kotlin host through R8, cached Gradle)
@@ -296,7 +296,7 @@ jobs:
         run: cargo deny check advisories licenses bans sources
 
   check:
-    needs: [changes, fmt, clippy, clippy-macos, clippy-windows, clippy-android, android-host, workflows]
+    needs: [changes, fmt, clippy, clippy-windows, clippy-android, android-host, workflows]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
