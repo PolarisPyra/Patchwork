@@ -12,9 +12,9 @@ name: Release
 # download. A Mac runner that never starts is re-run by retry.yml.
 #
 # Tags are the record of what shipped. A release promotes a preview (source=preview, the default),
-# so Stable only ships what Preview users already ran: the weekly run (Tuesday 16:00 UTC) takes the
-# newest preview at least 48 hours old and skips when there is none or it already shipped; a manual
-# release takes the newest preview. source=branch builds the branch the run was started on.
+# so Stable only ships what Preview users already ran: pass `preview` to pin a specific preview tag
+# or leave it blank to promote the newest preview. Stable is always triggered manually (no weekly
+# auto-promotion). source=branch builds the branch the run was started on.
 #
 # A manual `mode=hotfix` run (with `branch=hotfix/<base>`, dispatched from main) builds and
 # publishes a post-stable hotfix off that branch as the next YY.M.N without pulling in newer main
@@ -42,7 +42,6 @@ run-name: >-
     || inputs.mode == 'withdraw' && format('Withdraw {0}', inputs.version)
     || inputs.mode == 'hotfix' && format('Hotfix {0}', inputs.branch || 'branch')
     || github.ref_type == 'tag' && format('Release {0}', github.ref_name)
-    || github.event.schedule == '0 16 * * 2' && 'Weekly release'
     || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'
       && (inputs.version != '' && format('Release {0}', inputs.version) || 'Release (next version)'))
     || 'Release build check'
@@ -51,7 +50,6 @@ run-name: >-
 on:
   schedule:
     - cron: "13 3 * * *"
-    - cron: "0 16 * * 2"
   push:
     # Preview tags (YY.M.N-pre.K) are pushed by the run that publishes them.
     tags: ["[0-9]*.[0-9]*.[0-9]*", "!*-*"]
@@ -70,13 +68,17 @@ on:
           - nightly
           - withdraw
       source:
-        description: "What a release builds: the newest preview's commit, or the branch the run started on"
+        description: "What a release builds: a preview's commit, or the branch the run started on"
         required: false
         default: preview
         type: choice
         options:
           - preview
           - branch
+      preview:
+        description: "Specific preview tag to promote (e.g. 26.12.78-pre.2). Blank promotes the newest preview."
+        required: false
+        type: string
       branch:
         description: "Hotfix branch to release (e.g. hotfix/26.12.74). Required for mode=hotfix."
         required: false
@@ -96,11 +98,11 @@ concurrency:
     release-${{
       (github.event.schedule == '13 3 * * *' || inputs.mode == 'nightly') && 'nightly' ||
       inputs.mode == 'preview' && 'preview' ||
-      (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'hotfix' || inputs.mode == 'withdraw')))
+      (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'hotfix' || inputs.mode == 'withdraw')))
       && (github.ref_type == 'tag' && github.ref_name || 'publish')
       || 'check'
     }}
-  cancel-in-progress: ${{ !(inputs.mode == 'preview' || inputs.mode == 'withdraw' || inputs.mode == 'hotfix' || (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
+  cancel-in-progress: ${{ !(inputs.mode == 'preview' || inputs.mode == 'withdraw' || inputs.mode == 'hotfix' || (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
 
 env:
   # Avoid serial whole-program LLVM optimization on every release.
@@ -159,19 +161,18 @@ jobs:
           persist-credentials: false
 
       # A tag builds itself. A release promotes a preview's commit, unless source=branch, and checks
-      # it out so the notes edit that commit's files: the weekly run takes the newest preview at
-      # least 48 hours old, a manual release the newest. A hotfix builds origin/<branch> (always
-      # dispatched from main so it uses the newest workflow and main's warm caches). A preview or
-      # nightly builds main. A scheduled run with nothing new to ship, and a preview of a commit
-      # already previewed, stop here.
+      # it out so the notes edit that commit's files (using `preview` when pinned, or the newest
+      # published preview). A hotfix builds origin/<branch> (always dispatched from main so it uses
+      # the newest workflow and main's warm caches). A preview or nightly builds main. A scheduled
+      # nightly with nothing new to ship, and a preview of a commit already previewed, stop here.
       - name: Pick the commit to build
         if: steps.origin.outputs.skip != 'true'
         id: source
         env:
           MODE: ${{ inputs.mode || 'release' }}
           CHANNEL: ${{ (github.event.schedule == '13 3 * * *' || inputs.mode == 'nightly') && 'nightly' || inputs.mode == 'preview' && 'preview' || '' }}
-          WEEKLY: ${{ github.event.schedule == '0 16 * * 2' }}
           SOURCE: ${{ inputs.source || 'preview' }}
+          PREVIEW_TAG: ${{ inputs.preview }}
           HOTFIX_BRANCH: ${{ inputs.branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -215,24 +216,28 @@ jobs:
               elif [ "$GITHUB_REF_TYPE" != tag ] && [ "$SOURCE" = preview ]; then
                 [ "$GITHUB_REF" = refs/heads/main ] \
                   || { echo "::error::A release from $GITHUB_REF_NAME builds that branch: pass -f source=branch"; exit 1; }
-                age=0
-                [ "$WEEKLY" != true ] || age=$(( 48 * 3600 ))
                 picked=
-                for tag in $(git tag -l '*-pre.*' | sort -rV | head -n 20); do
-                  published=$(gh release view "$tag" --json publishedAt --jq .publishedAt 2> /dev/null) || continue
-                  if [ $(( $(date -u +%s) - $(date -u -d "$published" +%s) )) -ge "$age" ]; then
+                if [ -n "$PREVIEW_TAG" ]; then
+                  [[ "$PREVIEW_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-pre\.[0-9]+$ ]] \
+                    || { echo "::error::Set preview to a preview tag (e.g. 26.12.78-pre.2)"; exit 1; }
+                  git rev-parse -q --verify "refs/tags/$PREVIEW_TAG^{commit}" > /dev/null \
+                    || { echo "::error::Preview tag $PREVIEW_TAG does not exist"; exit 1; }
+                  gh release view "$PREVIEW_TAG" --json publishedAt --jq .publishedAt > /dev/null 2>&1 \
+                    || { echo "::error::Preview release $PREVIEW_TAG is not published"; exit 1; }
+                  picked=$PREVIEW_TAG
+                else
+                  for tag in $(git tag -l '*-pre.*' | sort -rV | head -n 20); do
+                    gh release view "$tag" --json publishedAt --jq .publishedAt > /dev/null 2>&1 || continue
                     picked=$tag
                     break
-                  fi
-                done
+                  done
+                fi
                 if [ -z "$picked" ]; then
-                  [ "$WEEKLY" = true ] && skip "No preview has been out for 48 hours, so there is no release this week."
                   echo "::error::There is no preview to release"; exit 1
                 fi
                 sha=$(git rev-parse "$picked^{commit}")
                 shipped=$(git describe --tags --abbrev=0 --match '[0-9]*.*.*' --exclude '*-*' HEAD 2> /dev/null || true)
                 if [ -n "$shipped" ] && git merge-base --is-ancestor "$sha" "$shipped"; then
-                  [ "$WEEKLY" = true ] && skip "$picked shipped in $shipped already, so there is no release this week."
                   echo "::error::$picked shipped in $shipped already"; exit 1
                 fi
                 echo "Promoting $picked" >> "$GITHUB_STEP_SUMMARY"
@@ -1222,9 +1227,16 @@ jobs:
             --argjson helpers "$helper_assets" \
             '{tag_name: $tag, channel: "stable", body: $body, withdrawn: [], assets: $assets, helpers: $helpers}' > latest.json
           sign latest.json
-          # Every file's signature is in latest.json, which the app checks against latest.json.minisig,
-          # so the release lists only that one signature beside its files.
-          find . -maxdepth 1 -name '*.minisig' ! -name latest.json.minisig -delete
+          LC_ALL=C sha256sum \
+            Patchwork_amd64.AppImage Patchwork_amd64.tar.xz Patchwork_amd64.deb \
+            Patchwork_x86_64.rpm Patchwork_x86_64.flatpak PKGBUILD \
+            Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg \
+            Patchwork_android.apk patchwork-remote-* \
+            > SHA256SUMS.txt
+          sign SHA256SUMS.txt
+          # Every file's signature is in latest.json (verified via latest.json.minisig), and
+          # SHA256SUMS.txt is signed separately as SHA256SUMS.txt.minisig for manual verification.
+          find . -maxdepth 1 -name '*.minisig' ! -name latest.json.minisig ! -name SHA256SUMS.txt.minisig -delete
 
       # The ruleset on main lets only this deploy key push without a PR. Full history is fetched so
       # the Preview channel update can check git ancestry accurately.
@@ -1383,6 +1395,7 @@ jobs:
             release/patchwork-remote-macos-aarch64
             release/patchwork-remote-macos-x86_64
             release/patchwork-remote-windows-x86_64.exe
+            release/SHA256SUMS.txt
 
       # Posted only by the attempt that published the release, so a re-run never posts it twice. A
       # trailing /github on the DISCORD_RELEASE_WEBHOOK_URL secret is dropped, since that suffix
