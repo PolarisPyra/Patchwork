@@ -1,26 +1,41 @@
-use gpui::{AnyElement, FontWeight, Role, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, Role, SharedString, div, prelude::*, px};
+use patchwork_client::local::core::settings::{VoiceCadence, VoiceEngine, VoiceGender};
+use patchwork_ui::icons::{IconName, Spinner};
+use patchwork_ui::{Theme, fs_md, fs_sm, radius};
 use quilt::Disableable as _;
-use quilt::button::ButtonVariants as _;
+use quilt::Radio;
+use quilt::Selectable as _;
 use quilt::Sizable as _;
-use patchwork_ui::icons::Spinner;
-use patchwork_ui::{Theme, fs_lg, fs_sm};
+use quilt::button::ButtonVariants as _;
 
 use super::Onboarding;
-use super::rows::heading;
+use super::rows::{heading, picked};
 use crate::chat::composer::voice::engine::{Audio, Event, FRAME, Job};
 use crate::chat::composer::voice::level_meter;
-use crate::chat::composer::voice::models::Pack;
+use crate::chat::composer::voice::models::{self, Pack};
+
+const SAMPLE: &str = "Hi, this is Patchwork. What would you like to work on today?";
+
+const ENGINES: [VoiceEngine; 2] = [VoiceEngine::Pocket, VoiceEngine::Kokoro];
+
+const GENDERS: [(VoiceGender, &str); 3] = [
+    (VoiceGender::All, "All"),
+    (VoiceGender::Female, "Female"),
+    (VoiceGender::Male, "Male"),
+];
+
+const CADENCES: [(VoiceCadence, &str); 3] = [
+    (VoiceCadence::Natural, "Natural"),
+    (VoiceCadence::Calm, "Calm"),
+    (VoiceCadence::Crisp, "Crisp"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum VoiceRun {
     Download,
+    Preview,
     Test,
 }
-
-const PACKS: [(Pack, &str, &str); 2] = [
-    (Pack::Voices, "Kokoro voices", "320 MB"),
-    (Pack::Recognition, "Speech recognition", "310 MB"),
-];
 
 impl Onboarding {
     pub(super) fn downloading_voice(&self) -> bool {
@@ -29,10 +44,10 @@ impl Onboarding {
 
     fn run_voice(&mut self, job: Job, cx: &mut Context<Self>) {
         self.voice_error = None;
-        self.voice_run = if matches!(job, Job::Test) {
-            VoiceRun::Test
-        } else {
-            VoiceRun::Download
+        self.voice_run = match job {
+            Job::Test => VoiceRun::Test,
+            Job::Read(_) => VoiceRun::Preview,
+            _ => VoiceRun::Download,
         };
         self.voice_heard = None;
         self.voice_level = 0.;
@@ -61,6 +76,7 @@ impl Onboarding {
                         Ok(Event::Caption(text)) if !phase.is_empty() => {
                             status = Some(format!("{phase} {text}"));
                         }
+                        Ok(Event::Speaking(_)) => status = Some("Playing".to_owned()),
                         Ok(Event::Level(next)) => level = Some(next),
                         Ok(Event::Transcript(text)) => heard = Some(text),
                         Ok(Event::Error(error)) => break Some(Some(error)),
@@ -106,79 +122,399 @@ impl Onboarding {
 }
 
 pub fn voice_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) -> AnyElement {
+    let voice = &this.settings.voice;
+    let enabled = voice.enabled;
+    let toggle_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(heading("Enable voice mode"))
+                .child(
+                    div()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_muted)
+                        .child(if enabled {
+                            "Choose a model and download only the packs you want."
+                        } else {
+                            "No models are installed. You can turn this on later in Settings > Voice."
+                        }),
+                ),
+        )
+        .child(
+            patchwork_ui::switch("setup-voice-enabled", "Enable voice mode", enabled, t).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    let next = !enabled;
+                    if !next {
+                        this.voice_task = None;
+                    }
+                    this.save(|s| s.voice.enabled = next, cx);
+                }),
+            ),
+        );
+
+    if !enabled {
+        return div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(toggle_row)
+            .into_any_element();
+    }
+
+    let engine = voice.engine;
+    let gender = voice.gender;
+    let cadence = voice.cadence;
+    let selected_voice = models::resolve_voice(engine, gender, &voice.reply);
     let downloading = this.downloading_voice();
+    let previewing = this.voice_task.is_some() && this.voice_run == VoiceRun::Preview;
     let testing = this.voice_task.is_some() && this.voice_run == VoiceRun::Test;
-    let mut missing = false;
-    let rows = PACKS.iter().map(|&(pack, name, size)| {
+    let busy = this.saving || this.voice_task.is_some();
+
+    let engine_cards: Vec<_> = ENGINES
+        .iter()
+        .map(|&candidate| {
+            let (name, best_at, size) = models::engine_info(candidate);
+            let active = candidate == engine;
+            let installed = Pack::for_engine(candidate).installed();
+            let meta = if installed {
+                format!("Ready offline, {size}")
+            } else {
+                size.to_owned()
+            };
+            let card = Radio::new(SharedString::from(format!("setup-voice-engine-{name}")))
+                .accessibility_label(name)
+                .checked(active)
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .rounded(px(radius()))
+                .border_1()
+                .p_3()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.save(
+                        |s| {
+                            s.voice.engine = candidate;
+                            s.voice.reply =
+                                models::resolve_voice(candidate, s.voice.gender, &s.voice.reply)
+                                    .reply();
+                        },
+                        cx,
+                    );
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(fs_md()))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if active { t.text } else { t.text_muted })
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(fs_sm()))
+                                .text_color(t.text_subtle)
+                                .child(meta),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_muted)
+                        .child(best_at),
+                );
+            if active {
+                picked(card, t)
+            } else {
+                card.border_color(t.border)
+            }
+        })
+        .collect();
+
+    let gender_group = segmented_choices(
+        "setup-voice-gender",
+        "Voice gender",
+        gender,
+        &GENDERS,
+        t,
+        |this, next, cx| {
+            this.save(
+                |s| {
+                    s.voice.gender = next;
+                    s.voice.reply =
+                        models::resolve_voice(s.voice.engine, next, &s.voice.reply).reply();
+                },
+                cx,
+            );
+        },
+        cx,
+    );
+
+    let catalog = models::catalog(engine, gender);
+    let voice_values: Vec<_> = catalog.iter().map(models::VoiceOption::reply).collect();
+    let (fg, muted) = (t.text, t.text_muted);
+    let voice_buttons = quilt::button_group(
+        "setup-voice-names",
+        catalog.iter().enumerate().map(|(i, option)| {
+            let checked = option.voice == selected_voice.voice;
+            patchwork_ui::button(SharedString::from(format!("setup-voice-name-{i}")))
+                .label(option.name)
+                .accessibility_label(format!("{}, {}", option.name, option.detail))
+                .selected(checked)
+                .h_7()
+                .flex_none()
+                .px_3()
+                .text_size(px(fs_sm()))
+                .text_color(if checked { fg } else { muted })
+        }),
+        cx.listener(move |this, &i: &usize, _, cx| {
+            if let Some(reply) = voice_values.get(i).cloned() {
+                this.save(|s| s.voice.reply = reply, cx);
+            }
+        }),
+    )
+    .flex_wrap()
+    .gap_1p5();
+
+    let cadence_group = segmented_choices(
+        "setup-voice-cadence",
+        "Cadence",
+        cadence,
+        &CADENCES,
+        t,
+        |this, next, cx| {
+            this.save(|s| s.voice.cadence = next, cx);
+        },
+        cx,
+    );
+
+    let voice_pack = Pack::for_engine(engine);
+    let voice_installed = voice_pack.installed();
+    let rec_installed = Pack::Recognition.installed();
+    let (engine_name, _, engine_size) = models::engine_info(engine);
+
+    let preview_action = voice_installed.then(|| {
+        if previewing {
+            patchwork_ui::button("setup-voice-preview-stop")
+                .small()
+                .icon(IconName::Stop)
+                .label("Stop preview")
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_voice(cx)))
+        } else {
+            patchwork_ui::button("setup-voice-preview")
+                .small()
+                .icon(IconName::Play)
+                .label(format!("Preview {}", selected_voice.name))
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.run_voice(Job::Read(SAMPLE.into()), cx);
+                }))
+        }
+    });
+
+    let packs = [
+        (voice_pack, engine_name, engine_size),
+        (Pack::Recognition, "Speech recognition", "54 MB"),
+    ];
+    let missing: Vec<Pack> = packs
+        .iter()
+        .map(|(pack, ..)| *pack)
+        .filter(|pack| !pack.installed())
+        .collect();
+    let missing_mb: u32 = missing.iter().copied().map(Pack::download_mb).sum();
+    let missing_pocket_clips = models::missing_pocket_clips();
+
+    let pack_rows = packs.iter().map(|&(pack, name, size)| {
         let installed = pack.installed();
-        missing |= !installed;
-        let detail = if installed {
-            "Ready offline".to_owned()
-        } else if downloading {
+        let missing_clips = if pack == Pack::Pocket && installed {
+            missing_pocket_clips
+        } else {
+            0
+        };
+        let detail = if downloading && (!installed || missing_clips > 0) {
             this.voice_status.clone()
+        } else if installed && missing_clips > 0 {
+            let noun = if missing_clips == 1 {
+                "voice sample"
+            } else {
+                "voice samples"
+            };
+            format!("Ready offline ({missing_clips} {noun} missing)")
+        } else if installed {
+            "Ready offline".to_owned()
         } else {
             format!("Not downloaded, {size}")
         };
         div()
             .flex()
-            .flex_col()
-            .gap_0p5()
-            .child(
-                div()
-                    .text_size(px(fs_lg()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name),
-            )
+            .items_center()
+            .justify_between()
+            .gap_4()
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(fs_sm()))
-                    .text_color(t.text_muted)
-                    .when(downloading && !installed, |d| {
-                        d.child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
-                    })
-                    .child(detail),
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_size(px(fs_md()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(px(fs_sm()))
+                            .text_color(t.text_muted)
+                            .when(downloading && (!installed || missing_clips > 0), |d| {
+                                d.child(Spinner::new().with_size(gpui::px(12.)).color(t.text_muted))
+                            })
+                            .child(detail),
+                    ),
             )
+            .when(!installed && !downloading, |row| {
+                row.child(
+                    patchwork_ui::button(SharedString::from(format!("setup-download-{name}")))
+                        .small()
+                        .label(format!("Download ({size})"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_voice(Job::Install(vec![pack]), cx);
+                        })),
+                )
+            })
+            .when(installed && missing_clips > 0 && !downloading, |row| {
+                row.child(
+                    patchwork_ui::button("setup-retry-pocket-clips")
+                        .small()
+                        .label("Fetch samples")
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.run_voice(Job::Install(vec![Pack::Pocket]), cx);
+                        })),
+                )
+            })
     });
-    let rows: Vec<_> = rows.collect();
-    let test = (!missing && !downloading).then(|| microphone_test(this, testing, t, cx));
-    let action = if downloading {
+    let pack_rows: Vec<_> = pack_rows.collect();
+
+    let primary_download = if downloading {
         Some(
             patchwork_ui::action_button("setup-voice-cancel")
                 .outline()
                 .label("Cancel")
                 .on_click(cx.listener(|this, _, _, cx| this.cancel_voice(cx))),
         )
-    } else if missing {
+    } else if missing.len() > 1 {
+        let to_install = missing.clone();
         Some(
-            patchwork_ui::action_button("setup-voice-download")
+            patchwork_ui::action_button("setup-voice-download-all")
                 .primary()
-                .label("Download voice packs")
-                .disabled(this.saving || testing)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.run_voice(Job::Install(vec![Pack::Voices, Pack::Recognition]), cx);
+                .label(format!("Download for voice calls ({missing_mb} MB)"))
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.run_voice(Job::Install(to_install.clone()), cx);
                 })),
         )
     } else {
         None
     };
+
+    let test = (rec_installed && !downloading).then(|| microphone_test(this, testing, t, cx));
+
     div()
         .flex()
         .flex_col()
-        .gap_4()
-        .child(heading("Voice packs"))
+        .gap_5()
+        .child(toggle_row)
         .child(
             div()
-                .id("setup-voice-packs")
-                .role(Role::Status)
                 .flex()
                 .flex_col()
-                .gap_4()
-                .children(rows),
+                .gap_2()
+                .child(heading("Voice model"))
+                .child(
+                    div()
+                        .id("setup-voice-engines")
+                        .role(Role::RadioGroup)
+                        .aria_label("Voice model")
+                        .flex()
+                        .gap_3()
+                        .children(engine_cards),
+                ),
         )
-        .when_some(action, |d, action| d.child(div().child(action)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(heading("Voice"))
+                        .child(gender_group),
+                )
+                .child(voice_buttons)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(div().text_size(px(fs_sm())).text_color(t.text_muted).child(
+                            format!("{} · {}", selected_voice.name, selected_voice.detail),
+                        ))
+                        .children(preview_action),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(px(fs_sm()))
+                                .text_color(t.text_muted)
+                                .child("Cadence"),
+                        )
+                        .child(cadence_group),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(heading("Downloads"))
+                .child(
+                    div()
+                        .id("setup-voice-packs")
+                        .role(Role::Status)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .children(pack_rows),
+                )
+                .when_some(primary_download, |d, action| d.child(div().child(action))),
+        )
         .children(test)
         .when_some(this.voice_error.clone(), |d, e| {
             d.child(
@@ -190,6 +526,43 @@ pub fn voice_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
                     .child(e),
             )
         })
+        .into_any_element()
+}
+
+fn segmented_choices<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    label: &'static str,
+    value: T,
+    options: &[(T, &'static str)],
+    t: &Theme,
+    pick: impl Fn(&mut Onboarding, T, &mut Context<Onboarding>) + 'static,
+    cx: &mut Context<Onboarding>,
+) -> AnyElement {
+    let values: Vec<T> = options.iter().map(|(option, _)| *option).collect();
+    let (fg, muted) = (t.text, t.text_muted);
+    div()
+        .id(SharedString::from(format!("{id}-group")))
+        .role(Role::RadioGroup)
+        .aria_label(label)
+        .child(
+            quilt::button_group(
+                SharedString::from(format!("{id}-buttons")),
+                options.iter().enumerate().map(|(i, &(option, text))| {
+                    let checked = option == value;
+                    patchwork_ui::button(SharedString::from(format!("{id}-{i}")))
+                        .label(text)
+                        .accessibility_label(text)
+                        .selected(checked)
+                        .h_7()
+                        .flex_none()
+                        .px_3()
+                        .text_size(px(fs_sm()))
+                        .text_color(if checked { fg } else { muted })
+                }),
+                cx.listener(move |this, &i: &usize, _, cx| pick(this, values[i], cx)),
+            )
+            .gap_1p5(),
+        )
         .into_any_element()
 }
 

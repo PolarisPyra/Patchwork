@@ -471,7 +471,11 @@ impl Composer {
         t: &Theme,
         cx: &mut Context<Composer>,
     ) -> AnyElement {
-        let size = self.voice_offer.as_ref().map_or(0, super::missing_size);
+        let engine = AppState::get(cx).settings.voice.engine;
+        let size = self
+            .voice_offer
+            .as_ref()
+            .map_or(0, |job| super::missing_size(job, engine));
         div()
             .absolute()
             .inset_0()

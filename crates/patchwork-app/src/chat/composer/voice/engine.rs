@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::{
     Arc, Mutex,
@@ -15,8 +15,8 @@ use rodio::{
     microphone::{Microphone, MicrophoneBuilder},
     source::{UniformSourceIterator, AutomaticGainControlSettings, LimitSettings},
 };
-use patchwork_client::local::core::settings::{ReplyVoice, VoiceSettings};
-use sherpa_onnx::{GenerationConfig, OfflineTts, OnlineRecognizer};
+use patchwork_client::local::core::settings::{VoiceCadence, VoiceEngine, VoiceSettings};
+use sherpa_onnx::{GenerationConfig, LinearResampler, OfflineRecognizer, OfflineTts, OnlineRecognizer};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 const RATE: u32 = 48_000;
@@ -36,10 +36,26 @@ const DUCK_HOLD: Duration = Duration::from_millis(700);
 /// How much of the way to its new volume the agent moves each frame.
 const DUCK_EASE: f32 = 0.4;
 /// How long the user talks over the agent before it stops for them.
-const TALK_OVER: Duration = Duration::from_millis(1200);
+const TALK_OVER: Duration = Duration::from_millis(650);
 /// The steps and their length that a cut-short reply fades out over.
 const FADE_STEPS: u16 = 4;
 const FADE_STEP: Duration = Duration::from_millis(40);
+
+/// One chunk of prose sent to speech synthesis, tagged when it is a brief status aside.
+pub(crate) struct SpokenChunk {
+    pub(crate) text: String,
+    pub(crate) aside: bool,
+}
+
+impl SpokenChunk {
+    pub(crate) fn reply(text: String) -> Self {
+        Self { text, aside: false }
+    }
+
+    pub(crate) fn aside(text: String) -> Self {
+        Self { text, aside: true }
+    }
+}
 
 type Speech = (String, (NonZeroU32, Vec<f32>));
 
@@ -123,7 +139,7 @@ impl MicChoice {
 
 pub(crate) struct Audio {
     pub events: Receiver<Event>,
-    pub replies: Sender<Option<String>>,
+    pub replies: Sender<Option<SpokenChunk>>,
     pub skip: Arc<AtomicBool>,
     pub muted: Arc<AtomicBool>,
     /// Whether the microphone is held down to talk, which keeps a pause from ending the turn.
@@ -182,7 +198,7 @@ impl Audio {
                 let outcome = match job {
                     Job::Install(packs) => packs
                         .into_iter()
-                        .try_for_each(|pack| pack.install(&worker.stop, &worker.tx).map(|_| ())),
+                        .try_for_each(|pack| pack.install(&worker.stop, &worker.tx)),
                     Job::Read(text) => worker.run(&mut rx, Some(&text)),
                     Job::Typed => Speaker::load(&worker).and_then(|voice| {
                         worker.tx.send(Event::Status(Phase::Waiting))?;
@@ -557,6 +573,7 @@ pub(crate) fn devices() -> (Vec<String>, Vec<String>) {
     (microphone_names(), tidy(outputs))
 }
 
+/// Clause break used only for the very first spoken chunk so playback starts quickly.
 pub(super) fn phrase_break(text: &str) -> Option<usize> {
     let mut space = None;
     for (n, (i, ch)) in text.char_indices().enumerate() {
@@ -575,52 +592,556 @@ pub(super) fn phrase_break(text: &str) -> Option<usize> {
     None
 }
 
-fn phrases(mut text: &str) -> impl Iterator<Item = &str> {
-    std::iter::from_fn(move || {
-        text = text.trim_start();
-        if text.is_empty() {
-            return None;
+/// Fallback split for unusually long single sentences (> 260 chars) once speech is underway.
+pub(super) fn long_phrase_break(text: &str) -> Option<usize> {
+    let mut clause = None;
+    let mut space = None;
+    for (n, (i, ch)) in text.char_indices().enumerate() {
+        if n >= 260 {
+            return Some(clause.or(space).unwrap_or(i));
         }
-        let end = phrase_break(text).unwrap_or(text.len());
-        let (phrase, remaining) = text.split_at(end);
-        text = remaining;
-        Some(phrase.trim_end())
-    })
+        if ch.is_whitespace() {
+            if n >= 110 && text[..i].ends_with([',', ';', ':']) {
+                clause = Some(i);
+            }
+            if n >= 160 {
+                space = Some(i);
+            }
+        }
+    }
+    None
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BreakKind {
+    Clause,
+    Sentence,
+    Paragraph,
+    End,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PhraseRole {
+    Aside,
+    Question,
+    Short,
+    Closing,
+    Normal,
+}
+
+struct CadenceProfile {
+    base_speed: f32,
+    clause_pause_ms: u32,
+    sentence_pause_ms: u32,
+    paragraph_pause_ms: u32,
+    variance: f32,
+    silence_scale: f32,
+    pocket_temperature: f32,
+}
+
+impl CadenceProfile {
+    fn for_cadence(cadence: VoiceCadence) -> Self {
+        match cadence {
+            VoiceCadence::Natural => Self {
+                base_speed: 0.98,
+                clause_pause_ms: 115,
+                sentence_pause_ms: 280,
+                paragraph_pause_ms: 500,
+                variance: 0.025,
+                silence_scale: 0.65,
+                pocket_temperature: 0.50,
+            },
+            VoiceCadence::Calm => Self {
+                base_speed: 0.92,
+                clause_pause_ms: 165,
+                sentence_pause_ms: 380,
+                paragraph_pause_ms: 660,
+                variance: 0.018,
+                silence_scale: 0.85,
+                pocket_temperature: 0.42,
+            },
+            VoiceCadence::Crisp => Self {
+                base_speed: 1.05,
+                clause_pause_ms: 75,
+                sentence_pause_ms: 185,
+                paragraph_pause_ms: 350,
+                variance: 0.015,
+                silence_scale: 0.35,
+                pocket_temperature: 0.45,
+            },
+        }
+    }
+
+    fn pause_ms(&self, kind: BreakKind) -> u32 {
+        match kind {
+            BreakKind::Clause => self.clause_pause_ms,
+            BreakKind::Sentence => self.sentence_pause_ms,
+            BreakKind::Paragraph => self.paragraph_pause_ms,
+            BreakKind::End => 0,
+        }
+    }
+
+    fn speed_for(&self, role: PhraseRole, index: usize, user_speed: f32) -> f32 {
+        let role_shift = match role {
+            PhraseRole::Aside => 0.05,
+            PhraseRole::Question => -0.04,
+            PhraseRole::Short => 0.02,
+            PhraseRole::Closing => -0.03,
+            PhraseRole::Normal => match index % 4 {
+                0 => -self.variance,
+                1 => self.variance * 0.7,
+                2 => 0.0,
+                _ => -self.variance * 0.5,
+            },
+        };
+        ((self.base_speed + role_shift) * user_speed).clamp(0.65, 1.55)
+    }
+}
+
+/// Splits one sentence into sub-phrases only when it exceeds the long-sentence guard.
+fn split_long_sentence(mut text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    loop {
+        text = text.trim();
+        if text.is_empty() {
+            break;
+        }
+        if let Some(end) = long_phrase_break(text) {
+            let (head, tail) = text.split_at(end);
+            let head = head.trim_end();
+            if !head.is_empty() {
+                parts.push(head);
+            }
+            text = tail;
+        } else {
+            parts.push(text);
+            break;
+        }
+    }
+    parts
+}
+
+/// Breaks a spoken chunk into phrases paired with their natural pause and pacing role.
+fn plan_phrases(chunk: &SpokenChunk) -> Vec<(String, BreakKind, PhraseRole)> {
+    let paragraphs: Vec<&str> = chunk
+        .text
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    let total_paragraphs = paragraphs.len();
+    for (p_idx, paragraph) in paragraphs.into_iter().enumerate() {
+        let raw_sentences: Vec<&str> = paragraph
+            .unicode_sentences()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        // Merge a very short opening sentence (like "Hi, this is Patchwork." or "Sure.") with the
+        // following sentence so neural TTS has enough context for natural continuous prosody.
+        let mut sentences: Vec<String> = Vec::with_capacity(raw_sentences.len());
+        let mut idx = 0;
+        while idx < raw_sentences.len() {
+            let current = raw_sentences[idx];
+            if idx == 0
+                && current.chars().count() < 45
+                && let Some(&next) = raw_sentences.get(1)
+                && current.chars().count() + 1 + next.chars().count() <= 180
+            {
+                sentences.push(format!("{current} {next}"));
+                idx = 2;
+            } else {
+                sentences.push(current.to_owned());
+                idx += 1;
+            }
+        }
+        let total_sentences = sentences.len();
+        for (s_idx, sentence) in sentences.iter().enumerate() {
+            let parts = split_long_sentence(sentence);
+            let total_parts = parts.len();
+            for (part_idx, part) in parts.into_iter().enumerate() {
+                let is_last_part = part_idx + 1 == total_parts;
+                let is_last_sentence = s_idx + 1 == total_sentences;
+                let is_last_paragraph = p_idx + 1 == total_paragraphs;
+                let pause = if !is_last_part {
+                    BreakKind::Clause
+                } else if !is_last_sentence {
+                    BreakKind::Sentence
+                } else if !is_last_paragraph {
+                    BreakKind::Paragraph
+                } else {
+                    BreakKind::Sentence
+                };
+                let role = if chunk.aside {
+                    PhraseRole::Aside
+                } else if part.ends_with('?') {
+                    PhraseRole::Question
+                } else if is_last_part
+                    && is_last_sentence
+                    && is_last_paragraph
+                    && (total_sentences > 1 || total_paragraphs > 1)
+                {
+                    PhraseRole::Closing
+                } else if part.chars().count() < 35 {
+                    PhraseRole::Short
+                } else {
+                    PhraseRole::Normal
+                };
+                out.push((part.to_owned(), pause, role));
+            }
+        }
+    }
+    if let Some((_, pause, _)) = out.last_mut()
+        && chunk.aside
+    {
+        *pause = BreakKind::End;
+    }
+    out
+}
+
+/// Trims uneven leading/trailing silence, smooths chunk edges with short fade ramps, and appends
+/// the requested pause silence so back-to-back phrases sound continuous instead of choppy.
+fn shape_audio(samples: Vec<f32>, rate: NonZeroU32, pause_ms: u32) -> Vec<f32> {
+    if samples.is_empty() {
+        return samples;
+    }
+    let sr = rate.get() as usize;
+    let threshold = 0.004_f32;
+    let first = samples.iter().position(|s| s.abs() >= threshold);
+    let last = samples.iter().rposition(|s| s.abs() >= threshold);
+    let mut trimmed = match (first, last) {
+        (Some(start), Some(end)) if start <= end => {
+            let lead = (sr * 18) / 1000;
+            let tail = (sr * 28) / 1000;
+            let from = start.saturating_sub(lead);
+            let to = (end + 1 + tail).min(samples.len());
+            samples[from..to].to_vec()
+        }
+        _ => samples,
+    };
+    let fade_in = ((sr * 12) / 1000).min(trimmed.len() / 2);
+    for (i, sample) in trimmed.iter_mut().take(fade_in).enumerate() {
+        *sample *= i as f32 / fade_in.max(1) as f32;
+    }
+    let fade_out = ((sr * 15) / 1000).min(trimmed.len() / 2);
+    let len = trimmed.len();
+    for i in 0..fade_out {
+        trimmed[len - 1 - i] *= i as f32 / fade_out.max(1) as f32;
+    }
+    if pause_ms > 0 {
+        let pad = (sr * pause_ms as usize) / 1000;
+        trimmed.resize(trimmed.len() + pad, 0.0);
+    }
+    trimmed
+}
+
+/// Pitch-preserving WSOLA time-scale modification for mono speech (`speed > 1` is faster).
+///
+/// Only applied to Pocket TTS when the user explicitly selects a non-1x Speed setting, since
+/// `sherpa-onnx`'s Pocket implementation ignores `GenerationConfig::speed`. Uses a 48 ms window
+/// and 15 ms pitch-period search tolerance so voiced speech stays smooth.
+fn time_stretch_mono(samples: &[f32], sample_rate: u32, speed: f32) -> Vec<f32> {
+    let speed = speed.clamp(0.70, 1.45);
+    let win = ((sample_rate as usize * 48) / 1000).max(128) & !1;
+    let syn_hop = win / 2;
+    if (speed - 1.0).abs() <= 0.01 || samples.len() < win * 2 {
+        return samples.to_vec();
+    }
+    let delta = ((sample_rate as usize * 15) / 1000).max(32);
+    let fade: Vec<f32> = (0..syn_hop)
+        .map(|i| {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "bounded window indices (< 2048)"
+            )]
+            let phase = std::f32::consts::PI * i as f32 / syn_hop as f32;
+            0.5 * (1.0 - phase.cos())
+        })
+        .collect();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "bounded positive output length for speech audio"
+    )]
+    let out_len = ((samples.len() as f32 / speed).ceil() as usize).max(win);
+    let mut out = vec![0.0_f32; out_len + win];
+    out[..win].copy_from_slice(&samples[..win]);
+
+    let mut out_pos = syn_hop;
+    let mut prev_in_pos = 0usize;
+    let mut step = 1usize;
+    while out_pos + win <= out.len() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "monotonic frame index within sample slice"
+        )]
+        let nominal = ((step * syn_hop) as f32 * speed).round() as usize;
+        if nominal + win >= samples.len() {
+            break;
+        }
+        let ref_pos = (prev_in_pos + syn_hop).min(samples.len().saturating_sub(win));
+        let lo = nominal.saturating_sub(delta);
+        let hi = (nominal + delta).min(samples.len().saturating_sub(win));
+        let mut best_pos = nominal.clamp(lo, hi);
+        let mut best_score = f32::NEG_INFINITY;
+        for cand in lo..=hi {
+            let mut dot = 0.0_f32;
+            let mut energy = 1e-6_f32;
+            let mut k = 0usize;
+            while k < syn_hop {
+                let r = samples[ref_pos + k];
+                let c = samples[cand + k];
+                dot += r * c;
+                energy += c * c;
+                k += 2;
+            }
+            let score = dot / energy.sqrt();
+            if score > best_score {
+                best_score = score;
+                best_pos = cand;
+            }
+        }
+        for i in 0..syn_hop {
+            let fade_in = fade[i];
+            let fade_out = 1.0 - fade_in;
+            out[out_pos + i] = out[out_pos + i] * fade_out + samples[best_pos + i] * fade_in;
+        }
+        out[out_pos + syn_hop..out_pos + win]
+            .copy_from_slice(&samples[best_pos + syn_hop..best_pos + win]);
+        prev_in_pos = best_pos;
+        out_pos += syn_hop;
+        step += 1;
+    }
+    out.truncate((out_pos + syn_hop).min(out_len));
+    out
+}
+
+/// Converts markdown into natural, speakable prose while preserving paragraph, heading, and list
+/// boundaries as double line breaks for cadence pauses.
 pub(crate) fn prose(markdown: &str) -> String {
-    use pulldown_cmark::{Parser, Event, Tag, TagEnd};
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
     let mut code = false;
     let mut text = String::new();
     for event in Parser::new(markdown) {
         match event {
-            Event::Start(Tag::CodeBlock(_)) => code = true,
+            Event::Start(Tag::CodeBlock(_)) => {
+                code = true;
+                // Avoid leaving a dangling "Here is the fix:" hanging right before stripped code.
+                let trimmed_len = text.trim_end_matches([' ', '\t', '\n']).len();
+                if text[..trimmed_len].ends_with(':') {
+                    text.truncate(trimmed_len - 1);
+                    text.push('.');
+                }
+                push_break(&mut text);
+            }
             Event::End(TagEnd::CodeBlock) => code = false,
-            Event::Text(s) | Event::Code(s) if !code => text.push_str(&s),
-            Event::SoftBreak => text.push(' '),
+            Event::Text(s) if !code => {
+                normalize_prose_fragment(&s, &mut text);
+            }
+            Event::Code(s) if !code => {
+                let spoken = speakable_code(&s);
+                if !spoken.is_empty() {
+                    if !text.is_empty() && !text.ends_with([' ', '\n', '(', '"', '\'']) {
+                        text.push(' ');
+                    }
+                    text.push_str(&spoken);
+                }
+            }
+            Event::SoftBreak => {
+                if !text.ends_with([' ', '\n']) {
+                    text.push(' ');
+                }
+            }
             Event::HardBreak
-            | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_)) => text.push('\n'),
+            | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_)) => {
+                push_break(&mut text);
+            }
             _ => {}
         }
     }
-    text.replace('\0', "")
+    text.replace('\0', "").trim().to_owned()
+}
+
+fn push_break(out: &mut String) {
+    let trimmed = out.trim_end_matches([' ', '\t']);
+    out.truncate(trimmed.len());
+    if out.is_empty() || out.ends_with("\n\n") {
+        return;
+    }
+    if out.ends_with('\n') {
+        out.push('\n');
+    } else {
+        out.push_str("\n\n");
+    }
+}
+
+/// Normalizes plain prose fragments for speech (URLs, long paths, version strings).
+fn normalize_prose_fragment(input: &str, out: &mut String) {
+    let mut first = true;
+    for raw in input.split(' ') {
+        if !first {
+            out.push(' ');
+        }
+        first = false;
+        if raw.is_empty() {
+            continue;
+        }
+        let trimmed =
+            raw.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | ','));
+        let prefix_len = raw.find(trimmed).unwrap_or(0);
+        let prefix = &raw[..prefix_len];
+        let suffix = &raw[prefix_len + trimmed.len()..];
+        let replaced = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            "the link".to_owned()
+        } else if trimmed.matches('/').count() >= 2 && !trimmed.contains(' ') {
+            shorten_path(trimmed)
+        } else if let Some(ver) = speakable_version(trimmed) {
+            ver
+        } else {
+            trimmed.to_owned()
+        };
+        out.push_str(prefix);
+        out.push_str(&replaced);
+        out.push_str(suffix);
+    }
+}
+
+/// Turns inline code into natural spoken words (shortening file paths, splitting identifiers, and
+/// spelling out common operators).
+fn speakable_code(code: &str) -> String {
+    let code = code.trim();
+    if code.is_empty() {
+        return String::new();
+    }
+    if code.starts_with("http://") || code.starts_with("https://") {
+        return "the link".to_owned();
+    }
+    if code.matches('/').count() >= 2 && !code.contains(' ') {
+        return shorten_path(code);
+    }
+    if let Some(ver) = speakable_version(code) {
+        return ver;
+    }
+    let replaced = code
+        .replace("::", " ")
+        .replace("->", " to ")
+        .replace("=>", " to ")
+        .replace("!=", " not equal to ")
+        .replace(">=", " at least ")
+        .replace("<=", " at most ");
+    let mut words = Vec::new();
+    for token in replaced.split_whitespace() {
+        if token.contains('_') {
+            for part in token.split('_').filter(|p| !p.is_empty()) {
+                words.push(split_camel(part));
+            }
+        } else {
+            words.push(split_camel(token));
+        }
+    }
+    words.join(" ")
+}
+
+/// Shortens a multi-segment path like `crates/patchwork-app/.../engine.rs` to `engine dot rs`.
+fn shorten_path(path: &str) -> String {
+    let base = path
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path);
+    if let Some((stem, ext)) = base.rsplit_once('.')
+        && !stem.is_empty()
+        && !ext.is_empty()
+        && ext.len() <= 5
+        && ext.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return format!("{} dot {ext}", split_camel(&stem.replace(['_', '-'], " ")));
+    }
+    split_camel(&base.replace(['_', '-'], " "))
+}
+
+/// Turns version tags like `v1.0` or `v0.19` into `version 1 point 0`.
+fn speakable_version(token: &str) -> Option<String> {
+    let rest = token.strip_prefix('v')?;
+    if !rest.contains('.') || !rest.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let parts: Vec<&str> = rest.split('.').filter(|p| !p.is_empty()).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    Some(format!("version {}", parts.join(" point ")))
+}
+
+/// Splits `camelCase` or `PascalCase` words so TTS reads them naturally.
+fn split_camel(token: &str) -> String {
+    let mut out = String::with_capacity(token.len() + 4);
+    let chars: Vec<char> = token.chars().collect();
+    for (i, &ch) in chars.iter().enumerate() {
+        if i > 0 {
+            let prev = chars[i - 1];
+            let next_lower = chars.get(i + 1).is_some_and(char::is_ascii_lowercase);
+            if (prev.is_ascii_lowercase() && ch.is_ascii_uppercase())
+                || (prev.is_ascii_uppercase() && ch.is_ascii_uppercase() && next_lower)
+            {
+                out.push(' ');
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Formats streaming recognizer output without flattening natural mixed casing.
+fn tidy_streaming_text(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let letters: Vec<char> = trimmed.chars().filter(|c| c.is_alphabetic()).collect();
+    if letters.len() >= 2 && letters.iter().all(|c| c.is_uppercase()) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Runs Whisper on a captured 48 kHz non-English utterance.
+fn decode_offline(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
+    if samples.is_empty() {
+        return String::new();
+    }
+    let stream = recognizer.create_stream();
+    stream.accept_waveform(RATE as i32, samples);
+    recognizer.decode(&stream);
+    stream
+        .get_result()
+        .map(|result| result.text.trim().to_owned())
+        .unwrap_or_default()
 }
 
 impl Worker {
-    fn run(&self, replies: &mut Receiver<Option<String>>, playback: Option<&str>) -> Result<()> {
+    fn run(
+        &self,
+        replies: &mut Receiver<Option<SpokenChunk>>,
+        playback: Option<&str>,
+    ) -> Result<()> {
         if let Some(reply) = playback {
             let voice = Speaker::load(self)?;
             let text = prose(reply);
             ensure!(!text.trim().is_empty(), "This reply has no spoken text");
-            return self.speak(&voice, std::iter::once(text), false);
+            return self.speak(&voice, std::iter::once(SpokenChunk::reply(text)), false);
         }
         drop(self.microphone()?);
         let voice = Speaker::load(self)?;
         let recognizer = super::models::recognizer(self.settings.pause_ms, &self.stop, &self.tx)?;
         while !self.stop.load(Ordering::Relaxed) {
             self.skip.store(false, Ordering::Relaxed);
-            match self.listen(&recognizer, self.microphone()?, None)? {
-                Heard::Said(text) => self.tx.send(Event::Transcript(text))?,
+            match self.listen(&recognizer, self.microphone()?, None, true)? {
+                Heard::Said(text) => {
+                    self.tx.send(Event::Status(Phase::Waiting))?;
+                    self.tx.send(Event::Transcript(text))?;
+                }
                 Heard::Typed => {}
                 Heard::Reopen => continue,
                 Heard::Stopped => break,
@@ -635,31 +1156,25 @@ impl Worker {
 
     /// Listens for one thing said and sends its words.
     ///
-    /// For `language` other than English the live English model only finds where speech starts
-    /// and pauses; Whisper then writes down what was said in that language.
+    /// English uses live streaming recognition directly (with capitalization and punctuation);
+    /// other languages use streaming pause detection and decode the utterance with Whisper.
     fn transcribe(&self, language: Option<&str>) -> Result<()> {
         let recognizer = super::models::recognizer(self.settings.pause_ms, &self.stop, &self.tx)?;
         let whisper = language
             .filter(|language| *language != "en")
             .map(|language| super::models::whisper(language, &self.stop, &self.tx))
             .transpose()?;
+        let show_captions = whisper.is_none();
         let mut said = Vec::new();
         loop {
             let record = whisper.as_ref().map(|_| &mut said);
-            match self.listen(&recognizer, self.microphone()?, record)? {
-                Heard::Said(text) => {
-                    let text = match &whisper {
-                        Some(whisper) => {
-                            self.tx.send(Event::Status(Phase::Waiting))?;
-                            let stream = whisper.create_stream();
-                            stream.accept_waveform(RATE as i32, &said);
-                            whisper.decode(&stream);
-                            stream
-                                .get_result()
-                                .map(|result| result.text.trim().to_owned())
-                                .unwrap_or_default()
-                        }
-                        None => text,
+            match self.listen(&recognizer, self.microphone()?, record, show_captions)? {
+                Heard::Said(streaming) => {
+                    let text = if let Some(whisper) = &whisper {
+                        self.tx.send(Event::Status(Phase::Waiting))?;
+                        decode_offline(whisper, &said)
+                    } else {
+                        streaming
                     };
                     if text.is_empty() {
                         said.clear();
@@ -685,7 +1200,7 @@ impl Worker {
     fn read_reply(
         &self,
         voice: &Speaker,
-        replies: &mut Receiver<Option<String>>,
+        replies: &mut Receiver<Option<SpokenChunk>>,
         monitor: bool,
     ) -> Result<()> {
         let mut chunks = std::iter::from_fn(move || replies.recv().ok().flatten()).peekable();
@@ -716,17 +1231,25 @@ impl Worker {
 
     /// Listens until something is said, then returns its words.
     ///
-    /// With `record`, the sound of what was said is kept there too, and no captions are shown,
-    /// since another recognizer will write the words.
+    /// When `record` is provided, the denoised utterance audio (plus a short pre-roll before
+    /// speech starts) is captured for final offline recognition. `show_captions` controls whether
+    /// streaming captions are emitted while speaking.
     fn listen(
         &self,
         recognizer: &OnlineRecognizer,
         mic: Microphone,
         mut record: Option<&mut Vec<f32>>,
+        show_captions: bool,
     ) -> Result<Heard> {
+        const PRE_ROLL_SAMPLES: usize = RATE as usize / 2;
+        const MAX_RECORD_SAMPLES: usize = RATE as usize * 60;
+        const SPEECH_TRIGGER_RMS: f32 = 0.025;
+
         if let Some(record) = record.as_deref_mut() {
             record.clear();
         }
+        let mut pre_roll = VecDeque::<f32>::with_capacity(PRE_ROLL_SAMPLES);
+        let mut recording = false;
         if self.typed.swap(false, Ordering::Relaxed) {
             return Ok(Heard::Typed);
         }
@@ -789,7 +1312,7 @@ impl Worker {
                 }
                 let heard = recognizer
                     .get_result(&stream)
-                    .map(|result| result.text.trim().to_lowercase())
+                    .map(|result| tidy_streaming_text(&result.text))
                     .filter(|text| !text.is_empty())
                     .unwrap_or_else(|| std::mem::take(&mut previous));
                 if !heard.is_empty() {
@@ -803,6 +1326,11 @@ impl Worker {
                 if !was_muted {
                     was_muted = true;
                     previous.clear();
+                    pre_roll.clear();
+                    recording = false;
+                    if let Some(record) = record.as_deref_mut() {
+                        record.clear();
+                    }
                     stream = recognizer.create_stream();
                     self.publish_level(0.);
                     self.tx.send(Event::Status(Phase::Muted))?;
@@ -813,6 +1341,8 @@ impl Worker {
                 was_muted = false;
                 quiet = 0;
                 previous.clear();
+                pre_roll.clear();
+                recording = false;
                 stream = recognizer.create_stream();
                 if let Some(record) = record.as_deref_mut() {
                     record.clear();
@@ -842,7 +1372,22 @@ impl Worker {
             self.tx.send(Event::Level(rms))?;
             stream.accept_waveform(RATE as i32, &samples);
             if let Some(record) = record.as_deref_mut() {
-                record.extend_from_slice(&samples);
+                if !recording && (rms >= SPEECH_TRIGGER_RMS || !previous.is_empty()) {
+                    recording = true;
+                    record.extend(pre_roll.drain(..));
+                }
+                if recording {
+                    let room = MAX_RECORD_SAMPLES.saturating_sub(record.len());
+                    if room > 0 {
+                        record.extend_from_slice(&samples[..samples.len().min(room)]);
+                    }
+                } else {
+                    pre_roll.extend(samples.iter().copied());
+                    if pre_roll.len() > PRE_ROLL_SAMPLES {
+                        let excess = pre_roll.len() - PRE_ROLL_SAMPLES;
+                        pre_roll.drain(..excess);
+                    }
+                }
             }
             if !recognizer.is_ready(&stream) {
                 if self.skip.swap(false, Ordering::Relaxed) && !previous.is_empty() {
@@ -857,7 +1402,14 @@ impl Worker {
             let result = recognizer
                 .get_result(&stream)
                 .context("Speech recognition failed")?;
-            let text = result.text.trim().to_lowercase();
+            let text = tidy_streaming_text(&result.text);
+            if !recording
+                && !text.is_empty()
+                && let Some(record) = record.as_deref_mut()
+            {
+                recording = true;
+                record.extend(pre_roll.drain(..));
+            }
             if self.skip.swap(false, Ordering::Relaxed) && !text.is_empty() {
                 self.publish_level(0.);
                 return Ok(Heard::Said(text));
@@ -866,6 +1418,8 @@ impl Worker {
                 if text.is_empty() {
                     stream = recognizer.create_stream();
                     previous.clear();
+                    pre_roll.clear();
+                    recording = false;
                     if let Some(record) = record.as_deref_mut() {
                         record.clear();
                     }
@@ -875,7 +1429,7 @@ impl Worker {
                 return Ok(Heard::Said(text));
             }
             if text != previous {
-                if record.is_none() {
+                if show_captions {
                     self.tx.send(Event::Caption(text.clone()))?;
                 }
                 previous = text;
@@ -888,16 +1442,19 @@ impl Worker {
     fn speak(
         &self,
         voice: &Speaker,
-        chunks: impl Iterator<Item = String> + Send,
+        chunks: impl Iterator<Item = SpokenChunk> + Send,
         monitor: bool,
     ) -> Result<()> {
         let mut output = speakers(self.settings.speakers.as_deref())?;
         output.log_on_drop(false);
+        let output_rate = output.config().sample_rate();
 
         let player = Player::connect_new(output.mixer());
         player.set_volume(f32::from(self.settings.volume) / 100.);
         let heard = AtomicU32::new(0.0_f32.to_bits());
         let done = AtomicBool::new(false);
+        let profile = CadenceProfile::for_cadence(self.settings.cadence);
+        let user_speed = f32::from(self.settings.speed) / 100.;
         // Without a microphone to follow, the agent simply speaks at full volume.
         let mic = monitor.then(|| self.microphone().ok()).flatten();
         thread::scope(|scope| -> Result<()> {
@@ -909,16 +1466,52 @@ impl Worker {
             let synthesis = thread::Builder::new()
                 .name("patchwork-speech".into())
                 .spawn_scoped(scope, move || -> Result<()> {
-                    for text in chunks {
+                    let mut phrase_index = 0usize;
+                    let mut resampler: Option<(u32, LinearResampler)> = None;
+                    for chunk in chunks {
                         if self.interrupted() {
                             continue;
                         }
-                        for line in text.unicode_sentences().flat_map(phrases) {
+                        for (line, pause, role) in plan_phrases(&chunk) {
                             if self.interrupted() {
                                 break;
                             }
-                            let audio = voice.generate(line)?;
-                            if ready.send((line.to_owned(), audio)).is_err() {
+                            let speed = profile.speed_for(role, phrase_index, user_speed);
+                            phrase_index += 1;
+                            let (rate, raw) = voice.generate(
+                                &line,
+                                speed,
+                                user_speed,
+                                profile.silence_scale,
+                                profile.pocket_temperature,
+                            )?;
+                            let audio = shape_audio(raw, rate, profile.pause_ms(pause));
+                            // Upsample with sherpa-onnx's Kaiser-windowed sinc resampler to match
+                            // the output device rate, avoiding rodio's linear-interpolation aliasing.
+                            let (play_rate, play_audio) = if rate != output_rate
+                                && let Ok(src_hz) = i32::try_from(rate.get())
+                                && let Ok(dst_hz) = i32::try_from(output_rate.get())
+                            {
+                                let current = match &mut resampler {
+                                    Some((cached, existing)) if *cached == rate.get() => {
+                                        existing.reset();
+                                        Some(existing)
+                                    }
+                                    _ => {
+                                        resampler = LinearResampler::create(src_hz, dst_hz)
+                                            .map(|r| (rate.get(), r));
+                                        resampler.as_mut().map(|(_, r)| r)
+                                    }
+                                };
+                                if let Some(r) = current {
+                                    (output_rate, r.resample(&audio, true))
+                                } else {
+                                    (rate, audio)
+                                }
+                            } else {
+                                (rate, audio)
+                            };
+                            if ready.send((line, (play_rate, play_audio))).is_err() {
                                 return Ok(());
                             }
                         }
@@ -1050,48 +1643,100 @@ impl Worker {
     }
 }
 
+enum SpeakerBackend {
+    Pocket {
+        reference_audio: Vec<f32>,
+        reference_sample_rate: i32,
+    },
+    Kokoro {
+        sid: i32,
+    },
+}
+
 struct Speaker {
     tts: OfflineTts,
-    sid: i32,
-    speed: f32,
+    backend: SpeakerBackend,
 }
 
 impl Speaker {
     fn load(worker: &Worker) -> Result<Self> {
-        let sid = match &worker.settings.reply {
-            ReplyVoice::Blend => 0,
-            ReplyVoice::Nicole => 2,
-            ReplyVoice::Sarah => 3,
-            ReplyVoice::Sky => 4,
-            ReplyVoice::Adam => 5,
-            ReplyVoice::Emma => 7,
-            ReplyVoice::Isabella => 8,
-            ReplyVoice::George => 9,
-            ReplyVoice::Lewis => 10,
-            ReplyVoice::Bella => 1,
-            ReplyVoice::Michael => 6,
-        };
-        Ok(Self {
-            tts: super::models::voice(&worker.stop, &worker.tx)?,
-            sid,
-            speed: f32::from(worker.settings.speed) / 100.,
-        })
+        let chosen = super::models::resolve_voice(
+            worker.settings.engine,
+            worker.settings.gender,
+            &worker.settings.reply,
+        );
+        match worker.settings.engine {
+            VoiceEngine::Pocket => {
+                let (tts, reference_audio, reference_sample_rate) =
+                    super::models::pocket(chosen.voice, &worker.stop, &worker.tx)?;
+                Ok(Self {
+                    tts,
+                    backend: SpeakerBackend::Pocket {
+                        reference_audio,
+                        reference_sample_rate,
+                    },
+                })
+            }
+            VoiceEngine::Kokoro => Ok(Self {
+                tts: super::models::kokoro(&worker.stop, &worker.tx)?,
+                backend: SpeakerBackend::Kokoro {
+                    sid: super::models::kokoro_sid(chosen.voice),
+                },
+            }),
+        }
     }
 
-    fn generate(&self, text: &str) -> Result<(NonZeroU32, Vec<f32>)> {
+    fn generate(
+        &self,
+        text: &str,
+        speed: f32,
+        user_speed: f32,
+        silence_scale: f32,
+        pocket_temperature: f32,
+    ) -> Result<(NonZeroU32, Vec<f32>)> {
+        let is_pocket = matches!(self.backend, SpeakerBackend::Pocket { .. });
+        let config = match &self.backend {
+            SpeakerBackend::Pocket {
+                reference_audio,
+                reference_sample_rate,
+            } => {
+                let mut extra = HashMap::new();
+                extra.insert(
+                    "max_reference_audio_len".to_string(),
+                    serde_json::json!(10.0),
+                );
+                extra.insert(
+                    "temperature".to_string(),
+                    serde_json::json!(pocket_temperature),
+                );
+                GenerationConfig {
+                    silence_scale,
+                    speed: 1.0,
+                    reference_audio: Some(reference_audio.clone()),
+                    reference_sample_rate: *reference_sample_rate,
+                    extra: Some(extra),
+                    ..Default::default()
+                }
+            }
+            SpeakerBackend::Kokoro { sid } => GenerationConfig {
+                silence_scale,
+                sid: *sid,
+                speed,
+                ..Default::default()
+            },
+        };
         let audio = self
             .tts
-            .generate_with_config(
-                text,
-                &GenerationConfig {
-                    sid: self.sid,
-                    speed: 0.96 * self.speed,
-                    ..Default::default()
-                },
-                None::<fn(&[f32], f32) -> bool>,
-            )
+            .generate_with_config(text, &config, None::<fn(&[f32], f32) -> bool>)
             .context("Could not synthesize reply")?;
         let rate = NonZeroU32::try_from(u32::try_from(audio.sample_rate())?)?;
-        Ok((rate, audio.samples().to_vec()))
+        // Never DSP time-stretch Pocket TTS at 1x speed; preserve raw neural audio unless the user
+        // explicitly changed the Speed setting.
+        let samples = if is_pocket && (user_speed - 1.0).abs() > 0.01 {
+            time_stretch_mono(audio.samples(), rate.get(), user_speed)
+        } else {
+            audio.samples().to_vec()
+        };
+        Ok((rate, samples))
     }
 }

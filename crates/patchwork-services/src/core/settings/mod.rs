@@ -14,6 +14,6 @@ pub use crate::core::notifications::NotificationSettings;
 pub use types::{
     AgentVar, CheckSettings, CursorStyle, DetectLocale, Integrations, LoggingSettings, LogLevel,
     LOG_LEVELS, ReplyVoice, ResumeAtLaunch, RightClickBehavior, Settings, TerminalSettings, Theme,
-    TokenSettings, UpdateSettings, VisionModel, VoiceSettings, KeepWorktrees, WorktreeCleanup,
-    WorktreeSettings, WindowState,
+    TokenSettings, UpdateSettings, VisionModel, VoiceCadence, VoiceEngine, VoiceGender,
+    VoiceSettings, KeepWorktrees, WorktreeCleanup, WorktreeSettings, WindowState,
 };

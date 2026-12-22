@@ -283,6 +283,7 @@ impl Runner {
             text
         };
         let text = core.chat_app_voice(&chat_id, text, session_id.is_none(), agent);
+        let text = core.voice_call_prompt(&chat_id, text);
         let text = core.worktree_brief(&chat_id, text, session_id.is_none());
         let text = core.room_brief(&chat_id, text, session_id.is_none(), resumes);
         let text = core.chat_app_context(&chat_id, text);

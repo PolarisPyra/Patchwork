@@ -1,7 +1,9 @@
 use quilt::Disableable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, SharedString, Task, Window, div, prelude::*, px};
-use patchwork_client::local::core::settings::{ReplyVoice, VoiceSettings};
+use patchwork_client::local::core::settings::{
+    ReplyVoice, VoiceCadence, VoiceEngine, VoiceGender, VoiceSettings,
+};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, button, fs_sm, theme};
 
@@ -12,10 +14,27 @@ use super::controls::{
 use crate::chat::composer::voice::{
     engine::{self, Audio, Event, FRAME, Job},
     level_meter,
-    models::Pack,
+    models::{self, Pack},
 };
 
 const SAMPLE: &str = "Hi, this is Patchwork. What would you like to work on today?";
+
+const ENGINES: [(VoiceEngine, &str); 2] = [
+    (VoiceEngine::Pocket, "Pocket TTS"),
+    (VoiceEngine::Kokoro, "Kokoro v1.0"),
+];
+
+const GENDERS: [(VoiceGender, &str); 3] = [
+    (VoiceGender::All, "All"),
+    (VoiceGender::Female, "Female"),
+    (VoiceGender::Male, "Male"),
+];
+
+const CADENCES: [(VoiceCadence, &str); 3] = [
+    (VoiceCadence::Natural, "Natural"),
+    (VoiceCadence::Calm, "Calm"),
+    (VoiceCadence::Crisp, "Crisp"),
+];
 
 const SPEEDS: [(u16, &str); 5] = [
     (80, "0.8x"),
@@ -34,48 +53,54 @@ const PAUSES: [(u16, &str); 4] = [
     (1500, "1.5 s"),
 ];
 
-const PACKS: [(Pack, &str, &str, &str); 3] = [
-    (Pack::Voices, "Kokoro voices", "remove-kokoro", "320 MB"),
+const PACKS: [(Pack, &str, &str, &str, &str); 4] = [
+    (
+        Pack::Pocket,
+        "Pocket TTS",
+        "Fast, natural English cadence",
+        "remove-pocket",
+        "160 MB",
+    ),
+    (
+        Pack::Kokoro,
+        "Kokoro v1.0",
+        "US/UK accents and multilingual voices",
+        "remove-kokoro",
+        "333 MB",
+    ),
     (
         Pack::Recognition,
         "Speech recognition",
+        "Live calls and English dictation",
         "remove-recognition",
-        "310 MB",
+        "54 MB",
     ),
     (
         Pack::Whisper,
         "Dictation languages",
+        "Non-English dictation",
         "remove-whisper",
         "210 MB",
     ),
 ];
 
-fn built_in() -> [(ReplyVoice, &'static str, &'static str); 11] {
-    use ReplyVoice::{Adam, Bella, Blend, Emma, George, Isabella, Lewis, Michael, Nicole, Sarah, Sky};
-    [
-        (Bella, "Bella", "American English, female"),
-        (Michael, "Michael", "American English, male"),
-        (Sarah, "Sarah", "American English, female"),
-        (Nicole, "Nicole", "American English, female, soft"),
-        (Sky, "Sky", "American English, female"),
-        (Adam, "Adam", "American English, male"),
-        (Blend, "Blend", "American English, female"),
-        (Emma, "Emma", "British English, female"),
-        (Isabella, "Isabella", "British English, female"),
-        (George, "George", "British English, male"),
-        (Lewis, "Lewis", "British English, male"),
-    ]
-}
-
 #[derive(Clone, PartialEq)]
 enum Running {
     Preview(ReplyVoice),
-    Install,
+    Install(Vec<Pack>),
     Test,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RemoveTarget {
+    Pack(Pack),
+    Legacy(models::LegacyPack),
 }
 
 struct Scan {
     sizes: [u64; PACKS.len()],
+    missing_pocket_clips: usize,
+    legacy: Vec<(models::LegacyPack, u64)>,
     microphones: Vec<String>,
     speakers: Vec<String>,
 }
@@ -86,7 +111,7 @@ pub(super) struct Library {
     task: Option<Task<()>>,
     scan: Option<Scan>,
     scanning: Option<Task<()>>,
-    removing: Option<Pack>,
+    removing: Option<RemoveTarget>,
     level: f32,
     heard: Option<String>,
 }
@@ -110,6 +135,13 @@ impl Library {
         self.running = None;
         self.activity.clear();
     }
+
+    fn installing(&self) -> Option<&[Pack]> {
+        match &self.running {
+            Some(Running::Install(packs)) => Some(packs),
+            _ => None,
+        }
+    }
 }
 
 fn megabytes(bytes: u64) -> String {
@@ -122,8 +154,16 @@ impl SettingsDialog {
             let scan = cx
                 .background_spawn(async move {
                     let (microphones, speakers) = engine::devices();
+                    let legacy = models::LEGACY_PACKS
+                        .iter()
+                        .copied()
+                        .filter(|pack| models::legacy_installed(*pack))
+                        .map(|pack| (pack, models::legacy_disk_size(pack)))
+                        .collect();
                     Scan {
                         sizes: PACKS.map(|(pack, ..)| pack.disk_size()),
+                        missing_pocket_clips: models::missing_pocket_clips(),
+                        legacy,
                         microphones,
                         speakers,
                     }
@@ -213,6 +253,9 @@ impl SettingsDialog {
     }
 
     fn preview_voice(&mut self, voice: ReplyVoice, cx: &mut Context<Self>) {
+        if !Pack::for_engine(self.settings.voice.engine).installed() {
+            return;
+        }
         let running = Running::Preview(voice.clone());
         if self.voice.running.as_ref() == Some(&running) {
             self.voice.stop();
@@ -264,7 +307,7 @@ impl SettingsDialog {
             return div()
                 .text_size(px(fs_sm()))
                 .text_color(t.text_subtle)
-                .child("Download voice packs first")
+                .child("Download Speech recognition first")
                 .into_any_element();
         }
         let heard = self.voice.heard.as_ref().map(|text| {
@@ -295,10 +338,13 @@ impl SettingsDialog {
         .into_any_element()
     }
 
-    fn download_packs(&mut self, cx: &mut Context<Self>) {
+    fn download_packs(&mut self, packs: Vec<Pack>, cx: &mut Context<Self>) {
+        if packs.is_empty() {
+            return;
+        }
         self.run_voice(
-            Running::Install,
-            Job::Install(vec![Pack::Voices, Pack::Recognition]),
+            Running::Install(packs.clone()),
+            Job::Install(packs),
             self.settings.voice.clone(),
             cx,
         );
@@ -308,14 +354,18 @@ impl SettingsDialog {
         self.update(|s| change(&mut s.voice), cx);
     }
 
-    fn remove_pack(&mut self, pack: Pack, confirm: bool, cx: &mut Context<Self>) {
+    fn remove_pack(&mut self, target: RemoveTarget, confirm: bool, cx: &mut Context<Self>) {
         if !confirm {
-            self.voice.removing = Some(pack);
+            self.voice.removing = Some(target);
             cx.notify();
             return;
         }
         self.voice.removing = None;
-        if let Err(error) = pack.remove() {
+        let outcome = match target {
+            RemoveTarget::Pack(pack) => pack.remove(),
+            RemoveTarget::Legacy(pack) => models::remove_legacy_pack(pack),
+        };
+        if let Err(error) = outcome {
             self.error = Some(format!("{error:#}"));
         }
         self.rescan(cx);
@@ -329,9 +379,14 @@ impl SettingsDialog {
         voice: ReplyVoice,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let engine = self.settings.voice.engine;
+        let installed = Pack::for_engine(engine).installed();
+        let (engine_name, ..) = models::engine_info(engine);
         let playing = self.voice.running.as_ref() == Some(&Running::Preview(voice.clone()));
-        let installing = self.voice.running == Some(Running::Install);
-        let label = if playing {
+        let installing = self.voice.installing().is_some();
+        let label = if !installed {
+            format!("Download {engine_name} first")
+        } else if playing {
             "Stop preview".to_owned()
         } else {
             format!("Preview {title}")
@@ -344,7 +399,7 @@ impl SettingsDialog {
                 IconName::Play
             })
             .accessibility_label(label)
-            .disabled(installing)
+            .disabled(installing || !installed)
             .on_click(cx.listener(move |d, _, _, cx| {
                 cx.stop_propagation();
                 d.preview_voice(voice.clone(), cx);
@@ -352,40 +407,133 @@ impl SettingsDialog {
             .into_any_element()
     }
 
+    fn voice_toggle(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.settings.voice.enabled;
+        let toggle = switch_row(
+            "voice-enabled",
+            "Enable voice mode",
+            enabled,
+            |d, on, cx| {
+                if !on {
+                    d.voice.stop();
+                }
+                d.set_voice(|v| v.enabled = on, cx);
+            },
+            cx,
+        );
+        let note = (!enabled).then(|| {
+            div()
+                .px_4()
+                .pb_3()
+                .text_size(px(fs_sm()))
+                .text_color(t.text_muted)
+                .child("Voice mode is opt-in and no models are pre-installed. Turn it on to download a voice model and use voice calls, dictation, or read aloud.")
+                .into_any_element()
+        });
+        let mut rows = vec![toggle.into_any_element()];
+        rows.extend(note);
+        Section::new("Voice")
+            .child(list_box(rows, t))
+            .into_any_element()
+    }
+
     fn voices(&self, t: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let chosen = self.settings.voice.reply.clone();
-        let voices = built_in();
-        let title = voices
-            .iter()
-            .find(|(v, ..)| *v == chosen)
-            .map_or("Bella", |(_, title, _)| *title);
-        let options: Vec<(ReplyVoice, SharedString)> = voices
+        let v = &self.settings.voice;
+        let (_, best_at, size) = models::engine_info(v.engine);
+        let model_row = described_token_row(
+            "voice-model",
+            "Voice model",
+            format!("{best_at} ({size})"),
+            t,
+        )
+        .child(segmented(
+            "voice-engine",
+            "Voice model",
+            v.engine,
+            &ENGINES,
+            t,
+            |d, engine, cx| {
+                d.set_voice(
+                    |v| {
+                        v.engine = engine;
+                        v.reply = models::resolve_voice(engine, v.gender, &v.reply).reply();
+                    },
+                    cx,
+                );
+            },
+            cx,
+        ));
+
+        let gender_row = token_row("Gender", t).child(segmented(
+            "voice-gender",
+            "Gender",
+            v.gender,
+            &GENDERS,
+            t,
+            |d, gender, cx| {
+                d.set_voice(
+                    |v| {
+                        v.gender = gender;
+                        v.reply = models::resolve_voice(v.engine, gender, &v.reply).reply();
+                    },
+                    cx,
+                );
+            },
+            cx,
+        ));
+
+        let chosen = models::resolve_voice(v.engine, v.gender, &v.reply);
+        let chosen_reply = chosen.reply();
+        let options: Vec<(ReplyVoice, SharedString)> = models::catalog(v.engine, v.gender)
             .into_iter()
-            .map(|(voice, title, detail)| (voice, format!("{title} · {detail}").into()))
+            .map(|item| {
+                (
+                    item.reply(),
+                    format!("{} · {}", item.name, item.detail).into(),
+                )
+            })
             .collect();
-        let row = match &self.voice.running {
-            Some(Running::Preview(v)) if *v == chosen => {
+        let voice_row = match &self.voice.running {
+            Some(Running::Preview(running)) if *running == chosen_reply => {
                 described_token_row("voice", "Voice", self.voice.activity.clone(), t)
             }
             _ => token_row("Voice", t),
-        };
-        let picker = row
-            .child(self.preview_button("voice", title, chosen.clone(), cx))
-            .child(
-                self.select(
-                    "voice-reply",
-                    "Voice",
-                    title,
-                    options,
-                    &chosen,
-                    |d, picked, cx| d.set_voice(|v| v.reply = picked, cx),
-                    window,
-                    cx,
-                )
-                .w_64(),
-            );
+        }
+        .child(self.preview_button("voice", chosen.name, chosen_reply.clone(), cx))
+        .child(
+            self.select(
+                "voice-reply",
+                "Voice",
+                chosen.name,
+                options,
+                &chosen_reply,
+                |d, picked, cx| d.set_voice(|v| v.reply = picked, cx),
+                window,
+                cx,
+            )
+            .w_64(),
+        );
+
+        let cadence_row = token_row("Cadence", t).child(segmented(
+            "voice-cadence",
+            "Cadence",
+            v.cadence,
+            &CADENCES,
+            t,
+            |d, cadence, cx| d.set_voice(|v| v.cadence = cadence, cx),
+            cx,
+        ));
+
         Section::new("Reply voice")
-            .child(list_box(vec![picker.into_any_element()], t))
+            .child(list_box(
+                vec![
+                    model_row.into_any_element(),
+                    gender_row.into_any_element(),
+                    voice_row.into_any_element(),
+                    cadence_row.into_any_element(),
+                ],
+                t,
+            ))
             .into_any_element()
     }
 
@@ -534,6 +682,13 @@ impl SettingsDialog {
                 |d, on, cx| d.set_voice(|v| v.hands_free = on, cx),
                 cx,
             ))
+            .child(switch_row(
+                "voice-conversational-replies",
+                "Conversational replies in voice calls",
+                v.conversational_replies,
+                |d, on, cx| d.set_voice(|v| v.conversational_replies = on, cx),
+                cx,
+            ))
             .child(
                 token_row("Offline conversations", t).child(
                     button("voice-local-providers")
@@ -546,43 +701,125 @@ impl SettingsDialog {
 
     fn voice_models(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.voice.running.is_some();
-        let installing = self.voice.running == Some(Running::Install);
-        let missing = PACKS.iter().any(|(pack, ..)| !pack.installed());
-        let rows = PACKS
+        let enabled = self.settings.voice.enabled;
+        let installing = self.voice.installing();
+        let active_pack = Pack::for_engine(self.settings.voice.engine);
+        let needed_for_calls: Vec<Pack> = [active_pack, Pack::Recognition]
+            .into_iter()
+            .filter(|pack| !pack.installed())
+            .collect();
+
+        let missing_pocket_clips = self
+            .voice
+            .scan
+            .as_ref()
+            .map_or_else(models::missing_pocket_clips, |s| s.missing_pocket_clips);
+
+        let mut rows: Vec<AnyElement> = PACKS
             .iter()
             .enumerate()
-            .map(|(i, &(pack, title, remove_id, download))| {
+            .filter(|(_, (pack, ..))| enabled || pack.installed())
+            .map(|(i, &(pack, title, role, remove_id, download))| {
                 let installed = pack.installed();
-                let detail = if installing && !installed {
+                let installing_this = installing.is_some_and(|list| list.contains(&pack));
+                let missing_clips = if pack == Pack::Pocket && installed {
+                    missing_pocket_clips
+                } else {
+                    0
+                };
+                let detail = if installing_this {
                     self.voice.activity.clone()
                 } else if installed {
                     let size = self.voice.scan.as_ref().map_or(0, |s| s.sizes[i]);
-                    if size > 0 {
-                        format!("Ready offline, {}", megabytes(size))
+                    let base = if size > 0 {
+                        format!("{role} · Ready offline, {}", megabytes(size))
                     } else {
-                        "Ready offline".to_owned()
+                        format!("{role} · Ready offline")
+                    };
+                    if missing_clips > 0 {
+                        let noun = if missing_clips == 1 {
+                            "voice sample"
+                        } else {
+                            "voice samples"
+                        };
+                        format!("{base} ({missing_clips} {noun} missing)")
+                    } else {
+                        base
                     }
                 } else {
-                    format!("Not downloaded, {download}")
+                    format!("{role} · Not downloaded, {download}")
                 };
                 let row = described_token_row(remove_id, title, detail, t);
                 if installed {
-                    let confirm = self.voice.removing == Some(pack);
-                    row.child(remove_button(
-                        remove_id,
-                        "Confirm",
-                        confirm,
-                        busy,
-                        move |d, confirm, cx| d.remove_pack(pack, confirm, cx),
-                        cx,
-                    ))
-                    .into_any_element()
+                    let confirm = self.voice.removing == Some(RemoveTarget::Pack(pack));
+                    let retry = (missing_clips > 0).then(|| {
+                        button("retry-pocket-clips")
+                            .label("Fetch samples")
+                            .disabled(busy)
+                            .on_click(cx.listener(|d, _, _, cx| {
+                                d.download_packs(vec![Pack::Pocket], cx);
+                            }))
+                            .into_any_element()
+                    });
+                    row.children(retry)
+                        .child(remove_button(
+                            remove_id,
+                            "Confirm",
+                            confirm,
+                            busy,
+                            move |d, confirm, cx| {
+                                d.remove_pack(RemoveTarget::Pack(pack), confirm, cx);
+                            },
+                            cx,
+                        ))
+                        .into_any_element()
                 } else {
-                    row.into_any_element()
+                    row.child(
+                        button(SharedString::from(format!("download-{remove_id}")))
+                            .label("Download")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |d, _, _, cx| {
+                                d.download_packs(vec![pack], cx);
+                            })),
+                    )
+                    .into_any_element()
                 }
             })
             .collect();
-        let action = if installing {
+
+        let legacy_rows: Vec<(models::LegacyPack, u64)> = match &self.voice.scan {
+            Some(scan) => scan.legacy.clone(),
+            None => models::LEGACY_PACKS
+                .iter()
+                .copied()
+                .filter(|pack| models::legacy_installed(*pack))
+                .map(|pack| (pack, 0))
+                .collect(),
+        };
+        for (legacy, legacy_size) in legacy_rows {
+            let detail = if legacy_size > 0 {
+                format!("{}, {}", legacy.note, megabytes(legacy_size))
+            } else {
+                legacy.note.to_owned()
+            };
+            let confirm = self.voice.removing == Some(RemoveTarget::Legacy(legacy));
+            rows.push(
+                described_token_row(legacy.id, legacy.title, detail, t)
+                    .child(remove_button(
+                        legacy.id,
+                        "Confirm",
+                        confirm,
+                        busy,
+                        move |d, confirm, cx| {
+                            d.remove_pack(RemoveTarget::Legacy(legacy), confirm, cx);
+                        },
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
+
+        let action = if installing.is_some() {
             Some(
                 button("cancel-voice-packs")
                     .label("Cancel")
@@ -593,19 +830,21 @@ impl SettingsDialog {
                     }))
                     .into_any_element(),
             )
-        } else if missing {
+        } else if enabled && !needed_for_calls.is_empty() {
+            let packs = needed_for_calls.clone();
             Some(
                 button("download-voice-packs")
                     .primary()
                     .icon(IconName::DownloadSimple)
                     .label("Download voice packs")
                     .disabled(busy)
-                    .on_click(cx.listener(|d, _, _, cx| d.download_packs(cx)))
+                    .on_click(cx.listener(move |d, _, _, cx| d.download_packs(packs.clone(), cx)))
                     .into_any_element(),
             )
         } else {
             None
         };
+
         Section::new("Models")
             .action(
                 div().flex().gap_2().children(action).child(
@@ -637,10 +876,14 @@ pub(super) fn sections(
     if d.voice.scan.is_none() && d.voice.scanning.is_none() {
         d.rescan(cx);
     }
-    vec![
-        d.voices(&t, window, cx),
-        d.voice_playback(&t, window, cx),
-        d.voice_conversation(&t, window, cx),
-        d.voice_models(&t, cx),
-    ]
+    let mut out = vec![d.voice_toggle(&t, cx)];
+    if d.settings.voice.enabled {
+        out.push(d.voices(&t, window, cx));
+        out.push(d.voice_playback(&t, window, cx));
+        out.push(d.voice_conversation(&t, window, cx));
+        out.push(d.voice_models(&t, cx));
+    } else if PACKS.iter().any(|(pack, ..)| pack.installed()) || models::any_legacy_installed() {
+        out.push(d.voice_models(&t, cx));
+    }
+    out
 }

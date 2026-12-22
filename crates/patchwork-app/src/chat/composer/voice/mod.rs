@@ -6,16 +6,19 @@ mod view;
 pub(crate) use view::{level_meter, spoken_text};
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 use gpui::{App, AppContext as _, Context, Focusable as _, Task, Window};
 use patchwork_ui::editor::{InputEvent, TextArea};
 use patchwork_client::AppState;
+use patchwork_client::local::core::Core;
+use patchwork_client::local::core::settings::VoiceEngine;
 use patchwork_domain::chats::{Chat, MessageStatus, Role};
 use crate::chat::host::ChatEvent;
 use super::Composer;
-use engine::{Audio, Event, Job, Phase};
+use engine::{Audio, Event, Job, Phase, SpokenChunk};
 use patchwork_ui::chat::turn_contents::{Action, action_of, is_running};
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -174,9 +177,21 @@ pub(super) struct Session {
     silent: bool,
     /// Whether replies are spoken, or only written, for the rest of the call.
     speak_replies: bool,
-    /// What the agent was last said to be doing in this turn, and when, before its reply.
-    doing: Option<(Action, Instant)>,
+    /// What the agent was last said to be doing in this turn, its wording, and when, before replying.
+    doing: Option<(Action, &'static str, Instant)>,
+    /// Counter used to rotate natural phrasing for status asides.
+    doing_step: usize,
+    /// Set for active live voice calls so dropping the session clears Core's voice-call prompt state.
+    live_core: Option<Arc<Core>>,
     _task: Task<()>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(core) = &self.live_core {
+            core.clear_voice_call();
+        }
+    }
 }
 
 /// How long the microphone has to be held before letting go sends the turn; a shorter tap
@@ -188,17 +203,34 @@ const NARRATE_AFTER: Duration = Duration::from_secs(2);
 const NARRATE_EVERY: Duration = Duration::from_secs(6);
 
 /// What a call says the agent is doing while it works before replying.
-fn doing(action: Action) -> &'static str {
-    match action {
-        Action::Read => "Reading files",
-        Action::Search => "Searching the code",
-        Action::Command => "Running a command",
-        Action::Edit => "Making changes",
-        Action::Web => "Looking on the web",
-        Action::Agent => "Handing part of this to a helper",
-        Action::Skill => "Loading a skill",
-        Action::Other => "Working on it",
-    }
+fn doing(action: Action, step: usize) -> &'static str {
+    let variants: &[&str] = match action {
+        Action::Read => &[
+            "Checking the files",
+            "Looking at the code",
+            "Reading through the files",
+        ],
+        Action::Search => &[
+            "Searching the codebase",
+            "Looking through the repo",
+            "Tracking that down",
+        ],
+        Action::Command => &[
+            "Running that now",
+            "Running a quick command",
+            "Checking the output",
+        ],
+        Action::Edit => &[
+            "Making those edits",
+            "Updating the files",
+            "Applying the changes",
+        ],
+        Action::Web => &["Checking online", "Looking that up"],
+        Action::Agent => &["Checking with a helper", "Handing part of this off"],
+        Action::Skill => &["Loading a skill", "Pulling in a skill"],
+        Action::Other => &["Working on it", "Still on it", "One moment"],
+    };
+    variants[step % variants.len()]
 }
 
 impl Session {
@@ -282,15 +314,17 @@ impl Session {
         };
         let fresh = self
             .doing
-            .is_none_or(|(last, at)| last != action && at.elapsed() >= NARRATE_EVERY);
+            .is_none_or(|(last, _, at)| last != action && at.elapsed() >= NARRATE_EVERY);
         if !fresh {
             return Ok(());
         }
-        self.doing = Some((action, Instant::now()));
+        let line = doing(action, self.doing_step);
+        self.doing_step = self.doing_step.wrapping_add(1);
+        self.doing = Some((action, line, Instant::now()));
         if self.speak_replies && matches!(self.status, Phase::Waiting | Phase::Synthesizing) {
             self.audio
                 .replies
-                .send(Some(format!("{}.", doing(action))))?;
+                .send(Some(SpokenChunk::aside(format!("{line}."))))?;
         }
         Ok(())
     }
@@ -299,7 +333,7 @@ impl Session {
     pub(in crate::chat::composer) fn doing(&self) -> Option<&'static str> {
         self.doing
             .filter(|_| self.waiting.is_some())
-            .map(|(action, _)| doing(action))
+            .map(|(_, line, _)| line)
     }
 
     /// Whether the microphone has given only silence for a while.
@@ -596,6 +630,9 @@ impl Composer {
             if let Some((session, chat)) = self.voice.as_mut().zip(chat)
                 && !queue
             {
+                if let Some(core) = &session.live_core {
+                    core.set_voice_call(Some(chat.clone()));
+                }
                 session.typed(turn, chat, text);
             }
             cx.notify();
@@ -603,7 +640,8 @@ impl Composer {
             return;
         }
         let settings = &AppState::get(cx).settings;
-        let read = settings.voice.read_typed_replies
+        let read = settings.voice.enabled
+            && settings.voice.read_typed_replies
             && !working
             && !queue
             && self.host.picks_project(cx)
@@ -631,6 +669,9 @@ impl Composer {
         if self.end_voice(cx) {
             return;
         }
+        if !AppState::get(cx).settings.voice.enabled {
+            return;
+        }
         let job = playback.map_or(Job::Conversation, Job::Read);
         self.start_voice_job(job, None, window, cx);
     }
@@ -646,6 +687,9 @@ impl Composer {
             self.end_voice(cx);
             return;
         }
+        if !AppState::get(cx).settings.voice.enabled {
+            return;
+        }
         self.voice = None;
         self.voice_offer = None;
         self.voice_read_id = None;
@@ -653,12 +697,12 @@ impl Composer {
     }
 
     pub(crate) fn end_voice(&mut self, cx: &mut Context<Self>) -> bool {
-        let session = self.voice.take();
+        let mut session = self.voice.take();
         let had = session.is_some();
         if session.as_ref().is_some_and(|s| s.live && s.greeted) {
             chime::Chime::End.play(&AppState::get(cx).settings.voice);
         }
-        self.keep_cut(session.and_then(|s| s.said));
+        self.keep_cut(session.as_mut().and_then(|s| s.said.take()));
         let had = had | self.voice_offer.take().is_some() | self.voice_read_id.take().is_some();
         if had {
             cx.notify();
@@ -753,7 +797,8 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
-        if !missing_packs(&job).is_empty() {
+        let engine = AppState::get(cx).settings.voice.engine;
+        if !missing_packs(&job, engine).is_empty() {
             self.voice_offer = Some(job);
             self.voice_read_id = read_id;
             cx.emit(ChatEvent::VoiceChanged);
@@ -770,6 +815,8 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Drop any prior session before updating Core's live voice-call state.
+        self.voice = None;
         let dictate = matches!(job, Job::Dictate(_));
         let live = matches!(job, Job::Conversation);
         let said = match (&job, &read_id) {
@@ -789,6 +836,12 @@ impl Composer {
                 return;
             }
         };
+        let chat = self.host.chat(cx).map(|c| c.id.clone());
+        let live_core = live.then(|| {
+            let core = Arc::clone(AppState::get(cx).core());
+            core.set_voice_call(chat.clone());
+            core
+        });
         // A call keeps the draft focused too, so a message can be typed instead of said.
         self.focus(window, cx);
         if live {
@@ -820,7 +873,7 @@ impl Composer {
             dictate,
             live,
             reading_message: read_id,
-            chat: self.host.chat(cx).map(|c| c.id.clone()),
+            chat,
             project: self.host.project(cx).map(|p| p.id.clone()),
             waiting,
             status: Phase::Starting,
@@ -837,6 +890,8 @@ impl Composer {
             silent: false,
             speak_replies: true,
             doing: None,
+            doing_step: 0,
+            live_core,
             _task: task,
         });
         cx.notify();
@@ -849,7 +904,14 @@ impl Composer {
         };
         let read_id = self.voice_read_id.take();
         let live = matches!(job, Job::Conversation);
-        self.begin_voice(Job::Install(missing_packs(&job)), None, None, window, cx);
+        let engine = AppState::get(cx).settings.voice.engine;
+        self.begin_voice(
+            Job::Install(missing_packs(&job, engine)),
+            None,
+            None,
+            window,
+            cx,
+        );
         if let Some(session) = &mut self.voice {
             session.live = live;
             session.then = Some(job);
@@ -881,8 +943,9 @@ impl Composer {
                     };
                     chime.play(&AppState::get(cx).settings.voice);
                 }
+                let engine = AppState::get(cx).settings.voice.engine;
                 if let Some(job) = session.then.take()
-                    && missing_packs(&job).is_empty()
+                    && missing_packs(&job, engine).is_empty()
                     && session.active(self, window, cx)
                 {
                     let read_id = session.then_read_id.take();
@@ -910,32 +973,27 @@ impl Session {
     }
 }
 
-pub(super) fn missing_packs(job: &Job) -> Vec<models::Pack> {
-    let needed: &[models::Pack] = match job {
-        Job::Conversation | Job::Test => &[models::Pack::Voices, models::Pack::Recognition],
-        Job::Read(_) | Job::Typed => &[models::Pack::Voices],
+pub(super) fn missing_packs(job: &Job, engine: VoiceEngine) -> Vec<models::Pack> {
+    let voice_pack = models::Pack::for_engine(engine);
+    let needed: Vec<models::Pack> = match job {
+        Job::Conversation => vec![voice_pack, models::Pack::Recognition],
+        Job::Read(_) | Job::Typed => vec![voice_pack],
         Job::Dictate(language) if language != "en" => {
-            &[models::Pack::Recognition, models::Pack::Whisper]
+            vec![models::Pack::Recognition, models::Pack::Whisper]
         }
-        Job::Dictate(_) => &[models::Pack::Recognition],
-        Job::Install(_) => &[],
+        Job::Test | Job::Dictate(_) => vec![models::Pack::Recognition],
+        Job::Install(_) => Vec::new(),
     };
     needed
-        .iter()
-        .copied()
+        .into_iter()
         .filter(|pack| !pack.installed())
         .collect()
 }
 
-pub(super) fn missing_size(job: &Job) -> u32 {
-    use models::Pack;
-    missing_packs(job)
+pub(super) fn missing_size(job: &Job, engine: VoiceEngine) -> u32 {
+    missing_packs(job, engine)
         .into_iter()
-        .map(|pack| match pack {
-            Pack::Voices => 320,
-            Pack::Recognition => 310,
-            Pack::Whisper => 210,
-        })
+        .map(models::Pack::download_mb)
         .sum()
 }
 
@@ -1004,7 +1062,7 @@ impl Session {
                             *said = Said::new(&reply.id);
                         }
                         said.text.push_str(&chunk);
-                        self.audio.replies.send(Some(chunk))?;
+                        self.audio.replies.send(Some(SpokenChunk::reply(chunk)))?;
                     }
                     if done {
                         self.audio.replies.send(None)?;
@@ -1094,6 +1152,9 @@ impl Session {
                         break Ok(false);
                     };
                     self.chat = Some(chat.id.clone());
+                    if let Some(core) = &self.live_core {
+                        core.set_voice_call(self.chat.clone());
+                    }
                     self.waiting = Some(turn);
                     self.status(Phase::Waiting, text);
                     changed_ui = true;
@@ -1128,16 +1189,44 @@ impl Turn {
         }
         self.observed = markdown.len();
         let text = engine::prose(markdown);
-        let remaining = text.strip_prefix(&self.spoken)?;
+        let (remaining, offset) = if let Some(rest) = text.strip_prefix(&self.spoken) {
+            (rest, self.spoken.len())
+        } else if self.spoken.len() >= 2
+            && text.len() >= self.spoken.len()
+            && text.is_char_boundary(self.spoken.len())
+        {
+            let common = self
+                .spoken
+                .bytes()
+                .zip(text.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            if common + 4 >= self.spoken.len() {
+                (&text[self.spoken.len()..], self.spoken.len())
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        };
         let length = if done {
             remaining.len()
         } else {
-            let complete = remaining.split_sentence_bound_indices().last()?.0;
+            let paragraph_end = remaining.rfind("\n\n").map_or(0, |i| i + 2);
+            let sentence_end = remaining
+                .split_sentence_bound_indices()
+                .last()
+                .map_or(0, |(i, _)| i);
+            let complete = paragraph_end.max(sentence_end);
             let pending = &remaining[complete..];
-            complete + engine::phrase_break(pending).unwrap_or_default()
+            if self.spoken.is_empty() && complete == 0 {
+                engine::phrase_break(pending).unwrap_or_default()
+            } else {
+                complete + engine::long_phrase_break(pending).unwrap_or_default()
+            }
         };
         let chunk = &remaining[..length];
-        self.spoken.push_str(chunk);
+        text[..offset + length].clone_into(&mut self.spoken);
         (!chunk.trim().is_empty()).then(|| chunk.to_owned())
     }
 

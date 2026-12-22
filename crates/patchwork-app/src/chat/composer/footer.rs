@@ -377,7 +377,8 @@ impl Composer {
             .as_ref()
             .is_some_and(|v| !v.installing() || self.editor.read(cx).content.is_empty())
             || self.voice_offer.is_some()
-            || (s.empty
+            || (AppState::get(cx).settings.voice.enabled
+                && s.empty
                 && self.editor.read(cx).content.is_empty()
                 && !s.answering
                 && !s.busy

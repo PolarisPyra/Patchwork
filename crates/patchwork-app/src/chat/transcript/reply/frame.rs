@@ -129,49 +129,53 @@ pub(super) fn foot(
         #[cfg(not(feature = "voice"))]
         let read_button: Option<AnyElement> = None;
         #[cfg(feature = "voice")]
-        let read_button = has_text.then(|| {
+        let read_button = {
             let reading = w.composer.read(cx).reading_message_id() == Some(m.id.as_str());
-            let read_id = m.id.clone();
-            let read_label = if reading {
-                "Stop reading"
-            } else {
-                "Read aloud"
-            };
-            patchwork_ui::button(SharedString::from(format!("read-{}", m.id)))
-                .ghost()
-                .small()
-                .accessibility_label(read_label)
-                .h_6()
-                .px_1p5()
-                .rounded(px(patchwork_ui::radius_sm()))
-                .text_color(if reading { t.accent } else { t.text_muted })
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_size(px(fs_xs()))
-                        .child(
-                            quilt::Icon::from(if reading {
-                                IconName::SpeakerSlash
-                            } else {
-                                IconName::SpeakerHigh
-                            })
-                            .size(px(13.)),
-                        )
-                        .child(read_label),
-                )
-                .on_click(cx.listener(move |w, _, window, cx| {
-                    if let Some(text) = w.message(&read_id).map(|m| m.text.clone()) {
-                        let id = read_id.clone();
-                        let composer = w.composer.clone();
-                        window.defer(cx, move |window, cx| {
-                            composer
-                                .update(cx, |c, cx| c.toggle_read_message(id, text, window, cx));
-                        });
-                    }
-                }))
-        });
+            let voice_on = patchwork_client::AppState::get(cx).settings.voice.enabled;
+            (has_text && (voice_on || reading)).then(|| {
+                let read_id = m.id.clone();
+                let read_label = if reading {
+                    "Stop reading"
+                } else {
+                    "Read aloud"
+                };
+                patchwork_ui::button(SharedString::from(format!("read-{}", m.id)))
+                    .ghost()
+                    .small()
+                    .accessibility_label(read_label)
+                    .h_6()
+                    .px_1p5()
+                    .rounded(px(patchwork_ui::radius_sm()))
+                    .text_color(if reading { t.accent } else { t.text_muted })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(fs_xs()))
+                            .child(
+                                quilt::Icon::from(if reading {
+                                    IconName::SpeakerSlash
+                                } else {
+                                    IconName::SpeakerHigh
+                                })
+                                .size(px(13.)),
+                            )
+                            .child(read_label),
+                    )
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        if let Some(text) = w.message(&read_id).map(|m| m.text.clone()) {
+                            let id = read_id.clone();
+                            let composer = w.composer.clone();
+                            window.defer(cx, move |window, cx| {
+                                composer.update(cx, |c, cx| {
+                                    c.toggle_read_message(id, text, window, cx);
+                                });
+                            });
+                        }
+                    }))
+            })
+        };
         out.push(
             div()
                 .flex()

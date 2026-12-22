@@ -52,11 +52,26 @@ pub fn ready_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
         .iter()
         .find(|p| this.settings.window.active_project_id.as_deref() == Some(p.id.as_str()))
         .map_or_else(|| "None yet".to_string(), |p| p.name.clone());
-    let rows = [
+    #[cfg(feature = "voice")]
+    let voice_summary = if this.settings.voice.enabled {
+        let (engine, ..) =
+            crate::chat::composer::voice::models::engine_info(this.settings.voice.engine);
+        let chosen = crate::chat::composer::voice::models::resolve_voice(
+            this.settings.voice.engine,
+            this.settings.voice.gender,
+            &this.settings.voice.reply,
+        );
+        format!("{engine} ({})", chosen.name)
+    } else {
+        "Off".to_owned()
+    };
+    let mut rows = vec![
         ("Agents", agents),
         ("Conversations", describe_import(this.imported)),
         ("Project", project),
     ];
+    #[cfg(feature = "voice")]
+    rows.push(("Voice", voice_summary));
     let list = DescriptionList::new()
         .columns(1)
         .large()
