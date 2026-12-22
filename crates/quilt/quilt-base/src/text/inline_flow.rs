@@ -221,6 +221,9 @@ enum PositionedFragment {
         item_ix: usize,
         origin: gpui::Point<Pixels>,
         size: Size<Pixels>,
+        /// Device-pixel-snapped content line height passed to `StyledText`,
+        /// matching `TextLayout::measurement` so sibling baselines stay aligned.
+        line_height: Pixels,
         source_range: Range<usize>,
         font_size: Pixels,
         text: SharedString,
@@ -305,6 +308,10 @@ enum LineFragmentKind {
     Object(Box<MeasuredInlineObject>),
     Text {
         font_size: Pixels,
+        ascent: Pixels,
+        descent: Pixels,
+        insets_top: Pixels,
+        insets_bottom: Pixels,
         text: SharedString,
         links: Vec<(Range<usize>, LinkMark)>,
         highlights: Vec<(Range<usize>, InlineHighlight)>,
@@ -693,6 +700,7 @@ impl Element for InlineFlow {
                     item_ix,
                     origin,
                     size: fragment_size,
+                    line_height: fragment_line_height,
                     source_range,
                     font_size,
                     text,
@@ -710,7 +718,8 @@ impl Element for InlineFlow {
                     else {
                         continue;
                     };
-                    let (origin, fragment_size, font_size) = (*origin, *fragment_size, *font_size);
+                    let (origin, fragment_size, fragment_line_height, font_size) =
+                        (*origin, *fragment_size, *fragment_line_height, *font_size);
                     let state = frame_state.borrow_mut().fragment_state(text_fragment_count);
                     text_fragment_count += 1;
                     if let Ok(mut state) = state.lock() {
@@ -726,8 +735,7 @@ impl Element for InlineFlow {
                     // wrapped, so this leaf must not wrap independently.
                     let mut fragment_style = text_style.clone();
                     fragment_style.font_size = font_size.into();
-                    fragment_style.line_height =
-                        (fragment_size.height - insets.top - insets.bottom).into();
+                    fragment_style.line_height = fragment_line_height.into();
                     fragment_style.white_space = WhiteSpace::Nowrap;
                     fragment_style.text_align = TextAlign::Left;
                     let element = Inline::new(
@@ -776,9 +784,7 @@ impl Element for InlineFlow {
                                         AvailableSpace::Definite(
                                             fragment_size.width - insets.left - insets.right,
                                         ),
-                                        AvailableSpace::Definite(
-                                            fragment_size.height - insets.top - insets.bottom,
-                                        ),
+                                        AvailableSpace::Definite(fragment_line_height),
                                     ),
                                     window,
                                     cx,
@@ -1261,6 +1267,10 @@ fn layout_measured_flow(
                             item_ix,
                             kind: LineFragmentKind::Text {
                                 font_size: segment_font_size,
+                                ascent: shaped_line.ascent,
+                                descent: shaped_line.descent,
+                                insets_top: insets.top,
+                                insets_bottom: insets.bottom,
                                 text: subtext,
                                 links,
                                 highlights,
@@ -1341,31 +1351,48 @@ fn layout_measured_flow(
             };
         }
 
+        // Snap grown lines (e.g. lines containing taller images or objects) to
+        // device pixels so subsequent lines do not drift onto fractional Y.
+        let line_total = window.pixel_snap(line_ascent + line_descent);
+        line_descent = line_total - line_ascent;
+
         if line_range.is_empty() {
             empty_lines.push((
                 line_range.start,
-                Bounds::new(
-                    point(Pixels::ZERO, y),
-                    size(Pixels::ZERO, line_ascent + line_descent),
-                ),
+                Bounds::new(point(Pixels::ZERO, y), size(Pixels::ZERO, line_total)),
             ));
         }
         lines.push((line_fragments.len(), line_width));
         let mut x = Pixels::ZERO;
         for mut fragment in line_fragments {
             // Give a text run's glyph box equal leading on both sides, as
-            // much as the line allows: its glyphs are painted centered in the
-            // box, so this keeps them on the line's baseline, and a body run
-            // gets exactly the line box. The leading is negative where the
-            // glyphs overflow the line, as a plain text line's do.
-            let leading = match fragment.kind {
-                LineFragmentKind::Text { .. } => (line_ascent - fragment.baseline)
-                    .min(line_descent - (fragment.size.height - fragment.baseline))
-                    .max(-fragment.size.height / 2.),
-                _ => Pixels::ZERO,
+            // much as the line allows, then snap the content line height the
+            // same way GPUI's `TextLayout` will during paint so sibling runs
+            // (such as inline code next to prose) land on the exact same
+            // baseline.
+            let (content_height, baseline_delta) = match fragment.kind {
+                LineFragmentKind::Text {
+                    ascent,
+                    descent,
+                    insets_top,
+                    insets_bottom,
+                    ..
+                } => {
+                    let leading = (line_ascent - fragment.baseline)
+                        .min(line_descent - (fragment.size.height - fragment.baseline))
+                        .max(-fragment.size.height / 2.);
+                    let raw_content_height = (fragment.size.height - insets_top - insets_bottom
+                        + leading * 2.)
+                        .max(Pixels::ZERO);
+                    let content_height = window.pixel_snap(raw_content_height);
+                    let baseline_before = fragment.baseline;
+                    fragment.size.height = content_height + insets_top + insets_bottom;
+                    fragment.baseline =
+                        insets_top + (content_height - ascent - descent) / 2. + ascent;
+                    (content_height, fragment.baseline - baseline_before)
+                }
+                _ => (Pixels::ZERO, Pixels::ZERO),
             };
-            fragment.size.height += leading * 2.;
-            fragment.baseline += leading;
             let baseline_shift = match &fragment.kind {
                 LineFragmentKind::Text {
                     font_size,
@@ -1379,10 +1406,7 @@ fn layout_measured_flow(
                 _ => Pixels::ZERO,
             };
             let origin = point(x, y + line_ascent - fragment.baseline - baseline_shift);
-            let selection_bounds = Bounds::new(
-                point(x, y),
-                size(fragment.size.width, line_ascent + line_descent),
-            );
+            let selection_bounds = Bounds::new(point(x, y), size(fragment.size.width, line_total));
             let positioned = match fragment.kind {
                 LineFragmentKind::Object(object) => PositionedFragment::Object {
                     item_ix: fragment.item_ix,
@@ -1396,10 +1420,12 @@ fn layout_measured_flow(
                     links,
                     highlights,
                     code_background,
+                    ..
                 } => PositionedFragment::Text {
                     item_ix: fragment.item_ix,
                     origin,
                     size: fragment.size,
+                    line_height: content_height,
                     source_range: fragment.source_range,
                     selection_bounds,
                     font_size,
@@ -1407,7 +1433,7 @@ fn layout_measured_flow(
                     links,
                     highlights,
                     code_background: code_background
-                        .map(|code| code.offset(origin + point(Pixels::ZERO, leading))),
+                        .map(|code| code.offset(origin + point(Pixels::ZERO, baseline_delta))),
                 },
                 LineFragmentKind::Image => PositionedFragment::Image {
                     item_ix: fragment.item_ix,
@@ -1420,7 +1446,7 @@ fn layout_measured_flow(
         }
 
         max_width = max_width.max(line_width);
-        y += line_ascent + line_descent;
+        y += line_total;
     }
 
     InlineFlowLayout {
@@ -1453,6 +1479,11 @@ fn code_background(
             window.text_system().cap_height(font, font_size)
         })
         .fold(Pixels::ZERO, Pixels::max);
+    let cap_height = if cap_height > Pixels::ZERO {
+        cap_height
+    } else {
+        shaped_line.ascent * 0.72
+    };
     let vertical_padding = font_size * 0.125 + shaped_line.descent / 2.;
     let color = highlights
         .iter()

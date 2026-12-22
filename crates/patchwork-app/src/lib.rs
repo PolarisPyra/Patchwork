@@ -44,9 +44,8 @@ use futures::StreamExt;
 use futures::FutureExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui::{
-    App, Bounds, Task, Window, WindowHandle, Font, FontStyle, FontWeight, TextRenderingMode,
-    TitlebarOptions, WindowAppearance, WindowBounds, WindowOptions, div, font, prelude::*, px,
-    size,
+    App, Bounds, Task, Window, WindowHandle, Font, FontStyle, FontWeight, TitlebarOptions,
+    WindowAppearance, WindowBounds, WindowOptions, div, font, prelude::*, px, size,
 };
 use quilt_base::Root;
 use patchwork_services::core::Core;
@@ -399,7 +398,6 @@ fn open_workspace(
     patchwork_ui::init_overlays(cx);
     patchwork_ui::init_toasts(cx);
     Root::register_plugin::<window_frame::WindowFrame>(cx, |_, _| window_frame::WindowFrame);
-    cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
     mark(Event::Kit);
     let workspace = mount_workspace(Arc::clone(core), resident, window, cx);
     frame_pacing::trace(window);
@@ -572,12 +570,6 @@ pub fn run() -> i32 {
                     traffic_light_position: Some(gpui::point(px(9.), px(9.))),
                 }),
                 window_decorations: Some(gpui::WindowDecorations::Client),
-                // On Wayland, client decorations already use a transparent swapchain. Keeping
-                // `window_background` transparent avoids two redundant pipeline+swapchain
-                // rebuilds if the compositor briefly sends server-side before client-side
-                // decoration configure events during startup.
-                #[cfg(target_os = "linux")]
-                window_background: gpui::WindowBackgroundAppearance::Transparent,
                 app_owns_titlebar_drag: true,
                 // The launcher entry's name, which a Wayland desktop finds the window's icon by.
                 app_id: Some("dev.patchwork.ade".into()),
