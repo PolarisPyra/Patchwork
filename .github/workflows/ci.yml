@@ -5,6 +5,7 @@ name: CI
 #
 #   changes ─┬─► fmt            (rustfmt)
 #            ├─► clippy         (workspace clippy, Linux desktop)
+#            ├─► clippy-macos   (workspace clippy, macOS desktop; non-blocking because macos-15 runners frequently queue)
 #            ├─► clippy-windows (workspace clippy, Windows desktop: the cfg(windows) code and its lints)
 #            ├─► clippy-android (Android Rust crates for aarch64-linux-android)
 #            ├─► android-host   (Kotlin host through R8, cached Gradle)
@@ -135,6 +136,32 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Lint the Android guest separately on its own target with the Loom platform.
+      - name: Lint workspace
+        run: cargo clippy --workspace --exclude patchwork-android --all-targets -- -D warnings
+
+  clippy-macos:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-workspace-crates: true
+          shared-key: ci-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Lint workspace
         run: cargo clippy --workspace --exclude patchwork-android --all-targets -- -D warnings
 
@@ -284,7 +311,7 @@ jobs:
           fi
 
   prune-caches:
-    needs: [clippy, clippy-windows, clippy-android, android-host]
+    needs: [clippy, clippy-macos, clippy-windows, clippy-android, android-host]
     if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
