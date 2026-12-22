@@ -226,12 +226,12 @@ fn ps(which: &[&str]) -> Option<Vec<Process>> {
             .filter_map(|line| {
                 let mut parts = line.split_whitespace();
                 let pid = parts.next()?.parse().ok()?;
-                let ppid = parts.next()?.parse().ok()?;
+                let parent_pid = parts.next()?.parse().ok()?;
                 let state = parts.next()?;
                 let started = parts.collect::<Vec<_>>().join(" ");
                 (!state.starts_with('Z')).then_some(Process {
                     pid,
-                    ppid,
+                    ppid: parent_pid,
                     sid: 0,
                     started,
                 })
