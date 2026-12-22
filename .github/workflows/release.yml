@@ -37,7 +37,7 @@ name: Release
 
 run-name: >-
   ${{
-    (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'Desktop nightly'
+    (github.event.schedule == '13 3 * * *' || inputs.mode == 'nightly') && 'Desktop nightly'
     || inputs.mode == 'preview' && 'Desktop preview'
     || inputs.mode == 'withdraw' && format('Withdraw {0}', inputs.version)
     || inputs.mode == 'hotfix' && format('Hotfix {0}', inputs.branch || 'branch')
@@ -50,7 +50,7 @@ run-name: >-
 
 on:
   schedule:
-    - cron: "27 5 * * *"
+    - cron: "13 3 * * *"
     - cron: "0 16 * * 2"
   push:
     # Preview tags (YY.M.N-pre.K) are pushed by the run that publishes them.
@@ -94,7 +94,7 @@ permissions:
 concurrency:
   group: >-
     release-${{
-      (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'nightly' ||
+      (github.event.schedule == '13 3 * * *' || inputs.mode == 'nightly') && 'nightly' ||
       inputs.mode == 'preview' && 'preview' ||
       (github.ref_type == 'tag' || github.event.schedule == '0 16 * * 2' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'hotfix' || inputs.mode == 'withdraw')))
       && (github.ref_type == 'tag' && github.ref_name || 'publish')
@@ -169,7 +169,7 @@ jobs:
         id: source
         env:
           MODE: ${{ inputs.mode || 'release' }}
-          CHANNEL: ${{ (github.event.schedule == '27 5 * * *' || inputs.mode == 'nightly') && 'nightly' || inputs.mode == 'preview' && 'preview' || '' }}
+          CHANNEL: ${{ (github.event.schedule == '13 3 * * *' || inputs.mode == 'nightly') && 'nightly' || inputs.mode == 'preview' && 'preview' || '' }}
           WEEKLY: ${{ github.event.schedule == '0 16 * * 2' }}
           SOURCE: ${{ inputs.source || 'preview' }}
           HOTFIX_BRANCH: ${{ inputs.branch }}
@@ -643,6 +643,7 @@ jobs:
         with:
           ref: main
           path: main
+          fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
       - name: Tag the commit
         run: |
@@ -673,6 +674,9 @@ jobs:
           # own release. Nightlies replace the nightly release's files each night, so theirs go to the
           # month's nightly-helpers-YYYYMM release, named after the version: a month of nightlies is
           # 7 files a night, well under a release's 1000.
+          gh release view "$CHANNEL" > /dev/null 2>&1 \
+            || gh release create "$CHANNEL" --verify-tag --prerelease --latest=false --title "${CHANNEL^}" \
+              --notes "The ${CHANNEL^} channel's update manifest and the files it names."
           if [ "$CHANNEL" = preview ]; then
             gh release view "$VERSION" > /dev/null 2>&1 \
               || gh release create "$VERSION" --verify-tag --prerelease --latest=false --title "Patchwork $VERSION" \
@@ -690,12 +694,52 @@ jobs:
                 --notes "The SSH host helpers of each nightly built this month, kept so every nightly can fetch its own."
             gh release upload "$archive" --clobber ../archive/*
             gh release upload nightly --clobber "${files[@]}"
+            gh release edit nightly \
+              --title "Nightly ($VERSION)" \
+              --notes-file <(printf 'Nightly build of %s (%s UTC). Settings → About → Updates → Nightly follows these builds.\n\n' "$SHA" "$(date -u +'%Y-%m-%d %H:%M')"; cat "$RUNNER_TEMP/notes.md")
           fi
-          gh release view "$CHANNEL" > /dev/null 2>&1 \
-            || gh release create "$CHANNEL" --verify-tag --prerelease --latest=false --title "${CHANNEL^}" \
-              --notes "The ${CHANNEL^} channel's update manifest and the files it names."
           gh release upload "$CHANNEL" --clobber latest.json latest.json.minisig
           echo "Published $VERSION to the ${CHANNEL^} channel" >> "$GITHUB_STEP_SUMMARY"
+
+      # Keep Nightly from falling behind a newer Preview built from main.
+      - name: Point the Nightly channel at the preview
+        if: needs.notes.outputs.channel == 'preview'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          gh release view nightly --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || { echo "There is no Nightly channel yet."; exit 0; }
+          mkdir -p "$RUNNER_TEMP/nightly"
+          current=$(gh release download nightly --repo "$GITHUB_REPOSITORY" -p latest.json -O - | jq -r .tag_name)
+          git -C main fetch -q origin "$SHA" 2> /dev/null || true
+          git -C main fetch -q origin tag nightly 2> /dev/null || true
+          nightly_sha=$(git -C main rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
+          if [ -n "$nightly_sha" ] && ! git -C main merge-base --is-ancestor "$nightly_sha" "$SHA"; then
+            echo "Nightly is on $current ($nightly_sha), which has commits not in $VERSION ($SHA)."
+            exit 0
+          fi
+          newest=$(printf '%s\n' "$VERSION" "$current" | sed 's/-/~/g' | sort -V | sed 's/~/-/g' | tail -n 1)
+          if [ "$newest" != "$VERSION" ]; then
+            echo "Nightly is on $current, ahead of $VERSION."
+            exit 0
+          fi
+          key=$(sed -n "s/^key='\(.*\)'$/\1/p" site/install.sh)
+          jq '.channel = "nightly"' release/latest.json > "$RUNNER_TEMP/nightly/latest.json"
+          (
+            cd "$RUNNER_TEMP/nightly"
+            "$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" latest.json > /dev/null
+            base64 -d latest.json.sig > latest.json.minisig
+            minisign -Vq -P "$key" -m latest.json -x latest.json.minisig
+          )
+          gh release upload nightly --repo "$GITHUB_REPOSITORY" --clobber \
+            "$RUNNER_TEMP/nightly/latest.json" "$RUNNER_TEMP/nightly/latest.json.minisig"
+          gh release edit nightly --repo "$GITHUB_REPOSITORY" \
+            --title "Nightly ($VERSION)" \
+            --notes-file <(printf 'Nightly currently tracks Preview %s (%s, %s UTC). Settings → About → Updates → Nightly follows these builds.\n\n' "$VERSION" "$SHA" "$(date -u +'%Y-%m-%d %H:%M')"; cat "$RUNNER_TEMP/notes.md")
+          git -C main push --force origin "$SHA:refs/tags/nightly"
 
   windows:
     needs: notes
@@ -1266,6 +1310,50 @@ jobs:
           gh release upload preview --repo "$GITHUB_REPOSITORY" --clobber \
             "$RUNNER_TEMP/preview/latest.json" "$RUNNER_TEMP/preview/latest.json.minisig"
           git -C main push --force origin "$SHA:refs/tags/preview"
+
+      # Nightly users move to a Stable release only when it contains everything already in Nightly.
+      - name: Point the Nightly channel at the release
+        if: steps.release.outputs.latest == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          gh release view nightly --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || { echo "There is no Nightly channel yet."; exit 0; }
+          mkdir -p "$RUNNER_TEMP/nightly"
+          current=$(gh release download nightly --repo "$GITHUB_REPOSITORY" -p latest.json -O - | jq -r .tag_name)
+          git -C main fetch -q origin "$SHA" 2> /dev/null || true
+          git -C main fetch -q origin tag nightly 2> /dev/null || true
+          nightly_sha=$(git -C main rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
+          if [ -n "$nightly_sha" ] && ! git -C main merge-base --is-ancestor "$nightly_sha" "$SHA"; then
+            echo "Nightly is on $current ($nightly_sha), which has commits not in $VERSION ($SHA)."
+            if [ "${current%%-*}" = "$VERSION" ]; then
+              echo "Nightly's base version collides with $VERSION; dispatching a fresh Nightly from main."
+              gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=nightly || true
+            fi
+            exit 0
+          fi
+          if [ "$(printf '%s\n' "$VERSION" "${current%%-*}" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            echo "Nightly is on $current, ahead of $VERSION."
+            exit 0
+          fi
+          key=$(sed -n 's/^const SIGNING_KEY: &str = "\(.*\)";$/\1/p' \
+            "$GITHUB_WORKSPACE/crates/patchwork-services/src/lifecycle/updates/release.rs")
+          jq '.channel = "nightly"' "$GITHUB_WORKSPACE/release/latest.json" > "$RUNNER_TEMP/nightly/latest.json"
+          (
+            cd "$RUNNER_TEMP/nightly"
+            "$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" latest.json > /dev/null
+            base64 -d latest.json.sig > latest.json.minisig
+            minisign -Vq -P "$key" -m latest.json -x latest.json.minisig
+          )
+          gh release upload nightly --repo "$GITHUB_REPOSITORY" --clobber \
+            "$RUNNER_TEMP/nightly/latest.json" "$RUNNER_TEMP/nightly/latest.json.minisig"
+          gh release edit nightly --repo "$GITHUB_REPOSITORY" \
+            --title "Nightly ($VERSION)" \
+            --notes-file <(printf 'Nightly currently tracks Stable %s (%s, %s UTC). Settings → About → Updates → Nightly follows these builds.\n\n' "$VERSION" "$SHA" "$(date -u +'%Y-%m-%d %H:%M')"; cat "$RUNNER_TEMP/notes/notes.md")
+          git -C main push --force origin "$SHA:refs/tags/nightly"
 
       - name: Refresh the website's release tag
         if: steps.release.outputs.latest == 'true'
