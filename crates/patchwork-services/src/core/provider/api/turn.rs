@@ -68,7 +68,7 @@ pub fn bridge_request(spec: &TurnSpec) -> String {
     let mut tools = if spec.dispatcher {
         Vec::new()
     } else {
-        mcp::turn_tools()
+        mcp::all_turn_tools()
     };
     tools.extend(mcp::own_turn_tools(spec.chat_id));
     let command =

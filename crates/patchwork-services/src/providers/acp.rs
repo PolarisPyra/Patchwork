@@ -3,14 +3,17 @@
 //! Defines the table of ACP agents (Qwen Code, Kimi Code, Auggie), their binary lookup, version
 //! checks, command remapping, and model/mode config option normalization.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use crate::providers::core::{
     AgentKind, AgentStatus, Logo, ModelOption, find_binary, is_older, located_or,
 };
 use crate::platform::Locked;
-use crate::platform::files::paths::home_dir;
+use crate::platform::files::dirs::dirs as platform_dirs;
+use crate::platform::files::paths::{home_dir, write_private};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// How Patchwork runs, installs and updates one ACP agent CLI.
@@ -127,8 +130,76 @@ pub const SPECS: [AcpSpec; 3] = [
 /// Marks a config option synthesized from an older session result's `models` or `modes`.
 pub const LEGACY: &str = "patchworkLegacy";
 
+/// Disk cache of the models each ACP agent last offered, so pickers show them after restart.
+const MODELS_CACHE_FILE: &str = "acp-models.json";
+
+#[derive(Serialize, Deserialize)]
+struct StoredModel {
+    id: String,
+    label: String,
+}
+
 /// The models each agent's last session offered, which it lists only inside a session.
-static OFFERED: Mutex<Vec<(AgentKind, Vec<ModelOption>)>> = Mutex::new(Vec::new());
+static OFFERED: OnceLock<Mutex<BTreeMap<String, Vec<ModelOption>>>> = OnceLock::new();
+
+fn cache_key(kind: AgentKind) -> Option<&'static str> {
+    match kind {
+        AgentKind::Qwen => Some("qwen"),
+        AgentKind::Kimi => Some("kimi"),
+        AgentKind::Auggie => Some("auggie"),
+        AgentKind::Antigravity => Some("antigravity"),
+        _ => None,
+    }
+}
+
+fn cache_path() -> PathBuf {
+    platform_dirs().cache.join(MODELS_CACHE_FILE)
+}
+
+fn offered() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<ModelOption>>> {
+    OFFERED
+        .get_or_init(|| {
+            let saved: BTreeMap<String, Vec<StoredModel>> = std::fs::read_to_string(cache_path())
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+            let restored = saved
+                .into_iter()
+                .map(|(k, list)| {
+                    let models = list
+                        .into_iter()
+                        .map(|m| ModelOption::listed(m.id, m.label))
+                        .collect();
+                    (k, models)
+                })
+                .collect();
+            Mutex::new(restored)
+        })
+        .locked()
+}
+
+fn save_offered(map: &BTreeMap<String, Vec<ModelOption>>) {
+    let stored: BTreeMap<&String, Vec<StoredModel>> = map
+        .iter()
+        .map(|(k, list)| {
+            let items = list
+                .iter()
+                .filter_map(|m| {
+                    m.id.as_ref().map(|id| StoredModel {
+                        id: id.clone(),
+                        label: m.label.clone(),
+                    })
+                })
+                .collect();
+            (k, items)
+        })
+        .collect();
+    if let Ok(json) = serde_json::to_string_pretty(&stored)
+        && let Err(e) = write_private(&cache_path(), &json)
+    {
+        log::warn!(error:% = e; "could not save ACP models cache: {{error}}");
+    }
+}
 
 /// `kind`'s spec, when it is one of the listed ACP agents.
 #[must_use]
@@ -283,20 +354,24 @@ pub fn remember_models(kind: AgentKind, config: &Value) {
     if models.is_empty() {
         return;
     }
-    let mut offered = OFFERED.locked();
-    offered.retain(|(k, _)| *k != kind);
-    offered.push((kind, models));
+    let Some(key) = cache_key(kind) else {
+        return;
+    };
+    let mut map = offered();
+    if map.get(key).is_some_and(|prev| *prev == models) {
+        return;
+    }
+    map.insert(key.to_string(), models);
+    save_offered(&map);
 }
 
 /// The models `kind`'s last session offered.
 #[must_use]
 pub fn models(kind: AgentKind) -> Vec<ModelOption> {
-    OFFERED
-        .locked()
-        .iter()
-        .find(|(k, _)| *k == kind)
-        .map(|(_, models)| models.clone())
-        .unwrap_or_default()
+    let Some(key) = cache_key(kind) else {
+        return Vec::new();
+    };
+    offered().get(key).cloned().unwrap_or_default()
 }
 
 /// The environment each listed agent's turn runs with, by kind.

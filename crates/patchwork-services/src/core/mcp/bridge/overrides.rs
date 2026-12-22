@@ -36,14 +36,31 @@ pub fn opencode_config(chat_id: &str) -> Option<Value> {
     }}}))
 }
 
-/// Patchwork's own server as an ACP `mcpServers` list, for the agent of `chat_id`. Empty when
-/// it cannot be reached. The agent finds the servers it shares in its own config.
+/// Patchwork's own server and enabled external Patchwork MCP servers as an ACP `mcpServers`
+/// list, for the agent of `chat_id`. Empty when Patchwork's relay cannot be reached.
 #[must_use]
 pub fn acp_servers(chat_id: &str) -> Value {
     let Some((exe, args)) = own_server(chat_id) else {
         return Value::Array(Vec::new());
     };
-    serde_json::json!([{"name": mcp::OWN_SERVER, "command": exe, "args": args, "env": []}])
+    let mut servers = vec![serde_json::json!({
+        "name": mcp::OWN_SERVER,
+        "command": exe,
+        "args": args,
+        "env": [],
+    })];
+    if let Some(relay) = mcp::own_relay_file() {
+        let relay = relay.display().to_string();
+        for name in crate::core::mcp::client::relay_server_names() {
+            servers.push(serde_json::json!({
+                "name": name,
+                "command": exe,
+                "args": [mcp::PROXY_ARG, relay, name],
+                "env": [],
+            }));
+        }
+    }
+    Value::Array(servers)
 }
 
 /// Builds the arguments that give a CLI turn Patchwork's MCP server.

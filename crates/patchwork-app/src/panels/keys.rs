@@ -83,6 +83,9 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                 window.focus(&this.focus, cx);
                 cx.stop_propagation();
                 cx.notify();
+            } else if e.keystroke.key == "escape" && !this.covered(cx) && this.canvas.is_some() {
+                this.close_canvas(cx);
+                cx.stop_propagation();
             }
         }))
         // With nothing in particular focused, such as after a click on the chat, Space opens
@@ -162,9 +165,16 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
                     cx.propagate();
                     return;
                 }
-                // The whole chat is more than is drawn: it copies as its transcript, in the plain
-                // text a drag over it copies.
-                let text = crate::row_menu::chat_text(chat);
+                // The whole chat is more than is drawn: it copies as its transcript in Markdown
+                // by default, or plain text when plain-text copy is enabled in Settings.
+                let text = if patchwork_client::AppState::get(cx)
+                    .settings
+                    .copy_as_plain_text
+                {
+                    crate::row_menu::chat_text(chat)
+                } else {
+                    crate::row_menu::chat_markdown(chat)
+                };
                 patchwork_ui::text::selection::select_all(text, window, cx);
             },
         ))
@@ -224,7 +234,9 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         )
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::CloseChatTab, _, cx| {
-                if let Some(id) = this.chat.as_ref().map(|c| c.id.clone()) {
+                if let Some(id) = this.chat.as_ref().map(|c| c.id.clone())
+                    && !this.is_tab_pinned(&id)
+                {
                     this.close_tab(&id, cx);
                 }
             }),

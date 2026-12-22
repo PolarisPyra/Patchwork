@@ -53,7 +53,6 @@ pub struct TranscriptView {
     pub user: UserState,
     pub checks: ChecksState,
     pub(crate) kept: LruCache<String, Kept>,
-    pub(crate) keep_out: bool,
     /// Scrolls the list while a selection is dragged past its edges.
     pub(crate) drag_scroll: DragScroll,
     /// The pictures this chat's rows decoded, freed with it when another chat takes the list.
@@ -64,6 +63,13 @@ pub(crate) struct Kept {
     list: TranscriptList,
     rows: Vec<Row>,
     pieces: Vec<Pieces>,
+    open_folds: HashSet<String>,
+    open_steps: HashSet<String>,
+    whole_outputs: HashMap<String, String>,
+    open_work: HashSet<String>,
+    open_agents: HashSet<String>,
+    open_reviews: HashSet<String>,
+    user_expanded: HashSet<String>,
 }
 
 const KEPT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(5);
@@ -95,16 +101,13 @@ impl TranscriptView {
             user: UserState::default(),
             checks: ChecksState::default(),
             kept: LruCache::new(KEPT),
-            keep_out: false,
             drag_scroll: DragScroll::default(),
             images: RetainAllImageCache::new(cx),
         }
     }
 
     pub(crate) fn resume(&mut self, id: &str) -> bool {
-        let keep = !std::mem::take(&mut self.keep_out);
         if let Some(from) = self.rows.0.take()
-            && keep
             && from != id
         {
             self.kept.put(
@@ -116,8 +119,23 @@ impl TranscriptView {
                     ),
                     rows: std::mem::take(&mut self.rows.1),
                     pieces: std::mem::take(&mut self.pieces),
+                    open_folds: std::mem::take(&mut self.open_folds),
+                    open_steps: std::mem::take(&mut self.open_steps),
+                    whole_outputs: std::mem::take(&mut self.whole_outputs),
+                    open_work: std::mem::take(&mut self.open_work),
+                    open_agents: std::mem::take(&mut self.open_agents),
+                    open_reviews: std::mem::take(&mut self.open_reviews),
+                    user_expanded: std::mem::take(&mut self.user.expanded),
                 },
             );
+        } else {
+            self.open_folds.clear();
+            self.open_steps.clear();
+            self.whole_outputs.clear();
+            self.open_work.clear();
+            self.open_agents.clear();
+            self.open_reviews.clear();
+            self.user.expanded.clear();
         }
         let Some((chat_id, k)) = self.kept.pop_entry(id) else {
             return false;
@@ -125,6 +143,13 @@ impl TranscriptView {
         self.list = k.list;
         self.rows = (Some(chat_id), k.rows);
         self.pieces = k.pieces;
+        self.open_folds = k.open_folds;
+        self.open_steps = k.open_steps;
+        self.whole_outputs = k.whole_outputs;
+        self.open_work = k.open_work;
+        self.open_agents = k.open_agents;
+        self.open_reviews = k.open_reviews;
+        self.user.expanded = k.user_expanded;
         true
     }
 }

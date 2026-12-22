@@ -88,6 +88,8 @@ pub(in crate::core::orchestration) struct Turn {
     pub(in crate::core::orchestration) sent_context: bool,
     /// The chat's access mode, changed live when the user switches it mid-turn.
     pub(in crate::core::orchestration) mode: Arc<Mutex<AccessMode>>,
+    /// Shared with [`RunningTurn::stale`] so steers do not reuse a process that needs a restart.
+    pub(in crate::core::orchestration) stale: Arc<AtomicBool>,
     pub(in crate::core::orchestration) effort: Option<String>,
     pub(in crate::core::orchestration) compact_window: Arc<AtomicU64>,
     /// The model and effort for the next reply, which `model` and `effort` were at launch.
@@ -182,10 +184,11 @@ impl Turn {
             compacting: Arc::clone(&self.compacting),
             cancelling: Arc::clone(&self.cancelling),
             mode: Arc::clone(&self.mode),
+            launched_full_access: *self.mode.locked() == AccessMode::FullAccess,
             settings: Arc::clone(&self.settings),
             compact_window: Arc::clone(&self.compact_window),
             wake: self.wake.clone(),
-            stale: AtomicBool::new(false),
+            stale: Arc::clone(&self.stale),
             root: self.root.clone(),
             attribution: Arc::clone(&self.attribution),
             user_env: self.user_env.clone(),

@@ -106,12 +106,14 @@ impl Core {
             }
             Ok(None) => Ok(path.to_owned()),
             Err(e) => {
-                log::warn!(error:% = e; "could not make the task's worktree, so it works in the project: {{error}}");
-                // Kept, so the task shows it edits the project's own folder.
-                if let Err(e) = self.store.set_state(&failed_key(&chat.id), &e.to_string()) {
-                    log::warn!(error:% = e; "could not keep why a task has no worktree: {{error}}");
+                log::warn!(error:% = e; "could not make the task's worktree: {{error}}");
+                if let Err(err) = self.store.set_state(&failed_key(&chat.id), &e.to_string()) {
+                    log::warn!(error:% = err; "could not keep why a task has no worktree: {{error}}");
                 }
-                Ok(path.to_owned())
+                Err(format!(
+                    "Could not create a worktree for this task: {e}. Switch the project to edit in place if you want to run directly in the project folder."
+                )
+                .into())
             }
         }
     }

@@ -50,12 +50,44 @@ pub fn turn_args(spec: &TurnSpec) -> Vec<String> {
     if let Some(acp) = acp::spec(spec.agent) {
         return acp.args.iter().map(|a| (*a).to_string()).collect();
     }
-    // Full Access runs as agy's "auto" mode with Patchwork answering what agy still asks, so the
-    // mode can change in the session without a new process.
+    // Full Access needs `--dangerously-skip-permissions`: `agy`'s "auto" mode runs shell commands
+    // inside its terminal sandbox, whereas this flag disables both permission prompts and the
+    // terminal sandbox while still running Patchwork's PreToolUse hook.
     let mut args: Vec<String> = ["acp", "--stdio"].map(String::from).into();
+    if spec.mode == AccessMode::FullAccess {
+        args.push("--dangerously-skip-permissions".into());
+    }
     // Patchwork's permission hook (for deny rules even in FullAccess) and the user's hooks.
+    let mut added_dirs = std::collections::HashSet::new();
     if let Some(dir) = crate::core::provider::hooks::antigravity_dir(spec) {
         args.push(format!("--add-dir={}", dir.display()));
+        added_dirs.insert(dir);
+    }
+    // External folders attached at turn start join agy's workspace explicitly.
+    if spec.host.is_none() {
+        let root = (!spec.root.is_empty()).then(|| {
+            std::fs::canonicalize(spec.root).unwrap_or_else(|_| std::path::PathBuf::from(spec.root))
+        });
+        for attachment in spec
+            .attachments
+            .iter()
+            .filter(|a| a.kind == AttachmentKind::Folder)
+        {
+            let path = std::path::PathBuf::from(&attachment.path);
+            if !path.is_dir() {
+                continue;
+            }
+            let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if root
+                .as_ref()
+                .is_some_and(|root| canonical.starts_with(root))
+            {
+                continue;
+            }
+            if added_dirs.insert(canonical) {
+                args.push(format!("--add-dir={}", path.display()));
+            }
+        }
     }
     args
 }
@@ -224,9 +256,9 @@ pub fn configure(session_id: &str, wanted: Wanted<'_>, config: &Value) -> Vec<St
             }
         };
         Some(match wanted.mode {
-            AccessMode::FullAccess | AccessMode::Auto => offered("auto"),
+            AccessMode::Auto => offered("auto"),
             AccessMode::AutoAcceptEdits => offered("accept-edits"),
-            AccessMode::Supervised => "default",
+            AccessMode::FullAccess | AccessMode::Supervised => "default",
         })
     } else {
         acp::spec(wanted.agent)

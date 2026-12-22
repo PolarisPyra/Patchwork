@@ -420,7 +420,9 @@ fn mount_workspace(
     if core.state(canvas::LAYOUT_KEY).as_deref() == Some("split") {
         cx.set_global(canvas::Layout(crate::canvas::DiffMode::Split));
     }
-    crate::settings::show_app_icon(&core.settings(), cx);
+    let settings = core.settings();
+    crate::settings::show_app_icon(&settings, cx);
+    patchwork_ui::text::markdown::set_copy_as_plain_text(settings.copy_as_plain_text, cx);
     cx.set_prompt_builder(theme::prompt_dialog);
     let quitting_app = Arc::new(AtomicBool::new(false));
     let quit_action = Arc::clone(&quitting_app);

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use gpui::{App, EventEmitter};
 use patchwork_domain::chats::Chat;
 use patchwork_client::local::core::orchestration::changes::turn_files::TurnFileState;
-use patchwork_client::local::core::source_control::{DiffSide, FileChange};
+use patchwork_client::local::core::source_control::{DiffSide, FileChange, FileRevision};
 
 use crate::source_control::ChangesView;
 
@@ -67,6 +67,13 @@ pub enum SourceControlEvent {
         path: String,
         /// The commit the diff starts at.
         since: String,
+    },
+    /// Open what `revision` changed in `path`.
+    OpenCommitFile {
+        /// The changed file.
+        path: String,
+        /// The commit whose diff of `path` to show.
+        revision: FileRevision,
     },
     /// Stop narrowing the list to a reply's files.
     ClearChangeFocus,

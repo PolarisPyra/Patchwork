@@ -81,7 +81,7 @@ pub(crate) fn prompt_text(text: &str, attachments: &[Attachment]) -> String {
             let kind = match a.kind {
                 AttachmentKind::Image => "image",
                 AttachmentKind::File => "file",
-                AttachmentKind::Folder => "folder",
+                AttachmentKind::Folder => "folder, attached intentionally by the user",
             };
             format!("- {} ({kind})", a.path)
         })

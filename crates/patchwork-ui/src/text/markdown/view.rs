@@ -23,6 +23,23 @@ use crate::icons::{IconName, icon};
 use crate::text::links::{chat_link, clickable, open_link, system_path};
 use crate::text::selection::{Owner, claim};
 
+/// Whether copying from Markdown views writes plain text instead of Markdown.
+#[derive(Default)]
+struct CopyAsPlainText(bool);
+
+impl Global for CopyAsPlainText {}
+
+/// Sets whether copying from Markdown views writes plain text instead of Markdown.
+pub fn set_copy_as_plain_text(plain: bool, cx: &mut App) {
+    cx.set_global(CopyAsPlainText(plain));
+}
+
+/// Whether copying from Markdown views writes plain text instead of Markdown.
+#[must_use]
+pub fn copy_as_plain_text(cx: &App) -> bool {
+    cx.try_global::<CopyAsPlainText>().is_some_and(|g| g.0)
+}
+
 /// Markdown drawn by quilt-base's text view: selectable, its code highlighted, its links opening
 /// files in the file panel and addresses in the browser.
 ///
@@ -105,12 +122,7 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let source = if self.chips {
-            std::borrow::Cow::Borrowed(self.source.as_ref())
-        } else {
-            file_links::marked(&self.source)
-        };
-        let state = state_for(&self.key, &source, self.chips, cx);
+        let state = state_for(&self.key, self.source.as_ref(), self.chips, cx);
         let t = *theme(cx);
         let style = style_of(&t, window.text_style().color);
         let extensions = extensions(self.chips, cx);
@@ -127,11 +139,18 @@ impl RenderOnce for Markdown {
             .child(
                 TextView::new(&state)
                     .selectable(true)
-                    // A copy takes the text as it reads, without the Markdown it is written in.
-                    .selection_format(SelectionFormat::Plain)
+                    // User messages are pre-escaped for chip rendering and always copy as the
+                    // text the user typed; assistant Markdown copies Markdown by default unless
+                    // plain-text copy is turned on in Settings.
+                    .selection_format(if self.chips || copy_as_plain_text(cx) {
+                        SelectionFormat::Plain
+                    } else {
+                        SelectionFormat::SourceAcrossStyles
+                    })
                     .style(style)
-                    .code_block_actions(move |block, _, cx| {
-                        code_actions(block, self.reply.as_ref(), cx)
+                    .code_block_actions({
+                        let key = self.key.clone();
+                        move |block, _, cx| code_actions(&key, block, self.reply.as_ref(), cx)
                     })
                     .on_link_click(|url, _, window, cx| open_link(url, window, cx))
                     .link(|link, _| kept_link(link))
@@ -178,9 +197,19 @@ fn style_of(t: &Theme, color: Hsla) -> TextViewStyle {
 }
 
 /// What a code block's corner shows: its language and a copy button.
-fn code_actions(block: &CodeBlock, reply: Option<&CodeReply>, cx: &mut App) -> gpui::Div {
+fn code_actions(
+    key: &SharedString,
+    block: &CodeBlock,
+    reply: Option<&CodeReply>,
+    cx: &mut App,
+) -> gpui::Div {
     let t = theme(cx);
     let code = block.code();
+    let id = hash_of(&(
+        key.as_ref(),
+        block.span.map(|s| (s.start, s.end)),
+        code.as_ref(),
+    ));
     div()
         .flex()
         .items_center()
@@ -190,7 +219,7 @@ fn code_actions(block: &CodeBlock, reply: Option<&CodeReply>, cx: &mut App) -> g
         .child(super::inspector::expand(
             code.clone(),
             code_label(block.lang().as_deref()),
-            hash_of(&code),
+            id,
         ))
         .child(code_label(block.lang().as_deref()))
         .when_some(reply, |row, handler| {
@@ -198,7 +227,7 @@ fn code_actions(block: &CodeBlock, reply: Option<&CodeReply>, cx: &mut App) -> g
             let source = code.clone();
             let lang = block.lang();
             row.child(
-                crate::buttons::button(ElementId::from(("reply-code", hash_of(&code))))
+                crate::buttons::button(ElementId::from(("reply-code", id)))
                     .icon(crate::icons::IconName::Quotes)
                     .ghost()
                     .xsmall()
@@ -206,7 +235,7 @@ fn code_actions(block: &CodeBlock, reply: Option<&CodeReply>, cx: &mut App) -> g
             )
         })
         .child(
-            Clipboard::new(ElementId::from(("copy-code", hash_of(&code))))
+            Clipboard::new(ElementId::from(("copy-code", id)))
                 .value(code)
                 .accessibility_label("Copy code"),
         )
@@ -384,17 +413,16 @@ impl MarkdownPlugin for FileLinks {
     fn parse(
         &self,
         node: &markdown_ast::Node,
-        cx: &MarkdownParseContext<'_>,
+        _cx: &MarkdownParseContext<'_>,
     ) -> Option<MarkdownNode> {
         let markdown_ast::Node::InlineCode(code) = node else {
             return None;
         };
         let url = code.value.strip_prefix(file_links::MARK)?;
-        let source = cx.node_source(node).unwrap_or_default().to_owned();
         Some(
             MarkdownNode::new("file-link", SharedString::from(url.to_owned()))
                 .text("")
-                .markdown(source),
+                .markdown(""),
         )
     }
 
@@ -408,7 +436,10 @@ impl MarkdownPlugin for FileLinks {
         let url = node.data::<SharedString>()?.clone();
         let side = (f32::from(context.font_size()) + 3.).round();
         let element = div()
-            .id(ElementId::from(("file-link", hash_of(node.as_markdown()))))
+            .id(ElementId::from((
+                "file-link",
+                hash_of(&(&url, node.source_range())),
+            )))
             .flex()
             .items_center()
             .h(context.line_height())
@@ -470,7 +501,10 @@ fn draw_svg(node: &MarkdownNode, _: &mut Window, cx: &mut App) -> AnyElement {
     let t = theme(cx);
     let source = drawing.source.clone();
     div()
-        .id(ElementId::from(("drawing", hash_of(&drawing.source))))
+        .id(ElementId::from((
+            "drawing",
+            hash_of(&(&drawing.source, node.source_range())),
+        )))
         .role(Role::Image)
         .aria_label("Drawing")
         .flex()
@@ -487,9 +521,9 @@ fn draw_svg(node: &MarkdownNode, _: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// A stable number for `text`, to tell elements apart by what they hold.
-fn hash_of(text: &str) -> usize {
+/// A stable number for `value`, to tell elements apart by what they hold.
+fn hash_of<T: Hash + ?Sized>(value: &T) -> usize {
     let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
+    value.hash(&mut hasher);
     hasher.finish() as usize
 }

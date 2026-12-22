@@ -29,11 +29,11 @@ const COLLAPSED_HEIGHT: f32 = 416.;
 /// The plans expanded, by card.
 #[derive(Default)]
 pub struct ProposedPlans {
-    expanded: HashSet<String>,
+    pub(crate) expanded: HashSet<String>,
 }
 
 /// The plan without its title heading, and without a "Summary" heading right after it.
-fn plan_body(markdown: &str) -> String {
+pub(crate) fn plan_body(markdown: &str) -> String {
     let is_heading = |line: &str| {
         let rest = line.trim_start_matches(' ');
         let hashes = rest.len() - rest.trim_start_matches('#').len();
@@ -204,7 +204,12 @@ fn plan_menu(title: String, text: String, cx: &Context<Workspace>) -> Vec<Choice
     let this = cx.entity().downgrade();
     vec![
         Choice::new("Copy", move |_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+            let text = if AppState::get(cx).settings.copy_as_plain_text {
+                patchwork_ui::text::markdown::plain_text(&copy)
+            } else {
+                copy.clone()
+            };
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         })
         .icon(IconName::Copy),
         Choice::new("Download as Markdown…", move |_, cx| {

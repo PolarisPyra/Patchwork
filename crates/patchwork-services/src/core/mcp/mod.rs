@@ -10,8 +10,9 @@ pub use bridge::{
 };
 #[doc(inline)]
 pub use client::{
-    McpServer, ServerView, ToolInfo, TurnTool, call, counts, dir, identity, init, list, oauth,
-    probe, remove, restart, same_server, save, shared_servers, tool_budget, turn_tools,
+    McpServer, ServerView, ToolInfo, TurnTool, all_turn_tools, call, counts, dir, identity, init,
+    list, oauth, probe, remove, restart, same_server, save, shared_servers, tool_budget,
+    turn_tools,
 };
 #[doc(inline)]
 pub use crate::core::ipc::{own_relay_file, relay_endpoint, relay_file};

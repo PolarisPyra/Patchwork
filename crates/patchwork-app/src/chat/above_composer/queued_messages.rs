@@ -34,6 +34,7 @@ pub struct ChatDrafts {
     /// The chats each kept draft brings in, by chat id; the open chat's are the composer's.
     mentions: HashMap<String, Vec<ChatMention>>,
     synced: HashMap<String, Written>,
+    synced_attachments: HashMap<String, Vec<Attachment>>,
     echoes: Vec<(String, Written)>,
     saving: Option<Task<()>>,
 }
@@ -87,22 +88,43 @@ impl Workspace {
 
     pub(crate) fn restore_chat_drafts(&mut self) {
         let mut mentions = self.core.chat_draft_mentions_all();
-        for (id, text) in self.core.chat_drafts() {
+        let mut attachments = self.core.chat_draft_attachments_all();
+        let drafts = self.core.chat_drafts();
+        let mut ids: Vec<String> = drafts.keys().cloned().collect();
+        for id in attachments.keys() {
+            if !drafts.contains_key(id) {
+                ids.push(id.clone());
+            }
+        }
+        for id in ids {
+            let text = drafts.get(&id).cloned().unwrap_or_default();
+            let atts: Vec<Attachment> = attachments
+                .remove(&id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|a| std::path::Path::new(&a.path).exists())
+                .collect();
+            if text.trim().is_empty() && atts.is_empty() {
+                continue;
+            }
+            self.chat_drafts.kept.insert(
+                Some(id.clone()),
+                (
+                    patchwork_ui::editor::EditorDraft::from_text(text.clone()),
+                    atts.clone(),
+                ),
+            );
+            let brought = mentions.remove(&id).unwrap_or_default();
+            if !brought.is_empty() {
+                self.chat_drafts
+                    .mentions
+                    .insert(id.clone(), brought.clone());
+            }
             if !text.trim().is_empty() {
-                self.chat_drafts.kept.insert(
-                    Some(id.clone()),
-                    (
-                        patchwork_ui::editor::EditorDraft::from_text(text.clone()),
-                        Vec::new(),
-                    ),
-                );
-                let brought = mentions.remove(&id).unwrap_or_default();
-                if !brought.is_empty() {
-                    self.chat_drafts
-                        .mentions
-                        .insert(id.clone(), brought.clone());
-                }
-                self.chat_drafts.synced.insert(id, (text, brought));
+                self.chat_drafts.synced.insert(id.clone(), (text, brought));
+            }
+            if !atts.is_empty() {
+                self.chat_drafts.synced_attachments.insert(id, atts);
             }
         }
     }
@@ -115,30 +137,67 @@ impl Workspace {
         }));
     }
 
-    /// Saves each chat's draft text, and the chats it brings in, that changed since it was
-    /// last saved or heard.
+    /// Saves each chat's draft text, attachments, and the chats it brings in, that changed since
+    /// it was last saved or heard.
     pub(crate) fn save_chat_drafts(&mut self, cx: &App) {
         let mut texts: HashMap<String, Written> = HashMap::new();
-        for (key, (draft, _)) in &self.chat_drafts.kept {
-            if let Some(id) = key
-                && !draft.text().trim().is_empty()
-            {
-                let brought = self
-                    .chat_drafts
-                    .mentions
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_default();
-                texts.insert(id.clone(), (draft.text().to_owned(), brought));
+        let mut atts: HashMap<String, Vec<Attachment>> = HashMap::new();
+        for (key, (draft, files)) in &self.chat_drafts.kept {
+            if let Some(id) = key {
+                if !draft.text().trim().is_empty() {
+                    let brought = self
+                        .chat_drafts
+                        .mentions
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_default();
+                    texts.insert(id.clone(), (draft.text().to_owned(), brought));
+                }
+                if !files.is_empty() {
+                    atts.insert(id.clone(), files.clone());
+                }
             }
         }
         if let Some(open_id) = self.chat.as_ref().map(|c| &c.id) {
-            let (text, _) = self.composer_draft(cx);
+            let (text, files) = self.composer_draft(cx);
             if text.trim().is_empty() {
                 texts.remove(open_id);
             } else {
                 let brought = self.composer.read(cx).draft_mentions(cx);
                 texts.insert(open_id.clone(), (text, brought));
+            }
+            if files.is_empty() {
+                atts.remove(open_id);
+            } else {
+                atts.insert(open_id.clone(), files);
+            }
+        }
+        let mut att_ids: Vec<String> = atts.keys().cloned().collect();
+        att_ids.extend(
+            self.chat_drafts
+                .synced_attachments
+                .keys()
+                .filter(|id| !atts.contains_key(*id))
+                .cloned(),
+        );
+        for id in att_ids {
+            let next = atts.remove(&id).unwrap_or_default();
+            if self
+                .chat_drafts
+                .synced_attachments
+                .get(&id)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                == next.as_slice()
+            {
+                continue;
+            }
+            if let Err(e) = self.core.set_chat_draft_attachments(&id, &next) {
+                log::warn!(id:%, error:% = e; "could not save draft attachments for {{id}}: {{error}}");
+            } else if next.is_empty() {
+                self.chat_drafts.synced_attachments.remove(&id);
+            } else {
+                self.chat_drafts.synced_attachments.insert(id, next);
             }
         }
         let mut ids: Vec<String> = texts.keys().cloned().collect();

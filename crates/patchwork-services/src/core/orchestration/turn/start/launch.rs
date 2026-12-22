@@ -555,6 +555,7 @@ impl Runner {
         let cancelling = Arc::new(AtomicBool::new(false));
         let compact_window = Arc::new(AtomicU64::new(compact_window));
         let live_mode = Arc::new(Mutex::new(mode));
+        let stale = Arc::new(AtomicBool::new(false));
         let settings: Settings = Arc::new(Mutex::new(LiveSettings {
             model: model.clone(),
             effort: effort.clone(),
@@ -598,6 +599,7 @@ impl Runner {
             resumes,
             sent_context: sends_context,
             mode: Arc::clone(&live_mode),
+            stale,
             effort,
             settings: Arc::clone(&settings),
             compact_window: Arc::clone(&compact_window),

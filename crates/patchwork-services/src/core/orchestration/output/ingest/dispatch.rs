@@ -52,6 +52,11 @@ fn send_steers(turn: &Turn) -> bool {
     if steers.is_empty() {
         return false;
     }
+    if turn.stale.load(Ordering::SeqCst) {
+        drop(stdin);
+        turn.queue.locked().extend(steers);
+        return false;
+    }
     let text = steers
         .iter()
         .map(|f| f.text.as_str())
@@ -420,6 +425,15 @@ impl Reading {
         if !self.turn.cancelled.load(Ordering::SeqCst) && self.answers_steers() {
             // An error from the cancelled prompt does not carry over to the steer.
             self.stream_error = None;
+            let cut_off = self.caps.steer == Steer::StopsReply
+                && (value["result"]["stopReason"].as_str() != Some("end_turn") || !self.has_text);
+            if cut_off {
+                for id in &self.segments[self.completed..] {
+                    self.turn.publish(ChatEvent::MessageCutOff {
+                        message_id: id.clone(),
+                    });
+                }
+            }
             close_steered_segment(&self.turn, &self.segments, &mut self.completed);
             self.start_segment();
             // Its answer ends with another result; stdin stays open for more.

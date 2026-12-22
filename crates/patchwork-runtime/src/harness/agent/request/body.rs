@@ -6,12 +6,14 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 /// The request's messages: the system prompt, then the conversation, written straight from the
-/// history without copying it. Reasoning goes back only for the current turn, as endpoints that
-/// return `reasoning_content` ask; earlier turns drop it.
+/// history without copying it. Assistant reasoning is kept across turns so prefix and KV caches
+/// stay valid on models that preserve thinking (e.g. Qwen4), and is only stripped from earlier
+/// turns when `strip_prior_reasoning` is set for endpoints that disallow it.
 pub(super) struct Messages<'a> {
     pub(in crate::harness::agent) system: &'a str,
     pub(in crate::harness::agent) history: &'a [Value],
     pub(in crate::harness::agent) last_user: usize,
+    pub(in crate::harness::agent) strip_prior_reasoning: bool,
     /// The cache mark, when the model caches only up to marked points: it goes on the system
     /// prompt and on the latest message with text.
     pub(in crate::harness::agent) mark: Option<&'a Value>,
@@ -29,7 +31,9 @@ impl Serialize for Messages<'_> {
             .mark
             .and_then(|_| self.history.iter().rposition(has_text));
         for (i, m) in self.history.iter().enumerate() {
-            let strip = i < self.last_user && m.get("reasoning_content").is_some();
+            let strip = self.strip_prior_reasoning
+                && i < self.last_user
+                && m.get("reasoning_content").is_some();
             if !strip && Some(i) != marked {
                 seq.serialize_element(m)?;
                 continue;
@@ -79,7 +83,8 @@ pub(super) struct Body<'a> {
     pub(in crate::harness::agent) model: &'a str,
     pub(in crate::harness::agent) messages: Messages<'a>,
     pub(in crate::harness::agent) stream: bool,
-    pub(in crate::harness::agent) stream_options: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::harness::agent) stream_options: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::harness::agent) tools: Option<Cow<'a, Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]

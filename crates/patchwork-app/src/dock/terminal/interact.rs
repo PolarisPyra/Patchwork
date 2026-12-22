@@ -23,6 +23,8 @@ impl Dock {
         if let Some(shell) = self.active_shell_mut()
             && shell.exit_code.is_none()
         {
+            // Once the user interacts with an auto-opened shell, keep it across project switches.
+            shell.auto = false;
             // Typing brings the view back to the prompt.
             shell.parser.screen_mut().set_scrollback(0);
             shell.selection = None;

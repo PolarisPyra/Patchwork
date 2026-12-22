@@ -3,13 +3,14 @@
 use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
 use gpui::{AnyElement, ClipboardItem, Role, SharedString, WeakEntity, div, prelude::*, px};
-use patchwork_client::local::core::source_control::{GitCommit, RepoAction};
+use patchwork_client::local::core::source_control::{FileRevision, GitCommit, RepoAction};
 
 use super::header_menu::{Ask, item};
 use super::git_status::ChangesView;
+use super::host::SourceControlEvent;
 use quilt::menu::PopupMenuItem;
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_sm, tabular_figures};
+use patchwork_ui::{Theme, fs_sm, radius_sm, tabular_figures};
 
 /// How far a commit's details sit in from the graph's edge.
 const DETAIL_INSET: f32 = 28.;
@@ -133,7 +134,13 @@ impl ChangesView {
 
     /// The open commit's message, its author's address, and the files it changed.
     #[must_use]
-    pub fn detail_view(&self, hash: &str, t: &Theme) -> Option<AnyElement> {
+    pub fn detail_view(
+        &self,
+        commit: &GitCommit,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let hash = commit.hash.as_str();
         let (_, detail) = self.detail.as_ref().filter(|(open, _)| open == hash)?;
         let frame = div()
             .id(SharedString::from(format!("detail:{hash}")))
@@ -175,8 +182,16 @@ impl ChangesView {
                         // The line counts line up down the list.
                         .font_features(tabular_figures())
                         .children(detail.files.iter().map(|file| {
+                            let path = file.path.clone();
+                            let revision = FileRevision {
+                                hash: commit.hash.clone(),
+                                author: commit.author.clone(),
+                                time: commit.time,
+                                subject: commit.subject.clone(),
+                                path: file.path.clone(),
+                            };
                             div()
-                                .id(SharedString::from(format!("file:{}", file.path)))
+                                .id(SharedString::from(format!("file:{hash}:{}", file.path)))
                                 .role(Role::ListItem)
                                 .aria_label(format!(
                                     "{}, {}, {} added, {} deleted",
@@ -184,6 +199,16 @@ impl ChangesView {
                                 ))
                                 .flex()
                                 .gap_1p5()
+                                .px_1()
+                                .rounded(px(radius_sm()))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(t.bg_hover).text_color(t.text))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(SourceControlEvent::OpenCommitFile {
+                                        path: path.clone(),
+                                        revision: revision.clone(),
+                                    });
+                                }))
                                 .child(div().flex_1().min_w_0().truncate().child(file.path.clone()))
                                 .child(
                                     div()

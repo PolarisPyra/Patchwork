@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use patchwork_domain::chats::Attachment;
 use patchwork_domain::handoff::ChatMention;
 
 use crate::core::events::{ChatEvent, ChatEventEnvelope};
@@ -10,6 +11,7 @@ use crate::core::{Core, Error};
 
 const DRAFTS_KEY: &str = "chat_drafts_text";
 const MENTIONS_KEY: &str = "chat_drafts_chats";
+const ATTACHMENTS_KEY: &str = "chat_drafts_attachments";
 
 fn read<T: serde::de::DeserializeOwned + Default>(raw: Option<String>) -> T {
     raw.and_then(|raw| serde_json::from_str(&raw).ok())
@@ -41,6 +43,34 @@ impl Core {
         self.chat_draft_mentions_all()
             .remove(chat_id)
             .unwrap_or_default()
+    }
+
+    /// The attachments kept on each chat's unsent composer draft, by chat id.
+    #[must_use]
+    pub fn chat_draft_attachments_all(&self) -> HashMap<String, Vec<Attachment>> {
+        read(self.store.state(ATTACHMENTS_KEY))
+    }
+
+    /// Saves `attachments` for chat `chat_id`'s unsent composer draft.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the attachments cannot be saved.
+    pub fn set_chat_draft_attachments(
+        &self,
+        chat_id: &str,
+        attachments: &[Attachment],
+    ) -> Result<(), Error> {
+        self.store.update_state(ATTACHMENTS_KEY, |raw| {
+            let mut all: HashMap<String, Vec<Attachment>> = read(raw);
+            let before = if attachments.is_empty() {
+                all.remove(chat_id)
+            } else {
+                all.insert(chat_id.to_owned(), attachments.to_vec())
+            };
+            let changed = before.as_deref().unwrap_or_default() != attachments;
+            changed.then(|| serde_json::to_string(&all).unwrap_or_default())
+        })
     }
 
     /// Keeps `text` as chat `chat_id`'s unsent composer text, with the chats it brings in.

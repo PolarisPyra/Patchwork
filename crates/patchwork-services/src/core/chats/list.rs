@@ -220,7 +220,7 @@ impl Core {
                 .ok_or(super::NOT_FOUND)?;
             self.runner.cancel(id);
             crate::core::logging::CHAT_LOG.forget(id);
-            crate::core::agent_tools::end_chat(id);
+            crate::core::agent_tools::end_chat(self, id);
         }
         self.store
             .update_chat_metadata(id, |t| t.archived_at = archived.then(now_ms))?;

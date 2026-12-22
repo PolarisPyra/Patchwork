@@ -98,7 +98,7 @@ impl Canvas {
     }
 
     /// Shows what `revision` changed in the file, in place of its uncommitted changes.
-    pub(super) fn show_revision(&mut self, revision: FileRevision, cx: &mut Context<Self>) {
+    pub(crate) fn show_revision(&mut self, revision: FileRevision, cx: &mut Context<Self>) {
         self.revision = Some(revision);
         self.tab = CanvasTab::Diff;
         self.diff = None;

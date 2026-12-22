@@ -214,15 +214,59 @@ impl ParsedDocument {
     /// locates per block. That keeps whatever the author wrote — `_italic_`
     /// stays `_italic_`, a reference link keeps its `[ref]` form, a table keeps
     /// its column padding — and it needs no rule of its own per block type.
-    /// Blocks the parser could not locate fall back to reconstruction.
+    /// Custom nodes whose Markdown representation differs from their source
+    /// slice are spliced in place; blocks the parser could not locate fall back
+    /// to reconstruction.
     fn whole_source(&self, block: &BlockNode) -> String {
         if let Some(span) = block.span()
-            && let Some(source) = self.source.get(span.start..span.end)
+            && self.source.get(span.start..span.end).is_some()
         {
-            return source.to_string();
+            let mut overrides = Vec::new();
+            block.collect_custom_source_overrides(&self.source, &mut overrides);
+            return self.splice_source(span.start..span.end, &mut overrides);
         }
 
         block.selected_text(SelectionFormat::Source)
+    }
+
+    /// The full document source, with any custom node Markdown overrides
+    /// spliced in place.
+    pub(super) fn full_source(&self) -> String {
+        let mut overrides = Vec::new();
+        for block in self.blocks.iter() {
+            block.collect_custom_source_overrides(&self.source, &mut overrides);
+        }
+        self.splice_source(0..self.source.len(), &mut overrides)
+    }
+
+    fn splice_source(
+        &self,
+        range: Range<usize>,
+        overrides: &mut Vec<(Range<usize>, &str)>,
+    ) -> String {
+        let Some(slice) = self.source.get(range.clone()) else {
+            return String::new();
+        };
+        if overrides.is_empty() {
+            return slice.to_string();
+        }
+        overrides.sort_by_key(|(span, _)| span.start);
+        let mut out = String::with_capacity(slice.len());
+        let mut cursor = range.start;
+        for (span, replacement) in overrides.iter() {
+            if span.start < cursor || span.end > range.end {
+                continue;
+            }
+            if let Some(before) = self.source.get(cursor..span.start) {
+                out.push_str(before);
+            }
+            out.push_str(replacement);
+            cursor = span.end;
+        }
+        if let Some(rest) = self.source.get(cursor..range.end) {
+            out.push_str(rest);
+        }
+        out
     }
 
     pub(super) fn selected_source_range(&self) -> Option<Range<usize>> {

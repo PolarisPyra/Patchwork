@@ -33,6 +33,9 @@ pub(crate) struct DiffState {
     pub(super) list: ListState,
     changes: Vec<usize>,
     active: Option<usize>,
+    pub(crate) find_lines: Vec<usize>,
+    pub(crate) find_active: Option<usize>,
+    pub(super) widest_chars: usize,
 }
 impl DiffState {
     pub(crate) fn new(mode: DiffMode) -> Self {
@@ -44,6 +47,9 @@ impl DiffState {
             lines: Vec::new(),
             changes: Vec::new(),
             active: None,
+            find_lines: Vec::new(),
+            find_active: None,
+            widest_chars: 0,
             list: ListState::new(0, ListAlignment::Top, px(100.)),
         }
     }
@@ -65,15 +71,72 @@ impl DiffState {
         self.active = Some(i);
         self.list.scroll_to_reveal_item(self.changes[i]);
     }
+    pub(crate) fn update_find(&mut self, query: &str) -> usize {
+        self.find_lines.clear();
+        let query = query.trim();
+        let Some(parsed) = &self.parsed else {
+            self.find_active = None;
+            return 0;
+        };
+        if query.is_empty() {
+            self.find_active = None;
+            return 0;
+        }
+        let rows = &parsed.rows;
+        let mut total = 0usize;
+        for (line_ix, &line) in self.lines.iter().enumerate() {
+            let line_hits = match line {
+                Line::Fold(_) => 0,
+                Line::Single(i, _) => find_in(&rows[i].text, query).len(),
+                Line::Pair(left, right) => {
+                    left.map_or(0, |i| find_in(&rows[i].text, query).len())
+                        + right.map_or(0, |i| find_in(&rows[i].text, query).len())
+                }
+            };
+            if line_hits > 0 {
+                self.find_lines.push(line_ix);
+                total += line_hits;
+            }
+        }
+        if self.find_lines.is_empty() {
+            self.find_active = None;
+        } else if let Some(i) = self.find_active {
+            self.find_active = Some(i.min(self.find_lines.len() - 1));
+        }
+        total
+    }
+    pub(crate) fn jump_find(&mut self, forward: bool) {
+        let n = self.find_lines.len();
+        if n == 0 {
+            self.find_active = None;
+            return;
+        }
+        let i = match self.find_active {
+            Some(i) if forward => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None if forward => 0,
+            None => n - 1,
+        };
+        self.find_active = Some(i);
+        self.list.scroll_to_reveal_item(self.find_lines[i]);
+    }
     pub(super) fn rebuild(&mut self) {
         self.lines.clear();
         self.changes.clear();
         self.active = None;
+        self.find_lines.clear();
+        self.find_active = None;
+        self.widest_chars = 0;
         let Some(parsed) = &self.parsed else {
             self.list.reset(0);
             return;
         };
         let rows = &parsed.rows;
+        self.widest_chars = rows
+            .iter()
+            .map(|r| r.text.chars().count())
+            .max()
+            .unwrap_or(0);
         let mut i = 0;
         while i < rows.len() {
             let start = i;

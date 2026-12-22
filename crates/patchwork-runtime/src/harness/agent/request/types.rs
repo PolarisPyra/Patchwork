@@ -55,13 +55,22 @@ impl From<String> for Failure {
     }
 }
 
+/// Which JSON field the endpoint used for streamed reasoning, so history echoes the same field.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(in crate::harness::agent) enum ReasoningField {
+    #[default]
+    None,
+    ReasoningContent,
+    Reasoning,
+}
+
 /// One reply of the model.
 #[derive(Default)]
 pub(in crate::harness::agent) struct Reply {
     pub(in crate::harness::agent) content: String,
     pub(in crate::harness::agent) reasoning: String,
-    /// The endpoint sent its reasoning as `reasoning_content`, which it wants back.
-    pub(in crate::harness::agent) reasoning_content: bool,
+    /// The field the endpoint streamed its reasoning under (`reasoning_content` or `reasoning`).
+    pub(in crate::harness::agent) reasoning_field: ReasoningField,
     pub(in crate::harness::agent) calls: Vec<Call>,
     /// Tokens of the request and the reply, which the next request starts from; 0 when the
     /// endpoint reported none.

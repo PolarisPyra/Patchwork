@@ -66,6 +66,9 @@ pub(in crate::core::orchestration) struct RunningTurn {
     pub(in crate::core::orchestration) cancelling: Arc<AtomicBool>,
     /// The chat's access mode, shared with the turn so a change applies to the reply under way.
     pub(in crate::core::orchestration) mode: Arc<Mutex<AccessMode>>,
+    /// Whether this agent process was launched in Full Access (which for Antigravity passes
+    /// `--dangerously-skip-permissions` at startup and cannot be toggled in-process).
+    pub(in crate::core::orchestration) launched_full_access: bool,
     pub(in crate::core::orchestration) settings: Settings,
     /// Live compact window (0 when off), updated when the user changes it mid-turn or while idle.
     pub(in crate::core::orchestration) compact_window: Arc<AtomicU64>,
@@ -73,7 +76,7 @@ pub(in crate::core::orchestration) struct RunningTurn {
     pub(in crate::core::orchestration) wake: Wake,
     /// The chat's settings changed while the agent was replying, so it is not used again once
     /// idle: the next message starts a new process with the settings as they are now.
-    pub(in crate::core::orchestration) stale: AtomicBool,
+    pub(in crate::core::orchestration) stale: Arc<AtomicBool>,
     /// The folder the agent works in.
     pub(in crate::core::orchestration) root: String,
     /// Shared with the project's watcher, which adds files to the reply as they change.

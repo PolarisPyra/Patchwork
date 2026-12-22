@@ -188,35 +188,235 @@ pub(crate) fn notice(kind: CardKind, title: impl Into<String>, body: impl Into<S
     ToolCard::new(kind, title).body(body).to_json()
 }
 
-/// Every tool, listed once.
-fn all_tools() -> &'static [Value] {
-    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
-    TOOLS.get_or_init(|| {
-        [
-            delivery::tools(),
-            artifacts::tools(),
-            browser::tools(),
-            preview::tools(),
-            computer::tools(),
-            schedule::tools(),
-            session::tools(),
-            review::tools(),
-            media::tools(),
-            plugins::tools(),
-            workspace::tools(),
-            history::tools(),
-            terminal::tools(),
-            desktop::tools(),
-            upkeep::tools(),
-        ]
-        .concat()
+/// Discovery and invocation tools exposed directly in `tools/list` so agents do not pay
+/// ~11k tokens of unused workspace tool schemas on every turn.
+pub(crate) const FIND_TOOL: &str = "find_patchwork_tools";
+pub(crate) const CALL_TOOL: &str = "call_patchwork_tool";
+
+/// Everyday tools kept directly in `tools/list` alongside [`FIND_TOOL`] and [`CALL_TOOL`].
+const DIRECT_AGENT_TOOLS: &[&str] = &["preview_start", "send_user_file", "send_message_to_user"];
+
+struct Category {
+    name: &'static str,
+    summary: &'static str,
+    tools: fn() -> Vec<Value>,
+}
+
+const CATEGORIES: &[Category] = &[
+    Category {
+        name: "artifacts",
+        summary: "create, edit, render, verify, and screenshot saved artifacts",
+        tools: artifacts::tools,
+    },
+    Category {
+        name: "browser",
+        summary: "drive the built-in browser: navigate, read pages, click, type, screenshot, console/network",
+        tools: browser::tools,
+    },
+    Category {
+        name: "computer",
+        summary: "desktop screen capture and mouse/keyboard input",
+        tools: computer::tools,
+    },
+    Category {
+        name: "delivery",
+        summary: "send files, messages, and desktop notifications to the user",
+        tools: delivery::tools,
+    },
+    Category {
+        name: "desktop",
+        summary: "clipboard, keep-awake, and launching local applications",
+        tools: desktop::tools,
+    },
+    Category {
+        name: "history",
+        summary: "search chats, export transcripts, rename/archive chats, inspect usage",
+        tools: history::tools,
+    },
+    Category {
+        name: "media",
+        summary: "diagrams, LaTeX, image generation, and pets",
+        tools: media::tools,
+    },
+    Category {
+        name: "plugins",
+        summary: "discover and install plugins, load workspace dependencies, deep research",
+        tools: plugins::tools,
+    },
+    Category {
+        name: "preview",
+        summary: "start/stop dev servers and inspect, click, screenshot, and read logs from live previews",
+        tools: preview::tools,
+    },
+    Category {
+        name: "review",
+        summary: "drafts, findings, monitoring, workflows, PR auto-merge, and thread handoff",
+        tools: review::tools,
+    },
+    Category {
+        name: "schedule",
+        summary: "scheduled tasks, cron jobs, wakeups, and remote triggers",
+        tools: schedule::tools,
+    },
+    Category {
+        name: "session",
+        summary: "switch model/effort/fast mode, mark chapters, spawn/dismiss tasks",
+        tools: session::tools,
+    },
+    Category {
+        name: "terminal",
+        summary: "open, run commands in, read, list, and stop integrated terminal tabs",
+        tools: terminal::tools,
+    },
+    Category {
+        name: "upkeep",
+        summary: "sync with base branch and inspect storage usage",
+        tools: upkeep::tools,
+    },
+    Category {
+        name: "workspace",
+        summary: "persistent memory, PR status/binding, open in editor, reveal paths",
+        tools: workspace::tools,
+    },
+];
+
+/// Every tool with its category, built once.
+fn catalog() -> &'static [(&'static str, Value)] {
+    static CATALOG: OnceLock<Vec<(&'static str, Value)>> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let mut items = Vec::new();
+        for cat in CATEGORIES {
+            for tool in (cat.tools)() {
+                items.push((cat.name, tool));
+            }
+        }
+        items
     })
 }
 
-/// Whether `tool` is one of these.
+/// Every tool, listed once.
+fn all_tools() -> &'static [Value] {
+    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
+    TOOLS.get_or_init(|| catalog().iter().map(|(_, tool)| tool.clone()).collect())
+}
+
+/// The slim tool list advertised up front in `tools/list`: core conversational tools plus
+/// on-demand discovery and invocation for the rest of the workspace catalog.
+fn direct_tools() -> &'static [Value] {
+    static DIRECT: OnceLock<Vec<Value>> = OnceLock::new();
+    DIRECT.get_or_init(|| {
+        let mut out: Vec<Value> = all_tools()
+            .iter()
+            .filter(|t| {
+                t["name"]
+                    .as_str()
+                    .is_some_and(|name| DIRECT_AGENT_TOOLS.contains(&name))
+            })
+            .cloned()
+            .collect();
+        out.push(spec(
+            FIND_TOOL,
+            "Search Patchwork's workspace tools and get their exact JSON parameter schemas before calling them with call_patchwork_tool. Categories: artifacts, browser, computer, delivery, desktop, history, media, plugins, preview, review, schedule, session, terminal, upkeep, workspace. Call with no arguments for a compact directory of all categories.",
+            json!({
+                "category": {"type": "string", "description": "Category name to list all tools in that group"},
+                "query": {"type": "string", "description": "Space-separated keywords to match tool names and descriptions"},
+                "names": {"type": "array", "items": {"type": "string"}, "description": "Exact tool names to fetch full schemas for"},
+                "limit": {"type": "integer", "description": "Maximum tools to return (default 25, max 50)"}
+            }),
+            &[],
+        ));
+        out.push(spec(
+            CALL_TOOL,
+            "Invoke any Patchwork workspace tool found via find_patchwork_tools.",
+            json!({
+                "name": {"type": "string", "description": "Exact Patchwork tool name"},
+                "arguments": {"type": "object", "description": "Arguments matching the tool's inputSchema"}
+            }),
+            &["name"],
+        ));
+        out
+    })
+}
+
+/// Answers `find_patchwork_tools`: returns either the compact category directory or matching
+/// tools with full schemas.
+fn find_tools(args: &Value) -> String {
+    let category = text(args, "category").to_lowercase();
+    let query = text(args, "query").to_lowercase();
+    let terms: Vec<&str> = query.split_whitespace().collect();
+    let names: Vec<String> = args["names"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::trim))
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    if category.is_empty() && terms.is_empty() && names.is_empty() {
+        let directory: Vec<Value> = CATEGORIES
+            .iter()
+            .map(|cat| {
+                let tool_names: Vec<&str> = catalog()
+                    .iter()
+                    .filter(|(c, _)| *c == cat.name)
+                    .filter_map(|(_, t)| t["name"].as_str())
+                    .collect();
+                json!({
+                    "category": cat.name,
+                    "summary": cat.summary,
+                    "tools": tool_names,
+                })
+            })
+            .collect();
+        return json!({
+            "categories": directory,
+            "hint": "Call find_patchwork_tools with category, query, or names to get exact inputSchema definitions, then invoke with call_patchwork_tool."
+        })
+        .to_string();
+    }
+    let limit = number(args, "limit", 25).clamp(1, 50) as usize;
+    let mut matches = Vec::new();
+    let mut total = 0usize;
+    for (cat, tool) in catalog() {
+        let name = tool["name"].as_str().unwrap_or_default();
+        let desc = tool["description"].as_str().unwrap_or_default();
+        if !category.is_empty() && *cat != category {
+            continue;
+        }
+        if !names.is_empty() && !names.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+            continue;
+        }
+        if !terms.is_empty() {
+            let hay = format!("{cat} {name} {desc}").to_lowercase();
+            if !terms.iter().all(|term| hay.contains(term)) {
+                continue;
+            }
+        }
+        total += 1;
+        if matches.len() < limit {
+            matches.push(json!({
+                "category": cat,
+                "name": name,
+                "description": desc,
+                "inputSchema": tool["inputSchema"],
+            }));
+        }
+    }
+    json!({
+        "totalMatches": total,
+        "returned": matches.len(),
+        "tools": matches,
+    })
+    .to_string()
+}
+
+/// Whether `tool` is one of these (including the discovery and invocation meta-tools).
 #[must_use]
 pub(crate) fn is_tool(tool: &str) -> bool {
     static NAMES: OnceLock<HashSet<String>> = OnceLock::new();
+    if matches!(tool, FIND_TOOL | CALL_TOOL) {
+        return true;
+    }
     NAMES
         .get_or_init(|| {
             all_tools()
@@ -233,15 +433,18 @@ pub(crate) fn fast_mode(core: &Core, chat_id: &str) -> bool {
     session::fast_mode(core, chat_id)
 }
 
-/// Stops the previews of chat `chat_id` and closes its browser, for when it is archived or
-/// deleted.
-pub(crate) fn end_chat(chat_id: &str) {
+/// Stops the previews and agent terminals of chat `chat_id` and closes its browser, for when it
+/// is archived or deleted.
+pub(crate) fn end_chat(core: &Core, chat_id: &str) {
     preview::stop_chat(chat_id);
+    terminal::stop_chat(core, chat_id);
 }
 
-/// Stops every preview server and closes every chat's browser, for quitting the app.
-pub(crate) fn stop_all() {
+/// Stops every preview server, closes every agent terminal, and closes every chat's browser,
+/// for quitting the app.
+pub(crate) fn stop_all(core: &Core) {
     preview::stop_all();
+    terminal::stop_all(core);
     browser::end_all_sessions();
 }
 
@@ -316,7 +519,7 @@ impl BuiltinToolSet for AgentTools {
             // Settings → Chat turns Patchwork's own tools off; the agent tools go with them.
             return Vec::new();
         }
-        all_tools().to_vec()
+        direct_tools().to_vec()
     }
 
     fn handles(&self, tool: &str) -> bool {
@@ -330,6 +533,9 @@ impl BuiltinToolSet for AgentTools {
         args: &Value,
         stopped: &dyn Fn() -> bool,
     ) -> Result<String, Error> {
+        if tool == FIND_TOOL {
+            return Ok(find_tools(args));
+        }
         let chat = ctx.core.store.chat(ctx.chat_id).ok_or("The chat is gone")?;
         let cx = Cx {
             core: ctx.core,
@@ -337,6 +543,18 @@ impl BuiltinToolSet for AgentTools {
             stopped,
             clicked: false,
         };
+        if tool == CALL_TOOL {
+            let inner = required(args, "name")?;
+            if matches!(inner, FIND_TOOL | CALL_TOOL) {
+                return Err(format!("Call {inner} directly instead of through {CALL_TOOL}").into());
+            }
+            let inner_args = match args.get("arguments") {
+                Some(Value::Object(_)) => args["arguments"].clone(),
+                Some(Value::Null) | None => json!({}),
+                Some(_) => return Err("arguments must be a JSON object".into()),
+            };
+            return dispatch(&cx, inner, &inner_args);
+        }
         dispatch(&cx, tool, args)
     }
 }

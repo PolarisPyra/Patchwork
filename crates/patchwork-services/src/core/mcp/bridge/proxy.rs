@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 pub use crate::harness::mcp_proxy::{OWN_SERVER, PROXY_ARG, run_proxy};
 
 use crate::core::mcp::builtin;
-use crate::core::mcp::client::{CALL_TIMEOUT, REQUEST_TIMEOUT, pool};
+use crate::core::mcp::client::{CALL_TIMEOUT, REQUEST_TIMEOUT, ensure_entry};
 use crate::core::system::Locked;
 
 static LISTENERS: AtomicU64 = AtomicU64::new(0);
@@ -30,7 +30,11 @@ pub(crate) fn serve_session(
     };
     let running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
     let tokens: Arc<Mutex<HashMap<String, Value>>> = Arc::default();
-    let listening = pool().get(server).cloned().filter(|_| chat.is_none());
+    let listening = if chat.is_none() {
+        ensure_entry(server)
+    } else {
+        None
+    };
     let listener = LISTENERS.fetch_add(1, Ordering::Relaxed);
     if let Some(entry) = &listening {
         let (tx, rx) = mpsc::channel::<Value>();
@@ -90,9 +94,7 @@ pub(crate) fn serve_session(
             let stopped = || stop.load(Ordering::Relaxed);
             let result = match &chat {
                 Some(chat) => builtin::handle_request(chat, &method, &params, &stopped),
-                None => pool()
-                    .get(&server)
-                    .cloned()
+                None => ensure_entry(&server)
                     .ok_or_else(|| {
                         format!("Patchwork is not running the MCP server {server}").into()
                     })
