@@ -14,7 +14,7 @@ use patchwork_domain::chats::{CardAction, CardKind, ToolCard};
 use serde_json::{Value, json};
 
 use super::{Cx, count, number, required, row, spec, text};
-use crate::core::Error;
+use crate::core::{Core, Error};
 use crate::sidecars::terminal::{self, FrameSink, TerminalFrame, TerminalInfo};
 
 pub(super) const OPEN: &str = "open_terminal_tab";
@@ -30,8 +30,11 @@ const ROWS: u16 = 32;
 /// How much of a terminal's output the agent keeps to read back.
 const KEPT: usize = 256 * 1024;
 
-/// How long output must pause before a command's output is read back.
+/// How long output must pause before an unknown shell's output is read back.
 const QUIET: Duration = Duration::from_millis(1500);
+
+/// Unique prefix for command completion sentinels (`__PW_DONE_<id>__:<exit_code>`).
+const SENTINEL_PREFIX: &str = "__PW_DONE_";
 
 /// The most lines a card shows.
 const SHOWN_LINES: usize = 40;
@@ -284,6 +287,64 @@ fn type_into(cx: &Cx<'_>, id: u32, data: &str) -> Result<(), Error> {
     cx.core.terminals.write(id, attached.attachment, data)
 }
 
+fn wrap_with_sentinel(shell_name: &str, command: &str, token: &str) -> Option<String> {
+    let base = std::path::Path::new(shell_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(shell_name)
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" => {
+            Some(format!("{{ {command}\n}}; printf '\\n{token}:%d\\n' $?\r"))
+        }
+        "fish" => Some(format!(
+            "begin; {command}\nend; printf '\\n{token}:%d\\n' $status\r"
+        )),
+        _ => None,
+    }
+}
+
+/// Parses `<token>:<exit_code>` from a line in `output`, returning the exit code and the cleaned
+/// output without the sentinel line or any prompt printed after it.
+fn extract_sentinel(output: &str, token: &str) -> Option<(i32, String)> {
+    let needle = format!("{token}:");
+    let lines: Vec<&str> = output.lines().collect();
+    for (idx, line) in lines.iter().enumerate().rev() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix(&needle)
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(code) = rest.parse::<i32>()
+        {
+            let before = lines[..idx].join("\n");
+            return Some((code, before.trim_end().to_string()));
+        }
+    }
+    None
+}
+
+/// Drops the echoed command or sentinel wrapper lines from the front of `output`.
+fn strip_command_echo(output: &str, command: &str, token: Option<&str>) -> String {
+    let first_cmd_line = command.lines().next().unwrap_or(command).trim();
+    let mut lines = output.lines().peekable();
+    while let Some(line) = lines.peek() {
+        let trimmed = line.trim();
+        let is_wrapper = token.is_some_and(|t| trimmed.contains(t))
+            || trimmed.starts_with("{ ") && trimmed.ends_with(first_cmd_line)
+            || trimmed.starts_with("begin; ") && trimmed.ends_with(first_cmd_line)
+            || trimmed.starts_with("}; printf ")
+            || trimmed.starts_with("end; printf ")
+            || trimmed == command.trim()
+            || (!first_cmd_line.is_empty() && trimmed.ends_with(first_cmd_line));
+        if is_wrapper {
+            lines.next();
+        } else {
+            break;
+        }
+    }
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 fn run(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let command = required(args, "command")?;
     let id = match args["terminal"].as_u64() {
@@ -294,47 +355,85 @@ fn run(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         },
     };
     let log = own_log(cx, id)?;
+    let shell_name = info(cx, id).map(|i| i.name).unwrap_or_default();
     cx.confirm(
         &format!("Run in terminal {id}"),
         &format!("The agent wants to type this into its terminal:\n{command}"),
     )?;
     let mark = locked(&log).end();
-    type_into(cx, id, &format!("{command}\r"))?;
+    let token = format!(
+        "{SENTINEL_PREFIX}{}__",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    );
+    let wrapped = wrap_with_sentinel(&shell_name, command, &token);
+    let active_token = wrapped.as_ref().map(|_| token.as_str());
+    let payload = wrapped.unwrap_or_else(|| format!("{command}\r"));
+    type_into(cx, id, &payload)?;
     let typed = Instant::now();
     let wait = Duration::from_secs(number(args, "wait_seconds", 10).clamp(1, 120));
+    let mut command_exit: Option<i32> = None;
     let ended = loop {
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(50));
         let log = locked(&log);
         if log.exited {
             break true;
         }
-        let quiet = log
-            .last
-            .is_some_and(|last| last > typed && last.elapsed() >= QUIET);
-        if quiet || typed.elapsed() >= wait || (cx.stopped)() {
-            break false;
+        if let Some(tok) = active_token {
+            let rendered = screen_text(log.since(mark));
+            if let Some((code, _)) = extract_sentinel(&rendered, tok) {
+                command_exit = Some(code);
+                break false;
+            }
+            if typed.elapsed() >= wait || (cx.stopped)() {
+                break false;
+            }
+        } else {
+            let quiet = log
+                .last
+                .is_some_and(|last| last > typed && last.elapsed() >= QUIET);
+            if quiet || typed.elapsed() >= wait || (cx.stopped)() {
+                break false;
+            }
         }
     };
     let log = locked(&log);
-    let output = screen_text(log.since(mark));
-    let output = without_echo(&output, command);
-    let status = match (ended, log.code) {
-        (true, Some(code)) => format!("The shell exited with code {code}"),
-        (true, _) => "The shell exited".to_string(),
+    let raw_rendered = screen_text(log.since(mark));
+    let (body_text, exit_code) = if let Some(tok) = active_token {
+        match extract_sentinel(&raw_rendered, tok) {
+            Some((code, cleaned)) => {
+                let stripped = strip_command_echo(&cleaned, command, Some(tok));
+                (stripped, Some(code))
+            }
+            None => (
+                strip_command_echo(&raw_rendered, command, Some(tok)),
+                command_exit,
+            ),
+        }
+    } else {
+        (without_echo(&raw_rendered, command).to_string(), None)
+    };
+    let status = match (ended, log.code, exit_code) {
+        (true, Some(code), _) => format!("The shell exited with code {code}"),
+        (true, None, _) => "The shell exited".to_string(),
+        (_, _, Some(code)) => format!("Finished with exit code {code}"),
         _ if typed.elapsed() >= wait => {
             format!(
-                "Still printing after {} s; it runs on in the terminal",
+                "Still running after {} s; it runs on in the terminal",
                 wait.as_secs()
             )
         }
         _ => "The output paused; a command that keeps running goes on in the terminal".to_string(),
     };
-    Ok(output_card(command, id, output, &status))
+    Ok(output_card(command, id, &body_text, &status, exit_code))
 }
 
-fn output_card(title: &str, id: u32, output: &str, status: &str) -> String {
+fn output_card(title: &str, id: u32, output: &str, status: &str, exit_code: Option<i32>) -> String {
     let lines: Vec<&str> = output.lines().collect();
     let shown = lines[lines.len().saturating_sub(SHOWN_LINES)..].join("\n");
+    let mut data = json!({"terminal": id, "status": status, "output": output});
+    if let Some(code) = exit_code {
+        data["exit_code"] = json!(code);
+    }
     ToolCard::new(CardKind::Monitor, title)
         .body(if shown.is_empty() {
             "No output".to_string()
@@ -343,7 +442,7 @@ fn output_card(title: &str, id: u32, output: &str, status: &str) -> String {
         })
         .action(read_action(id))
         .action(close_action(id))
-        .data(json!({"terminal": id, "status": status, "output": output}))
+        .data(data)
         .to_json()
 }
 
@@ -409,6 +508,7 @@ fn read(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         id,
         &tail,
         &status,
+        info.exit_code.and_then(|c| i32::try_from(c).ok()),
     ))
 }
 
@@ -455,4 +555,35 @@ fn stop(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
             .body("Its shell and what it started have ended.")
             .to_json(),
     )
+}
+
+/// Closes every terminal tab opened by `chat_id` in the background, for archive/delete.
+pub(super) fn stop_chat(core: &Core, chat_id: &str) {
+    let owned: Vec<u32> = {
+        let mut map = tabs();
+        let ids: Vec<u32> = map
+            .iter()
+            .filter(|(_, tab)| tab.chat == chat_id)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &ids {
+            map.remove(id);
+        }
+        ids
+    };
+    for id in owned {
+        core.terminals.close_async(id);
+    }
+}
+
+/// Closes every agent-opened terminal tab, for quitting the app.
+pub(super) fn stop_all(core: &Core) {
+    let owned: Vec<u32> = tabs().drain().map(|(id, _)| id).collect();
+    std::thread::scope(|s| {
+        for id in owned {
+            s.spawn(move || {
+                let _ = core.terminals.close(id);
+            });
+        }
+    });
 }

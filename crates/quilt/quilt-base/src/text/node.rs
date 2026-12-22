@@ -569,6 +569,57 @@ impl BlockNode {
         styles
     }
 
+    /// Collect `(source_range, markdown)` overrides for custom nodes inside this
+    /// block whose Markdown output differs from their slice in `source`.
+    pub(super) fn collect_custom_source_overrides<'a>(
+        &'a self,
+        source: &str,
+        out: &mut Vec<(Range<usize>, &'a str)>,
+    ) {
+        match self {
+            BlockNode::Root { children, .. }
+            | BlockNode::Blockquote { children, .. }
+            | BlockNode::Surface { children, .. }
+            | BlockNode::List { children, .. }
+            | BlockNode::ListItem { children, .. } => {
+                for child in children {
+                    child.collect_custom_source_overrides(source, out);
+                }
+            }
+            BlockNode::Paragraph(paragraph)
+            | BlockNode::Heading {
+                children: paragraph,
+                ..
+            } => {
+                paragraph.collect_custom_source_overrides(source, out);
+            }
+            BlockNode::Table(table) => {
+                for row in &table.children {
+                    for cell in &row.children {
+                        cell.children.collect_custom_source_overrides(source, out);
+                    }
+                }
+            }
+            BlockNode::Custom { node, .. } => {
+                if let Some(range) = node.source_range() {
+                    let replacement = if node.as_markdown().is_empty() {
+                        node.as_text()
+                    } else {
+                        node.as_markdown()
+                    };
+                    if source.get(range.clone()) != Some(replacement) {
+                        out.push((range, replacement));
+                    }
+                }
+            }
+            BlockNode::CodeBlock(_)
+            | BlockNode::Definition { .. }
+            | BlockNode::Break { .. }
+            | BlockNode::HorizontalRule { .. }
+            | BlockNode::Unknown => {}
+        }
+    }
+
     pub(super) fn selected_source_range(&self) -> SourceRangeSelection {
         let mut selected = SourceRangeSelection::Unselected;
         match self {
@@ -2212,6 +2263,29 @@ impl Paragraph {
             text.push_str(&node.text);
         }
         text
+    }
+
+    pub(super) fn collect_custom_source_overrides<'a>(
+        &'a self,
+        source: &str,
+        out: &mut Vec<(Range<usize>, &'a str)>,
+    ) {
+        for inline in &self.children {
+            let Some(custom) = inline.as_custom() else {
+                continue;
+            };
+            let Some(range) = custom.source_range() else {
+                continue;
+            };
+            let replacement = if custom.as_markdown().is_empty() {
+                custom.as_text()
+            } else {
+                custom.as_markdown()
+            };
+            if source.get(range.clone()) != Some(replacement) {
+                out.push((range, replacement));
+            }
+        }
     }
 
     /// Synchronously clear the selection stored in every inline state.

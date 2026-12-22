@@ -59,13 +59,6 @@ impl Workspace {
             if self.core.in_cli(id) {
                 self.in_cli.insert(id.to_owned());
             }
-            let t = &self.transcript;
-            if t.rows.0.as_deref() != Some(id) {
-                self.transcript.keep_out = !(t.open_folds.is_empty()
-                    && t.open_steps.is_empty()
-                    && t.open_work.is_empty()
-                    && t.open_agents.is_empty());
-            }
             let unread = chat.unread;
             self.chat = Some(chat);
             if unread {
@@ -76,11 +69,6 @@ impl Workspace {
                     cx,
                 );
             }
-            self.transcript.open_folds.clear();
-            self.transcript.open_steps.clear();
-            self.transcript.whole_outputs.clear();
-            self.transcript.open_work.clear();
-            self.transcript.open_agents.clear();
             let (core, last) = (Arc::clone(&self.core), id.to_string());
             cx.background_spawn(async move {
                 if let Err(e) = core.set_last_chat_id(&last) {
@@ -88,7 +76,6 @@ impl Workspace {
                 }
             })
             .detach();
-            self.transcript.list.follow_tail();
             self.opened_at = std::time::Instant::now();
             patchwork_ui::tasks::after(cx, super::OPEN_HOLD, |_, cx| cx.notify());
             if changed_project {
@@ -263,6 +250,10 @@ impl Workspace {
             // Changed from a chat app: what Settings does when it changes them.
             WindowCommand::ReloadSettings => {
                 AppState::update(cx, AppState::reload_settings);
+                patchwork_ui::text::markdown::set_copy_as_plain_text(
+                    AppState::get(cx).settings.copy_as_plain_text,
+                    cx,
+                );
                 self.backgrounds.reload();
                 self.sync_panel(cx);
                 self.apply_theme(window, cx);

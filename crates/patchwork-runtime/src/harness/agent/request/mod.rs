@@ -5,4 +5,4 @@ mod body;
 mod watch;
 pub mod send;
 
-pub(in crate::harness::agent) use types::{Failure, Reply, Call};
+pub(in crate::harness::agent) use types::{Call, Failure, ReasoningField, Reply};

@@ -34,8 +34,8 @@ pub struct Shell {
     /// The project or worktree folder it was opened for, when one was active.
     workspace: Option<String>,
     /// The app opened it for that folder rather than the user asking for a terminal, so opening
-    /// another project's folder closes it and takes its place.
-    auto: bool,
+    /// another project's folder closes it and takes its place until the user types into it.
+    pub(crate) auto: bool,
     /// Set once the shell has ended with an error, while its last output stays readable.
     pub exit_code: Option<u32>,
     /// It runs one command rather than a shell, and has yet to say how the command ended.
@@ -310,7 +310,7 @@ impl Dock {
         }
         let left: Vec<u32> = self
             .shown()
-            .filter(|s| s.auto && !s.matches_folder(folder))
+            .filter(|s| s.auto && s.exit_code.is_none() && !s.matches_folder(folder))
             .map(|s| s.id)
             .collect();
         for id in left {
@@ -429,6 +429,9 @@ impl Dock {
                 }
             }
         }
+        if self.find.open && self.active_shell().is_some_and(|s| s.id == id) {
+            self.refresh_find(cx);
+        }
         cx.notify();
     }
 
@@ -534,6 +537,9 @@ impl Dock {
                 .collect::<Vec<_>>()
             {
                 self.tell_size(id, attachment, cols, rows, cx);
+            }
+            if self.find.open {
+                self.refresh_find(cx);
             }
         }
         if let Some((asked, chosen)) = self.pending_start.take() {

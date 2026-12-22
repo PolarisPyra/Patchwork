@@ -201,18 +201,20 @@ pub fn list() -> Vec<ServerView> {
                 _ if server.disabled => ("off", Vec::new(), None),
                 _ if !super::oauth::runs_here(&name, &server) => ("cli", Vec::new(), None),
                 None => ("starting", Vec::new(), None),
-                Some(entry) => match entry.conn.try_lock().as_deref() {
-                    Err(_) | Ok(None) => ("starting", Vec::new(), None),
-                    Ok(Some(Ok(conn))) if !conn.alive() => {
+                Some(entry) => match &*entry.state.locked() {
+                    super::ConnState::Idle | super::ConnState::Starting => {
+                        ("starting", Vec::new(), None)
+                    }
+                    super::ConnState::Ready(conn) if !conn.alive() => {
                         ("error", Vec::new(), Some("The server exited".into()))
                     }
-                    Ok(Some(Ok(conn))) => ("ready", conn.tool_infos(), None),
-                    Ok(Some(Err(e)))
+                    super::ConnState::Ready(conn) => ("ready", conn.tool_infos(), None),
+                    super::ConnState::Failed(e, _)
                         if server.url.is_some() && super::http::needs_sign_in(&e.to_string()) =>
                     {
                         ("signin", Vec::new(), Some(e.to_string()))
                     }
-                    Ok(Some(Err(e))) => ("error", Vec::new(), Some(e.to_string())),
+                    super::ConnState::Failed(e, _) => ("error", Vec::new(), Some(e.to_string())),
                 },
             };
             let signed_in = server
@@ -399,6 +401,19 @@ pub fn shared_servers() -> Vec<(String, McpServer)> {
             let server = resolved(&name, &s);
             (name, server)
         })
+        .collect()
+}
+
+/// Names of enabled Patchwork MCP servers that run in Patchwork and can be relayed to ACP agents.
+#[must_use]
+pub(crate) fn relay_server_names() -> Vec<String> {
+    read_config()
+        .mcp_servers
+        .into_iter()
+        .filter(|(name, s)| {
+            name != crate::core::mcp::OWN_SERVER && super::oauth::runs_here(name, s)
+        })
+        .map(|(name, _)| name)
         .collect()
 }
 

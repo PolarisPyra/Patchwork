@@ -63,8 +63,8 @@ fn turns(messages: &[Arc<Message>]) -> impl Iterator<Item = (bool, String, &str)
     })
 }
 
-/// The chat's transcript as Markdown, as it is exported.
-fn chat_markdown(chat: &Chat) -> String {
+/// The chat's transcript as Markdown, as it is exported and copied by Ctrl+A by default.
+pub fn chat_markdown(chat: &Chat) -> String {
     let agent = agent_label(chat.agent);
     let mut out = vec![format!("# {}", display_title(&chat.title))];
     let meta = match chat

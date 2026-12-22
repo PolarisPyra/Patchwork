@@ -520,7 +520,7 @@ impl TextViewState {
 
         if self.select_all {
             if format != SelectionFormat::Plain {
-                return self.source().to_string();
+                return self.parsed_content.document.full_source();
             }
 
             return self.parsed_content.document.text();

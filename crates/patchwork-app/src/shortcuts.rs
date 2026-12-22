@@ -392,6 +392,10 @@ impl Workspace {
         cx.subscribe_in(&dialog, window, |this, _, event, window, cx| match event {
             crate::settings::SettingsEvent::Changed => {
                 AppState::update(cx, AppState::reload_settings);
+                patchwork_ui::text::markdown::set_copy_as_plain_text(
+                    AppState::get(cx).settings.copy_as_plain_text,
+                    cx,
+                );
                 // "Run setup again" leaves Settings for the setup.
                 if !AppState::get(cx).settings.onboarded {
                     this.dialogs_mut(cx, |d| d.settings = None);

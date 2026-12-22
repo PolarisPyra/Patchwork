@@ -307,6 +307,15 @@ impl Terminals {
         close(&self.open, id)
     }
 
+    /// Closes terminal `id` on a background thread so callers on UI or metadata paths do not
+    /// block while its processes exit.
+    pub fn close_async(&self, id: u32) {
+        let open = Arc::clone(&self.open);
+        std::thread::spawn(move || {
+            let _ = close(&open, id);
+        });
+    }
+
     /// Ends every terminal's processes at once, as Patchwork quits.
     pub fn kill_all(&self) {
         for term in self.terms() {

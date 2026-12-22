@@ -38,7 +38,7 @@ type Flag = (
     fn(&Settings) -> bool,
     fn(&mut Settings, bool),
 );
-const FLAGS: [Flag; 9] = [
+const FLAGS: [Flag; 10] = [
     (
         "allow-concurrent-agents",
         "Allow concurrent agents in the same folder",
@@ -56,6 +56,12 @@ const FLAGS: [Flag; 9] = [
         "Compact tool activity",
         |s| s.compact_tools,
         |s, on| s.compact_tools = on,
+    ),
+    (
+        "copy-as-plain-text",
+        "Copy as plain text",
+        |s| s.copy_as_plain_text,
+        |s, on| s.copy_as_plain_text = on,
     ),
     (
         "keep-tasks-open",
@@ -96,9 +102,10 @@ const FLAGS: [Flag; 9] = [
 ];
 
 /// The ids of the switches the Transcript section holds; the rest are about the agent.
-const TRANSCRIPT: [&str; 5] = [
+const TRANSCRIPT: [&str; 6] = [
     "show-thoughts",
     "compact-tools",
+    "copy-as-plain-text",
     "confirm-answers",
     "steer-while-working",
     "granular-chats",

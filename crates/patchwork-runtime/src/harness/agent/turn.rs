@@ -2,9 +2,10 @@
 
 use crate::harness::Error;
 use super::prompt::system_prompt;
-use super::request::Failure;
+use super::request::{Failure, ReasoningField};
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +27,15 @@ pub const BRIDGE_ARG: &str = "--api-bridge";
 /// Steps of tool calls a turn takes when the opt-in step cap is enabled in Settings → Chat.
 /// Each steering message starts the count again.
 const MAX_STEPS: u32 = 200;
+
+/// Maximum external MCP tools (and total schema bytes) sent inline in `tools` before switching
+/// to static on-demand discovery (`search_mcp_tools` + `call_mcp_tool`) to protect context and
+/// KV prefix caches.
+const DIRECT_EXTERNAL_MCP_MAX_TOOLS: usize = 12;
+const DIRECT_EXTERNAL_MCP_MAX_BYTES: usize = 8 * 1024;
+
+pub(super) const SEARCH_MCP_TOOL: &str = "search_mcp_tools";
+pub(super) const CALL_MCP_TOOL: &str = "call_mcp_tool";
 
 fn default_true() -> bool {
     true
@@ -234,8 +244,14 @@ pub(super) struct Agent {
     pub(super) closed: bool,
     /// The user stopped the turn: the agent ends what it is doing, saves, and exits.
     stop: Arc<AtomicBool>,
-    /// The last tool call, as its name and arguments, and how many times in a row it was made.
-    pub(super) last_call: (String, u32),
+    /// Recent non-polling tool call signatures, used to detect both single-call (`A, A, A`) and
+    /// short cyclic (`A, B, A, B, A, B`) loops.
+    pub(super) recent_calls: Vec<String>,
+    /// Set when the model repeats the same call or short cycle past the limit, stopping the turn
+    /// cleanly instead of looping until compaction.
+    pub(super) loop_stopped: Option<String>,
+    /// Whether external MCP tools are deferred behind `search_mcp_tools` / `call_mcp_tool`.
+    pub(super) external_mcp_deferred: bool,
     /// The step's reply stopped at the output limit, which is why a call's arguments can be cut off.
     pub(super) cut_off: bool,
     /// Each file the model read or wrote this turn, as its modified time and length then, so a
@@ -250,6 +266,10 @@ pub(super) struct Agent {
     /// Built once per turn, so every request starts the same and the provider's prompt cache
     /// keeps matching, even if the project's instructions file changes during the turn.
     pub(super) system: String,
+    /// Set when the endpoint rejects `stream_options` with 400/422, so later requests omit it.
+    pub(super) omit_stream_options: Cell<bool>,
+    /// Set when the endpoint rejects `reasoning_effort` with 400/422, so later requests omit it.
+    pub(super) omit_reasoning_effort: Cell<bool>,
 }
 
 impl Agent {
@@ -283,12 +303,8 @@ impl Agent {
         } else {
             crate::harness::tools::definitions()
         };
-        if let Some(list) = tools.as_array_mut() {
-            list.extend(request.mcp_tools.iter().map(|t| {
-                json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}})
-            }));
-        }
-        let system = system_prompt(&request, &root);
+        let (external_mcp_deferred, deferred_servers) = populate_mcp_tools(&request, &mut tools);
+        let system = system_prompt(&request, &root, &deferred_servers);
         Agent {
             request,
             root,
@@ -305,7 +321,9 @@ impl Agent {
             read_images: Vec::new(),
             closed: false,
             stop,
-            last_call: (String::new(), 0),
+            recent_calls: Vec::new(),
+            loop_stopped: None,
+            external_mcp_deferred,
             cut_off: false,
             seen: HashMap::new(),
             prefetched: HashMap::new(),
@@ -313,6 +331,8 @@ impl Agent {
             tools,
             denied: false,
             system,
+            omit_stream_options: Cell::new(false),
+            omit_reasoning_effort: Cell::new(false),
         }
     }
 
@@ -355,8 +375,16 @@ impl Agent {
             }
             spent += reply.context;
             let mut message = json!({"role": "assistant", "content": reply.content});
-            if reply.reasoning_content && !reply.reasoning.is_empty() {
-                message["reasoning_content"] = json!(reply.reasoning);
+            if !reply.reasoning.is_empty() {
+                match reply.reasoning_field {
+                    ReasoningField::ReasoningContent => {
+                        message["reasoning_content"] = json!(reply.reasoning);
+                    }
+                    ReasoningField::Reasoning => {
+                        message["reasoning"] = json!(reply.reasoning);
+                    }
+                    ReasoningField::None => {}
+                }
             }
             if !reply.calls.is_empty() {
                 let calls: Vec<Value> = reply
@@ -373,7 +401,7 @@ impl Agent {
             // what its calls did; `load` gives the calls it never ran a result.
             self.cut_off = reply.cut_off;
             for (i, call) in reply.calls.iter().enumerate() {
-                let result = if self.stopped() {
+                let result = if self.stopped() || self.loop_stopped.is_some() {
                     NOT_RUN.to_string()
                 } else {
                     if !self.prefetched.contains_key(&call.id) {
@@ -384,6 +412,10 @@ impl Agent {
                 self.messages
                     .push(json!({"role": "tool", "tool_call_id": call.id, "content": result}));
                 self.save()?;
+            }
+            if let Some(reason) = self.loop_stopped.take() {
+                emit(&json!({"type": "api.text", "delta": format!("\n\n({reason})") }));
+                return Ok(());
             }
             if !self.read_images.is_empty() {
                 let images = std::mem::take(&mut self.read_images);
@@ -402,6 +434,8 @@ impl Agent {
             if self.apply_steers()? {
                 steps = 0;
                 spent = 0;
+                self.recent_calls.clear();
+                self.loop_stopped = None;
                 continue;
             }
             // A reply the output limit stopped mid-text continues from where it stopped.
@@ -750,4 +784,77 @@ pub(super) fn emit(v: &Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{v}");
     let _ = out.flush();
+}
+
+/// Adds MCP tools to `tools`. Patchwork's own tools (and small external sets) go inline; large
+/// external MCP catalogs are deferred behind two static tools (`search_mcp_tools` and
+/// `call_mcp_tool`) so Turn-1 context stays small and KV prefix caches never shift mid-session.
+fn populate_mcp_tools(request: &Request, tools: &mut Value) -> (bool, BTreeMap<String, usize>) {
+    let Some(list) = tools.as_array_mut() else {
+        return (false, BTreeMap::new());
+    };
+    let tool_entry = |t: &McpTool| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}});
+    if request.dispatcher {
+        list.extend(request.mcp_tools.iter().map(tool_entry));
+        return (false, BTreeMap::new());
+    }
+    let own_server = crate::harness::mcp_proxy::OWN_SERVER;
+    let mut external_count = 0usize;
+    let mut external_bytes = 0usize;
+    let mut external_servers: BTreeMap<String, usize> = BTreeMap::new();
+    for t in &request.mcp_tools {
+        if t.server == own_server {
+            list.push(tool_entry(t));
+        } else {
+            external_count += 1;
+            external_bytes += t.name.len() + t.description.len() + t.parameters.to_string().len();
+            *external_servers.entry(t.server.clone()).or_default() += 1;
+        }
+    }
+    if external_count == 0 {
+        return (false, BTreeMap::new());
+    }
+    let defer = external_count > DIRECT_EXTERNAL_MCP_MAX_TOOLS
+        || external_bytes > DIRECT_EXTERNAL_MCP_MAX_BYTES;
+    if !defer {
+        list.extend(
+            request
+                .mcp_tools
+                .iter()
+                .filter(|t| t.server != own_server)
+                .map(tool_entry),
+        );
+        return (false, BTreeMap::new());
+    }
+    list.push(json!({
+        "type": "function",
+        "function": {
+            "name": SEARCH_MCP_TOOL,
+            "description": "Search available external MCP server tools by server name or keyword and return their exact names, descriptions, and JSON parameter schemas before calling them with call_mcp_tool.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "server": {"type": "string", "description": "Filter to one MCP server name"},
+                    "query": {"type": "string", "description": "Space-separated keywords to match tool names and descriptions"},
+                    "limit": {"type": "integer", "description": "Maximum tools to return (default 20, max 50)"}
+                }
+            }
+        }
+    }));
+    list.push(json!({
+        "type": "function",
+        "function": {
+            "name": CALL_MCP_TOOL,
+            "description": "Invoke an external MCP tool discovered via search_mcp_tools.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Exact MCP tool name from search_mcp_tools (or server/tool)"},
+                    "arguments": {"type": "object", "description": "Arguments matching the tool's parameter schema"}
+                },
+                "required": ["name"]
+            }
+        }
+    }));
+    (true, external_servers)
 }

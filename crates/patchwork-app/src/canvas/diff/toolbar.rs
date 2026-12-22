@@ -118,7 +118,7 @@ impl Canvas {
                         )
                         .item(
                             PopupMenuItem::new("Collapse all")
-                                .disabled(context.is_none())
+                                .disabled(context == Some(CONTEXT_LINES))
                                 .on_click(collapse.clone()),
                         )
                     }
@@ -206,18 +206,40 @@ impl Canvas {
                     .min_w_0()
                     .max_w_full()
                     .when(searching, |d| {
+                        let line_count = self.diff_state.find_lines.len();
+                        let label = match (matches, self.diff_state.find_active) {
+                            (0, _) => "No matches".to_string(),
+                            (_, Some(i)) if line_count > 0 => {
+                                format!("{} / {}", i + 1, line_count)
+                            }
+                            (1, _) => "1 match".to_string(),
+                            (n, _) => format!("{n} matches"),
+                        };
                         d.child(
                             div()
                                 .flex_none()
                                 .text_sm()
                                 .text_color(t.text_muted)
                                 .font_features(tabular_figures())
-                                .child(match matches {
-                                    0 => "No matches".to_string(),
-                                    1 => "1 match".to_string(),
-                                    n => format!("{n} matches"),
-                                }),
+                                .child(label),
                         )
+                        .when(line_count > 0, |d| {
+                            d.child(quilt::button_group(
+                                "diff-find-nav",
+                                [
+                                    patchwork_ui::button("diff-find-prev")
+                                        .icon(IconName::CaretUp)
+                                        .accessibility_label("Previous match"),
+                                    patchwork_ui::button("diff-find-next")
+                                        .icon(IconName::CaretDown)
+                                        .accessibility_label("Next match"),
+                                ],
+                                cx.listener(|this, &index, _, cx| {
+                                    this.diff_state.jump_find(index != 0);
+                                    cx.notify();
+                                }),
+                            ))
+                        })
                     })
                     .child(
                         div()

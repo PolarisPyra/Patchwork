@@ -56,12 +56,13 @@ impl AgentKind {
 
     /// Whether the agent talks to the user in its thoughts rather than in text between calls.
     ///
-    /// Antigravity's Gemini writes a short summary of each step as a thought and rarely any text
-    /// until it is done, and Patchwork may not tell it otherwise (see [`Self::takes_persona`]), so
-    /// the chat shows those thoughts as its words.
+    /// None currently do: Antigravity streams its internal thoughts via `agent_thought_chunk`
+    /// separately from conversational text in `agent_message_chunk`, so its thoughts stay in
+    /// collapsible thinking blocks like every other agent.
     #[must_use]
     pub fn narrates_in_thoughts(self) -> bool {
-        self == AgentKind::Antigravity
+        let _ = self;
+        false
     }
 
     /// The thinking levels the agent's CLI takes on every model, for a model whose own it does

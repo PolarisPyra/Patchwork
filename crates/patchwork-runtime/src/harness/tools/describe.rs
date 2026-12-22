@@ -175,6 +175,17 @@ pub fn summary(name: &str, args: &Value, root: &Path) -> String {
             .unwrap_or_default()
             .to_string(),
         "update_plan" | "job_list" => String::new(),
+        "search_mcp_tools" | "find_patchwork_tools" => {
+            let mut parts = Vec::new();
+            for key in ["server", "category", "query"] {
+                let value = field(key);
+                if !value.is_empty() {
+                    parts.push(value);
+                }
+            }
+            parts.join(" ")
+        }
+        "call_mcp_tool" | "call_patchwork_tool" => field("name"),
         _ if name.starts_with("mcp__") => args.to_string(),
         _ => args["path"]
             .as_str()

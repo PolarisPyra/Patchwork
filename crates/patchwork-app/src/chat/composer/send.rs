@@ -325,7 +325,9 @@ impl Composer {
         self.focus(window, cx);
     }
 
-    /// Attaches `loaded` and writes each file or folder into the text at `offset` as `@name`.
+    /// Attaches `loaded` and writes each file or folder into the text at `offset` as `@name`,
+    /// keeping external files and duplicate basenames as tray chips so Undo and same-named files
+    /// stay unambiguous.
     fn place_inline(
         &mut self,
         loaded: Vec<Attachment>,
@@ -333,13 +335,29 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let project_root = self
+            .host
+            .project(cx)
+            .filter(|p| p.host().is_none())
+            .map(|p| PathBuf::from(&p.path));
         let mut written = Vec::new();
         for attachment in loaded {
             if let Some(mention) = attachment_mention(&attachment)
                 && !self.inline.contains(&attachment.path)
             {
-                self.inline.push(attachment.path.clone());
-                written.push(mention);
+                let in_project = project_root
+                    .as_ref()
+                    .is_some_and(|root| std::path::Path::new(&attachment.path).starts_with(root));
+                let has_collision = self.attachments.iter().any(|existing| {
+                    existing.path != attachment.path
+                        && attachment_mention(existing).as_deref() == Some(mention.as_str())
+                }) || written.iter().any(|m| m == &mention);
+                let has_spaces = mention.chars().any(char::is_whitespace);
+                let has_dot_or_slash = mention.contains('.') || mention.contains('/');
+                if in_project && !has_collision && !has_spaces && has_dot_or_slash {
+                    self.inline.push(attachment.path.clone());
+                    written.push(mention);
+                }
             }
             if !self.attachments.iter().any(|a| a.path == attachment.path) {
                 self.attachments.push(attachment);

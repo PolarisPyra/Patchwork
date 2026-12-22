@@ -7,5 +7,5 @@ mod popup;
 mod remove_rows;
 mod target;
 
-pub use export_chat::chat_text;
+pub use export_chat::{chat_markdown, chat_text};
 pub use target::{OpenMenu, Target};

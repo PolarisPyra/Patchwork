@@ -8,11 +8,29 @@ use crate::harness::target::Target;
 use patchwork_domain::permissions::PermissionKind;
 use patchwork_domain::chats::AccessMode;
 use super::request::Call;
+use super::turn::{CALL_MCP_TOOL, SEARCH_MCP_TOOL};
 use super::{Agent, ImageIn, emit};
 
 const DENIED: &str = "The user denied this. Do not retry it; ask what they would like instead, or carry on another way.";
 const CANCELLED: &str = "The turn was stopped.";
 const NO_RESULT: &str = "The turn ended before the tool finished";
+
+/// How many recent tool call signatures to keep for loop detection (covers up to 4-call cycles
+/// repeated 5+ times).
+const MAX_RECENT_CALLS: usize = 32;
+/// Longest repeating cycle length checked (`A, A`, `A, B, A, B`, up to 4 calls per cycle).
+const MAX_CYCLE_PERIOD: usize = 4;
+const LOOP_NUDGE_AT: usize = 3;
+const LOOP_SKIP_AT: usize = 4;
+const LOOP_STOP_AT: usize = 5;
+
+/// What loop detection decided for the incoming call.
+enum LoopAction {
+    Proceed,
+    Nudge(String),
+    Skip(String),
+    Stop { tool_error: String, notice: String },
+}
 
 pub(super) enum ApprovalOutcome {
     Allowed,
@@ -54,6 +72,23 @@ impl Agent {
             emit(&json!({"type": "api.tool_done", "id": call.id, "error": true, "output": reason}));
             return reason;
         }
+        let loop_nudge = match self.check_loop(&call.name, &args) {
+            LoopAction::Proceed => None,
+            LoopAction::Nudge(nudge) => Some(nudge),
+            LoopAction::Skip(reason) => {
+                emit(
+                    &json!({"type": "api.tool_done", "id": call.id, "error": true, "output": reason}),
+                );
+                return reason;
+            }
+            LoopAction::Stop { tool_error, notice } => {
+                self.loop_stopped = Some(notice);
+                emit(
+                    &json!({"type": "api.tool_done", "id": call.id, "error": true, "output": tool_error}),
+                );
+                return tool_error;
+            }
+        };
         if let Some(reason) = self.run_hooks(&call.name, &args) {
             emit(&json!({"type": "api.tool_done", "id": call.id, "error": true, "output": reason}));
             return reason;
@@ -63,7 +98,11 @@ impl Agent {
             .mcp_tools
             .iter()
             .position(|t| t.name == call.name);
-        let result = if let Some(index) = mcp {
+        let result = if call.name == SEARCH_MCP_TOOL && self.external_mcp_deferred {
+            Ok(self.search_mcp_tools(&args))
+        } else if call.name == CALL_MCP_TOOL && self.external_mcp_deferred {
+            self.call_deferred_mcp(&call.id, &args)
+        } else if let Some(index) = mcp {
             let tool = &self.request.mcp_tools[index];
             // Patchwork's own tools, such as a sub agent, are what the user set the chat to
             // have, so they run without asking.
@@ -130,7 +169,7 @@ impl Agent {
             Err(e) => e.to_string(),
         };
         let mut text = self.fit(&call.id, whole);
-        if let Some(nudge) = self.repeated(&call.name, &args) {
+        if let Some(nudge) = loop_nudge {
             let _ = write!(text, "\n\n{nudge}");
         }
         let mut done =
@@ -241,26 +280,156 @@ impl Agent {
         }
     }
 
-    /// A reminder for a model making the same call again and again, as one stuck in a loop does:
-    /// at the 3rd, 5th, and 8th time in a row. Anything in between, such as an edit before the
-    /// same build, starts the count again. Reading a job is left out, since its answer changes
-    /// as the job runs.
-    fn repeated(&mut self, name: &str, args: &Value) -> Option<String> {
-        if matches!(name, "job_output" | "job_list") {
-            return None;
+    /// Detects a model stuck repeating the exact same tool call (`A, A, A`) or a short cycle
+    /// (`A, B, A, B, A, B`, up to period 4): nudges at 3 repeats, skips execution at 4, and
+    /// stops the turn cleanly at 5 instead of looping until compaction. Polling tools whose
+    /// output naturally changes over time are excluded.
+    fn check_loop(&mut self, name: &str, args: &Value) -> LoopAction {
+        let inner = matches!(name, "call_patchwork_tool" | "call_mcp_tool")
+            .then(|| args["name"].as_str())
+            .flatten();
+        if is_polling_tool(name) || inner.is_some_and(is_polling_tool) {
+            return LoopAction::Proceed;
         }
         let key = format!("{name} {args}");
-        if self.last_call.0 == key {
-            self.last_call.1 += 1;
-        } else {
-            self.last_call = (key, 1);
+        self.recent_calls.push(key);
+        if self.recent_calls.len() > MAX_RECENT_CALLS {
+            let drop = self.recent_calls.len() - MAX_RECENT_CALLS;
+            self.recent_calls.drain(..drop);
         }
-        let times = self.last_call.1;
-        matches!(times, 3 | 5 | 8).then(|| {
-            format!(
-                "(You have now made this exact call {times} times in a row, and the same call gives the same result. Try a different approach, or tell the user what is in the way.)"
-            )
+        let mut best: Option<(usize, usize)> = None;
+        for period in 1..=MAX_CYCLE_PERIOD {
+            let reps = trailing_cycle_repeats(&self.recent_calls, period);
+            if reps >= LOOP_NUDGE_AT && best.is_none_or(|(best_reps, _)| reps > best_reps) {
+                best = Some((reps, period));
+            }
+        }
+        let Some((reps, period)) = best else {
+            return LoopAction::Proceed;
+        };
+        let what = if period == 1 {
+            "this exact tool call".to_string()
+        } else {
+            format!("this exact {period}-call tool sequence")
+        };
+        if reps >= LOOP_STOP_AT {
+            let tool_error =
+                format!("Stopped: you repeated {what} {reps} times in a row with no progress.");
+            let notice = format!(
+                "Stopped: the model repeated {what} {reps} times in a row. Send a message to steer or continue."
+            );
+            LoopAction::Stop { tool_error, notice }
+        } else if reps >= LOOP_SKIP_AT {
+            LoopAction::Skip(format!(
+                "Skipped execution: you have repeated {what} {reps} times in a row. Do not call it again; try a genuinely different approach, or stop and tell the user what is blocking you."
+            ))
+        } else {
+            LoopAction::Nudge(format!(
+                "(You have now repeated {what} {reps} times in a row, and repeating it will not make progress. Try a different approach, or tell the user what is in the way.)"
+            ))
+        }
+    }
+
+    /// Searches deferred external MCP tools by server and/or keywords, returning exact names,
+    /// descriptions, and JSON parameter schemas.
+    fn search_mcp_tools(&self, args: &Value) -> String {
+        let own_server = crate::harness::mcp_proxy::OWN_SERVER;
+        let server_filter = args["server"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let query = args["query"]
+            .as_str()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let limit = args["limit"]
+            .as_u64()
+            .map_or(20, |n| n.clamp(1, 50) as usize);
+
+        let mut matches = Vec::new();
+        let mut total = 0usize;
+        for t in self
+            .request
+            .mcp_tools
+            .iter()
+            .filter(|t| t.server != own_server)
+        {
+            if let Some(server) = server_filter
+                && !t.server.eq_ignore_ascii_case(server)
+            {
+                continue;
+            }
+            if !terms.is_empty() {
+                let hay =
+                    format!("{} {} {} {}", t.server, t.tool, t.name, t.description).to_lowercase();
+                if !terms.iter().all(|term| hay.contains(term)) {
+                    continue;
+                }
+            }
+            total += 1;
+            if matches.len() < limit {
+                matches.push(json!({
+                    "name": t.name,
+                    "server": t.server,
+                    "tool": t.tool,
+                    "description": t.description,
+                    "parameters": t.parameters,
+                }));
+            }
+        }
+        json!({
+            "totalMatches": total,
+            "returned": matches.len(),
+            "tools": matches,
         })
+        .to_string()
+    }
+
+    /// Resolves and runs a deferred external MCP tool through the same hooks and approval flow
+    /// as a direct MCP call.
+    fn call_deferred_mcp(&mut self, id: &str, args: &Value) -> Result<String, Error> {
+        let requested = args["name"].as_str().unwrap_or_default().trim();
+        if requested.is_empty() {
+            return Err("Give the tool name to call (from search_mcp_tools).".into());
+        }
+        let own_server = crate::harness::mcp_proxy::OWN_SERVER;
+        let index = self
+            .request
+            .mcp_tools
+            .iter()
+            .position(|t| t.server != own_server && t.name == requested)
+            .or_else(|| {
+                let (server, tool) = requested.split_once('/')?;
+                self.request
+                    .mcp_tools
+                    .iter()
+                    .position(|t| t.server == server && t.tool == tool)
+            })
+            .or_else(|| {
+                let mut bare = self
+                    .request
+                    .mcp_tools
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.server != own_server && t.tool == requested);
+                let (idx, _) = bare.next()?;
+                bare.next().is_none().then_some(idx)
+            })
+            .ok_or_else(|| {
+                format!("No external MCP tool named '{requested}'. Use search_mcp_tools to find its exact name.")
+            })?;
+        let inner_args = match args.get("arguments") {
+            Some(Value::Object(_)) => args["arguments"].clone(),
+            Some(Value::Null) | None => json!({}),
+            Some(_) => return Err("arguments must be a JSON object.".into()),
+        };
+        let tool_name = self.request.mcp_tools[index].name.clone();
+        if let Some(reason) = self.run_hooks(&tool_name, &inner_args) {
+            return Err(reason.into());
+        }
+        self.call_mcp(index, id, &inner_args)
     }
 
     /// A result the model can take whole, or its start and end, with the whole of it saved to a
@@ -312,11 +481,12 @@ impl Agent {
         }))
     }
 
-    /// Whether `name` is one of the tools this turn was given.
+    /// Whether `name` is one of the tools this turn was given (or a deferred MCP tool).
     fn offers(&self, name: &str) -> bool {
         self.tools
             .as_array()
             .is_some_and(|tools| tools.iter().any(|t| t["function"]["name"] == name))
+            || self.request.mcp_tools.iter().any(|t| t.name == name)
     }
 
     /// Has Patchwork call an MCP tool, once the user approves where the access mode asks and the
@@ -489,6 +659,36 @@ impl Agent {
         self.closed = true;
         None
     }
+}
+
+/// Tools whose output naturally changes over time even with identical arguments.
+fn is_polling_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "job_output"
+            | "job_list"
+            | "read_terminal"
+            | "preview_logs"
+            | "preview_console_logs"
+            | "preview_network"
+            | "monitor"
+    )
+}
+
+/// Counts how many consecutive copies of the trailing `period`-length slice appear at the end of
+/// `calls`.
+fn trailing_cycle_repeats(calls: &[String], period: usize) -> usize {
+    if period == 0 || calls.len() < period {
+        return 0;
+    }
+    let pattern = &calls[calls.len() - period..];
+    let mut reps = 1;
+    let mut end = calls.len() - period;
+    while end >= period && &calls[end - period..end] == pattern {
+        reps += 1;
+        end -= period;
+    }
+    reps
 }
 
 /// A file's modified time and length, which change whenever it is written.

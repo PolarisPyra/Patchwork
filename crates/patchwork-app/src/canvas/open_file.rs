@@ -78,6 +78,7 @@ pub struct Canvas {
     pub(super) was_streaming: bool,
     pub(super) body: ScrollHandle,
     pub(super) code_scroll: UniformListScrollHandle,
+    pub(super) diff_x_scroll: ScrollHandle,
     /// The diff read into rows once it loads, for its changes' text and the notes' lines.
     pub(super) diff_rows: Option<std::rc::Rc<diff::Parsed>>,
     /// The virtual rows and view options.
@@ -150,11 +151,27 @@ impl Canvas {
             },
         );
         let diff_find = cx.new(|cx| TextArea::input(cx).placeholder("Find in the diff"));
-        let find_events = cx.subscribe(&diff_find, |_, _, event: &InputEvent, cx| {
-            if let InputEvent::Change = event {
-                cx.notify();
-            }
-        });
+        let find_events = cx.subscribe(
+            &diff_find,
+            |this, input, event: &InputEvent, cx| match event {
+                InputEvent::Change => {
+                    let query = input.read(cx).value();
+                    this.diff_state.find_active = None;
+                    let total = this.diff_state.update_find(query);
+                    if total > 0 {
+                        this.diff_state.jump_find(true);
+                    }
+                    cx.notify();
+                }
+                InputEvent::PressEnter { shift, .. } => {
+                    let query = input.read(cx).value();
+                    if this.diff_state.update_find(query) > 0 {
+                        this.diff_state.jump_find(!shift);
+                    }
+                    cx.notify();
+                }
+            },
+        );
         let was_streaming = message.as_ref().is_some_and(Message::is_streaming);
         let mut this = Self {
             host,
@@ -186,6 +203,7 @@ impl Canvas {
             was_streaming,
             body: ScrollHandle::new(),
             code_scroll: UniformListScrollHandle::new(),
+            diff_x_scroll: ScrollHandle::new(),
             diff_rows: None,
             diff_state: diff::view::DiffState::new(cx.default_global::<super::Layout>().0),
             draft: None,

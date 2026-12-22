@@ -418,6 +418,33 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
             )
     };
     let group = SharedString::from(format!("user-{}", m.id));
+    let copy_btn = (full_len > 0).then(|| {
+        let copy_id = m.id.clone();
+        let window = cx.entity().downgrade();
+        div()
+            .opacity(0.6)
+            .group_hover(group.clone(), |s| s.opacity(1.))
+            .child(
+                patchwork_ui::Clipboard::new(SharedString::from(format!("copy-user-{}", m.id)))
+                    .label("Copy")
+                    .value_fn(move |_, cx| {
+                        let text = window
+                            .upgrade()
+                            .and_then(|w| {
+                                w.read(cx)
+                                    .message(&copy_id)
+                                    .map(|m| without_image_markdown(&m.text))
+                            })
+                            .unwrap_or_default();
+                        if AppState::get(cx).settings.copy_as_plain_text {
+                            patchwork_ui::text::markdown::plain_text(&text)
+                        } else {
+                            text
+                        }
+                        .into()
+                    }),
+            )
+    });
     let restore = (!working && w.transcript.user.checkpoints.contains(&m.id)).then(|| {
         let message_id = m.id.clone();
         action(
@@ -508,6 +535,7 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
                     .min_h_6()
                     .text_size(px(fs_xs()))
                     .text_color(t.text_subtle)
+                    .children(copy_btn)
                     .children(restore)
                     .children(via)
                     .child(header),

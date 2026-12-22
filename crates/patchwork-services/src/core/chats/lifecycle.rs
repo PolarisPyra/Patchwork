@@ -290,7 +290,7 @@ impl Core {
         self.remove_api_session(id);
         self.forget_account(id);
         self.forget_room(id);
-        crate::core::agent_tools::end_chat(id);
+        crate::core::agent_tools::end_chat(self, id);
         let _ = self.store.clear_state(&fork_source_key(id));
         crate::core::logging::CHAT_LOG.forget(id);
     }

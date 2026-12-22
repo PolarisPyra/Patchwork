@@ -28,4 +28,7 @@ pub use plain::plain_text;
 pub use store::{clear_search_cache, found_in, is_parsing, mark_found, reveal};
 pub(crate) use store::show_all_selected;
 #[doc(inline)]
-pub use view::{Markdown, code_label, markdown, markdown_part, user_markdown};
+pub use view::{
+    Markdown, code_label, copy_as_plain_text, markdown, markdown_part, set_copy_as_plain_text,
+    user_markdown,
+};

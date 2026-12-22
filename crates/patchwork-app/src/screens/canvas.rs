@@ -98,6 +98,27 @@ impl Workspace {
         }
     }
 
+    /// Opens what `revision` changed in `path` on the Diff tab.
+    pub fn open_commit_file(
+        &mut self,
+        path: &str,
+        revision: patchwork_services::core::source_control::FileRevision,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = match GitModel::read(cx).git_root.clone() {
+            Some(root) => root,
+            None => match self.project(cx) {
+                Some(project) => project.path.clone(),
+                None => return,
+            },
+        };
+        self.open_canvas_at(path, root, None, CanvasTab::Diff, window, cx);
+        if let Some(canvas) = &self.canvas {
+            canvas.update(cx, |canvas, cx| canvas.show_revision(revision, cx));
+        }
+    }
+
     /// Opens `path` in the file panel, on `tab`, with the reply it came from.
     pub fn open_canvas(
         &mut self,

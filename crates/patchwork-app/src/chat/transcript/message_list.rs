@@ -258,7 +258,6 @@ fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
     cut.truncate(shown);
     let list = w.transcript.list.clone();
     if resumed {
-        list.jump_to_end();
         w.transcript.rail.clear();
     }
     if (same_chat || resumed) && !changed {
@@ -338,7 +337,8 @@ impl Workspace {
             .position(|r| {
                 r.message == message
                     && matches!(r.piece, Piece::Step { step, from, .. }
-                        if text_key(&m.id, step, from) == key)
+                        if text_key(&m.id, step, from) == key
+                            || format!("{}-plan-{step}-body", m.id) == key)
             })
             .unwrap_or_else(|| self.item_of(message))
     }
@@ -516,6 +516,7 @@ pub fn transcript(
             .filter_map(|&at| chat.messages.get(at).cloned())
             .collect(),
         w.step_view(cx),
+        AppState::get(cx).settings.copy_as_plain_text,
     );
     quilt_base::TextSelection::set_section_text(
         sections.clone(),

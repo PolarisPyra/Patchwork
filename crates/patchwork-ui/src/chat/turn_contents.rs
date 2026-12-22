@@ -68,8 +68,11 @@ fn shows_card(tool: &ToolCall) -> bool {
     let output = tool.output.as_deref();
     patchwork_tool(tool).is_some_and(patchwork_domain::chats::shows_card)
         || patchwork_domain::chats::is_message_call(&tool.name, &tool.summary)
-        // The API provider runs Patchwork's tools itself, by their bare names.
-        || (patchwork_domain::chats::shows_card(&tool.name)
+        // The API provider runs Patchwork's tools itself, by their bare names, and agents can
+        // invoke any workspace tool through `call_patchwork_tool`.
+        || ((patchwork_domain::chats::shows_card(&tool.name)
+            || tool.name == "call_patchwork_tool"
+            || patchwork_tool(tool) == Some("call_patchwork_tool"))
             && output.is_some_and(|o| patchwork_domain::chats::ToolCard::parse(o).is_some()))
         || output.is_some_and(|o| patchwork_domain::chats::app_view(o).is_some())
         || (tool.name == "Execute"

@@ -65,17 +65,14 @@ pub(super) fn foot(
     let resumable = chat
         .resumable_reply()
         .is_some_and(|last| last.id == m.id && !crate::chat::window::is_working(chat));
+    let has_text = !m.text.trim().is_empty();
+    let has_body = has_text || !m.parts.is_empty() || !m.tools.is_empty() || !m.files.is_empty();
     let mut row_retry = None;
     if let Some(error) = &m.error {
         // A reply that failed before writing anything has no action row, so its Retry sits under
         // the error, in the resume row when the reply has one.
         let retry = previous
-            .filter(|p| {
-                p.role == MessageRole::User
-                    && actions
-                    && !m.is_streaming()
-                    && m.text.trim().is_empty()
-            })
+            .filter(|p| p.role == MessageRole::User && actions && !m.is_streaming() && !has_body)
             .map(|p| {
                 let retry_id = p.id.clone();
                 retry_button(&m.id).on_click(cx.listener(move |w, _, _, cx| {
@@ -98,7 +95,7 @@ pub(super) fn foot(
     {
         out.push(row.into_any_element());
     }
-    if actions && !m.cut_off && !m.text.trim().is_empty() {
+    if actions && !m.cut_off && has_body {
         let streaming = m.is_streaming();
         // The buttons find their message when clicked, so drawing does not copy its text.
         let retry = previous
@@ -132,7 +129,7 @@ pub(super) fn foot(
         #[cfg(not(feature = "voice"))]
         let read_button: Option<AnyElement> = None;
         #[cfg(feature = "voice")]
-        let read_button = {
+        let read_button = has_text.then(|| {
             let reading = w.composer.read(cx).reading_message_id() == Some(m.id.as_str());
             let read_id = m.id.clone();
             let read_label = if reading {
@@ -140,7 +137,7 @@ pub(super) fn foot(
             } else {
                 "Read aloud"
             };
-            let read_button = patchwork_ui::button(SharedString::from(format!("read-{}", m.id)))
+            patchwork_ui::button(SharedString::from(format!("read-{}", m.id)))
                 .ghost()
                 .small()
                 .accessibility_label(read_label)
@@ -173,9 +170,8 @@ pub(super) fn foot(
                                 .update(cx, |c, cx| c.toggle_read_message(id, text, window, cx));
                         });
                     }
-                }));
-            Some(read_button)
-        };
+                }))
+        });
         out.push(
             div()
                 .flex()
@@ -184,17 +180,26 @@ pub(super) fn foot(
                 .gap_y_1()
                 .min_w_0()
                 .when(streaming, gpui::Styled::invisible)
-                .child({
+                .when(has_text, |row| {
                     let window = cx.entity().downgrade();
-                    Clipboard::new(SharedString::from(format!("copy-{}", m.id)))
-                        .label("Copy")
-                        .value_fn(move |_, cx| {
-                            window
-                                .upgrade()
-                                .and_then(|w| w.read(cx).message(&copy_id).map(|m| m.text.clone()))
-                                .unwrap_or_default()
+                    row.child(
+                        Clipboard::new(SharedString::from(format!("copy-{}", m.id)))
+                            .label("Copy")
+                            .value_fn(move |_, cx| {
+                                let text = window
+                                    .upgrade()
+                                    .and_then(|w| {
+                                        w.read(cx).message(&copy_id).map(|m| m.text.clone())
+                                    })
+                                    .unwrap_or_default();
+                                if AppState::get(cx).settings.copy_as_plain_text {
+                                    patchwork_ui::text::markdown::plain_text(&text)
+                                } else {
+                                    text
+                                }
                                 .into()
-                        })
+                            }),
+                    )
                 })
                 .children(retry.map(|retry_id| {
                     action_button(

@@ -24,7 +24,12 @@ impl Composer {
             .messages
             .iter()
             .rev()
-            .filter(|message| message.role == Role::User)
+            .filter(|message| {
+                message.role == Role::User
+                    && !patchwork_ui::chat::turns::is_goal_upkeep(&message.text)
+                    && patchwork_client::local::core::orchestration::upkeep(&message.text)
+                        != Some(patchwork_client::local::core::orchestration::Upkeep::Compact)
+            })
             .filter_map(|message| {
                 let text =
                     patchwork_ui::chat::image_markdown::without_image_markdown(&message.text);

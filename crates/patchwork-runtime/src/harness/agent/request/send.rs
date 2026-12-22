@@ -12,6 +12,7 @@ use super::types::MAX_ATTEMPTS;
 use super::body::Messages;
 use super::body::Body;
 use super::types::Failure;
+use super::types::ReasoningField;
 use super::types::Reply;
 use crate::harness::Error;
 use std::borrow::Cow;
@@ -40,10 +41,10 @@ impl Agent {
             .then(|| json!({"type": "ephemeral"}))
     }
 
-    /// The model's context window as the endpoint reports it: the size LM Studio loaded the model
-    /// with, which can be far below its maximum, or what `/models` lists for it (vLLM's
-    /// `max_model_len`, OpenRouter's `context_length`, Groq's `context_window`). None when the
-    /// endpoint does not say.
+    /// The model's context window as the endpoint reports it: the size LM Studio, llama.cpp, or
+    /// Ollama loaded the model with (which can be far below its training maximum), or what
+    /// `/models` lists for it (vLLM's `max_model_len`, OpenRouter's `context_length`, Groq's
+    /// `context_window`). None when the endpoint does not say.
     pub(in crate::harness::agent) fn endpoint_window(&self) -> Option<u64> {
         let base = self.request.base_url.trim_end_matches('/');
         let get = |url: &str| -> Option<Value> {
@@ -66,21 +67,94 @@ impl Agent {
             }
             response.body_mut().read_json().ok()
         };
+        let post = |url: &str, payload: &Value| -> Option<Value> {
+            let mut request = self
+                .http
+                .post(url)
+                .header("Content-Type", "application/json")
+                .config()
+                .timeout_global(Some(Duration::from_secs(5)))
+                .build();
+            if let Some(key) = &self.request.api_key {
+                request = request.header("Authorization", &format!("Bearer {key}"));
+            }
+            for (name, value) in &self.request.headers {
+                request = request.header(name, value);
+            }
+            let mut response = request.send(payload.to_string().as_str()).ok()?;
+            if !response.status().is_success() {
+                return None;
+            }
+            response.body_mut().read_json().ok()
+        };
         let model = self.request.model.as_str();
-        if let Some(origin) = base.strip_suffix("/v1")
-            && let Some(loaded) = get(&format!("{origin}/api/v0/models/{model}"))
+        if self.request.local {
+            let origin = base.strip_suffix("/v1").unwrap_or(base);
+            // LM Studio reports the loaded context window per model.
+            if let Some(loaded) = get(&format!("{origin}/api/v0/models/{model}"))
                 .and_then(|v| v["loaded_context_length"].as_u64())
-        {
-            return Some(loaded);
+                .filter(|&n| n > 0)
+            {
+                return Some(loaded);
+            }
+            // llama.cpp reports the active context window in `/props`.
+            if let Some(n_ctx) = get(&format!("{origin}/props"))
+                .and_then(|v| v["default_generation_settings"]["n_ctx"].as_u64())
+                .filter(|&n| n > 0)
+            {
+                return Some(n_ctx);
+            }
+            // Ollama reports the running model's effective context length in `/api/ps`.
+            if let Some(running) = get(&format!("{origin}/api/ps"))
+                .and_then(|v| v["models"].as_array().cloned())
+                .and_then(|models| {
+                    models.into_iter().find_map(|m| {
+                        let matches = m["name"] == model
+                            || m["model"] == model
+                            || m["name"].as_str().and_then(|n| n.strip_suffix(":latest"))
+                                == Some(model);
+                        matches
+                            .then(|| m["context_length"].as_u64())
+                            .flatten()
+                            .filter(|&n| n > 0)
+                    })
+                })
+            {
+                return Some(running);
+            }
+            // Ollama `/api/show` exposes Modelfile `num_ctx` and model metadata context length.
+            if let Some(shown) = post(&format!("{origin}/api/show"), &json!({"model": model})) {
+                if let Some(num_ctx) = shown["parameters"].as_str().and_then(|params| {
+                    params.lines().find_map(|line| {
+                        let mut parts = line.split_whitespace();
+                        (parts.next() == Some("num_ctx"))
+                            .then(|| parts.next()?.parse::<u64>().ok())
+                            .flatten()
+                            .filter(|&n| n > 0)
+                    })
+                }) {
+                    return Some(num_ctx);
+                }
+                if let Some(ctx) = shown["model_info"].as_object().and_then(|info| {
+                    info.iter().find_map(|(k, v)| {
+                        k.ends_with(".context_length")
+                            .then(|| v.as_u64())
+                            .flatten()
+                            .filter(|&n| n > 0)
+                    })
+                }) {
+                    return Some(ctx);
+                }
+            }
         }
         let listed = get(&format!("{base}/models"))?;
         let entry = listed["data"]
             .as_array()?
             .iter()
             .find(|m| m["id"] == model)?;
-        ["max_model_len", "context_length", "context_window"]
+        ["max_model_len", "context_length", "context_window", "n_ctx"]
             .iter()
-            .find_map(|key| entry[*key].as_u64())
+            .find_map(|key| entry[*key].as_u64().filter(|&n| n > 0))
     }
 
     /// Sends the conversation and streams the reply, retrying a request that failed before
@@ -122,23 +196,33 @@ impl Agent {
             }
             None => Cow::Borrowed(tools),
         });
-        let body = Body {
-            model: &self.request.model,
-            messages: Messages {
-                system: &self.system,
-                history: &history,
-                last_user,
-                mark: mark.as_ref(),
-            },
-            stream: true,
-            stream_options: json!({"include_usage": true}),
-            tools,
-            reasoning_effort: self.request.effort.as_deref(),
-            prompt_cache_key: self
-                .on_host("api.openai.com")
-                .then_some(self.session_id.as_str()),
+        let build_body = || -> Result<String, Failure> {
+            let body = Body {
+                model: &self.request.model,
+                messages: Messages {
+                    system: &self.system,
+                    history: &history,
+                    last_user,
+                    // DeepSeek's API specifies omitting `reasoning_content` from earlier turns;
+                    // other endpoints (including Qwen4 and local servers with preserve_thinking)
+                    // keep it so KV prefix caches match and the model retains its own reasoning.
+                    strip_prior_reasoning: self.on_host("api.deepseek.com"),
+                    mark: mark.as_ref(),
+                },
+                stream: true,
+                stream_options: (!self.omit_stream_options.get())
+                    .then(|| json!({"include_usage": true})),
+                tools: tools.as_deref().map(Cow::Borrowed),
+                reasoning_effort: (!self.omit_reasoning_effort.get())
+                    .then_some(self.request.effort.as_deref())
+                    .flatten(),
+                prompt_cache_key: self
+                    .on_host("api.openai.com")
+                    .then_some(self.session_id.as_str()),
+            };
+            serde_json::to_string(&body).map_err(|e| Failure::Other(e.to_string()))
         };
-        let body = serde_json::to_string(&body).map_err(|e| e.to_string())?;
+        let mut body = build_body()?;
         let has_images = self.messages.iter().any(|m| {
             m["content"]
                 .as_array()
@@ -220,6 +304,29 @@ impl Agent {
                     let about_images = lower.contains("image") || lower.contains("multimodal");
                     if refused && has_images && about_images {
                         return Err(Failure::Images(message));
+                    }
+                    // Strict OpenAI-compatible gateways and older local servers sometimes reject
+                    // `stream_options` or `reasoning_effort` with 400/422. Strip the rejected
+                    // parameter, remember for the rest of the turn, and retry immediately.
+                    if matches!(status, 400 | 422) {
+                        let mut downgraded = false;
+                        if !self.omit_stream_options.get()
+                            && (lower.contains("stream_options") || lower.contains("include_usage"))
+                        {
+                            self.omit_stream_options.set(true);
+                            downgraded = true;
+                        }
+                        if !self.omit_reasoning_effort.get()
+                            && self.request.effort.is_some()
+                            && lower.contains("reasoning_effort")
+                        {
+                            self.omit_reasoning_effort.set(true);
+                            downgraded = true;
+                        }
+                        if downgraded {
+                            body = build_body()?;
+                            continue;
+                        }
                     }
                     let retry =
                         matches!(status, 408 | 409 | 425 | 429 | 500 | 502 | 503 | 504 | 529);
@@ -341,12 +448,15 @@ impl Agent {
                 .as_str()
                 .filter(|t| !t.is_empty())
             {
-                reply.reasoning_content = true;
+                reply.reasoning_field = ReasoningField::ReasoningContent;
                 reply.reasoning.push_str(text);
                 if !self.quiet {
                     emit(&json!({"type": "api.reasoning", "delta": text}));
                 }
             } else if let Some(text) = delta["reasoning"].as_str().filter(|t| !t.is_empty()) {
+                if reply.reasoning_field == ReasoningField::None {
+                    reply.reasoning_field = ReasoningField::Reasoning;
+                }
                 reply.reasoning.push_str(text);
                 if !self.quiet {
                     emit(&json!({"type": "api.reasoning", "delta": text}));

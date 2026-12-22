@@ -1,7 +1,6 @@
 use gpui::Focusable as _;
 use std::cell::Cell;
 use std::rc::Rc;
-use std::io::Write;
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use quilt_base::input::{Editor, EditorState};
 use quilt::Sizable as _;
@@ -117,8 +116,12 @@ fn save(code: SharedString, language: &str, window: &mut Window, cx: &mut App) {
         | "css" | "json" | "toml" | "yaml" | "sql" | "sh" => language,
         _ => "txt",
     };
-    let Ok(dir) = std::env::current_dir() else {
-        push_toast(Toast::error("Couldn't open the working folder"), window, cx);
+    let Some(dir) = dirs::home_dir().or_else(|| std::env::current_dir().ok()) else {
+        push_toast(
+            Toast::error("Couldn't open a folder to save to"),
+            window,
+            cx,
+        );
         return;
     };
     let picked = cx.prompt_for_new_path(&dir, Some(&format!("snippet.{extension}")));
@@ -126,10 +129,7 @@ fn save(code: SharedString, language: &str, window: &mut Window, cx: &mut App) {
     cx.spawn(async move |cx| {
         let error = match picked.await {
             Ok(Ok(Some(path))) => cx
-                .background_spawn(async move {
-                    std::fs::File::create_new(path)
-                        .and_then(|mut file| file.write_all(code.as_bytes()))
-                })
+                .background_spawn(async move { std::fs::write(path, code.as_bytes()) })
                 .await
                 .err(),
             Ok(Ok(None)) | Err(_) => return,
@@ -138,9 +138,7 @@ fn save(code: SharedString, language: &str, window: &mut Window, cx: &mut App) {
         if let Some(error) = error {
             let _ = handle.update(cx, |_, window, cx| {
                 push_toast(
-                    Toast::error(format!(
-                        "Couldn't save code. Choose a new filename. {error}"
-                    )),
+                    Toast::error(format!("Couldn't save code. {error}")),
                     window,
                     cx,
                 );

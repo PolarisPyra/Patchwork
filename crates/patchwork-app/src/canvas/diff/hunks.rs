@@ -6,6 +6,7 @@ use super::review::{Draft, Review, ReviewNote, anchored_at, note_for};
 use quilt::Disableable as _;
 use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
+use quilt::ScrollableElement as _;
 use super::view::{Line, cell, DiffMode};
 use patchwork_ui::editor::Textarea;
 use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -47,13 +48,7 @@ impl Canvas {
             .collect();
 
         let query = self.diff_find.read(cx).value().trim().to_owned();
-        let count = if query.is_empty() {
-            0
-        } else {
-            rows.iter()
-                .map(|r| super::toolbar::find_in(&r.text, &query).len())
-                .sum()
-        };
+        let count = self.diff_state.update_find(&query);
         let toolbar = self.diff_toolbar(count, t, cx);
         let notable = self.revision.is_none() && self.since.is_none();
         let viewer = gpui::list(
@@ -143,12 +138,42 @@ impl Canvas {
                         }
                     }
                 }
-                group = group.child(
-                    div()
-                        .id(("diff-line", i))
-                        .when(this.diff_hover, |el| el.hover(move |el| el.opacity(0.82)))
-                        .child(cells),
-                );
+                let line_drafts: Vec<Draft> = if notable {
+                    anchors
+                        .iter()
+                        .filter(|&&idx| rows[idx].kind != Kind::Hunk)
+                        .filter_map(|&idx| note_for(rows, idx, idx))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let canvas = cx.weak_entity();
+                let line_el = div()
+                    .id(("diff-line", i))
+                    .when(this.diff_hover, |el| el.hover(move |el| el.opacity(0.82)))
+                    .child(cells);
+                let line_el = if line_drafts.is_empty() {
+                    line_el.into_any_element()
+                } else {
+                    line_el
+                        .context_menu(move |mut menu, _, _| {
+                            for draft in &line_drafts {
+                                let canvas = canvas.clone();
+                                let draft = draft.clone();
+                                let label = format!("Note on {}…", draft.place);
+                                menu = menu.item(PopupMenuItem::new(label).on_click(
+                                    move |_, window, cx| {
+                                        let _ = canvas.update(cx, |this, cx| {
+                                            this.start_draft(draft.clone(), window, cx);
+                                        });
+                                    },
+                                ));
+                            }
+                            menu
+                        })
+                        .into_any_element()
+                };
+                group = group.child(line_el);
                 for index in anchors {
                     for note in notes.iter().filter(|note| anchored_at(note, &rows[index])) {
                         group = group.child(this.note_card(note, &t, window, cx));
@@ -163,6 +188,35 @@ impl Canvas {
             }),
         )
         .size_full();
+        let char_w = fs_sm() * 0.62;
+        let min_w = if self.diff_wrap || self.diff_state.widest_chars == 0 {
+            None
+        } else {
+            let line_w = self.diff_state.widest_chars as f32 * char_w + 96.;
+            Some(if self.diff_state.mode == DiffMode::Split {
+                line_w * 2.
+            } else {
+                line_w
+            })
+        };
+        let list_area = if let Some(min_w) = min_w {
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("diff-x-scroll")
+                        .size_full()
+                        .overflow_x_scroll()
+                        .track_scroll(&self.diff_x_scroll)
+                        .child(div().h_full().min_w_full().min_w(px(min_w)).child(viewer)),
+                )
+                .scrollbar(&self.diff_x_scroll, quilt::ScrollbarAxis::Horizontal)
+                .into_any_element()
+        } else {
+            div().flex_1().min_h_0().child(viewer).into_any_element()
+        };
         div()
             .size_full()
             .flex()
@@ -173,7 +227,7 @@ impl Canvas {
             .when(!orphans.is_empty(), |d| {
                 d.child(div().flex_none().flex().flex_col().children(orphans))
             })
-            .child(div().flex_1().min_h_0().child(viewer))
+            .child(list_area)
             .into_any_element()
     }
 

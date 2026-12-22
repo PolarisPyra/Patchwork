@@ -132,7 +132,7 @@ fn matches_in(
     m: &Message,
     root: Option<&Path>,
     notes: patchwork_ui::chat::turn_contents::StepView,
-    expanded: bool,
+    _expanded: bool,
     needle: &str,
     cx: &mut App,
 ) -> (Vec<Match>, bool) {
@@ -154,7 +154,7 @@ fn matches_in(
             return (found, false);
         }
         let key = user_text_key(&m.id);
-        let text = shown_text(m, root, expanded, cx);
+        let text = shown_text(m, root, true, cx);
         let ranges = found_in(&key, &text, true, needle, cx);
         add(key, ranges, cx);
         return (found, parsing);
@@ -164,13 +164,21 @@ fn matches_in(
         return (found, false);
     }
     for (i, step) in steps.iter().enumerate() {
-        let (Step::Text(text) | Step::Said(text)) = step else {
-            continue;
-        };
-        for part in parts_of(text, TEXT_PER_PIECE) {
-            let key = text_key(&m.id, i, part.start);
-            let ranges = found_in(&key, &text[part], false, needle, cx);
-            add(key, ranges, cx);
+        match step {
+            Step::Text(text) | Step::Said(text) => {
+                for part in parts_of(text, TEXT_PER_PIECE) {
+                    let key = text_key(&m.id, i, part.start);
+                    let ranges = found_in(&key, &text[part], false, needle, cx);
+                    add(key, ranges, cx);
+                }
+            }
+            Step::Plan(text) => {
+                let body = crate::chat::above_composer::proposed_plan::plan_body(text);
+                let key = SharedString::from(format!("{}-plan-{i}-body", m.id));
+                let ranges = found_in(&key, &body, false, needle, cx);
+                add(key, ranges, cx);
+            }
+            _ => {}
         }
     }
     (found, parsing)
@@ -312,6 +320,44 @@ impl Workspace {
         let Some(m) = v.find.found.get(v.find.current).cloned() else {
             return;
         };
+        // Unfold collapsed user messages, plans, or reply folds that hold the current match so
+        // scrolling reveals the highlighted text instead of stopping on a collapsed header.
+        let mut opened = false;
+        if let Some(msg) = self
+            .chat
+            .as_ref()
+            .and_then(|t| t.messages.iter().filter(|msg| !msg.queued).nth(m.row))
+            .cloned()
+        {
+            if msg.role == MessageRole::User {
+                if msg.text.len() > 20_000 && self.transcript.user.expanded.insert(msg.id.clone()) {
+                    opened = true;
+                }
+            } else {
+                let compact = patchwork_client::AppState::get(cx).settings.compact_tools;
+                if !crate::chat::transcript::reply::pieces::is_open(self, &msg, compact) {
+                    if compact {
+                        self.transcript.open_folds.insert(msg.id.clone());
+                    } else if self.transcript.streamed.contains(&msg.id) {
+                        self.transcript.open_folds.remove(&msg.id);
+                    } else {
+                        self.transcript.open_folds.insert(msg.id.clone());
+                    }
+                    opened = true;
+                }
+                if let Some(plan_key) = m.key.strip_suffix("-body")
+                    && plan_key.contains("-plan-")
+                    && self.proposed.expanded.insert(plan_key.to_owned())
+                {
+                    opened = true;
+                }
+            }
+        }
+        if opened {
+            v.find.reveal = true;
+            cx.notify();
+            return;
+        }
         let item = self.item_of_text(m.row, &m.key);
         cx.on_next_frame(window, move |this, _, cx| {
             let list = this.transcript.list.clone();

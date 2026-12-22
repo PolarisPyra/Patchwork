@@ -105,6 +105,9 @@ impl Workspace {
             SourceControlEvent::OpenChangeSince { path, since } => {
                 self.open_change_since(path, since.clone(), window, cx);
             }
+            SourceControlEvent::OpenCommitFile { path, revision } => {
+                self.open_commit_file(path, revision.clone(), window, cx);
+            }
             SourceControlEvent::ClearChangeFocus => {
                 GitModel::update(cx, |git, _| git.change_focus = None);
             }

@@ -5,20 +5,52 @@ use crate::core::Error;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::{
     CALL_TIMEOUT, HttpServer, MAX_NAME, MAX_TOOLS, McpServer, POLL, PROTOCOL, read_config,
-    resolved, restart_changed, RETRY_AFTER, START_TIMEOUT, StdioServer, ToolInfo, TurnTool,
+    resolved, RETRY_AFTER, START_TIMEOUT, StdioServer, ToolInfo, TurnTool,
 };
+
+/// How long a turn's tool listing waits for cold MCP servers to finish starting before
+/// proceeding with whatever servers are ready.
+const COLD_START_WAIT: Duration = Duration::from_millis(2500);
 
 static POOL: OnceLock<Mutex<HashMap<String, Arc<Entry>>>> = OnceLock::new();
 
 pub(crate) fn pool() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Entry>>> {
     POOL.get_or_init(Default::default).locked()
+}
+
+fn new_entry(name: String, config: McpServer) -> Arc<Entry> {
+    Arc::new(Entry {
+        name,
+        config,
+        state: Mutex::new(ConnState::Idle),
+        ready: Condvar::new(),
+        notices: Arc::default(),
+    })
+}
+
+/// Ensures `name` has a pool entry matching its current config if it is enabled and runs in
+/// Patchwork, returning it so callers (such as the MCP relay) can connect on demand.
+pub(crate) fn ensure_entry(name: &str) -> Option<Arc<Entry>> {
+    if let Some(entry) = pool().get(name).cloned() {
+        return Some(entry);
+    }
+    let server = read_config().mcp_servers.remove(name)?;
+    if !super::oauth::runs_here(name, &server) {
+        return None;
+    }
+    let config = resolved(name, &server);
+    let mut pool = pool();
+    let entry = pool
+        .entry(name.to_string())
+        .or_insert_with(|| new_entry(name.to_string(), config));
+    Some(Arc::clone(entry))
 }
 
 /// The enabled servers, each started if it is not yet, in parallel. A server that failed
@@ -39,15 +71,10 @@ pub(super) fn live_servers() -> Vec<(String, Arc<Conn>)> {
         servers
             .into_iter()
             .map(|(name, config)| {
-                let entry = Arc::clone(pool.entry(name.clone()).or_insert_with(|| {
-                    Arc::new(Entry {
-                        name: name.clone(),
-                        config,
-                        conn: Mutex::new(None),
-                        failed_at: Mutex::new(None),
-                        notices: Arc::default(),
-                    })
-                }));
+                let entry = Arc::clone(
+                    pool.entry(name.clone())
+                        .or_insert_with(|| new_entry(name.clone(), config)),
+                );
                 (name, entry)
             })
             .collect()
@@ -71,45 +98,78 @@ pub fn tool_budget() -> usize {
     )
 }
 
-/// The servers that are up, without waiting on any. One still starting is left out of the
-/// turn; one not started yet, or that stopped, is started for the turns after it.
+/// The servers that are up, waiting briefly for cold or starting servers so the first turn
+/// after launch does not drop their tools. Any server still starting past `COLD_START_WAIT`
+/// finishes in the background for later turns.
 fn ready_servers() -> Vec<(String, McpServer, Arc<Conn>)> {
-    let mut out = Vec::new();
-    let mut start = false;
-    {
-        let pool = pool();
-        for (name, server) in read_config()
-            .mcp_servers
+    let configured: Vec<(String, McpServer, McpServer)> = read_config()
+        .mcp_servers
+        .into_iter()
+        .filter(|(name, s)| super::oauth::runs_here(name, s))
+        .map(|(name, server)| {
+            let config = resolved(&name, &server);
+            (name, server, config)
+        })
+        .collect();
+    if configured.is_empty() {
+        return Vec::new();
+    }
+    let entries: Vec<(String, McpServer, Arc<Entry>)> = {
+        let mut pool = pool();
+        configured
             .into_iter()
-            .filter(|(_, s)| !s.disabled)
-        {
-            let Some(entry) = pool
-                .get(&name)
-                .filter(|e| e.config == resolved(&name, &server))
-            else {
-                start = true;
-                continue;
-            };
-            // Locked while it starts.
-            let Ok(conn) = entry.conn.try_lock().map(|c| c.clone()) else {
-                continue;
-            };
-            match conn {
-                Some(Ok(conn)) if conn.alive() => out.push((name, server, conn)),
-                Some(Err(_)) => {}
-                _ => start = true,
-            }
+            .map(|(name, server, config)| {
+                let matches = pool.get(&name).is_some_and(|e| e.config == config);
+                let entry = if matches {
+                    Arc::clone(&pool[&name])
+                } else {
+                    let entry = new_entry(name.clone(), config);
+                    pool.insert(name.clone(), Arc::clone(&entry));
+                    entry
+                };
+                (name, server, entry)
+            })
+            .collect()
+    };
+    let mut pending = Vec::new();
+    for (_, _, entry) in &entries {
+        let needs_start = match &*entry.state.locked() {
+            ConnState::Idle => true,
+            ConnState::Ready(conn) => !conn.alive(),
+            ConnState::Failed(_, at) => at.elapsed() >= RETRY_AFTER,
+            ConnState::Starting => false,
+        };
+        if needs_start {
+            let starter = Arc::clone(entry);
+            std::thread::spawn(move || {
+                let _ = starter.connect();
+            });
+            pending.push(Arc::clone(entry));
+        } else if matches!(&*entry.state.locked(), ConnState::Starting) {
+            pending.push(Arc::clone(entry));
         }
     }
-    if start {
-        restart_changed();
+    if !pending.is_empty() {
+        let deadline = Instant::now() + COLD_START_WAIT;
+        for entry in pending {
+            entry.wait_ready(deadline);
+        }
+    }
+    let mut out = Vec::new();
+    for (name, server, entry) in entries {
+        if let ConnState::Ready(conn) = &*entry.state.locked()
+            && conn.alive()
+        {
+            out.push((name, server, Arc::clone(conn)));
+        }
     }
     out
 }
 
-/// The tools of every running server, for a turn, up to `tool_budget`.
+/// All tools of every running server, without truncation (used when the API harness defers
+/// large external catalogs behind on-demand search).
 #[must_use]
-pub fn turn_tools() -> Vec<TurnTool> {
+pub fn all_turn_tools() -> Vec<TurnTool> {
     let mut taken = std::collections::HashSet::new();
     let mut out = Vec::new();
     for (server, config, conn) in ready_servers() {
@@ -132,6 +192,13 @@ pub fn turn_tools() -> Vec<TurnTool> {
             });
         }
     }
+    out
+}
+
+/// The tools of every running server, for a turn, up to `tool_budget`.
+#[must_use]
+pub fn turn_tools() -> Vec<TurnTool> {
+    let mut out = all_turn_tools();
     out.truncate(tool_budget());
     out
 }
@@ -224,14 +291,21 @@ pub fn call(
     }
 }
 
+pub(super) enum ConnState {
+    Idle,
+    Starting,
+    Ready(Arc<Conn>),
+    Failed(Error, Instant),
+}
+
 pub(crate) struct Entry {
     /// The server's name, which its sign-in is kept under.
     pub(super) name: String,
     pub(super) config: McpServer,
-    /// None until started; held while starting, so callers wait for one start.
-    pub(super) conn: Mutex<Option<Result<Arc<Conn>, Error>>>,
-    /// When the last start failed; the failure stands until `RETRY_AFTER` has passed.
-    pub(super) failed_at: Mutex<Option<Instant>>,
+    /// Current connection state; never held across `Conn::start`.
+    pub(super) state: Mutex<ConnState>,
+    /// Notified whenever `state` leaves `Starting`.
+    ready: Condvar,
     /// Where the server's notifications go: the CLIs sharing it. Kept across restarts.
     pub(crate) notices: Notices,
 }
@@ -246,34 +320,83 @@ pub(super) fn announce(notices: &Notices, notice: &Value) {
         .retain(|(_, l)| l.send(notice.clone()).is_ok());
 }
 
+/// Resets `Entry::state` from `Starting` back to `Idle` if `Conn::start` unwinds.
+struct StartGuard<'a> {
+    entry: &'a Entry,
+    committed: bool,
+}
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            let mut state = self.entry.state.locked();
+            if matches!(*state, ConnState::Starting) {
+                *state = ConnState::Idle;
+                self.entry.ready.notify_all();
+            }
+        }
+    }
+}
+
 impl Entry {
     pub(crate) fn connect(&self) -> Result<Arc<Conn>, Error> {
-        let mut conn = self.conn.locked();
-        if let Some(Ok(c)) = conn.as_ref()
-            && !c.alive()
-        {
-            *conn = None;
+        loop {
+            let mut state = self.state.locked();
+            match &*state {
+                ConnState::Ready(c) if c.alive() => return Ok(Arc::clone(c)),
+                ConnState::Failed(e, at) if at.elapsed() < RETRY_AFTER => return Err(e.clone()),
+                ConnState::Starting => {
+                    drop(
+                        self.ready
+                            .wait(state)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
+                    continue;
+                }
+                ConnState::Idle | ConnState::Ready(_) | ConnState::Failed(_, _) => {
+                    *state = ConnState::Starting;
+                }
+            }
+            drop(state);
+
+            let mut guard = StartGuard {
+                entry: self,
+                committed: false,
+            };
+            let started = Conn::start(&self.config, Some(&self.name), Arc::clone(&self.notices))
+                .map(Arc::new);
+            let mut state = self.state.locked();
+            *state = match &started {
+                Ok(c) => ConnState::Ready(Arc::clone(c)),
+                Err(e) => ConnState::Failed(e.clone(), Instant::now()),
+            };
+            guard.committed = true;
+            self.ready.notify_all();
+            return started;
         }
-        // A start that failed for a passing reason, such as a slow download, is tried again.
-        let mut failed_at = self.failed_at.locked();
-        if matches!(conn.as_ref(), Some(Err(_)))
-            && failed_at.is_none_or(|at| at.elapsed() >= RETRY_AFTER)
-        {
-            *conn = None;
+    }
+
+    /// Waits until this entry is no longer starting, or `deadline` passes.
+    fn wait_ready(&self, deadline: Instant) {
+        let mut state = self.state.locked();
+        while matches!(*state, ConnState::Idle | ConnState::Starting) {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let (next, timeout) = self
+                .ready
+                .wait_timeout(state, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state = next;
+            if timeout.timed_out() {
+                break;
+            }
         }
-        let started = conn
-            .get_or_insert_with(|| {
-                Conn::start(&self.config, Some(&self.name), Arc::clone(&self.notices)).map(Arc::new)
-            })
-            .clone();
-        if started.is_err() && failed_at.is_none_or(|at| at.elapsed() >= RETRY_AFTER) {
-            *failed_at = Some(Instant::now());
-        }
-        started
     }
 
     fn drop_conn(&self) {
-        *self.conn.locked() = None;
+        *self.state.locked() = ConnState::Idle;
+        self.ready.notify_all();
     }
 }
 

@@ -16,6 +16,7 @@ pub struct RowTexts {
     rows: Vec<(usize, Piece)>,
     messages: Vec<Arc<Message>>,
     notes: patchwork_ui::chat::turn_contents::StepView,
+    plain: bool,
 }
 
 impl RowTexts {
@@ -23,16 +24,18 @@ impl RowTexts {
         rows: &[Row],
         messages: Vec<Arc<Message>>,
         notes: patchwork_ui::chat::turn_contents::StepView,
+        plain: bool,
     ) -> Self {
         Self {
             rows: rows.iter().map(|row| (row.message, row.piece)).collect(),
             messages,
             notes,
+            plain,
         }
     }
 
-    /// Row `i`'s text as a selection copies it: its words without the marks they are written
-    /// in, and none for a row that only frames a reply.
+    /// Row `i`'s text as a selection copies it: Markdown by default, or plain text when
+    /// `plain` is set, and none for a row that only frames a reply.
     pub fn text(&self, i: usize) -> String {
         let Some(&(message, piece)) = self.rows.get(i) else {
             return String::new();
@@ -45,8 +48,10 @@ impl RowTexts {
             Piece::Whole if m.role == MessageRole::User => {
                 if is_goal_upkeep(&m.text) || upkeep(&m.text) == Some(Upkeep::Compact) {
                     String::new()
-                } else {
+                } else if self.plain {
                     plain_text(&with_chips(m.text.trim()))
+                } else {
+                    m.text.trim().to_owned()
                 }
             }
             // A reply that only clears the goal, or only compacts.
@@ -57,15 +62,23 @@ impl RowTexts {
                 if only_compacts {
                     return String::new();
                 }
-                let text = steps_of(m, self.notes)
+                let pieces: Vec<&str> = steps_of(m, self.notes)
                     .iter()
                     .filter_map(|step| match step {
                         Step::Text(text) | Step::Said(text) => Some(*text),
                         _ => None,
                     })
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                plain_text(&text)
+                    .collect();
+                if self.plain {
+                    plain_text(&pieces.join(" "))
+                } else {
+                    pieces
+                        .into_iter()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                }
             }
             Piece::Step { step, from, to } => {
                 let Some(step) = steps_of(m, self.notes).into_iter().nth(step) else {
@@ -73,9 +86,20 @@ impl RowTexts {
                 };
                 match step {
                     Step::Text(text) | Step::Said(text) => {
-                        plain_text(text.get(from..to).unwrap_or_default())
+                        let slice = text.get(from..to).unwrap_or_default();
+                        if self.plain {
+                            plain_text(slice)
+                        } else {
+                            slice.trim().to_owned()
+                        }
                     }
-                    Step::Plan(text) => plain_text(text),
+                    Step::Plan(text) => {
+                        if self.plain {
+                            plain_text(text)
+                        } else {
+                            text.trim().to_owned()
+                        }
+                    }
                     Step::Work(entries) => entries
                         .get(from..to)
                         .unwrap_or_default()

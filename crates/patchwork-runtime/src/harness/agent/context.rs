@@ -88,7 +88,11 @@ fn text_len(message: &Value) -> usize {
         .filter_map(|c| c["function"]["arguments"].as_str())
         .map(str::len)
         .sum();
-    content + calls
+    let reasoning = message["reasoning_content"]
+        .as_str()
+        .or_else(|| message["reasoning"].as_str())
+        .map_or(0, str::len);
+    content + calls + reasoning
 }
 
 const COMPACT_PROMPT: &str = "\
@@ -315,10 +319,40 @@ impl Agent {
             ));
         }
         let last_user = self.messages.iter().rposition(|m| m["role"] == "user");
-        self.messages
-            .push(json!({"role": "user", "content": COMPACT_IN_PLACE}));
+        // Merge into a trailing user message instead of sending two consecutive `user` turns,
+        // which strict chat templates reject.
+        let saved_last = if self.messages.last().is_some_and(|m| m["role"] == "user") {
+            let original = self.messages.last().cloned();
+            if let Some(last) = self.messages.last_mut() {
+                match last.get_mut("content") {
+                    Some(Value::String(text)) => {
+                        if !text.is_empty() {
+                            text.push_str("\n\n");
+                        }
+                        text.push_str(COMPACT_IN_PLACE);
+                    }
+                    Some(Value::Array(parts)) => {
+                        parts.push(json!({"type": "text", "text": COMPACT_IN_PLACE}));
+                    }
+                    _ => {
+                        last["content"] = json!(COMPACT_IN_PLACE);
+                    }
+                }
+            }
+            original
+        } else {
+            self.messages
+                .push(json!({"role": "user", "content": COMPACT_IN_PLACE}));
+            None
+        };
         let reply = self.send(Some(&self.tools), last_user);
-        self.messages.pop();
+        if let Some(original) = saved_last {
+            if let Some(last) = self.messages.last_mut() {
+                *last = original;
+            }
+        } else {
+            self.messages.pop();
+        }
         match reply {
             Ok(reply) if !reply.calls.is_empty() => Err(Failure::Other(
                 "The model called a tool instead of summarizing".into(),

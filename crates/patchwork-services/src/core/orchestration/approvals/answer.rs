@@ -131,8 +131,8 @@ impl Runner {
     /// Hands the chat's new access mode to its running turn, and answers the approvals waiting
     /// there that Full Access runs without asking.
     ///
-    /// True when the agent takes the mode at its next reply, as Antigravity does. Otherwise the
-    /// agent needs a new process.
+    /// True when the agent takes the mode without restarting, as Claude does and Antigravity does
+    /// when staying on the same side of Full Access. Otherwise the agent needs a new process.
     pub(crate) fn set_access_mode(
         &self,
         core: &Arc<Core>,
@@ -142,7 +142,14 @@ impl Runner {
         let found = self.with_turn(chat_id, |turn| {
             *turn.mode.locked() = mode;
             let live = match turn.agent {
-                provider::AgentKind::Antigravity => true,
+                provider::AgentKind::Antigravity => {
+                    if turn.launched_full_access == (mode == AccessMode::FullAccess) {
+                        true
+                    } else {
+                        turn.stale.store(true, Ordering::SeqCst);
+                        false
+                    }
+                }
                 provider::AgentKind::Claude => {
                     write_line(&turn.stdin, &provider::claude::set_permission_mode(mode))
                 }

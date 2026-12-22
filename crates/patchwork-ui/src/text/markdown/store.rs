@@ -10,6 +10,7 @@ use quilt_base::text::{RangeHighlight, RenderedText, TextViewState};
 use gpui::{App, AppContext as _, Entity, Global, Hsla, SharedString};
 use crate::theme;
 
+use super::file_links;
 use super::find::{Found, find_in, highlights};
 
 /// Past this many texts, or this many bytes of their sources, the least recently used are let
@@ -51,6 +52,8 @@ struct Texts {
     mark_colors: Option<(Hsla, Hsla)>,
     /// The selection's colour while the whole chat is selected, which every text drawn shows.
     all_selected: Option<Hsla>,
+    /// The latest active find highlights by key, re-applied when an evicted slot is recreated.
+    active_found: HashMap<SharedString, Found>,
 }
 
 /// The longest text whose state parses it as it is made. A longer one is parsed in the
@@ -63,9 +66,15 @@ impl Global for Texts {}
 pub(super) fn state_for(
     key: &SharedString,
     raw: &str,
-    _chips: bool,
+    chips: bool,
     cx: &mut App,
 ) -> Entity<TextViewState> {
+    let marked = if chips {
+        std::borrow::Cow::Borrowed(raw)
+    } else {
+        file_links::marked(raw)
+    };
+    let raw = marked.as_ref();
     let texts = cx.default_global::<Texts>();
     texts.tick += 1;
     let tick = texts.tick;
@@ -90,35 +99,52 @@ pub(super) fn state_for(
         return cx.new(|cx| TextViewState::markdown(raw, cx));
     }
     let state = cx.new(|cx| TextViewState::markdown(raw, cx));
-    let texts = cx.default_global::<Texts>();
-    texts.bytes += raw.len();
-    texts.slots.insert(
-        key.clone(),
-        Slot {
-            state: state.clone(),
-            used: tick,
-            bytes: raw.len(),
-            has_content: !raw.trim().is_empty(),
-            searched: None,
-            marked: None,
-            all: None,
-        },
-    );
-    if texts.slots.len() > MOST_TEXTS || texts.bytes > MOST_BYTES {
-        let mut ages: Vec<(u64, SharedString)> = texts
-            .slots
-            .iter()
-            .map(|(key, slot)| (slot.used, key.clone()))
-            .collect();
-        ages.sort_unstable_by_key(|(used, _)| *used);
-        // The text just asked for is the newest, and is never let go.
-        for (_, old) in ages.iter().take(ages.len() - 1) {
-            if texts.slots.len() <= KEPT_TEXTS && texts.bytes <= KEPT_BYTES {
-                break;
+    let pending_find = {
+        let texts = cx.default_global::<Texts>();
+        texts.bytes += raw.len();
+        texts.slots.insert(
+            key.clone(),
+            Slot {
+                state: state.clone(),
+                used: tick,
+                bytes: raw.len(),
+                has_content: !raw.trim().is_empty(),
+                searched: None,
+                marked: None,
+                all: None,
+            },
+        );
+        if texts.slots.len() > MOST_TEXTS || texts.bytes > MOST_BYTES {
+            let mut ages: Vec<(u64, SharedString)> = texts
+                .slots
+                .iter()
+                .map(|(key, slot)| (slot.used, key.clone()))
+                .collect();
+            ages.sort_unstable_by_key(|(used, _)| *used);
+            // The text just asked for is the newest, and is never let go.
+            for (_, old) in ages.iter().take(ages.len() - 1) {
+                if texts.slots.len() <= KEPT_TEXTS && texts.bytes <= KEPT_BYTES {
+                    break;
+                }
+                if let Some(slot) = texts.slots.remove(old) {
+                    texts.bytes -= slot.bytes;
+                }
             }
-            if let Some(slot) = texts.slots.remove(old) {
-                texts.bytes -= slot.bytes;
-            }
+        }
+        texts
+            .all_selected
+            .is_none()
+            .then(|| texts.active_found.get(key).cloned())
+            .flatten()
+    };
+    if let Some(want) = pending_find {
+        let t = *theme(cx);
+        let rendered = state.read(cx).rendered_text();
+        let marked = state.update(cx, |s, cx| {
+            s.set_range_highlights(highlights(&want, &t), cx).is_ok()
+        });
+        if marked && let Some(slot) = cx.default_global::<Texts>().slots.get_mut(key) {
+            slot.marked = Some((want, rendered));
         }
     }
     mark_all(key, cx);
@@ -162,7 +188,9 @@ pub fn is_parsing(key: &SharedString, cx: &App) -> bool {
 
 /// Release rendered snapshots and match ranges once a search ends.
 pub fn clear_search_cache(cx: &mut App) {
-    for slot in cx.default_global::<Texts>().slots.values_mut() {
+    let texts = cx.default_global::<Texts>();
+    texts.active_found.clear();
+    for slot in texts.slots.values_mut() {
         slot.searched = None;
     }
 }
@@ -176,6 +204,11 @@ pub fn mark_found(found: &HashMap<SharedString, Found>, cx: &mut App) {
     let t = *theme(cx);
     let colors = (t.find_match(), t.find_match_current());
     let texts = cx.default_global::<Texts>();
+    texts.active_found = found
+        .iter()
+        .filter(|(_, f)| !f.ranges.is_empty())
+        .map(|(k, f)| (k.clone(), f.clone()))
+        .collect();
     if texts.all_selected.is_some() {
         return;
     }

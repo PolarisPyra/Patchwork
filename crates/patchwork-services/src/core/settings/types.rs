@@ -130,6 +130,9 @@ pub struct Settings {
     pub show_thoughts: bool,
     #[serde(default)]
     pub compact_tools: bool,
+    /// Copying from the transcript writes plain text instead of Markdown.
+    #[serde(default)]
+    pub copy_as_plain_text: bool,
     pub voice: VoiceSettings,
     pub keep_tasks_open: bool,
     /// Each chat picks the agent, model and effort of its orchestrator and its executor.
@@ -219,6 +222,7 @@ impl Default for Settings {
             steer_while_working: false,
             show_thoughts: false,
             compact_tools: false,
+            copy_as_plain_text: false,
             voice: VoiceSettings::default(),
             keep_tasks_open: false,
             granular_chats: false,

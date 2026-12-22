@@ -380,7 +380,10 @@ impl Composer {
                 .replace(&format!("{name} "), "")
                 .replace(name.as_str(), "");
         }
-        self.editor.update(cx, |e, cx| e.set_text(&text, cx));
+        self.editor.update(cx, |e, cx| {
+            let len = e.content.len();
+            e.replace(0..len, &text, window, cx);
+        });
         self.sync_mentions(cx);
         self.resume_held(window, cx);
         cx.notify();

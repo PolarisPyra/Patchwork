@@ -59,8 +59,12 @@ impl Canvas {
             .aria_label("File viewer")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" && (this.draft.is_some() || this.editing.is_some()) {
-                    this.cancel_note(window, cx);
+                if e.keystroke.key == "escape" {
+                    if this.draft.is_some() || this.editing.is_some() {
+                        this.cancel_note(window, cx);
+                    } else {
+                        cx.emit(super::CanvasEvent::Close);
+                    }
                     cx.stop_propagation();
                 } else if e.keystroke.key == "s"
                     && e.keystroke.modifiers.secondary(cx)

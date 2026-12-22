@@ -637,7 +637,7 @@ pub fn section(
                 .children(refs)
                 .context_menu(menu),
         );
-        list = list.children(view.detail_view(&commit.hash, t));
+        list = list.children(view.detail_view(commit, t, cx));
     }
     if view.more {
         list = list.child(

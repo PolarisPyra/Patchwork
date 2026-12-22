@@ -208,6 +208,20 @@ impl Core {
         }
     }
 
+    /// Undoes the temporary commit `commit_worktree` made when a merge or update failed,
+    /// returning the worktree's files to their uncommitted state.
+    fn undo_auto_commit(worktree: &Worktree, pre_head: Option<&str>, committed: Option<&str>) {
+        if committed.is_some()
+            && let Some(prev) = pre_head
+            && let Err(e) = in_worktree(worktree, &["reset", "-q", "--mixed", prev])
+        {
+            log::warn!(
+                error:% = e;
+                "could not undo auto-commit after failed merge: {{error}}"
+            );
+        }
+    }
+
     /// Merges task `chat_id`'s work into the branch its project is on, as a merge commit: what
     /// it hasn't committed is committed first, under the task's title. A merge that would
     /// conflict is undone and leaves the project as it was. Returns the branch merged into.
@@ -251,8 +265,10 @@ impl Core {
             )
             .into());
         }
+        let pre_head = in_worktree(&worktree, &["rev-parse", "HEAD"])
+            .ok()
+            .map(|sha| sha.trim().to_owned());
         let committed = Self::commit_worktree(&worktree, &title)?;
-        self.record_step_commit(&worktree.root, chat_id, committed.as_deref());
         if git(
             &top,
             &[
@@ -265,6 +281,7 @@ impl Core {
         )
         .is_ok()
         {
+            self.record_step_commit(&worktree.root, chat_id, committed.as_deref());
             return Ok(into);
         }
         let message = format!("Merge {title}");
@@ -280,11 +297,13 @@ impl Core {
             &worktree.branch,
         ]);
         let Err(e) = git(&top, &args) else {
+            self.record_step_commit(&worktree.root, chat_id, committed.as_deref());
             let merged = git(&top, &["rev-parse", "HEAD"]).ok();
             self.record_step_commit(&top, chat_id, merged.as_deref().map(str::trim));
             return Ok(into);
         };
         if git(&top, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err() {
+            Self::undo_auto_commit(&worktree, pre_head.as_deref(), committed.as_deref());
             return Err(e);
         }
         let files = git(&top, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
@@ -292,6 +311,7 @@ impl Core {
         if let Err(abort) = git(&top, &["merge", "--abort"]) {
             log::error!(error:% = abort; "could not undo a conflicted merge: {{error}}");
         }
+        Self::undo_auto_commit(&worktree, pre_head.as_deref(), committed.as_deref());
         Err(format!(
             "Merging would conflict in {}. Ask the task to merge {into} into its branch and resolve them, then merge again",
             files.join(", ")
@@ -327,13 +347,16 @@ impl Core {
         let from = source_control::git_branch(&top).unwrap_or_else(|| "HEAD".into());
         let head = git(&top, &["rev-parse", "HEAD"])?;
         let head = head.trim();
+        let pre_head = in_worktree(&worktree, &["rev-parse", "HEAD"])
+            .ok()
+            .map(|sha| sha.trim().to_owned());
         let committed = Self::commit_worktree(&worktree, &title)?;
-        self.record_step_commit(&worktree.root, chat_id, committed.as_deref());
         let before = in_worktree(&worktree, &["rev-parse", "HEAD"])?;
         let message = format!("Merge {from} into {}", worktree.branch);
         let mut args = identity(&worktree.top);
         args.extend(["merge", "--no-edit", "--no-verify", "-m", &message, head]);
         let Err(e) = in_worktree(&worktree, &args) else {
+            self.record_step_commit(&worktree.root, chat_id, committed.as_deref());
             // Only a merge commit on top of the branch is the update's own; already up to date
             // or fast-forwarded, it made none.
             let parent = in_worktree(&worktree, &["rev-parse", "-q", "--verify", "HEAD^1"]);
@@ -344,13 +367,17 @@ impl Core {
             return Ok(from);
         };
         if in_worktree(&worktree, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err() {
+            Self::undo_auto_commit(&worktree, pre_head.as_deref(), committed.as_deref());
             return Err(e);
         }
         let files =
             in_worktree(&worktree, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
         let files: Vec<&str> = files.lines().filter(|l| !l.is_empty()).collect();
-        if let Err(abort) = in_worktree(&worktree, &["merge", "--abort"]) {
-            log::error!(error:% = abort; "could not undo a conflicted update: {{error}}");
+        match in_worktree(&worktree, &["merge", "--abort"]) {
+            Ok(_) => Self::undo_auto_commit(&worktree, pre_head.as_deref(), committed.as_deref()),
+            Err(abort) => {
+                log::error!(error:% = abort; "could not undo a conflicted update: {{error}}");
+            }
         }
         Err(format!(
             "Updating would conflict in {}. Ask the task to merge {from} into its branch and resolve them",

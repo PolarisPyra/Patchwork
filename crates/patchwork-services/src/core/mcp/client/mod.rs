@@ -10,13 +10,13 @@ pub use config::{
     same_server, save, shared_servers,
 };
 pub(crate) use config::{
-    CALL_TIMEOUT, PROTOCOL, REQUEST_TIMEOUT, read_config, resolved, restart_changed, server_names,
-    set_dir,
+    CALL_TIMEOUT, PROTOCOL, REQUEST_TIMEOUT, read_config, relay_server_names, resolved,
+    restart_changed, server_names, set_dir,
 };
 use config::{MAX_NAME, MAX_TOOLS, POLL, RETRY_AFTER, START_TIMEOUT, STDERR_TAIL};
 use http::HttpServer;
 #[doc(inline)]
-pub use pool::{call, probe, tool_budget, turn_tools};
-pub(crate) use pool::{Conn, pool};
-use pool::{Answer, Notices, Waiters, announce, live_servers};
+pub use pool::{all_turn_tools, call, probe, tool_budget, turn_tools};
+pub(crate) use pool::{Conn, ensure_entry, pool};
+use pool::{Answer, ConnState, Notices, Waiters, announce, live_servers};
 use stdio::StdioServer;
