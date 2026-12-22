@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use patchwork_protocol::messages::Message;
+use patchwork_protocol::messages::{Message, MessageStatus};
 use patchwork_protocol::pushes::{Appended, MessageAppended};
 
 /// How many chats besides the open one keep their messages.
@@ -138,9 +138,28 @@ impl MessagesStore {
 
 /// Keeps `message` in `list` in place of the one with its id. A new one goes after every
 /// message made no later than it, so one that comes late still lands before its reply.
+///
+/// A message leaving the queue goes to the end, and one put back goes before the queued messages
+/// made after it, as the Patchwork orders them.
 fn upsert(list: &mut Vec<Message>, message: Message) {
-    if let Some(kept) = list.iter_mut().find(|m| m.id == message.id) {
-        *kept = message;
+    if let Some(from) = list.iter().position(|m| m.id == message.id) {
+        let queued = message.status == MessageStatus::Queued;
+        if queued == (list[from].status == MessageStatus::Queued) {
+            list[from] = message;
+            return;
+        }
+        list.remove(from);
+        let to = if queued {
+            list[..from]
+                .iter()
+                .position(|m| {
+                    m.status == MessageStatus::Queued && m.created_at > message.created_at
+                })
+                .unwrap_or(from)
+        } else {
+            list.len()
+        };
+        list.insert(to, message);
         return;
     }
     let at = list

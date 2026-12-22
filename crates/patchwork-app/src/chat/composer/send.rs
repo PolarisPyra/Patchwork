@@ -15,6 +15,14 @@ use crate::chat::host::{ChatEvent, ChatHost, Outgoing};
 use super::draft::Composer;
 use super::sigil_menu;
 
+/// What picked, pasted or dropped files are attached to.
+#[derive(Debug)]
+pub(super) enum AttachTo {
+    Draft,
+    /// The queued message with this id, while it is edited.
+    Queued(String),
+}
+
 impl Composer {
     /// Sends the draft. While a turn runs it queues or steers, as the send menu picked;
     /// `alternate` (Ctrl+Enter) does the other one, or steers with the first queued message.
@@ -241,7 +249,11 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         if is_long_paste(&output) {
-            self.attach_with(move |core| Ok(vec![core.attach_text(&output)?]), cx);
+            self.attach_with(
+                AttachTo::Draft,
+                move |core| Ok(vec![core.attach_text(&output)?]),
+                cx,
+            );
         } else {
             let width = output
                 .split(|ch| ch != '`')
@@ -267,7 +279,8 @@ impl Composer {
         cx.notify();
     }
 
-    pub(super) fn attach(&mut self, folders: bool, cx: &mut Context<Self>) {
+    /// Asks for files, or folders, and attaches the ones picked to `to`.
+    pub(super) fn attach(&mut self, to: AttachTo, folders: bool, cx: &mut Context<Self>) {
         patchwork_ui::tasks::pick_paths(
             cx,
             PathPromptOptions {
@@ -276,17 +289,26 @@ impl Composer {
                 multiple: true,
                 prompt: None,
             },
-            move |this, paths, cx| this.attach_paths(&paths, cx),
+            move |this, paths, cx| this.attach_paths_to(to, &paths, cx),
         );
     }
 
-    /// Attaches the files and folders at `paths`: picked, dropped on the chat, or pasted.
+    /// Attaches the files and folders at `paths` to the draft.
     pub fn attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        self.attach_paths_to(AttachTo::Draft, paths, cx);
+    }
+
+    pub(super) fn attach_paths_to(
+        &mut self,
+        to: AttachTo,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) {
         let paths: Vec<String> = paths
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
-        self.attach_with(move |core| Ok(core.attach_paths(&paths)), cx);
+        self.attach_with(to, move |core| Ok(core.attach_paths(&paths)), cx);
     }
 
     /// Attaches files dropped on the chat box or the transcript above it, and gives the chat box
@@ -295,6 +317,8 @@ impl Composer {
     ///
     /// Each file or folder is written into the text as `@name`, where it was dropped when `at`
     /// (a point in the window) is over the text, else at the caret. Pictures go above the text.
+    ///
+    /// Files not dropped over the text go to the queued message being typed in, if there is one.
     pub fn drop_paths(
         &mut self,
         paths: &[PathBuf],
@@ -304,8 +328,14 @@ impl Composer {
     ) {
         cx.emit(ChatEvent::DismissUsage);
         let editor = self.editor.read(cx);
-        let offset = at
-            .and_then(|at| editor.offset_in_window(at))
+        let over_text = at.and_then(|at| editor.offset_in_window(at));
+        if over_text.is_none()
+            && let to @ AttachTo::Queued(_) = self.attach_target(window, cx)
+        {
+            self.attach_paths_to(to, paths, cx);
+            return;
+        }
+        let offset = over_text
             .or_else(|| editor.caret())
             .unwrap_or(editor.content.len());
         let paths: Vec<String> = paths
@@ -430,9 +460,11 @@ impl Composer {
         self.sync_mentions(cx);
     }
 
-    /// Attaches what `load` brings in, which it reads off the main thread.
+    /// Attaches to `to` what `load` brings in, which it reads off the main thread. Files for a
+    /// queued message no longer edited by then are dropped.
     fn attach_with(
         &mut self,
+        to: AttachTo,
         load: impl FnOnce(&Core) -> Result<Vec<Attachment>, patchwork_client::local::core::Error>
         + Send
         + 'static,
@@ -443,10 +475,16 @@ impl Composer {
             let loaded = cx.background_spawn(async move { load(&core) }).await;
             let _ = this.update(cx, |this, cx| {
                 match loaded {
-                    Ok(attachments) => {
-                        for attachment in attachments {
-                            if !this.attachments.iter().any(|a| a.path == attachment.path) {
-                                this.attachments.push(attachment);
+                    Ok(loaded) => {
+                        let held = match &to {
+                            AttachTo::Draft => Some(&mut this.attachments),
+                            AttachTo::Queued(id) => this.queued_attachments(id),
+                        };
+                        if let Some(held) = held {
+                            for attachment in loaded {
+                                if !held.iter().any(|a| a.path == attachment.path) {
+                                    held.push(attachment);
+                                }
                             }
                         }
                     }
@@ -460,7 +498,7 @@ impl Composer {
 
     /// Attaches the pictures and files on the clipboard, and text too long for the field as a
     /// file. False when it holds shorter text, which is the editor's to paste.
-    pub(super) fn paste_attachments(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn paste_attachments(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let (mut paths, mut pictures, mut texts) = (Vec::new(), Vec::new(), Vec::new());
         // Text copied along with a picture is still pasted as text.
         let mut written = false;
@@ -492,6 +530,7 @@ impl Composer {
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
         self.attach_with(
+            self.attach_target(window, cx),
             move |core| {
                 let mut attachments = core.attach_paths(&paths);
                 for picture in &pictures {

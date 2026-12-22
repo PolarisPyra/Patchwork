@@ -17,7 +17,7 @@ use crate::core::settings::LogLevel;
 use crate::core::orchestration::messages::queue::FollowUp;
 use crate::core::orchestration::changes::checkpoint;
 use crate::core::orchestration::goal;
-use crate::core::orchestration::output::stream::publish;
+use crate::core::orchestration::output::stream::{mark_queued, publish};
 use crate::core::orchestration::turn::chat_run::HookDecision;
 use crate::core::orchestration::turn::start::{Turn, TurnRequest};
 
@@ -48,7 +48,7 @@ pub(in crate::core::orchestration) fn record_turn(turn: &Turn, replies: &[String
     let Some(asked) = chat.messages[..at]
         .iter()
         .rev()
-        .find(|m| m.role == Role::User)
+        .find(|m| m.role == Role::User && !m.queued)
     else {
         return;
     };
@@ -71,14 +71,13 @@ pub(in crate::core::orchestration) fn hold_unanswered(turn: &Turn, ids: &[String
         return;
     }
     let saved = turn.core.store.update_chat(&turn.chat_id, |t| {
+        for id in ids {
+            mark_queued(t, id, true);
+        }
         t.messages
             .iter_mut()
-            .filter(|m| ids.contains(&m.id))
-            .for_each(|m| {
-                let m = Arc::make_mut(m);
-                m.steer = false;
-                m.queued = true;
-            });
+            .filter(|m| m.steer && ids.contains(&m.id))
+            .for_each(|m| Arc::make_mut(m).steer = false);
     });
     if let Err(e) = saved {
         log::warn!(error:% = e; "failed to hold the unanswered steering messages: {{error}}");

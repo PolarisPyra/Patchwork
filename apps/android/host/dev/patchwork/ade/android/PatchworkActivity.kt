@@ -1236,8 +1236,8 @@ class PatchworkActivity : Activity() {
         private const val PICK_FILES = 1
         /** The request code of the microphone permission. */
         private const val ASK_MICROPHONE = 2
-        /** The largest file the picker reads, as the Patchwork takes about 16 MB a message. */
-        private const val MOST_BYTES = 10 * 1024 * 1024
+        /** The largest file the picker reads, as the Patchwork takes about 80 MB a message. */
+        private const val MOST_BYTES = 50 * 1024 * 1024
 
         // What nativeSpeech's `kind` says.
         private const val SPEECH_READY = 0

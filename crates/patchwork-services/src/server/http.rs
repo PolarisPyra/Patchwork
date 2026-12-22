@@ -14,9 +14,9 @@ use patchwork_protocol::capability::{
 /// The most a request's line and headers may hold; real ones are well under this.
 const MAX_HEAD: usize = 16 * 1024;
 
-/// The most a request's body may hold: a message with a pasted log fits, a runaway upload does
+/// The most a request's body may hold: a 50 MB base64-encoded upload fits, a runaway upload does
 /// not.
-pub(crate) const MAX_BODY: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_BODY: usize = 80 * 1024 * 1024;
 
 /// One request as it came in.
 #[derive(Debug, Default)]

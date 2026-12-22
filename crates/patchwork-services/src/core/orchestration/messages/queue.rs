@@ -7,7 +7,8 @@ use std::sync::atomic::Ordering;
 
 use crate::core::system::Locked;
 use crate::core::{provider, Error, orchestration, Core};
-use crate::core::chats::{Attachment, Message, StepStatus};
+use crate::core::chats::{Attachment, Chat, Message, StepStatus};
+use crate::core::orchestration::output::stream::mark_queued;
 use crate::core::orchestration::turn::process::write_to;
 use crate::core::orchestration::turn::runner::watch_steer;
 use crate::core::orchestration::turn::start::RunningTurn;
@@ -293,7 +294,7 @@ impl Core {
     ///
     /// # Errors
     ///
-    /// Returns an error when an attachment image cannot be read or is over 5 MB, when the chat is
+    /// Returns an error when an attachment image cannot be read or is over 50 MB, when the chat is
     /// unknown, when the message is no longer queued, or when the edit cannot be saved.
     pub fn edit_queued(
         &self,
@@ -345,10 +346,16 @@ impl Core {
     }
 
     /// Sends the chat's next queued message once its turn has ended, in the background.
+    ///
+    /// Antigravity may already be at work by itself again. The message then waits for that work,
+    /// whose end sends it.
     pub(crate) fn send_queued_later(self: &Arc<Self>, chat_id: &str) {
         let core = Arc::clone(self);
         let chat_id = chat_id.to_string();
         std::thread::spawn(move || {
+            if core.runner.is_alone(&chat_id) {
+                return;
+            }
             let queued = core
                 .store
                 .chat(&chat_id)
@@ -452,6 +459,30 @@ impl Core {
         if message.queued {
             self.activate_queued_goal(chat_id, &message.text)?;
         }
+        // Moved below the replies so far before the agent has it, as its answer may start at once.
+        if message.queued {
+            self.set_queued(chat_id, std::slice::from_ref(message), false)?;
+        }
+        let steered = self.hand_over_queued(&chat, message);
+        if message.queued && !matches!(steered, Ok(true)) {
+            self.set_queued(chat_id, std::slice::from_ref(message), true)?;
+        }
+        if !steered? {
+            return Err("That message is no longer queued or could not be sent".into());
+        }
+        orchestration::publish(
+            self,
+            chat_id,
+            ChatEvent::MessageSteered {
+                message_id: message_id.into(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Gives `chat`'s running agent the queued `message` as a steer. False when it cannot take it.
+    fn hand_over_queued(&self, chat: &Chat, message: &Message) -> Result<bool, Error> {
+        let (chat_id, message_id) = (chat.id.as_str(), message.id.as_str());
         let subagents: Vec<String> = chat
             .messages
             .iter()
@@ -466,43 +497,34 @@ impl Core {
                 .promote_queued(chat_id, message_id, chat.session_id.as_deref(), &subagents);
         // A message queued before the running turn started is not in its queue, so it goes to
         // the agent as a new steer would.
-        let steered = promoted
-            || (message.queued && !self.runner.is_handed_over(chat_id, message_id) && {
-                let images = provider::load_images(&message.attachments)?;
-                let text = self.chat_app_context(chat_id, message.text.clone());
-                let input = FollowUpInput {
-                    message_id,
-                    text: &text,
-                    attachments: &message.attachments,
-                    images: &images,
-                    merged: &[],
-                };
-                matches!(
-                    self.runner
-                        .steer(chat_id, input, chat.session_id.as_deref(), &subagents),
-                    Delivery::Steered | Delivery::Resumed
-                )
-            });
-        if !steered {
-            return Err("That message is no longer queued or could not be sent".into());
+        if promoted {
+            return Ok(true);
         }
-        orchestration::publish(
-            self,
-            chat_id,
-            ChatEvent::MessageSteered {
-                message_id: message_id.into(),
-            },
-        );
-        Ok(())
+        if !message.queued || self.runner.is_handed_over(chat_id, message_id) {
+            return Ok(false);
+        }
+        let images = provider::load_images(&message.attachments)?;
+        let text = self.chat_app_context(chat_id, message.text.clone());
+        let input = FollowUpInput {
+            message_id,
+            text: &text,
+            attachments: &message.attachments,
+            images: &images,
+            merged: &[],
+        };
+        Ok(matches!(
+            self.runner
+                .steer(chat_id, input, chat.session_id.as_deref(), &subagents),
+            Delivery::Steered | Delivery::Resumed
+        ))
     }
 
     /// Marks the messages `queued` as waiting in the queue or not, and tells the window.
     fn set_queued(&self, chat_id: &str, queued: &[Arc<Message>], value: bool) -> Result<(), Error> {
         self.store.update_chat(chat_id, |t| {
-            t.messages
-                .iter_mut()
-                .filter(|m| queued.iter().any(|q| q.id == m.id))
-                .for_each(|m| Arc::make_mut(m).queued = value);
+            for m in queued {
+                mark_queued(t, &m.id, value);
+            }
         })?;
         for m in queued {
             orchestration::publish(

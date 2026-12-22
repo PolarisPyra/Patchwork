@@ -60,8 +60,8 @@ const CLOSE_POLL: Duration = Duration::from_millis(50);
 /// How long writing to a client may block before it is given up on.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The largest WebSocket message taken: a message with pasted files fits.
-const MAX_MESSAGE: usize = 16 * 1024 * 1024;
+/// The largest WebSocket message taken: a 50 MB base64-encoded upload fits with its envelope.
+const MAX_MESSAGE: usize = 80 * 1024 * 1024;
 
 /// The least time between two rounds of pushes: the events of a burst, such as a streaming
 /// reply's text, are gathered into one round. Short enough that a reply still reads as streaming.

@@ -9,7 +9,7 @@ use crate::core::Error;
 
 /// Largest image shown as a thumbnail. A bigger one shows as a card, so a huge file cannot freeze
 /// the window.
-const MAX_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
 
 /// Most paths one `file_media` call looks at. The rest of a long reply stays in the text list.
 const MAX_MEDIA_PATHS: usize = 50;

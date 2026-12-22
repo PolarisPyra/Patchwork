@@ -169,6 +169,12 @@ impl Runner {
             .unwrap_or(false)
     }
 
+    /// Whether Antigravity is at work by itself in the chat, on a reply no message asked for.
+    pub(in crate::core::orchestration) fn is_alone(&self, chat_id: &str) -> bool {
+        self.with_turn(chat_id, |turn| turn.alone.load(Ordering::SeqCst))
+            .unwrap_or(false)
+    }
+
     pub(in crate::core::orchestration) fn active_message_id(
         &self,
         chat_id: &str,

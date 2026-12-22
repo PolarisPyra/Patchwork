@@ -160,7 +160,7 @@ impl Composer {
             }
             Pick::Attach(folder) => {
                 self.close_menu(window, cx);
-                self.attach(folder, cx);
+                self.attach(super::send::AttachTo::Draft, folder, cx);
             }
             Pick::Format(before, after) => {
                 self.close_menu(window, cx);
