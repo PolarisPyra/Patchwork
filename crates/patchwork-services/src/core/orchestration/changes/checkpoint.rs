@@ -104,14 +104,7 @@ fn snapshot(root: &str) -> Result<String, Error> {
         return remote_snapshot(root);
     }
     let index = PathBuf::from(root).join(git(root, &["rev-parse", "--git-path", "index"])?);
-    let temp = PathBuf::from(root).join(git(
-        root,
-        &[
-            "rev-parse",
-            "--git-path",
-            &format!("patchwork-index-{}", new_id()),
-        ],
-    )?);
+    let temp = temp_index();
     if index.exists() {
         std::fs::copy(&index, &temp).map_err(|e| e.to_string())?;
     }
@@ -205,14 +198,7 @@ fn touched_tree(root: &str, before: &str, paths: &[String]) -> Result<String, Er
     if crate::core::system::ssh::is_remote(root) {
         return snapshot(root);
     }
-    let temp = PathBuf::from(root).join(git(
-        root,
-        &[
-            "rev-parse",
-            "--git-path",
-            &format!("patchwork-index-{}", new_id()),
-        ],
-    )?);
+    let temp = temp_index();
     let tree = (|| {
         run(root, Some(&temp), &["read-tree", before], None)?;
         let names = paths.join("\n") + "\n";
@@ -242,6 +228,13 @@ fn touched_tree(root: &str, before: &str, paths: &[String]) -> Result<String, Er
     })();
     let _ = std::fs::remove_file(&temp);
     tree
+}
+
+/// A path for a temporary index, in the system's temporary folder. Kept out of `.git`, where the
+/// project watcher would report writing and removing it as a change, and the reload that change
+/// sets off would write another one.
+fn temp_index() -> PathBuf {
+    std::env::temp_dir().join(format!("patchwork-index-{}", new_id()))
 }
 
 /// [`git`] against the index at `index`.
@@ -455,7 +448,8 @@ fn delete_ref(root: &str, name: &str) {
 impl Core {
     /// The folder a chat that belongs to a project works in: its worktree or the project's.
     fn checkpoint_root(&self, chat_id: &str) -> Option<String> {
-        self.store.chat(chat_id)?.project_id?;
+        self.store
+            .with_chat_as_held(chat_id, |chat| chat.project_id.clone())??;
         self.chat_root(chat_id).ok()
     }
 
@@ -495,8 +489,8 @@ impl Core {
             "Stop the task and its subagents before restoring a checkpoint",
         )?;
         self.store
-            .chat(chat_id)
-            .and_then(|t| t.project_id)
+            .with_chat_as_held(chat_id, |chat| chat.project_id.clone())
+            .flatten()
             .ok_or("Only project tasks have checkpoints")?;
         // Not the project's own folder for a task whose worktree isn't there now.
         let root = self.chat_root(chat_id)?;
@@ -568,8 +562,8 @@ impl Core {
             "Stop the task and its subagents before undoing a reply",
         )?;
         self.store
-            .chat(chat_id)
-            .and_then(|t| t.project_id)
+            .with_chat_as_held(chat_id, |chat| chat.project_id.clone())
+            .flatten()
             .ok_or("Only project tasks have replies to undo")?;
         // Not the project's own folder for a task whose worktree isn't there now.
         let root = self.chat_root(chat_id)?;
@@ -591,7 +585,9 @@ impl Core {
         // Its snapshots are refs of the repository, which the project's folder reaches too when
         // the task's worktree isn't there; only deleting them happens there.
         let root = self.checkpoint_root(chat_id).or_else(|| {
-            let project = self.store.chat(chat_id)?.project_id?;
+            let project = self
+                .store
+                .with_chat_as_held(chat_id, |chat| chat.project_id.clone())??;
             self.project_root(&project).ok()
         });
         if let Some(root) = root {

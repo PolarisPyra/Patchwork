@@ -88,7 +88,7 @@ impl Core {
         text: &str,
         mentions: &[ChatMention],
     ) -> Result<bool, Error> {
-        if self.store.chat(chat_id).is_none() {
+        if self.store.with_chat_as_held(chat_id, |_| ()).is_none() {
             return Err(format!("No chat {chat_id}").into());
         }
         let kept = (!text.trim().is_empty()).then_some(text);

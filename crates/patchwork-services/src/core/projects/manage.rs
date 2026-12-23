@@ -97,6 +97,10 @@ impl Core {
                 let Some(core) = core.upgrade() else {
                     return;
                 };
+                // Nothing is shown for this folder, so its status matters only to a reply here.
+                if !core.replies_under_way_in(&folder) {
+                    return;
+                }
                 if let Ok(changes) = source_control::git_changes(&folder) {
                     core.note_project_changes(&id, &folder, &changes, &burst);
                 }

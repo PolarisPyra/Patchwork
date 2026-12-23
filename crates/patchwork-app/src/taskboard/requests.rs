@@ -26,7 +26,7 @@ pub struct Orchestrator {
     pub(super) dragging: Option<super::tickets::Dragging>,
     pub(super) folder_aim: Option<super::tickets::FolderAim>,
     pub(super) card_width: Rc<std::cell::Cell<gpui::Pixels>>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl std::fmt::Debug for Orchestrator {
@@ -47,10 +47,9 @@ impl Orchestrator {
                     cx.emit(OrchestratorEvent::OpenSettings(page));
                 }
             }),
-            cx.observe_global::<AppState>(|this, cx| {
-                this.reload_tickets_soon(cx);
-                cx.notify();
-            }),
+            AppState::observe(cx, |_, cx| cx.notify()),
+            // An agent changes the board through its tools, so any step of its work may have.
+            cx.observe_global::<AppState>(Self::reload_tickets_soon),
         ];
         let mut page = Self {
             composer,

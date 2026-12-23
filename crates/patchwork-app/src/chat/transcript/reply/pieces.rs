@@ -1,5 +1,8 @@
 //! A reply cut into the pieces the chat lists, and the piece that says a goal was cleared.
 
+use std::collections::HashMap;
+use std::ops::Range;
+
 use crate::window::Workspace;
 use super::frame::foot;
 use super::steps::{reply_step, work_group_key};
@@ -46,61 +49,102 @@ pub(super) const CALLS_PER_PIECE: usize = 10;
 /// About how much of a long text a piece draws, in bytes.
 pub(crate) const TEXT_PER_PIECE: usize = 600;
 
+/// A reply cut into pieces, with what the next cut of the same reply starts from.
+#[derive(Debug)]
+pub struct Cut {
+    pub pieces: Vec<Piece>,
+    pub plan: StepPlan,
+    pub texts: TextCuts,
+}
+
+/// Where each of a streaming reply's texts was cut, by the part it is and its length. Its texts
+/// only grow, so one as long as it was is cut where it was.
+pub type TextCuts = HashMap<usize, (usize, Vec<Range<usize>>)>;
+
 /// The pieces a reply is drawn in, one item of the transcript's list each, in the order they show.
 ///
 /// Its head line comes first, then each step it shows (a long group of calls a few calls at a
-/// time, a long text a few blocks at a time), then its files, notices and actions.
+/// time, a long text a few blocks at a time), then its files, notices and actions. `plan` and
+/// `texts` are from its last cut while it streams, and spare reading again what did not change.
 #[must_use]
 pub fn pieces_of(
     w: &crate::chat::ChatUi,
     notes: patchwork_ui::chat::turn_contents::StepView,
     compact: bool,
     m: &Message,
-) -> (Vec<Piece>, StepPlan) {
-    let plan = StepPlan::of(m, notes);
-    let steps = plan.steps(m).unwrap_or_default();
-    if clears_goal(&steps) {
-        return (vec![Piece::Whole], plan);
-    }
+    plan: Option<StepPlan>,
+    mut texts: TextCuts,
+) -> Cut {
+    let plan = StepPlan::after(plan, m, notes);
     let streaming = m.is_streaming();
-    let layout = fold_layout_of(m, &steps, streaming);
+    // A streaming reply folds none of its steps, and each of its long groups grows a call at a
+    // time, so its steps are not all read again for each.
+    let settled = if streaming {
+        Vec::new()
+    } else {
+        plan.steps(m).unwrap_or_default()
+    };
+    let clears =
+        |i| plan.group(m, i).is_none() && plan.step(m, i).is_some_and(|step| clears_goal(&[step]));
+    if plan.count() > 0 && (0..plan.count()).all(clears) {
+        return Cut {
+            pieces: vec![Piece::Whole],
+            plan,
+            texts,
+        };
+    }
+    let layout = fold_layout_of(m, &settled, streaming);
     let open = is_open(w, m, compact);
     let mut pieces = Vec::new();
     if streaming || layout.folds {
         pieces.push(Piece::Head);
     }
-    for (i, step) in steps.iter().enumerate() {
-        if layout.folds && !open && !shown(m, step, i, layout.hidden) {
+    for i in 0..plan.count() {
+        if layout.folds
+            && !open
+            && settled
+                .get(i)
+                .is_none_or(|step| !shown(m, step, i, layout.hidden))
+        {
             continue;
         }
+        if let Some((first, count)) = plan.group(m, i) {
+            let key = work_group_key(m, std::slice::from_ref(&first));
+            let each = if w.transcript.open_work.contains(&key) {
+                CALLS_PER_PIECE
+            } else {
+                count
+            };
+            pieces.extend((0..count).step_by(each).map(|from| Piece::Step {
+                step: i,
+                from,
+                to: (from + each).min(count),
+            }));
+            continue;
+        }
+        let Some(step) = plan.step(m, i) else {
+            continue;
+        };
         match step {
             // A message whose words have not arrived yet draws nothing.
             Step::Said("") => {}
-            Step::Text(text) | Step::Said(text) => pieces.extend(
-                markdown::parts_of(text, TEXT_PER_PIECE)
-                    .into_iter()
-                    .map(|part| Piece::Step {
-                        step: i,
-                        from: part.start,
-                        to: part.end,
-                    }),
-            ),
-            Step::Work(entries)
-                if !w.transcript.open_work.contains(&work_group_key(m, entries)) =>
-            {
-                pieces.push(Piece::Step {
+            Step::Text(text) | Step::Said(text) => {
+                let parts = match plan.text_part(i).filter(|_| streaming) {
+                    Some(part) => {
+                        let cut = texts.entry(part).or_default();
+                        if cut.0 != text.len() || cut.1.is_empty() {
+                            *cut = (text.len(), markdown::parts_of(text, TEXT_PER_PIECE));
+                        }
+                        cut.1.clone()
+                    }
+                    None => markdown::parts_of(text, TEXT_PER_PIECE),
+                };
+                pieces.extend(parts.into_iter().map(|part| Piece::Step {
                     step: i,
-                    from: 0,
-                    to: entries.len(),
-                });
+                    from: part.start,
+                    to: part.end,
+                }));
             }
-            Step::Work(entries) => pieces.extend((0..entries.len()).step_by(CALLS_PER_PIECE).map(
-                |from| Piece::Step {
-                    step: i,
-                    from,
-                    to: (from + CALLS_PER_PIECE).min(entries.len()),
-                },
-            )),
             _ => pieces.push(Piece::Step {
                 step: i,
                 from: 0,
@@ -109,7 +153,11 @@ pub fn pieces_of(
         }
     }
     pieces.push(Piece::Foot);
-    (pieces, plan)
+    Cut {
+        pieces,
+        plan,
+        texts,
+    }
 }
 
 /// A reply that only says the goal was cleared, which shows as one line.

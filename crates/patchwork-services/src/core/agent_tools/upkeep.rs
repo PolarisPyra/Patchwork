@@ -217,17 +217,15 @@ fn storage(cx: &Cx<'_>) -> String {
     let folder = disk_size(&data);
     // The database with its journal, which may be kept apart from the data folder.
     let database = core.store.database_path();
-    let database_size: u64 = database.as_ref().map_or(0, |db| {
-        ["", "-wal", "-shm"]
-            .iter()
-            .map(|end| {
-                let mut name = db.clone().into_os_string();
-                name.push(end);
-                disk_size(Path::new(&name))
-            })
-            .sum()
-    });
-    let inside = database.as_ref().is_some_and(|db| db.starts_with(&data));
+    let database_size: u64 = ["", "-wal", "-shm"]
+        .iter()
+        .map(|end| {
+            let mut name = database.as_os_str().to_owned();
+            name.push(end);
+            disk_size(Path::new(&name))
+        })
+        .sum();
+    let inside = database.starts_with(&data);
     let total = folder + if inside { 0 } else { database_size };
     let this_chat = disk_size(&core.chat_dir(&cx.chat.id));
     let parts = [

@@ -11,10 +11,7 @@ impl Composer {
             cx,
             move || core.saved_prompts(),
             |this, prompts, cx| {
-                match prompts {
-                    Ok(items) => this.prompts = items,
-                    Err(error) => AppState::set_error(cx, Some(error.to_string())),
-                }
+                this.prompts = prompts;
                 cx.notify();
             },
         );

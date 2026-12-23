@@ -35,6 +35,30 @@ use super::requests::Orchestrator;
 const OLD_IDEAS_KEY: &str = "orchestrator.ideas";
 const RELOAD_GAP: std::time::Duration = std::time::Duration::from_millis(800);
 const AUTOSAVE_GAP: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// A project's board as stored.
+struct ReadBoard {
+    /// Its tasks and the groups folded away, or why they could not be read.
+    layout: Result<(Vec<Task>, std::collections::BTreeSet<String>), SharedString>,
+    /// The worktree branch of each linked chat that has one, by chat id.
+    branches: HashMap<String, String>,
+}
+
+impl ReadBoard {
+    fn read(core: &patchwork_client::local::core::Core, project: &str) -> Self {
+        let layout = core
+            .task_layout(project)
+            .map_err(|e| SharedString::from(e.to_string()));
+        let branches = layout
+            .iter()
+            .flat_map(|(tickets, _)| tickets)
+            .flat_map(|t| &t.chats)
+            .filter_map(|id| core.chat_worktree(id).map(|w| (id.clone(), w.branch)))
+            .collect();
+        Self { layout, branches }
+    }
+}
+
 pub(super) fn column_dot(status: Status, cx: &App) -> gpui::Hsla {
     let theme = patchwork_ui::theme(cx);
     match status {
@@ -442,29 +466,54 @@ impl Orchestrator {
     }
 
     pub(crate) fn reload_tickets(&mut self, cx: &mut Context<Self>) {
-        let project = self.board_key(cx);
-        let core = Arc::clone(AppState::get(cx).core());
-        match core.task_layout(&project) {
-            Ok((tickets, collapsed)) => {
-                self.collapsed_groups = collapsed;
-                self.tickets = tickets;
-                self.board_error = None;
-            }
-            Err(e) => self.board_error = Some(e.to_string().into()),
-        }
-        self.branches = self
-            .tickets
-            .iter()
-            .flat_map(|t| t.chats.iter())
-            .filter_map(|id| core.chat_worktree(id).map(|w| (id.clone(), w.branch)))
-            .collect::<HashMap<_, _>>();
+        let read = ReadBoard::read(AppState::get(cx).core(), &self.board_key(cx));
+        self.show_board(read);
         self.reloaded = Some(Instant::now());
         cx.notify();
     }
 
+    /// Puts `read` on the page. Returns whether it shows anything new.
+    fn show_board(&mut self, read: ReadBoard) -> bool {
+        let (tickets, collapsed, error) = match read.layout {
+            Ok((tickets, collapsed)) => (tickets, collapsed, None),
+            Err(e) => (
+                std::mem::take(&mut self.tickets),
+                std::mem::take(&mut self.collapsed_groups),
+                Some(e),
+            ),
+        };
+        let changed = self.tickets != tickets
+            || self.collapsed_groups != collapsed
+            || self.board_error != error
+            || self.branches != read.branches;
+        self.tickets = tickets;
+        self.collapsed_groups = collapsed;
+        self.board_error = error;
+        self.branches = read.branches;
+        changed
+    }
+
+    /// Reads the board off the UI thread, and draws it again only when it changed.
+    fn reload_tickets_quietly(&mut self, cx: &mut Context<Self>) {
+        let project = self.board_key(cx);
+        let core = Arc::clone(AppState::get(cx).core());
+        let started = Instant::now();
+        self.reloaded = Some(started);
+        patchwork_ui::tasks::off_thread(
+            cx,
+            move || ReadBoard::read(&core, &project),
+            move |this, read, cx| {
+                // The board was read again since, after a change this read may have missed.
+                if this.reloaded == Some(started) && this.show_board(read) {
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     pub(super) fn reload_tickets_soon(&mut self, cx: &mut Context<Self>) {
         if self.reloaded.is_none_or(|at| at.elapsed() > RELOAD_GAP) {
-            self.reload_tickets(cx);
+            self.reload_tickets_quietly(cx);
             return;
         }
         if self.reload_pending {
@@ -475,7 +524,7 @@ impl Orchestrator {
             cx.background_executor().timer(RELOAD_GAP).await;
             let _ = this.update(cx, |this, cx| {
                 this.reload_pending = false;
-                this.reload_tickets(cx);
+                this.reload_tickets_quietly(cx);
             });
         })
         .detach();

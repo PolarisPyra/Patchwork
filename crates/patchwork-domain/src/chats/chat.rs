@@ -297,6 +297,84 @@ impl Chat {
         }
     }
 
+    /// Whether a list draws the chat as it draws `other`: they differ at most in what a reply
+    /// still being written has said and done so far.
+    ///
+    /// Lists every field, so one added to a chat is not left out of what redraws it.
+    #[must_use]
+    pub fn lists_as(&self, other: &Self) -> bool {
+        let Self {
+            id,
+            project_id,
+            title,
+            agent,
+            model,
+            access_mode,
+            effort,
+            compact_window,
+            background,
+            session_id,
+            created_at,
+            messages,
+            goal,
+            position,
+            folder_id,
+            archived_at,
+            parent,
+            slash_commands,
+            imported_from,
+            context_pending,
+            role,
+            role_pending,
+            favorite,
+            pinned,
+            unread,
+            model_changes,
+        } = self;
+        *id == other.id
+            && *project_id == other.project_id
+            && *title == other.title
+            && *agent == other.agent
+            && *model == other.model
+            && *access_mode == other.access_mode
+            && *effort == other.effort
+            && *compact_window == other.compact_window
+            && *background == other.background
+            && *session_id == other.session_id
+            && *created_at == other.created_at
+            && *goal == other.goal
+            && *position == other.position
+            && *folder_id == other.folder_id
+            && *archived_at == other.archived_at
+            && *parent == other.parent
+            && *slash_commands == other.slash_commands
+            && *imported_from == other.imported_from
+            && *context_pending == other.context_pending
+            && *role == other.role
+            && *role_pending == other.role_pending
+            && *favorite == other.favorite
+            && *pinned == other.pinned
+            && *unread == other.unread
+            && *model_changes == other.model_changes
+            && messages.len() == other.messages.len()
+            && messages
+                .iter()
+                .zip(&other.messages)
+                .all(|(a, b)| Arc::ptr_eq(a, b) || a.lists_as(b))
+    }
+
+    /// Whether the chat holds what `other` does, its messages the very same ones.
+    #[must_use]
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.messages.len() == other.messages.len()
+            && self
+                .messages
+                .iter()
+                .zip(&other.messages)
+                .all(|(a, b)| Arc::ptr_eq(a, b))
+            && self.lists_as(other)
+    }
+
     /// What the chat runs on now.
     #[must_use]
     pub fn choice(&self) -> ModelChoice {
@@ -376,55 +454,51 @@ impl Chat {
     /// Current context size in tokens, reset after a completed `/compact`.
     #[must_use]
     pub fn current_context(&self) -> Option<u64> {
-        let mut latest = None;
-        let mut after_compact = false;
-        for m in &self.messages {
-            if m.queued {
-                continue;
-            }
-            if m.role == Role::User && crate::provider::is_compact_command(&m.text) {
-                after_compact = true;
-                continue;
-            }
-            if after_compact {
-                after_compact = false;
-                if m.role == Role::Assistant && m.status == MessageStatus::Complete {
-                    // A completed /compact clears the pre-compaction context. Keep the reply's
-                    // context only when it reflects post-compaction usage (such as an ACP
-                    // `usage_update`), not the pre-compaction input tokens read to summarize it.
-                    // Antigravity reports the size from before as `/compact` ends, and the
-                    // smaller one only on its next reply.
-                    let before = latest;
-                    latest = m
-                        .usage
-                        .as_ref()
-                        .filter(|u| u.context > 0 && (u.input == 0 || u.context < u.input))
-                        .filter(|u| before.is_none_or(|b| u.context < b))
-                        .map(|u| u.context);
-                    continue;
-                }
-            }
-            // A completed mid-turn compaction resets context until the continuation reports a
-            // post-compaction `usage_update`.
-            if m.role == Role::Assistant
-                && m.parts
-                    .iter()
-                    .any(|p| matches!(p, Part::Compaction { done: true, .. }))
-            {
-                latest = m
-                    .usage
-                    .as_ref()
-                    .filter(|u| u.context > 0)
-                    .map(|u| u.context);
-                continue;
-            }
-            // A reply that never said how full the context is leaves it as it was.
-            if let Some(usage) = m.usage.as_ref().filter(|u| u.context > 0) {
-                latest = Some(usage.context);
-            }
-        }
-        latest
+        context_after(&self.messages)
     }
+}
+
+/// The context size `messages` leave, read from their end, where the last of them to say is.
+fn context_after(messages: &[Arc<Message>]) -> Option<u64> {
+    let compacts =
+        |m: &Message| m.role == Role::User && crate::provider::is_compact_command(&m.text);
+    for (i, m) in messages.iter().enumerate().rev() {
+        if m.queued || compacts(m) {
+            continue;
+        }
+        let earlier = &messages[..i];
+        let usage = m.usage.as_ref().filter(|u| u.context > 0);
+        if m.role == Role::Assistant
+            && m.status == MessageStatus::Complete
+            && earlier
+                .iter()
+                .rfind(|m| !m.queued)
+                .is_some_and(|m| compacts(m))
+        {
+            // A completed /compact clears the pre-compaction context. Keep the reply's
+            // context only when it reflects post-compaction usage (such as an ACP
+            // `usage_update`), not the pre-compaction input tokens read to summarize it.
+            // Antigravity reports the size from before as `/compact` ends, and the
+            // smaller one only on its next reply.
+            return usage
+                .filter(|u| u.input == 0 || u.context < u.input)
+                .filter(|u| context_after(earlier).is_none_or(|before| u.context < before))
+                .map(|u| u.context);
+        }
+        // A reply that never said how full the context is leaves it as it was, unless it finished
+        // a mid-turn compaction, which resets it until the continuation reports the new size.
+        if let Some(usage) = usage {
+            return Some(usage.context);
+        }
+        if m.role == Role::Assistant
+            && m.parts
+                .iter()
+                .any(|p| matches!(p, Part::Compaction { done: true, .. }))
+        {
+            return None;
+        }
+    }
+    None
 }
 
 /// What filled the window when the app last closed, to open again at the next launch.

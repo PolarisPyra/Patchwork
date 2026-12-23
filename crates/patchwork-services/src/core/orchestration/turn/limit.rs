@@ -167,12 +167,7 @@ fn without_warning(reply: &Message, keep_text: bool) -> Message {
         }
     };
     cut(&mut reply.text);
-    if let Some(Part::Text { text }) = reply
-        .parts
-        .iter_mut()
-        .rev()
-        .find(|p| matches!(p, Part::Text { .. }))
-    {
+    if let Some(Part::Text { text }) = reply.parts.rfind_mut(|p| matches!(p, Part::Text { .. })) {
         cut(text);
     }
     reply

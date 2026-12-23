@@ -1,0 +1,137 @@
+//! The database connection apart from the chats in memory: who may write it, how it is read
+//! beside a write, and the thread that moves its write-ahead log into the database file.
+
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags};
+
+use crate::core::system::Locked;
+
+/// The size the write-ahead log may reach before it is moved into the database file.
+const LOG_KEPT: u64 = 4 << 20;
+
+/// The size past which writers wait for the log to be moved: under writes that never pause, a
+/// log moved beside them is never quite empty, and only an empty one starts over.
+const LOG_MAX: u64 = 32 << 20;
+
+/// The shortest time between two looks at the log.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// The database: one connection for every write, and connections of their own for reads that
+/// should not wait on a write.
+#[derive(Debug)]
+pub(super) struct Database {
+    path: PathBuf,
+    conn: Arc<Mutex<Connection>>,
+    written: SyncSender<()>,
+}
+
+/// The one connection that writes, held by whoever changes what the store keeps. The log is
+/// looked at once it is let go.
+#[derive(Debug)]
+pub(in super::super) struct Writer<'a> {
+    conn: MutexGuard<'a, Connection>,
+    written: &'a SyncSender<()>,
+}
+
+impl Database {
+    /// Takes over `conn`, whose file is at `path`.
+    pub(super) fn new(conn: Connection, path: PathBuf) -> rusqlite::Result<Self> {
+        // SQLite moves the log inside whichever commit finds it long, and syncs both files while
+        // it does: tens of milliseconds in which nothing else can be saved.
+        conn.pragma_update(None, "wal_autocheckpoint", 0)?;
+        conn.pragma_update(None, "journal_size_limit", LOG_KEPT as i64)?;
+        let conn = Arc::new(Mutex::new(conn));
+        let (written, woken) = sync_channel(1);
+        let (file, writer) = (path.clone(), Arc::downgrade(&conn));
+        let started = std::thread::Builder::new()
+            .name("database-log".into())
+            .spawn(move || keep_log_short(&file, &writer, &woken));
+        if let Err(e) = started {
+            log::warn!(error:% = e; "could not start moving the database log: {{error}}");
+            conn.locked()
+                .pragma_update(None, "wal_autocheckpoint", 1000)?;
+        }
+        Ok(Self {
+            path,
+            conn,
+            written,
+        })
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn writer(&self) -> Writer<'_> {
+        Writer {
+            conn: self.conn.locked(),
+            written: &self.written,
+        }
+    }
+
+    /// A connection that only reads, and sees every write committed before its first query.
+    pub(super) fn reader(&self) -> rusqlite::Result<Connection> {
+        Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    }
+}
+
+impl Deref for Writer<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+impl DerefMut for Writer<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+}
+
+impl Drop for Writer<'_> {
+    fn drop(&mut self) {
+        // Full means the thread already has a look to come.
+        let _ = self.written.try_send(());
+    }
+}
+
+/// Moves the log of the database at `path` into it after writes that left it long, until the
+/// store is gone. It runs on a connection of its own, so nobody waits for the disk meanwhile.
+fn keep_log_short(path: &Path, writer: &Weak<Mutex<Connection>>, woken: &Receiver<()>) {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    let size = || std::fs::metadata(&log).map_or(0, |file| file.len());
+    let conn = match Connection::open(path) {
+        Ok(conn) => conn,
+        Err(e) => {
+            log::warn!(error:% = e; "could not open the database to move its log: {{error}}");
+            return;
+        }
+    };
+    while woken.recv().is_ok() {
+        if size() > LOG_KEPT {
+            checkpoint(&conn);
+        }
+        if size() > LOG_MAX
+            && let Some(writer) = writer.upgrade()
+        {
+            // Little is left to move by now, and the next write starts the log over.
+            let _held = writer.locked();
+            checkpoint(&conn);
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// Moves what it can of the log into the database without waiting for anyone.
+fn checkpoint(conn: &Connection) {
+    if let Err(e) = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
+        log::warn!(error:% = e; "could not move the database log: {{error}}");
+    }
+}

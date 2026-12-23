@@ -45,6 +45,12 @@ impl TooltipState {
         self.shown
     }
 
+    /// Whether the tooltip shows or is about to, and so needs to know where the control is.
+    #[must_use]
+    pub fn needs_place(&self) -> bool {
+        self.shown || self.pending.is_some()
+    }
+
     /// Notes that the pointer entered or left the control: entering shows the tooltip after
     /// [`TOOLTIP_DELAY`], leaving hides it.
     pub fn hover(state: &Entity<Self>, hovered: bool, cx: &mut App) {
@@ -58,7 +64,11 @@ impl TooltipState {
                     cx.notify();
                 });
             });
-            state.update(cx, |state, _| state.pending = Some(task));
+            state.update(cx, |state, cx| {
+                state.pending = Some(task);
+                // Drawn again so that the control says where it is before the tooltip shows.
+                cx.notify();
+            });
         } else {
             Self::hide(state, cx);
         }

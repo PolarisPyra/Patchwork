@@ -6,10 +6,11 @@ use std::time::Duration;
 use rusqlite::{Connection, params};
 use patchwork_storage::migrations;
 use super::super::settings::{load_settings, save_settings};
-use super::super::chats::{load_folders, load_chats, save_chat_row};
+use super::super::chats::{load_folders, load_chats, load_state, save_chat_row};
 use crate::core::settings::Settings;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
+use super::db::{Database, Writer};
 use super::{Held, Inner, err, enc, stop_streaming, Store};
 use crate::core::system::Locked;
 
@@ -69,17 +70,19 @@ impl Store {
         }
         tx.commit().map_err(err)?;
         let folders = load_folders(&conn).map_err(err)?;
+        let state = load_state(&conn).map_err(err)?;
         Ok(Self {
             inner: Mutex::new(Inner {
-                conn,
                 settings,
                 chats: chats.into_iter().map(Held::light).collect(),
                 folders,
+                state,
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,
                 rewrites: HashMap::new(),
                 shared: owner.is_none(),
             }),
+            database: Database::new(conn, dir.join(DB_FILE)).map_err(err)?,
             owner,
             goals_cut_off,
         })
@@ -99,8 +102,15 @@ impl Store {
         self.owner.is_some()
     }
 
+    /// What is in memory, for only as long as it takes to read or change: the UI thread waits
+    /// on it, so no query runs while it is held.
     pub(in super::super) fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.locked()
+    }
+
+    /// The connection that writes. Taken before `lock`, never while holding it.
+    pub(in super::super) fn writer(&self) -> Writer<'_> {
+        self.database.writer()
     }
 
     pub fn settings(&self) -> Settings {
@@ -119,15 +129,15 @@ impl Store {
         f: impl FnOnce(&mut Settings) -> R,
         stored: impl FnOnce(&Settings) -> Settings,
     ) -> Result<R, Error> {
-        let mut inner = self.lock();
-        let mut next = inner.settings.clone();
+        let mut db = self.writer();
+        let mut next = self.settings();
         let r = f(&mut next);
         // Made before the transaction: `stored` may write the database through the vault.
         let kept = stored(&next);
-        let tx = inner.conn.transaction().map_err(err)?;
+        let tx = db.transaction().map_err(err)?;
         save_settings(&tx, &kept).map_err(err)?;
         tx.commit().map_err(err)?;
-        inner.settings = next;
+        self.lock().settings = next;
         Ok(r)
     }
 }
@@ -153,7 +163,7 @@ fn open(dir: &Path) -> Result<Connection, Error> {
     std::fs::create_dir_all(dir).map_err(err)?;
     let mut conn = Connection::open(dir.join(DB_FILE)).map_err(err)?;
     // With WAL, NORMAL syncs at checkpoints instead of every commit. A commit made a 4 ms fsync,
-    // under the store's lock, for each tool event of a streaming reply. The database cannot be
+    // while holding the writer, for each tool event of a streaming reply. The database cannot be
     // corrupted this way; a power cut or OS crash can lose only the last commits.
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",

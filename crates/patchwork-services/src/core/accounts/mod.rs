@@ -122,8 +122,10 @@ impl Core {
         if let Some(id) = self.store.state(&key(chat_id)) {
             return Some(id);
         }
-        let parent = self.store.chat(chat_id)?.parent?;
-        self.store.state(&key(&parent.chat_id))
+        let parent = self
+            .store
+            .with_chat_as_held(chat_id, |chat| Some(chat.parent.as_ref()?.chat_id.clone()))??;
+        self.store.state(&key(&parent))
     }
 
     /// The account chat `chat_id` runs on, None for Claude Code's own folder.

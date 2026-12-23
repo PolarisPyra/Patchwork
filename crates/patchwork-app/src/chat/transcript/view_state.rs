@@ -3,11 +3,11 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 use std::time::Instant;
 
-use gpui::{App, Entity, Pixels, RetainAllImageCache, px};
+use gpui::{App, Entity, FollowMode, ListAlignment, ListState, Pixels, RetainAllImageCache, px};
 use lru::LruCache;
-use patchwork_ui::MeasuredList;
 
 use crate::chat::transcript::drag_scroll::DragScroll;
 use crate::chat::transcript::message_list::{Pieces, Row};
@@ -21,7 +21,10 @@ use crate::chat::transcript::user_message::UserState;
 /// trade places when the focus moves between panes.
 pub struct TranscriptView {
     /// The transcript, drawn a screenful at a time.
-    pub list: TranscriptList,
+    pub list: ListState,
+    /// Whether the list was drawn since it took its chat. Until then it lays out only the rows
+    /// in view, and those past them wait for the next frame.
+    pub(crate) drawn: Rc<Cell<bool>>,
     /// The chat the list last held, and the items it was cut into.
     pub rows: (Option<String>, Vec<Row>),
     /// The pieces each shown message was last cut into, so a frame cuts only what changed.
@@ -60,7 +63,8 @@ pub struct TranscriptView {
 }
 
 pub(crate) struct Kept {
-    list: TranscriptList,
+    list: ListState,
+    drawn: Rc<Cell<bool>>,
     rows: Vec<Row>,
     pieces: Vec<Pieces>,
     open_folds: HashSet<String>,
@@ -77,8 +81,10 @@ const KEPT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(5);
 impl TranscriptView {
     /// Nothing laid out, scrolled, or opened yet.
     pub fn new(cx: &mut App) -> Self {
+        let (list, drawn) = following_end();
         Self {
-            list: TranscriptList::following_tail(OVERDRAW),
+            list,
+            drawn,
             rows: (None, Vec::new()),
             pieces: Vec::new(),
             shown: Vec::new(),
@@ -110,13 +116,12 @@ impl TranscriptView {
         if let Some(from) = self.rows.0.take()
             && from != id
         {
+            let (list, drawn) = following_end();
             self.kept.put(
                 from,
                 Kept {
-                    list: std::mem::replace(
-                        &mut self.list,
-                        TranscriptList::following_tail(OVERDRAW),
-                    ),
+                    list: std::mem::replace(&mut self.list, list),
+                    drawn: std::mem::replace(&mut self.drawn, drawn),
                     rows: std::mem::take(&mut self.rows.1),
                     pieces: std::mem::take(&mut self.pieces),
                     open_folds: std::mem::take(&mut self.open_folds),
@@ -141,6 +146,7 @@ impl TranscriptView {
             return false;
         };
         self.list = k.list;
+        self.drawn = k.drawn;
         self.rows = (Some(chat_id), k.rows);
         self.pieces = k.pieces;
         self.open_folds = k.open_folds;
@@ -154,9 +160,37 @@ impl TranscriptView {
     }
 }
 
-/// The transcript's scroll: a list that follows new output, with every row's height on record
-/// so the scrollbar shows the transcript's real length.
-pub type TranscriptList = MeasuredList;
+/// A list for a transcript, with no rows yet, that follows new output.
+///
+/// It lays out only the rows in reach. The transcript has no scrollbar, so nothing needs the
+/// heights of the others, and a long chat costs no more to open or resize than a short one.
+///
+/// Its rows' heights stand once the flag beside it is set, which leaves the rows past the view
+/// out of the first frame.
+fn following_end() -> (ListState, Rc<Cell<bool>>) {
+    let list = ListState::new(0, ListAlignment::Top, OVERDRAW);
+    list.set_follow_mode(FollowMode::Tail);
+    let drawn = Rc::new(Cell::new(false));
+    let ready = Rc::clone(&drawn);
+    list.set_item_measurement_readiness(move |_, _| ready.get());
+    (list, drawn)
+}
 
-/// How far past the view the transcript lays rows out, so a scroll has rows ready.
-const OVERDRAW: Pixels = px(800.);
+/// Whether a transcript is scrolled up from its end.
+pub(crate) fn is_scrolled_up(list: &ListState) -> bool {
+    let Some(end) = list.item_count().checked_sub(1) else {
+        return false;
+    };
+    !list.is_following_tail()
+        && list.logical_scroll_top().item_ix <= end
+        && list
+            .bounds_for_item(end)
+            .is_none_or(|row| row.bottom() > list.viewport_bounds().bottom() + px(1.))
+}
+
+/// How far past the view the transcript lays rows out.
+///
+/// A scroll can only move over rows already measured, so this is the furthest one frame can scroll.
+/// Opening a chat and dragging the window's width both lay it all out in one frame, so it is kept
+/// to what a fast wheel needs.
+const OVERDRAW: Pixels = px(300.);

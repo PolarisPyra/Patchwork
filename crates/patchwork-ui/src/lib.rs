@@ -33,7 +33,7 @@ pub use divider::divider;
 pub use menus::{Choice, fill as fill_menu, init as init_menus, shape as menu_shape};
 pub use tooltips::text_tooltip;
 pub use inputs::{select_box, switch};
-pub use rows::loading_row;
+pub use rows::{RowInView, loading_row, row_in_view};
 pub use dialogs::prompt_dialog;
 pub use navigation::{activity_button, activity_count};
 pub use overlays::init_overlays;
@@ -42,7 +42,7 @@ pub use toasts::{Toast, ToastDismiss, init_toasts, push_toast, remove_toast, und
 pub use quilt::popover_card;
 pub use quilt_seam::{POPOVER_PAD, POPOVER_ROW, POPOVER_WIDTH, PopoverRoom, place_popover};
 pub use sheets::scrim;
-pub use measured_list::{MeasuredList, RenderRow};
+pub use measured_list::{MeasuredList, RenderRow, frame_began};
 pub use theme::{apply, follow};
 // The design tokens live in Quilt's `quilt-swatch`; they stay reachable here while the app moves over.
 #[doc(inline)]

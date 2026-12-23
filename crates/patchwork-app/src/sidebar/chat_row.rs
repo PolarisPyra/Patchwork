@@ -1,8 +1,8 @@
 //! The rows of the sidebar's tree: a chat's row and its indent guides.
 
 use gpui::{
-    AnyElement, ClickEvent, DragMoveEvent, Div, FontWeight, Role, SharedString, Stateful, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Div, DragMoveEvent, ElementId, FontWeight, Role, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 use patchwork_domain::chats::{ApprovalStatus, Chat, Standing};
 use patchwork_client::local::core::gateway::{ChatApps, Platform, Presence};
@@ -12,6 +12,7 @@ use patchwork_services::platform::now_ms;
 use patchwork_ui::chat::{chat_drag::ChatDrag, chat_drag::ChatGhost};
 use quilt::button::{Button, ButtonVariants as _};
 use quilt::ShimmerText;
+use std::sync::Arc;
 use std::time::Duration;
 use patchwork_ui::text::{display_title, format_relative};
 use patchwork_ui::icons::{IconName, icon};
@@ -215,6 +216,7 @@ pub(crate) fn working_shimmer(
         .duration(Duration::from_millis(2500))
         .highlight_color(t.text)
         .spread(px(60.))
+        .on_overlay()
         .min_w_0()
         .truncate()
         .text_color(color)
@@ -222,16 +224,44 @@ pub(crate) fn working_shimmer(
 }
 
 /// A chat or task with its time, or what it is waiting on, and its agent's mark.
+///
+/// A row scrolled out of view is not built, unless the tree is about to scroll to it or its name
+/// is being typed.
 pub(crate) fn chat_row(
     w: &Sidebar,
-    th: &Chat,
+    th: &Arc<Chat>,
     depth: usize,
     selected: Option<&str>,
     cx: &mut Context<Sidebar>,
-) -> impl IntoElement {
+) -> AnyElement {
+    let open = selected == Some(th.id.as_str());
+    let target = Row::Chat(th.id.clone());
+    if w.cursor_probe(&target).is_some() || w.renaming.as_ref().is_some_and(|r| r.row == target) {
+        return built_chat_row(w, th, depth, open, cx).into_any_element();
+    }
+    let (sidebar, th) = (cx.weak_entity(), Arc::clone(th));
+    patchwork_ui::row_in_view(move |_, cx| {
+        sidebar
+            .update(cx, |w, cx| {
+                built_chat_row(w, &th, depth, open, cx).into_any_element()
+            })
+            .unwrap_or_else(|_| gpui::Empty.into_any_element())
+    })
+    .h(px(patchwork_ui::roomy(TREE_ROW_H)))
+    .mb_0p5()
+    .into_any_element()
+}
+
+fn built_chat_row(
+    w: &Sidebar,
+    th: &Chat,
+    depth: usize,
+    open: bool,
+    cx: &mut Context<Sidebar>,
+) -> impl IntoElement + use<> {
     let t = *theme(cx);
     let target = Row::Chat(th.id.clone());
-    let picked = selected == Some(th.id.as_str()) || w.is_picked(&target);
+    let picked = open || w.is_picked(&target);
     let status = RowStatus::of(th, picked);
     let title = display_title(&th.title);
     let pl = match depth {
@@ -274,10 +304,12 @@ pub(crate) fn chat_row(
         None
     };
     let at = th.messages.last().map_or(th.created_at, |m| m.created_at);
-    let state: AnyElement = div()
+    let state = div()
         .h_5()
+        .min_w_5()
         .flex()
         .items_center()
+        .justify_center()
         .text_size(px(fs_sm()))
         .line_height(px(fs_sm()))
         .text_color(if hovered {
@@ -289,8 +321,7 @@ pub(crate) fn chat_row(
         })
         .font_features(tabular_figures())
         .flex_none()
-        .child(format_relative(at))
-        .into_any_element();
+        .child(format_relative(at));
     let pick = target.clone();
     let renaming = w.rename_field(&target, cx);
     let drag = renaming.is_none().then(|| ChatDrag {
@@ -376,9 +407,19 @@ pub(crate) fn chat_row(
         RowStatus::Unread => format!("{label}, unread").into(),
         RowStatus::Idle => label.into(),
     };
+    let archive = ArchiveButton {
+        id: SharedString::from(format!("archive:{}", th.id)).into(),
+        label: format!("Archive {title}").into(),
+        row: group.clone(),
+        resting: !show_actions,
+        on_click: Box::new(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.archive(&archive_id, cx);
+        })),
+    };
     let row = div()
         .id(SharedString::from(format!("chat:{}", th.id)))
-        .group(group.clone())
+        .group(group)
         .role(Role::TreeItem)
         .aria_level(depth + 1)
         .aria_selected(picked)
@@ -465,52 +506,30 @@ pub(crate) fn chat_row(
                                     .child("Draft"),
                             )
                         })
-                        .child(
-                            div()
-                                .min_w_5()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(state),
-                        )
+                        .child(state)
                 })
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .justify_end()
-                        .when(show_actions, |s| {
-                            s.child(w.menu_button(
+                .map(|s| {
+                    if !show_actions {
+                        return s.child(archive);
+                    }
+                    s.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .justify_end()
+                            .child(w.menu_button(
                                 &th.id,
                                 target.clone(),
                                 format!("Actions for {title}"),
                                 &t,
                                 cx,
                             ))
-                        })
-                        .child(
-                            patchwork_ui::button(SharedString::from(format!("archive:{}", th.id)))
-                                .text()
-                                .accessibility_label(format!("Archive {title}"))
-                                .flex_none()
-                                .size_5()
-                                .p_0()
-                                .rounded(px(radius_sm()))
-                                .text_color(t.text_muted)
-                                .opacity(0.)
-                                .group_hover(group, |s| s.opacity(1.))
-                                .focus(|s| s.opacity(1.))
-                                .child(icon(IconName::Archive, 15.))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.archive(&archive_id, cx);
-                                })),
-                        ),
-                ),
+                            .child(archive),
+                    )
+                }),
         )
         // Dragged onto a pane, the task opens there as a tab, or in a new pane at its edge.
         .when_some(drag, |row, drag| {
@@ -532,6 +551,62 @@ pub(crate) fn chat_row(
             }
         }));
     w.with_menu(row, target, true, cx)
+}
+
+/// What archives a chat, shown while the pointer is over its row or it has the focus.
+///
+/// Every row has one, so that Tab and a screen reader reach it, but a row at rest shows nothing
+/// there. It is a bare target until there is a button to see.
+#[derive(IntoElement)]
+struct ArchiveButton {
+    id: ElementId,
+    label: SharedString,
+    /// The group of the row it is in.
+    row: SharedString,
+    /// Whether the row is at rest, with no other actions showing beside this one.
+    resting: bool,
+    on_click: OnClick,
+}
+
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+impl RenderOnce for ArchiveButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        if self.resting && !focus.is_focused(window) {
+            return div()
+                .id(self.id)
+                .role(Role::Button)
+                .aria_label(self.label)
+                .track_focus(&focus)
+                .tab_index(0)
+                .absolute()
+                .top_0()
+                .right_0()
+                .size_5()
+                .on_click(self.on_click)
+                .into_any_element();
+        }
+        patchwork_ui::button(self.id)
+            .text()
+            .accessibility_label(self.label)
+            .track_focus(&focus)
+            .flex_none()
+            .size_5()
+            .p_0()
+            .rounded(px(radius_sm()))
+            .text_color(theme(cx).text_muted)
+            .opacity(0.)
+            .group_hover(self.row, |s| s.opacity(1.))
+            .focus(|s| s.opacity(1.))
+            .when(self.resting, |s| s.absolute().top_0().right_0())
+            .child(icon(IconName::Archive, 15.))
+            .on_click(self.on_click)
+            .into_any_element()
+    }
 }
 
 /// The logo of the chat app that is on a chat now, dimmed once it has gone unused a while.

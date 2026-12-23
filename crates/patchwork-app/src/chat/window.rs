@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use gpui::{App, Context, Entity, FocusHandle};
 use patchwork_client::AppState;
 use patchwork_client::local::core::Core;
-use patchwork_client::local::core::chats::{Chat, Message, Part};
+use patchwork_client::local::core::chats::{Chat, Message, Part, Parts};
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::local::core::worktree::WorktreeMark;
 
@@ -122,8 +122,17 @@ pub struct ChatUi {
     /// The open chat while its tool outputs are read in off the UI thread.
     pub outputs_loading: Option<String>,
     pub focus: FocusHandle,
-    /// A reload of the chats is already on its way.
-    pub reload_queued: bool,
+    /// What the reload of the chats already on its way draws again, when there is one.
+    pub reload_queued: Option<Redraw>,
+}
+
+/// What a reload of the chats draws again. The larger wins when several are asked for at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Redraw {
+    /// The chats on screen, when they changed, and the lists that would look different.
+    Chats,
+    /// The whole window.
+    Window,
 }
 
 impl ChatUi {
@@ -173,7 +182,7 @@ impl ChatUi {
             opened_at: Instant::now(),
             outputs_loading: None,
             focus,
-            reload_queued: false,
+            reload_queued: None,
         }
     }
 }
@@ -204,6 +213,7 @@ impl Workspace {
             .map(Arc::as_ref)
     }
 
+    /// Draws the chats again in a second, for the times they count.
     pub(crate) fn tick_each_second(&mut self, cx: &mut Context<Self>) {
         if self.ticking {
             return;
@@ -211,8 +221,15 @@ impl Workspace {
         self.ticking = true;
         patchwork_ui::tasks::after(cx, Duration::from_secs(1), |this, cx| {
             this.ticking = false;
-            cx.notify();
+            this.redraw_chats(cx);
         });
+    }
+
+    /// Keeps the time a running reply shows counting, in the chat now in place.
+    pub(crate) fn count_reply_time(&mut self, cx: &mut Context<Self>) {
+        if self.chat.as_ref().is_some_and(is_working) {
+            self.tick_each_second(cx);
+        }
     }
 }
 
@@ -225,7 +242,7 @@ pub fn message_mut<'a>(chat: &'a mut Chat, id: &str) -> Option<&'a mut Message> 
 }
 
 /// Ends the reasoning block still streaming, if any, as the next step starts.
-pub fn end_thinking(parts: &mut [Part]) {
+pub fn end_thinking(parts: &mut Parts) {
     if let Some(Part::Thinking { ended_at, .. }) = parts.last_mut()
         && ended_at.is_none()
     {

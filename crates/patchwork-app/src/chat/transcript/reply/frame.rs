@@ -486,7 +486,8 @@ fn current_activity(m: &Message) -> Option<String> {
 pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let streaming = m.is_streaming();
     let notes = w.step_view(cx);
-    let steps = crate::chat::transcript::message_list::plan_for(w, m, notes)
+    let plan = crate::chat::transcript::message_list::plan_for(w, m, notes);
+    let steps = plan
         .and_then(|plan| plan.steps(m))
         .unwrap_or_else(|| steps_of(m, notes));
     let layout = fold_layout_of(m, &steps, streaming);
@@ -499,7 +500,10 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
     // A dev server a shell command started, offered on the head line while the steps that
     // show it are folded away.
     let preview = (!streaming && !open)
-        .then(|| m.tools.iter().rev().find_map(|tool| local_url(tool)))
+        .then(|| match plan {
+            Some(plan) => plan.last_url(m),
+            None => m.tools.iter().rev().find_map(|tool| local_url(tool)),
+        })
         .flatten()
         .map(|url| super::steps::preview_link(&m.id, url, t, cx));
     let head_box = |row: AnyElement| {
@@ -541,7 +545,8 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
                         author.map_or_else(String::new, |author| format!("{author} · ")),
                         full_elapsed(now_ms().saturating_sub(m.created_at))
                     ))
-                    .id(SharedString::from(format!("working-{}", m.id))),
+                    .id(SharedString::from(format!("working-{}", m.id)))
+                    .on_overlay(),
                 )
                 .children(
                     w.notices

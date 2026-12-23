@@ -12,7 +12,7 @@ use quilt::split::ResizableState;
 use patchwork_services::core::Core;
 use patchwork_services::core::permissions::PermissionKind;
 use patchwork_services::core::projects::Project;
-use patchwork_services::core::chats::Message;
+use patchwork_services::core::chats::{Chat, Message};
 use patchwork_services::core::vault::{Method, Status};
 use patchwork_services::core::projects::ProjectChanged;
 use crate::canvas::Canvas;
@@ -65,6 +65,8 @@ pub struct Workspace {
     /// The sidebar and the chat, each drawn as its own view so a scroll in one leaves the other's frame.
     pub(crate) sidebar: Entity<crate::sidebar::Sidebar>,
     pub(crate) chat_view: Entity<ChatView>,
+    /// The highlights over working labels, so a sweep redraws neither the sidebar nor the chat.
+    pub(crate) shimmers: Entity<quilt::ShimmerOverlay>,
     /// The status bar, so its spinner redraws only the bar as it turns, not the whole workspace.
     pub(crate) status_region: Entity<Region>,
     /// The sidebar's width beside the page, which the edge between them drags.
@@ -116,7 +118,7 @@ impl Workspace {
         let orchestrator = Self::new_orchestrator(window, cx);
         let orchestrator_backdrop = cx.new(|cx| OrchestratorBackdrop::new(&orchestrator, cx));
         // The views drawn over the workspace observe it, so they draw again with it.
-        cx.observe_global::<AppState>(|_, cx| cx.notify()).detach();
+        AppState::observe(cx, |_, cx| cx.notify()).detach();
         cx.observe_global_in::<AppState>(window, Self::sync_error)
             .detach();
         cx.observe(&GitModel::entity(cx), |_, _, cx| cx.notify())
@@ -170,6 +172,7 @@ impl Workspace {
             dock,
             sidebar,
             chat_view,
+            shimmers: cx.new(|cx| quilt::ShimmerOverlay::new(window, cx)),
             status_region,
             sidebar_split: cx.new(|_| ResizableState::default()),
             theme_switch: None,
@@ -252,6 +255,8 @@ impl Workspace {
 
     /// Follows the window: its focus, its appearance, and its coming back to the front.
     fn watch_window(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_bounds(window, |this, _, _| this.core.put_window_first())
+            .detach();
         // A branch merged or a worktree changed outside the app shows once the window is back,
         // and within a minute while it waits. Source Control reads git again too, for changes
         // the file watcher missed, such as on a network drive or past the system's watch limit.
@@ -458,10 +463,35 @@ impl Workspace {
         let Some(chat) = self.chat.as_ref() else {
             return patchwork_ui::chat::turn_contents::StepView::default();
         };
-        patchwork_ui::chat::turn_contents::StepView {
-            notes: AppState::get(cx).chat_apps.dispatchers.contains(&chat.id),
-            thoughts: chat.agent.narrates_in_thoughts(),
-        }
+        step_view_of(chat, cx)
+    }
+
+    /// The text of row `i` of chat `id`'s transcript as a selection copies it, wherever the
+    /// chat is drawn, or none once it is not.
+    pub(crate) fn row_text(&self, id: &str, i: usize, cx: &gpui::App) -> String {
+        let open = self
+            .chat
+            .as_ref()
+            .filter(|chat| chat.id == id)
+            .map(|chat| (chat, &self.transcript));
+        let Some((chat, transcript)) = open.or_else(|| self.pane_chat(id)) else {
+            return String::new();
+        };
+        crate::chat::transcript::row_text::row_text(
+            chat,
+            transcript,
+            step_view_of(chat, cx),
+            AppState::get(cx).settings.copy_as_plain_text,
+            i,
+        )
+    }
+}
+
+/// How `chat`'s replies are cut into steps.
+fn step_view_of(chat: &Chat, cx: &gpui::App) -> patchwork_ui::chat::turn_contents::StepView {
+    patchwork_ui::chat::turn_contents::StepView {
+        notes: AppState::get(cx).chat_apps.dispatchers.contains(&chat.id),
+        thoughts: chat.agent.narrates_in_thoughts(),
     }
 }
 

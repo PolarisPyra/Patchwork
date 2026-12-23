@@ -1,21 +1,23 @@
 //! The `chats`, `messages` and `folders` tables.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{dec, enc, from_json, json};
-use super::store::decode_list;
+use super::store::{decode_list, forget_state, write_state};
 use crate::core::projects::Folder;
-use crate::core::chats::{ApprovalStatus, Chat, CheckStatus, Message, Part, StepStatus, ToolCall};
+use crate::core::chats::{
+    ApprovalStatus, Chat, CheckStatus, Message, Part, Parts, StepStatus, ToolCall,
+};
 use patchwork_domain::chats::{ToolCard, app_view};
 
 /// What tool calls returned, by message id and then call id.
 type Outputs = HashMap<String, HashMap<String, HeldOutput>>;
 
 pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> {
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO chats
              (id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
               position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
@@ -30,28 +32,28 @@ pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> 
              slash_commands = excluded.slash_commands, imported_from = excluded.imported_from,
              context_pending = excluded.context_pending, role = excluded.role,
              role_pending = excluded.role_pending",
-        params![
-            t.id,
-            t.project_id,
-            t.title,
-            enc(&t.agent),
-            t.model,
-            t.session_id,
-            t.created_at,
-            enc(&t.access_mode),
-            t.goal.as_ref().map(json),
-            t.position,
-            t.folder_id,
-            t.effort,
-            t.archived_at,
-            t.parent.as_ref().map(json),
-            json(&t.slash_commands),
-            t.imported_from,
-            t.context_pending,
-            t.role,
-            t.role_pending
-        ],
-    )?;
+    )?
+    .execute(params![
+        t.id,
+        t.project_id,
+        t.title,
+        enc(&t.agent),
+        t.model,
+        t.session_id,
+        t.created_at,
+        enc(&t.access_mode),
+        t.goal.as_ref().map(json),
+        t.position,
+        t.folder_id,
+        t.effort,
+        t.archived_at,
+        t.parent.as_ref().map(json),
+        json(&t.slash_commands),
+        t.imported_from,
+        t.context_pending,
+        t.role,
+        t.role_pending
+    ])?;
     // Kept in `app_state` rather than columns of their own, so the schema stays the same and a
     // build without these settings can still open the database.
     let window = t.compact_window.map(|w| w.to_string());
@@ -68,14 +70,9 @@ pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> 
 /// Stores `value` under `key` in `app_state`, or forgets the key for None.
 fn save_state(tx: &Transaction, key: &str, value: Option<String>) -> rusqlite::Result<()> {
     match value {
-        Some(value) => tx.execute(
-            "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )?,
-        None => tx.execute("DELETE FROM app_state WHERE key = ?1", [key])?,
-    };
-    Ok(())
+        Some(value) => write_state(tx, key, &value),
+        None => forget_state(tx, key),
+    }
 }
 
 /// The `app_state` key of a chat's compact window.
@@ -144,7 +141,7 @@ pub(super) fn save_message(
     position: usize,
     m: &Message,
 ) -> rusqlite::Result<()> {
-    write_message(tx, chat_id, position, &MessageRow::new(m))
+    write_message(tx, chat_id, position, &MessageRow::new(m, &[]))
 }
 
 /// A message as its row is written, with every column already turned into text.
@@ -173,16 +170,27 @@ pub(super) struct MessageRow {
     review: Option<String>,
     via: Option<String>,
     background: Option<String>,
-    /// The tool calls, whose outputs have rows of their own. Shared with the message, so
-    /// writing a reply never copies its outputs.
+    /// The tool calls whose outputs, kept in rows of their own, are yet to be saved. Shared with
+    /// the message, so writing a reply never copies its outputs.
     outputs: Vec<Arc<ToolCall>>,
 }
 
 impl MessageRow {
-    pub(super) fn new(m: &Message) -> Self {
+    /// The row of `m`, whose tool calls were `saved` when it was last written. A long reply has
+    /// thousands of them, and all but the last few stay as they were.
+    pub(super) fn new(m: &Message, saved: &[Arc<ToolCall>]) -> Self {
         let tools: Vec<ToolCall> = m.tools.iter().map(|tool| without_output(tool)).collect();
+        let changed = |(i, tool): &(usize, &Arc<ToolCall>)| {
+            saved.get(*i).is_none_or(|was| !Arc::ptr_eq(was, tool))
+        };
         Self {
-            outputs: m.tools.clone(),
+            outputs: m
+                .tools
+                .iter()
+                .enumerate()
+                .filter(changed)
+                .map(|(_, tool)| Arc::clone(tool))
+                .collect(),
             id: m.id.clone(),
             role: enc(&m.role),
             text: m.text.clone(),
@@ -236,7 +244,7 @@ pub(super) fn write_message(
     position: usize,
     m: &MessageRow,
 ) -> rusqlite::Result<()> {
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO messages
              (id, chat_id, position, role, text, created_at, status, tools, plan, files, error,
               approvals, attachments, steer, finished_at, usage, queued, parts, cut_off, refusal,
@@ -251,47 +259,47 @@ pub(super) fn write_message(
              parts = excluded.parts, cut_off = excluded.cut_off, refusal = excluded.refusal,
              turn = excluded.turn, checks = excluded.checks, cursor = excluded.cursor,
              review = excluded.review, via = excluded.via, background = excluded.background",
-        params![
-            m.id,
-            chat_id,
-            position,
-            m.role,
-            m.text,
-            m.created_at,
-            m.status,
-            m.tools,
-            m.plan,
-            m.files,
-            m.error,
-            m.approvals,
-            m.attachments,
-            m.steer,
-            m.finished_at,
-            m.usage,
-            m.queued,
-            m.parts,
-            m.cut_off,
-            m.refusal,
-            m.turn,
-            m.checks,
-            m.cursor,
-            m.review,
-            m.via,
-            m.background
-        ],
-    )?;
+    )?
+    .execute(params![
+        m.id,
+        chat_id,
+        position,
+        m.role,
+        m.text,
+        m.created_at,
+        m.status,
+        m.tools,
+        m.plan,
+        m.files,
+        m.error,
+        m.approvals,
+        m.attachments,
+        m.steer,
+        m.finished_at,
+        m.usage,
+        m.queued,
+        m.parts,
+        m.cut_off,
+        m.refusal,
+        m.turn,
+        m.checks,
+        m.cursor,
+        m.review,
+        m.via,
+        m.background
+    ])?;
     save_outputs(tx, m)
 }
 
 /// Saves the tool outputs of `m`, writing only those that changed.
 fn save_outputs(tx: &Transaction, m: &MessageRow) -> rusqlite::Result<()> {
-    let mut keep = tx.prepare(
+    let mut keep = tx.prepare_cached(
         "INSERT INTO tool_outputs (message_id, tool_id, output) VALUES (?1, ?2, ?3)
          ON CONFLICT (message_id, tool_id) DO UPDATE SET output = excluded.output
          WHERE tool_outputs.output <> excluded.output",
     )?;
     let mut forget =
-        tx.prepare("DELETE FROM tool_outputs WHERE message_id = ?1 AND tool_id = ?2")?;
+        tx.prepare_cached("DELETE FROM tool_outputs WHERE message_id = ?1 AND tool_id = ?2")?;
     for tool in &m.outputs {
         match &tool.output {
             // Only part of it is held; the whole of it is in its row already.
@@ -552,11 +560,23 @@ fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<Chat>>
     Ok(chats)
 }
 
-type Contents = (Vec<Arc<ToolCall>>, Vec<Part>);
+/// The `app_state` table, but for what `chat_rows` reads into the chats.
+pub(super) fn load_state(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
+    conn.prepare(
+        "SELECT key, value FROM app_state
+         WHERE NOT (key LIKE 'compact-window:%' OR key LIKE 'chat-background:%'
+            OR key LIKE 'favorite:%' OR key LIKE 'pinned:%' OR key LIKE 'unread:%'
+            OR key LIKE 'model-changes:%')",
+    )?
+    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+    .collect()
+}
+
+type Contents = (Vec<Arc<ToolCall>>, Parts);
 
 /// The calls and parts of a message, without the calls and reasoning when it is kept `slim`.
 fn decode(tools: &str, parts: &str, slim: bool) -> Contents {
-    let mut parts: Vec<Part> = decode_list(parts);
+    let mut parts = Parts::from(decode_list::<Arc<Part>>(parts));
     if slim {
         parts.retain(|part| !matches!(part, Part::Tool { .. } | Part::Thinking { .. }));
         parts.shrink_to_fit();
@@ -634,7 +654,7 @@ fn load_messages(
             usage: optional_json(r, 14)?,
             cut_off: r.get(17)?,
             refusal: optional_json(r, 18)?,
-            parts: Vec::new(),
+            parts: Parts::new(),
             turn: optional_json(r, 19)?,
             checks: optional_json(r, 20)?,
             cursor: r.get(21)?,

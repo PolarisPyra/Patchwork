@@ -116,16 +116,9 @@ impl Global for Thumbnails {}
 
 /// The picture for `key`, or `None` while it is decoded; the view drawing it is drawn again
 /// once it is.
-///
-/// A row laid out off screen only to learn its height starts no decoding: a long chat's rows are
-/// all measured on opening it, and each decode holds the whole picture for a while, a 12 MB
-/// peak per screenshot for a tile never drawn.
 fn load(key: &Key, window: &mut Window, cx: &mut App) -> Option<Decoded> {
     let view = window.current_view();
     if !cx.default_global::<Thumbnails>().items.contains_key(key) {
-        if crate::measured_list::measuring(cx) {
-            return None;
-        }
         let state = State::Loading {
             task: None,
             views: Vec::new(),

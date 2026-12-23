@@ -217,7 +217,8 @@ pub fn header(
         .gap_2()
         .children(branches)
         .child(find_bar::find_field(v, t, cx))
-        .children(open);
+        .children(open)
+        .child(quilt::ShimmerCover::new("header-cover"));
     div()
         .absolute()
         .top_0()

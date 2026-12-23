@@ -35,6 +35,29 @@ impl InlineMetrics {
     }
 }
 
+/// A character every text font draws itself, so its line has that font's ascent and descent.
+const BASELINE_SAMPLE: &str = "x";
+
+/// The box and baseline of `text` as one line of `style`.
+fn text_metrics(
+    text: SharedString,
+    font_size: Pixels,
+    style: &TextStyle,
+    window: &Window,
+) -> InlineMetrics {
+    let run = style.to_run(text.len());
+    let line = window
+        .text_system()
+        .shape_line(text, font_size, &[run], None);
+    let height = style
+        .line_height_in_pixels(window.rem_size())
+        .max(line.ascent + line.descent);
+    InlineMetrics {
+        size: size(line.width.max(px(1.)), height),
+        baseline: (height - line.ascent - line.descent) / 2. + line.ascent,
+    }
+}
+
 /// Geometry can be cloned during wrapping; the frame's element is consumed once.
 #[derive(Clone)]
 pub(super) struct MeasuredInlineObject {
@@ -57,27 +80,10 @@ impl MeasuredInlineObject {
     ) -> Self {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let text: SharedString = text.replace(['\r', '\n'], " ").into();
-        let line = window.text_system().shape_line(
-            text.clone(),
-            font_size,
-            &[style.to_run(text.len())],
-            None,
-        );
-        let height = style
-            .line_height_in_pixels(window.rem_size())
-            .max(line.ascent + line.descent);
-        let fallback = InlineMetrics {
-            size: size(line.width.max(px(1.)), height),
-            baseline: (height - line.ascent - line.descent) / 2. + line.ascent,
-        };
-        let mut result = Self {
-            metrics: fallback,
-            content: None,
-            text,
-            font_size,
-            text_style: style.clone(),
-        };
         if let Some(presentation) = presentation {
+            // Only the font's own metrics place the element. Its text is not drawn, and shaping
+            // it can cost a search of every installed font for a character none of them has.
+            let line = text_metrics(BASELINE_SAMPLE.into(), font_size, style, window);
             // The wrapper carries inherited marks into both layout and painting.
             let mut wrapper = div().child(presentation.element);
             wrapper.style().text = style.subtract(&Default::default());
@@ -90,16 +96,26 @@ impl MeasuredInlineObject {
             let metrics = InlineMetrics {
                 size: measured,
                 baseline: presentation.baseline.unwrap_or(
-                    (measured.height - (fallback.size.height - fallback.baseline))
-                        .max(Pixels::ZERO),
+                    (measured.height - (line.size.height - line.baseline)).max(Pixels::ZERO),
                 ),
             };
             if metrics.is_valid() {
-                result.metrics = metrics;
-                result.content = Some(Rc::new(RefCell::new(Some(element))));
+                return Self {
+                    metrics,
+                    content: Some(Rc::new(RefCell::new(Some(element)))),
+                    text,
+                    font_size,
+                    text_style: style.clone(),
+                };
             }
         }
-        result
+        Self {
+            metrics: text_metrics(text.clone(), font_size, style, window),
+            content: None,
+            text,
+            font_size,
+            text_style: style.clone(),
+        }
     }
 
     pub fn fit_text(mut self, width: Option<Pixels>) -> Self {

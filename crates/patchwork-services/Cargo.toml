@@ -41,7 +41,7 @@ url = { workspace = true, default-features = true }
 toml = { workspace = true, default-features = true }
 toml_edit = { workspace = true, default-features = true }
 portable-pty = { workspace = true, default-features = true }
-rusqlite = { workspace = true, features = ["bundled", "fallible_uint"] }
+rusqlite = { workspace = true, features = ["bundled", "cache", "fallible_uint"] }
 zeroize = { workspace = true, default-features = true }
 notify = { workspace = true, default-features = true }
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }

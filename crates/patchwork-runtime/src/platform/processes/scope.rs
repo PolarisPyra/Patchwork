@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 
 const SLICE: &str = "app-patchwork-agents.slice";
 
+/// The slice `SLICE` sits in, which holds nothing else. The desktop runs each app beside it, this
+/// one too, so this is where the agents' share of the processor is weighed against theirs.
+const OUTER_SLICE: &str = "app-patchwork.slice";
+
 /// This build's slice inside `SLICE`, named after the AppImage or executable path.
 fn build_slice() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
@@ -66,10 +70,12 @@ pub fn prepare() {
     systemd_run();
 }
 
+/// What [`systemd_run`] found, once it has looked.
+static RUN: OnceLock<Option<SystemdRun>> = OnceLock::new();
+
 /// `systemd-run`, once it has started a test scope and the slice's limit is set.
 /// None without a systemd user manager; agents and commands then start directly.
 fn systemd_run() -> Option<&'static SystemdRun> {
-    static RUN: OnceLock<Option<SystemdRun>> = OnceLock::new();
     RUN.get_or_init(|| {
         std::env::var_os("XDG_RUNTIME_DIR")?;
         let cwd = std::env::current_dir().unwrap_or_default();
@@ -101,6 +107,7 @@ fn systemd_run() -> Option<&'static SystemdRun> {
             return None;
         };
         limit_slice();
+        weigh_agents(SHARE);
         // Kills from before this run are not this run's agents'.
         if let Some(now) = memory_kills() {
             MEMORY_KILLS.locked().seen = now;
@@ -112,8 +119,11 @@ fn systemd_run() -> Option<&'static SystemdRun> {
 
 /// Whether this process runs in an agent's scope, as Patchwork's own agent does.
 fn in_agent_scope() -> bool {
-    std::fs::read_to_string("/proc/self/cgroup")
-        .is_ok_and(|cgroup| cgroup.contains("/patchwork-agent-"))
+    static INSIDE: OnceLock<bool> = OnceLock::new();
+    *INSIDE.get_or_init(|| {
+        std::fs::read_to_string("/proc/self/cgroup")
+            .is_ok_and(|cgroup| cgroup.contains("/patchwork-agent-"))
+    })
 }
 
 /// Caps the agents together so they leave about 6 GiB free before they are throttled and
@@ -146,6 +156,91 @@ fn limit_slice() {
     ]) {
         log::warn!(slice = SLICE; "could not set the memory limit on {{slice}}");
     }
+}
+
+/// The agents' share of a contended processor. They give way to this app and every other one, as
+/// when several of them build at once: every app weighs 100 by default. They still get all that is
+/// left idle, so nothing they do alone takes longer.
+const SHARE: &str = "CPUWeight=20";
+
+/// Agents run only where nothing else wants the processor, and the kernel puts them off it at once
+/// when something does. With a mere smaller share they keep a core until their time on it is up,
+/// which the window's frames then wait for.
+const LEFTOVERS: &str = "CPUWeight=idle";
+
+/// Sets the agents' share of the processor to `share`, and has them give way at the disk.
+fn weigh_agents(share: &str) {
+    if !systemctl(&[
+        "set-property",
+        "--runtime",
+        OUTER_SLICE,
+        share,
+        "IOWeight=20",
+    ]) {
+        log::warn!(slice = OUTER_SLICE, share; "could not set {{share}} on {{slice}}");
+    }
+}
+
+/// How long after the last key, click, scroll or resize the window still comes first.
+const USED_FOR: Duration = Duration::from_secs(2);
+
+/// When the window was last used, while a thread of [`window_used`] is around to see it end.
+static USED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Puts the window ahead of the agents while it is used, so its frames wait for none of them.
+///
+/// Call it on every key, click, scroll and resize; it returns at once. Agents get only what is left
+/// of a contended processor until [`USED_FOR`] after the last call, then their share again. It is
+/// not kept up for longer because another app that fills the processor would leave them none.
+pub fn window_used() {
+    // Without the slice, or running inside it as an agent's own command does, there is nobody to
+    // put behind this app.
+    if !RUN.get().is_some_and(Option::is_some) || in_agent_scope() {
+        return;
+    }
+    if USED.locked().replace(Instant::now()).is_none() {
+        std::thread::spawn(put_window_first);
+    }
+}
+
+/// Keeps the agents behind until the window is no longer used.
+fn put_window_first() {
+    // One at a time, so the share a thread gives back is not taken for the next one's.
+    static CHANGING: Mutex<()> = Mutex::new(());
+    let _changing = CHANGING.locked();
+    let mut behind = false;
+    loop {
+        if !behind && processor_contended() {
+            weigh_agents(LEFTOVERS);
+            behind = true;
+        }
+        let left = {
+            let mut used = USED.locked();
+            let left = used.and_then(|at| USED_FOR.checked_sub(at.elapsed()));
+            if left.is_none() {
+                *used = None;
+            }
+            left
+        };
+        let Some(left) = left else { break };
+        std::thread::sleep(left);
+    }
+    if behind {
+        weigh_agents(SHARE);
+    }
+}
+
+/// Whether anything has been waiting for the processor lately. True where the kernel does not say.
+fn processor_contended() -> bool {
+    const WAITING_PERCENT: f32 = 2.;
+    let Ok(pressure) = std::fs::read_to_string("/proc/pressure/cpu") else {
+        return true;
+    };
+    pressure
+        .split_whitespace()
+        .find_map(|field| field.strip_prefix("avg10="))
+        .and_then(|percent| percent.parse::<f32>().ok())
+        .is_none_or(|percent| percent >= WAITING_PERCENT)
 }
 
 /// Stops the agent's scope with whatever is still running in it.
@@ -302,14 +397,43 @@ pub fn command_scope(cmd: Command) -> (Command, Option<String>) {
 fn in_scope(cmd: Command, kind: &str, stop_after: &str) -> (Command, Option<String>) {
     #[cfg(target_os = "linux")]
     let cmd = raise_oom_score(&cmd);
-    let Some(run) = systemd_run() else {
-        return (cmd, None);
+    let (mut out, unit) = match systemd_run() {
+        None => (cmd, None),
+        Some(run) => {
+            let unit = format!("patchwork-{kind}-{}.scope", uuid::Uuid::new_v4().simple());
+            let mut scoped = scope_command(run, Some(&unit), stop_after);
+            scoped.arg(cmd.get_program()).args(cmd.get_args());
+            carry_setup(&cmd, &mut scoped);
+            (scoped, Some(unit))
+        }
     };
-    let unit = format!("patchwork-{kind}-{}.scope", uuid::Uuid::new_v4().simple());
-    let mut scoped = scope_command(run, Some(&unit), stop_after);
-    scoped.arg(cmd.get_program()).args(cmd.get_args());
-    carry_setup(&cmd, &mut scoped);
-    (scoped, Some(unit))
+    #[cfg(target_os = "linux")]
+    without_huge_pages(&mut out);
+    (out, unit)
+}
+
+/// Has `cmd`, and everything it starts, use plain pages instead of transparent huge pages.
+///
+/// A build an agent runs asks for huge pages by the gigabyte, and the kernel frees whole
+/// contiguous blocks for them by reclaiming memory, even with plenty free. Among what it reclaims
+/// are this app's own pages, which its window then reads back from swap and disk while it draws,
+/// stalling frames for up to seconds. Builds run about as fast without them.
+#[cfg(target_os = "linux")]
+#[expect(
+    unsafe_code,
+    reason = "a child's setup before exec has only an unsafe interface"
+)]
+fn without_huge_pages(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: the closure runs in the child between fork and exec, where it makes one system
+    // call, which is async-signal-safe, and touches no memory shared with the parent.
+    unsafe {
+        cmd.pre_exec(|| {
+            // The flag is kept across exec and fork. A kernel without it still runs the agent.
+            let _ = libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
+            Ok(())
+        });
+    }
 }
 
 fn carry_setup(from: &Command, to: &mut Command) {

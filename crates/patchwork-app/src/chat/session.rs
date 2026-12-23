@@ -5,12 +5,21 @@ use patchwork_client::GitModel;
 use patchwork_client::AppState;
 use std::sync::Arc;
 use std::time::Duration;
-use gpui::{Focusable, Window, prelude::*};
+use gpui::{Focusable, FollowMode, Window, prelude::*};
 use patchwork_client::local::core::events::{
     ChatEvent, ChatEventEnvelope, Place as Shown, ToWindow, WindowCommand,
 };
-use patchwork_client::local::core::chats::{Attachment, MessageStatus, NewChat, Part};
-use crate::chat::window::{ReplyNotice, end_thinking, message_mut};
+use patchwork_client::local::core::chats::{Attachment, Chat, MessageStatus, NewChat, Part};
+use crate::chat::window::{Redraw, ReplyNotice, end_thinking, message_mut};
+
+/// Puts `chat` where `held` was. Returns whether that shows anything new.
+pub(crate) fn put(held: &mut Option<Chat>, chat: Chat) -> bool {
+    let changed = held.as_ref().is_none_or(|held| !held.is_same(&chat));
+    if changed {
+        *held = Some(chat);
+    }
+    changed
+}
 
 impl Workspace {
     /// Makes a change to what is stored off the UI thread, which a write to the database would
@@ -350,7 +359,7 @@ impl Workspace {
         if let Some((message_id, notice)) = notice {
             self.notices
                 .insert(message_id.clone(), (envelope.chat_id.clone(), notice));
-            cx.notify();
+            self.redraw_chats(cx);
             return;
         }
         if !self.notices.is_empty() {
@@ -372,7 +381,7 @@ impl Workspace {
                         Some(Part::Text { text: last }) => last.push_str(&text),
                         _ => message.parts.push(Part::Text { text }),
                     }
-                    cx.notify();
+                    self.redraw_chats(cx);
                 }
             }
             ChatEvent::Thinking {
@@ -395,11 +404,24 @@ impl Workspace {
                             ended_at,
                         }),
                     }
-                    cx.notify();
+                    self.redraw_chats(cx);
                 }
             }
-            _ => self.queue_reload(cx),
+            // The steps of a turn, which come many times a second from each working agent, show
+            // in the chat alone.
+            ChatEvent::ToolStarted { .. }
+            | ChatEvent::ToolFinished { .. }
+            | ChatEvent::PlanUpdated { .. }
+            | ChatEvent::FileTouched { .. }
+            | ChatEvent::Usage { .. }
+            | ChatEvent::Cursor { .. } => self.queue_reload(Redraw::Chats, cx),
+            _ => self.queue_reload(Redraw::Window, cx),
         }
+    }
+
+    /// Draws the chats on screen again, and nothing beside them.
+    pub(crate) fn redraw_chats(&self, cx: &mut Context<Self>) {
+        self.chat_view().update(cx, |_, cx| cx.notify());
     }
 
     /// Marks a chat a person started as having a reply not yet seen.
@@ -418,38 +440,57 @@ impl Workspace {
         }
     }
 
-    /// Reloads the chats and the open chat once, however many events asked for it this frame.
-    pub(crate) fn queue_reload(&mut self, cx: &mut Context<Self>) {
-        if self.reload_queued {
+    /// Reloads the chats and the open chat once, however many events asked for it this frame,
+    /// and draws `redraw` again.
+    pub(crate) fn queue_reload(&mut self, redraw: Redraw, cx: &mut Context<Self>) {
+        let queued = self.reload_queued;
+        self.reload_queued = queued.max(Some(redraw));
+        if queued.is_some() {
             return;
         }
-        self.reload_queued = true;
         // One frame at 60 Hz, so a burst of changes reloads the list once.
         patchwork_ui::tasks::after(cx, Duration::from_millis(16), |this, cx| {
-            this.reload_queued = false;
-            this.reload(cx);
+            if this.reload_queued.take() == Some(Redraw::Window) {
+                this.reload(cx);
+            } else if this.read_chats(cx) {
+                this.redraw_chats(cx);
+            }
         });
     }
 
+    /// Shows what the store holds now.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
-        AppState::update(cx, AppState::reload_chats);
+        self.read_chats(cx);
+        cx.notify();
+    }
+
+    /// Reads the chats from the store again: the list, the open chat and those in panes. Returns
+    /// whether a chat on screen changed; the lists are drawn again by what they observe.
+    fn read_chats(&mut self, cx: &mut Context<Self>) -> bool {
+        AppState::reload_chats(cx);
+        let mut changed = false;
         if let Some(id) = self.chat.as_ref().map(|t| t.id.clone()) {
             let old_project = self.chat.as_ref().and_then(|chat| chat.project_id.clone());
             // While the chat's tool outputs are read in, it is taken as it is held, so the
             // read stays off the UI thread.
             if self.outputs_loading.as_deref() == Some(id.as_str()) {
-                match self.core.chat_as_held(&id) {
-                    Some((chat, _)) => self.chat = Some(chat),
-                    None => self.close_chat(cx),
+                if let Some((chat, _)) = self.core.chat_as_held(&id) {
+                    changed = put(&mut self.chat, chat);
+                } else {
+                    self.close_chat(cx);
+                    changed = true;
                 }
             } else {
                 match self.core.chat(&id) {
-                    Ok(chat) => self.chat = Some(chat),
+                    Ok(chat) => changed = put(&mut self.chat, chat),
                     // A failed read keeps the chat on screen; a deleted chat is gone from the list.
                     Err(e) if AppState::get(cx).chats.iter().any(|t| t.id == id) => {
                         log::warn!(chat:% = id, error:% = e; "reloading chat {{chat}}: {{error}}");
                     }
-                    Err(_) => self.close_chat(cx),
+                    Err(_) => {
+                        self.close_chat(cx);
+                        changed = true;
+                    }
                 }
             }
             if self.chat.as_ref().and_then(|chat| chat.project_id.clone()) != old_project
@@ -461,9 +502,9 @@ impl Workspace {
                 self.sync_panel(cx);
             }
         }
-        self.reload_pane_chats();
+        changed |= self.reload_pane_chats();
         self.load_worktree_marks(cx);
-        cx.notify();
+        changed
     }
 
     pub(crate) fn archive(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -554,7 +595,7 @@ impl Workspace {
                             .update(cx, |c, cx| c.put_back(&text, attachments, cx));
                     }
                 }
-                this.transcript.list.follow_tail();
+                this.transcript.list.set_follow_mode(FollowMode::Tail);
             })
         })
         .detach();

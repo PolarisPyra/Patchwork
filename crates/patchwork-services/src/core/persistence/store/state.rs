@@ -1,33 +1,60 @@
+use std::ops::Bound;
+
 use crate::core::Error;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{Connection, params};
 use super::super::chats::chat_state_keys;
-use super::{err, Store};
+use super::{Inner, Store, err};
+
+/// Saves `value` under `key` in `app_state`, on its own or in the transaction `conn` is in.
+pub(in super::super) fn write_state(
+    conn: &Connection,
+    key: &str,
+    value: &str,
+) -> rusqlite::Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    )?
+    .execute(params![key, value])?;
+    Ok(())
+}
+
+/// Forgets `key` in `app_state`, on its own or in the transaction `conn` is in.
+pub(in super::super) fn forget_state(conn: &Connection, key: &str) -> rusqlite::Result<()> {
+    conn.prepare_cached("DELETE FROM app_state WHERE key = ?1")?
+        .execute([key])?;
+    Ok(())
+}
+
+impl Inner {
+    /// The app state whose keys start with `prefix`.
+    fn state_under<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> impl Iterator<Item = (&'a String, &'a String)> {
+        self.state
+            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+            .take_while(move |(key, _)| key.starts_with(prefix))
+    }
+}
 
 impl Store {
-    pub(crate) fn saved_prompts(&self) -> Result<Vec<String>, Error> {
-        let store = self.lock();
-        let mut query = store.conn.prepare(
-            "SELECT value FROM app_state WHERE key GLOB 'prompt-library/*' ORDER BY value COLLATE NOCASE"
-        ).map_err(err)?;
-        query
-            .query_map([], |row| row.get(0))
-            .map_err(err)?
-            .collect::<Result<_, _>>()
-            .map_err(|error| err(error).into())
+    /// The prompts saved in the library, by name whatever its case.
+    pub(crate) fn saved_prompts(&self) -> Vec<String> {
+        let mut prompts: Vec<String> = {
+            let inner = self.lock();
+            inner
+                .state_under("prompt-library/")
+                .map(|(_, value)| value.clone())
+                .collect()
+        };
+        prompts.sort_by_cached_key(|prompt| prompt.to_ascii_lowercase());
+        prompts
     }
 
-    /// A value from the `app_state` table, if one was stored.
+    /// A value from the app state, if one was stored.
     pub fn state(&self, key: &str) -> Option<String> {
-        self.lock()
-            .conn
-            .query_row("SELECT value FROM app_state WHERE key = ?1", [key], |r| {
-                r.get(0)
-            })
-            .optional()
-            .unwrap_or_else(|e| {
-                log::warn!(key:% = key, error:% = e; "could not read the app state {{key}}: {{error}}");
-                None
-            })
+        self.lock().state.get(key).cloned()
     }
 
     /// Stores `value` under `key` in the app state.
@@ -36,15 +63,7 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub fn set_state(&self, key: &str, value: &str) -> Result<(), Error> {
-        self.lock()
-            .conn
-            .execute(
-                "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                params![key, value],
-            )
-            .map_err(err)?;
-        Ok(())
+        self.update_state(key, |_| Some(value.to_owned()))
     }
 
     /// Changes the value under `key` with `f`, which gets the value kept now and returns the one
@@ -52,56 +71,40 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error when the database read or write fails.
+    /// Returns an error when the database write fails.
     pub(crate) fn update_state(
         &self,
         key: &str,
         f: impl FnOnce(Option<String>) -> Option<String>,
     ) -> Result<(), Error> {
-        let store = self.lock();
-        let now = store
-            .conn
-            .query_row("SELECT value FROM app_state WHERE key = ?1", [key], |r| {
-                r.get(0)
-            })
-            .optional()
-            .map_err(err)?;
-        if let Some(value) = f(now) {
-            store
-                .conn
-                .execute(
-                    "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                    params![key, value],
-                )
-                .map_err(err)?;
+        let db = self.writer();
+        let now = self.state(key);
+        let Some(value) = f(now.clone()) else {
+            return Ok(());
+        };
+        if now.as_ref() == Some(&value) {
+            return Ok(());
         }
+        write_state(&db, key, &value).map_err(err)?;
+        self.lock().state.insert(key.to_owned(), value);
         Ok(())
     }
 
     /// The keys in the app state that start with `prefix`.
     pub(crate) fn state_keys(&self, prefix: &str) -> Vec<String> {
-        let store = self.lock();
-        let keys = store
-            .conn
-            .prepare("SELECT key FROM app_state WHERE substr(key, 1, length(?1)) = ?1")
-            .and_then(|mut query| {
-                query
-                    .query_map([prefix], |r| r.get(0))?
-                    .collect::<Result<Vec<String>, _>>()
-            });
-        keys.unwrap_or_else(|e| {
-            log::warn!(prefix:% = prefix, error:% = e; "could not list the app state under {{prefix}}: {{error}}");
-            Vec::new()
-        })
+        self.lock()
+            .state_under(prefix)
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     /// Forgets a stored value, so `state` answers None for it again.
     pub(crate) fn clear_state(&self, key: &str) -> Result<(), Error> {
-        self.lock()
-            .conn
-            .execute("DELETE FROM app_state WHERE key = ?1", [key])
-            .map_err(err)?;
+        let db = self.writer();
+        if self.lock().state.contains_key(key) {
+            forget_state(&db, key).map_err(err)?;
+            self.lock().state.remove(key);
+        }
         Ok(())
     }
 
@@ -113,8 +116,8 @@ impl Store {
     /// Returns an error when the database cannot delete the chat's messages or reset its session
     /// and goal.
     pub fn clear_chat(&self, id: &str) -> Result<(), Error> {
-        let mut inner = self.lock();
-        let tx = inner.conn.transaction().map_err(err)?;
+        let mut db = self.writer();
+        let tx = db.transaction().map_err(err)?;
         tx.execute("DELETE FROM messages WHERE chat_id = ?1", [id])
             .map_err(err)?;
         tx.execute(
@@ -123,7 +126,7 @@ impl Store {
         )
         .map_err(err)?;
         tx.commit().map_err(err)?;
-        if let Some(t) = inner.chats.iter_mut().find(|t| t.id == id) {
+        if let Some(t) = self.lock().chats.iter_mut().find(|t| t.id == id) {
             // With no messages left, the chat is whole as it is, and a read under way is stale.
             t.install(Vec::new());
             t.session_id = None;
@@ -138,41 +141,47 @@ impl Store {
     ///
     /// Returns an error when the database cannot delete the chat or its saved state.
     pub fn delete_chat(&self, id: &str) -> Result<(), Error> {
-        let mut guard = self.lock();
-        let inner = &mut *guard;
+        let mut db = self.writer();
         // All of it or none: a chat row gone with its state left would come back empty.
-        let tx = inner.conn.transaction().map_err(err)?;
+        let tx = db.transaction().map_err(err)?;
         tx.execute("DELETE FROM chats WHERE id = ?1", [id])
             .map_err(err)?;
-        for key in chat_state_keys(id) {
-            tx.execute("DELETE FROM app_state WHERE key = ?1", [key])
-                .map_err(err)?;
+        let keys = chat_state_keys(id);
+        for key in &keys {
+            forget_state(&tx, key).map_err(err)?;
         }
         tx.commit().map_err(err)?;
+        let mut inner = self.lock();
         inner.chats.retain(|t| t.id != id);
+        for key in &keys {
+            inner.state.remove(key);
+        }
         Ok(())
     }
 
     /// Deletes a project's tasks and folders.
     pub(crate) fn delete_project_chats(&self, project_id: &str) -> Result<(), Error> {
-        let mut guard = self.lock();
-        let inner = &mut *guard;
-        let tx = inner.conn.transaction().map_err(err)?;
-        tx.execute("DELETE FROM chats WHERE project_id = ?1", [project_id])
-            .map_err(err)?;
-        let ids: Vec<String> = inner
+        let mut db = self.writer();
+        let keys: Vec<String> = self
+            .lock()
             .chats
             .iter()
             .filter(|t| t.project_id.as_deref() == Some(project_id))
-            .map(|t| t.id.clone())
+            .flat_map(|t| chat_state_keys(&t.id))
             .collect();
-        for key in ids.iter().flat_map(|id| chat_state_keys(id)) {
-            tx.execute("DELETE FROM app_state WHERE key = ?1", [key])
-                .map_err(err)?;
+        let tx = db.transaction().map_err(err)?;
+        tx.execute("DELETE FROM chats WHERE project_id = ?1", [project_id])
+            .map_err(err)?;
+        for key in &keys {
+            forget_state(&tx, key).map_err(err)?;
         }
         tx.execute("DELETE FROM folders WHERE project_id = ?1", [project_id])
             .map_err(err)?;
         tx.commit().map_err(err)?;
+        let mut inner = self.lock();
+        for key in &keys {
+            inner.state.remove(key);
+        }
         inner
             .chats
             .retain(|t| t.project_id.as_deref() != Some(project_id));

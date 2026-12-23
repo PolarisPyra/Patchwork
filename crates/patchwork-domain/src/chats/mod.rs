@@ -2,6 +2,7 @@
 
 mod chat;
 mod messages;
+mod parts;
 mod standing;
 mod tool_card;
 
@@ -18,6 +19,8 @@ pub use messages::{
     ToolCall, TurnChecks, TurnReview, TurnTrees, answer_with_attachments, image_media_type,
     tool_output,
 };
+#[doc(inline)]
+pub use parts::Parts;
 #[doc(inline)]
 pub use standing::{Ask, AskKind, ChatStatus, Standing, asks};
 #[doc(inline)]

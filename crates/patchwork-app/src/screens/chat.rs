@@ -94,7 +94,7 @@ impl ChatHost for Host {
 
     fn tasks_listed_elsewhere(&self, cx: &App) -> Vec<String> {
         self.0.upgrade().map_or_else(Vec::new, |w| {
-            crate::chat::top_right::subagent_list::running_ids(w.read(cx))
+            crate::chat::top_right::subagent_list::running_ids(w.read(cx), cx)
         })
     }
 }

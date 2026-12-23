@@ -6,12 +6,13 @@ use quilt::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
 use quilt::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use patchwork_client::AppState;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Div, Role, SharedString, Window, div, ease_out_quint,
-    prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, Div, FollowMode, ListState, Role, SharedString,
+    Window, div, ease_out_quint, prelude::*, px,
 };
 use patchwork_client::local::core::orchestration::{Upkeep, upkeep};
 use patchwork_client::local::core::chats::{Message, MessageStatus, Part, Role as MessageRole, Chat};
@@ -22,9 +23,9 @@ use patchwork_ui::text::format_tokens;
 use crate::chat::window::is_working;
 
 use crate::chat::panes::PaneId;
-use super::reply::{is_open, pieces_of, reply_piece};
+use super::reply::{Cut, TextCuts, is_open, pieces_of, reply_piece};
 use patchwork_ui::chat::turn_contents::{Compaction, StepPlan};
-use super::view_state::TranscriptList;
+use super::view_state::{TranscriptView, is_scrolled_up};
 use super::{turn_rail, user_message};
 
 /// The key of the part of a reply's text step `step` that starts at byte `from`, under which find
@@ -38,7 +39,7 @@ pub(crate) fn text_key(id: &str, step: usize, from: usize) -> SharedString {
 
 /// What one item of the transcript's list draws. A reply is cut into pieces, so a frame lays out
 /// only the pieces in view, not every step of a long reply.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Piece {
     /// A whole message: the user's, a compacted divider, or a reply that only clears the goal.
     Whole,
@@ -71,6 +72,18 @@ pub struct Pieces {
     toggles: u64,
     cut: Vec<Piece>,
     plan: Option<StepPlan>,
+    texts: TextCuts,
+    /// How long the reply's text and its last part were, which grow without its steps changing.
+    written: (usize, usize),
+}
+
+/// How much of `m` has been written, as `Pieces::written` keeps it.
+fn written(m: &Message) -> (usize, usize) {
+    let last = match m.parts.last() {
+        Some(Part::Text { text } | Part::Thinking { text, .. }) => text.len(),
+        _ => 0,
+    };
+    (m.text.len(), last)
 }
 
 /// Where the steps of the shown message `m` are, while that still reads `m`.
@@ -79,14 +92,23 @@ pub(crate) fn plan_for<'a>(
     m: &Message,
     notes: patchwork_ui::chat::turn_contents::StepView,
 ) -> Option<&'a StepPlan> {
-    w.transcript
+    plan_in(&w.transcript, m, notes)
+}
+
+/// The step plan of `m` as `transcript` last cut it, while it still fits.
+pub(crate) fn plan_in<'a>(
+    transcript: &'a TranscriptView,
+    m: &Message,
+    view: patchwork_ui::chat::turn_contents::StepView,
+) -> Option<&'a StepPlan> {
+    transcript
         .pieces
         .iter()
         .rev()
         .find(|p| p.id == m.id)?
         .plan
         .as_ref()
-        .filter(|plan| plan.fits(m, notes))
+        .filter(|plan| plan.fits(m, view))
 }
 
 const BUBBLE_ENTER: Duration = Duration::from_millis(240);
@@ -227,18 +249,32 @@ fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
                 && match &c.of {
                     Some(of) => std::ptr::eq(of.as_ptr(), Arc::as_ptr(m)),
                     None => {
-                        live && c.id == m.id && c.plan.as_ref().is_some_and(|p| p.fits(m, notes))
+                        live && c.id == m.id
+                            && c.written == written(m)
+                            && c.plan
+                                .as_ref()
+                                .is_some_and(|p| p.fits(m, notes) && p.is_current(m))
                     }
                 }
         });
         if kept {
             continue;
         }
-        let (pieces, plan) = if m.role == MessageRole::User {
-            (vec![Piece::Whole], None)
+        let (pieces, plan, texts) = if m.role == MessageRole::User {
+            (vec![Piece::Whole], None, TextCuts::new())
         } else {
-            let (pieces, plan) = pieces_of(w, notes, compact, m);
-            (pieces, Some(plan))
+            let (plan, texts) = match cut.get_mut(i) {
+                Some(c) if live && c.id == m.id && c.of.is_none() => {
+                    (c.plan.take(), std::mem::take(&mut c.texts))
+                }
+                _ => (None, TextCuts::new()),
+            };
+            let Cut {
+                pieces,
+                plan,
+                texts,
+            } = pieces_of(w, notes, compact, m, plan, texts);
+            (pieces, Some(plan), texts)
         };
         changed |= cut.get(i).is_none_or(|c| c.id != m.id || c.cut != pieces);
         let next = Pieces {
@@ -248,6 +284,8 @@ fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
             toggles: w.transcript.work_toggles,
             cut: pieces,
             plan,
+            texts,
+            written: written(m),
         };
         match cut.get_mut(i) {
             Some(c) => *c = next,
@@ -300,9 +338,10 @@ fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
             list.remeasure_items(last..last + 1);
         }
     } else {
-        // Only the rows in view are laid out, from the end, so a long chat opens in one frame;
-        // the rest are measured for the scrollbar over the frames after.
+        // Only the rows in view are laid out, from the end, so a long chat opens in one frame.
         list.reset(rows.len());
+        list.set_follow_mode(FollowMode::Tail);
+        w.transcript.drawn.set(false);
         w.transcript.rail.clear();
     }
     w.transcript.rows = (Some(chat.id.clone()), rows);
@@ -508,19 +547,14 @@ pub fn transcript(
     // Each row is a section of the selection, so a selection across rows the list does not draw
     // keeps its order and its ends, and copies those rows' text from here.
     let sections = SharedString::from(format!("transcript-{pane:?}-{}", chat.id));
-    let texts = super::row_text::RowTexts::new(
-        &w.transcript.rows.1,
-        w.transcript
-            .shown
-            .iter()
-            .filter_map(|&at| chat.messages.get(at).cloned())
-            .collect(),
-        w.step_view(cx),
-        AppState::get(cx).settings.copy_as_plain_text,
-    );
+    let (this, chat_id) = (cx.entity().downgrade(), chat.id.clone());
     quilt_base::TextSelection::set_section_text(
         sections.clone(),
-        move |i, _| texts.text(i),
+        move |i, cx| {
+            this.upgrade()
+                .map(|w| w.read(cx).row_text(&chat_id, i, cx))
+                .unwrap_or_default()
+        },
         window,
         cx,
     );
@@ -538,38 +572,28 @@ pub fn transcript(
             .into_any_element()
     });
     // The rail's pill reaches 52px in from the edge, and the rows' own 24px of padding plus this
-    // leaves a 16px gap before it. The room is beside the list, not in it: a list measures its
-    // length from its rows.
+    // leaves a 16px gap before it. The room is beside the list, not in it.
     let room = if pane.is_none() && turn_rail::has_rail(w, &shown) {
         px(44.)
     } else {
         px(0.)
     };
-    let state = list.state().clone();
     let view = cx.entity_id();
-    let render = std::rc::Rc::new(render);
-    // Over the list and after it, so it has the list's width and this frame's rows to read.
-    let measure = gpui::canvas(
-        {
-            let (list, render) = (list.clone(), std::rc::Rc::clone(&render));
-            move |bounds, window, cx| list.measure(bounds.size.width, &*render, window, cx)
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full();
+    if !w.transcript.drawn.get() {
+        let drawn = Rc::clone(&w.transcript.drawn);
+        window.on_next_frame(move |_, cx| {
+            drawn.set(true);
+            cx.notify(view);
+        });
+    }
     let rows = quilt::ScrollWheel::new(
         if pane.is_none() {
             "transcript-rows"
         } else {
             "pane-transcript-rows"
         },
-        &state,
-        gpui::list(state.clone(), move |i, window, cx| render(i, window, cx))
-            .size_full()
-            .min_h_0(),
+        &list,
+        gpui::list(list.clone(), render).size_full().min_h_0(),
     )
     // The button to catch up shows and hides as the transcript scrolls.
     .on_scroll(move |_, cx| cx.notify(view));
@@ -602,7 +626,6 @@ pub fn transcript(
                         .min_h_0()
                         .pr(room)
                         .child(rows)
-                        .child(measure)
                         .child(drag_scroll)
                         // The whole chat, which Ctrl+A selects.
                         .child(patchwork_ui::text::selection::whole_chat()),
@@ -619,12 +642,12 @@ pub fn transcript(
 
 /// The button that returns to the newest message, shown while the transcript is scrolled up.
 fn jump_to_latest(
-    list: &TranscriptList,
+    list: &ListState,
     jump_anim: &std::cell::Cell<(bool, u64)>,
     cx: &mut Context<Workspace>,
 ) -> Option<AnyElement> {
     let (was_up, seq) = jump_anim.get();
-    if !list.is_scrolled_up() {
+    if !is_scrolled_up(list) {
         if was_up {
             jump_anim.set((false, seq));
         }
@@ -653,7 +676,7 @@ fn jump_to_latest(
         .bg(patchwork_ui::theme(cx).bg_app)
         .text_color(patchwork_ui::theme(cx).text)
         .on_click(cx.listener(|w, _, _, cx| {
-            w.transcript.list.jump_to_end();
+            w.transcript.list.set_follow_mode(FollowMode::Tail);
             cx.notify();
         }));
     let content = if reduced {
@@ -662,6 +685,7 @@ fn jump_to_latest(
         div()
             .relative()
             .child(button)
+            .child(quilt::ShimmerCover::new("jump-cover"))
             .with_animation(
                 ("transcript-jump-in", seq),
                 Animation::new(JUMP_ENTER).with_easing(ease_out_quint()),

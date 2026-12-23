@@ -111,7 +111,7 @@ impl Chats<'_> {
     /// Returns an error when the chat is still there afterwards; the log says why.
     pub fn delete(self, chat_id: &str) -> Result<(), Error> {
         self.core.delete_chat(chat_id);
-        if self.core.store.chat(chat_id).is_some() {
+        if self.core.store.with_chat_as_held(chat_id, |_| ()).is_some() {
             return Err("Patchwork could not delete that chat; its log says why".into());
         }
         self.announce(chat_id, ChatEvent::ChatDeleted);

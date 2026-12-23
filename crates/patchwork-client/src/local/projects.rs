@@ -9,7 +9,7 @@ use patchwork_services::core::projects::Folder;
 use super::AppState;
 
 /// The projects' folders.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectsStore(Arc<Vec<Folder>>);
 
 impl ProjectsStore {

@@ -4,7 +4,7 @@
 mod drag_scroll;
 pub mod message_list;
 pub mod reply;
-mod row_text;
+pub(crate) mod row_text;
 pub mod sent_brief;
 pub mod turn_rail;
 pub mod user_message;

@@ -18,7 +18,7 @@ impl Store {
     ///
     /// Returns an error when the database cannot be read.
     pub fn paired_devices(&self) -> Result<Vec<PairedDevice>, Error> {
-        devices::paired_devices(&self.lock().conn).map_err(|e| err(e).into())
+        devices::paired_devices(&self.writer()).map_err(|e| err(e).into())
     }
 
     /// The device whose token hashes to `token_hash`, if one does.
@@ -27,7 +27,7 @@ impl Store {
     ///
     /// Returns an error when the database cannot be read.
     pub fn device_by_token_hash(&self, token_hash: &str) -> Result<Option<PairedDevice>, Error> {
-        devices::device_by_token_hash(&self.lock().conn, token_hash).map_err(|e| err(e).into())
+        devices::device_by_token_hash(&self.writer(), token_hash).map_err(|e| err(e).into())
     }
 
     /// The device with `id`, if it is still paired.
@@ -36,7 +36,7 @@ impl Store {
     ///
     /// Returns an error when the database cannot be read.
     pub fn paired_device(&self, id: &str) -> Result<Option<PairedDevice>, Error> {
-        devices::paired_device(&self.lock().conn, id).map_err(|e| err(e).into())
+        devices::paired_device(&self.writer(), id).map_err(|e| err(e).into())
     }
 
     /// Saves a newly paired device with the hash of its token.
@@ -45,7 +45,7 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub fn add_device(&self, paired: &PairedDevice, token_hash: &str) -> Result<(), Error> {
-        devices::add_device(&self.lock().conn, paired, token_hash).map_err(|e| err(e).into())
+        devices::add_device(&self.writer(), paired, token_hash).map_err(|e| err(e).into())
     }
 
     /// Forgets a device, so its token stops working. Whether it was paired.
@@ -54,7 +54,7 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub fn remove_device(&self, id: &str) -> Result<bool, Error> {
-        devices::remove_device(&self.lock().conn, id).map_err(|e| err(e).into())
+        devices::remove_device(&self.writer(), id).map_err(|e| err(e).into())
     }
 
     /// Renames a device or changes its scopes, returning it as it now is; None when no device
@@ -69,7 +69,7 @@ impl Store {
         name: Option<&str>,
         scopes: Option<&[String]>,
     ) -> Result<Option<PairedDevice>, Error> {
-        devices::update_device(&self.lock().conn, id, name, scopes).map_err(err)?;
+        devices::update_device(&self.writer(), id, name, scopes).map_err(err)?;
         self.paired_device(id)
     }
 
@@ -79,7 +79,7 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub fn touch_device(&self, id: &str, now_ms: i64) -> Result<(), Error> {
-        devices::touch_device(&self.lock().conn, id, now_ms).map_err(|e| err(e).into())
+        devices::touch_device(&self.writer(), id, now_ms).map_err(|e| err(e).into())
     }
 
     /// Keeps what device `id` says about itself, as it says it on connecting; a part it leaves
@@ -89,7 +89,7 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub fn describe_device(&self, id: &str, about: &DeviceAbout) -> Result<(), Error> {
-        devices::describe_device(&self.lock().conn, id, about).map_err(|e| err(e).into())
+        devices::describe_device(&self.writer(), id, about).map_err(|e| err(e).into())
     }
 
     /// Saves the capability version range and feature bitmask that device `id` advertised.
@@ -98,7 +98,7 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub fn set_device_capabilities(&self, id: &str, caps: Capabilities) -> Result<(), Error> {
-        devices::set_device_capabilities(&self.lock().conn, id, caps).map_err(|e| err(e).into())
+        devices::set_device_capabilities(&self.writer(), id, caps).map_err(|e| err(e).into())
     }
 
     /// Saves a pairing code, dropping the ones that have expired by `now_ms`.
@@ -115,7 +115,7 @@ impl Store {
         now_ms: i64,
     ) -> Result<(), Error> {
         devices::add_pair_code(
-            &mut self.lock().conn,
+            &mut self.writer(),
             code,
             scopes,
             name,
@@ -132,6 +132,6 @@ impl Store {
     ///
     /// Returns an error when the database cannot be read or written.
     pub fn take_pair_code(&self, code: &str, now_ms: i64) -> Result<Option<CodeGrant>, Error> {
-        devices::take_pair_code(&mut self.lock().conn, code, now_ms).map_err(|e| err(e).into())
+        devices::take_pair_code(&mut self.writer(), code, now_ms).map_err(|e| err(e).into())
     }
 }

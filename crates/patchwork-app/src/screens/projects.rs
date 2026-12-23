@@ -122,13 +122,23 @@ impl Workspace {
         };
         let (git, counted) = GitModel::update(cx, |model, _| {
             let had_changes = !model.changes.is_empty();
-            let git = changed.branch != model.branch
-                || had_changes == files.is_empty()
-                || changed.paths.iter().any(|p| p.starts_with(".git/"));
+            let in_git = changed.paths.iter().any(|p| p.starts_with(".git/"));
+            // Another tool's `git status` rewrites the index, and that alone changes nothing.
+            let refs_moved = changed
+                .paths
+                .iter()
+                .any(|p| p.starts_with(".git/") && p != ".git/index");
+            let branch_moved = changed.branch != model.branch;
+            let git = branch_moved || had_changes == files.is_empty() || in_git;
             let counted = files.len() != model.changes.len();
+            // Replies reread their files when this moves, so it moves only when the files or
+            // git's state did: an edit to a file already listed changes no status line.
+            let files_touched = changed.paths.iter().any(|p| !p.starts_with(".git/"));
+            if branch_moved || refs_moved || files_touched || files != model.changes {
+                model.changes_generation += 1;
+            }
             model.branch = changed.branch;
             model.changes = files;
-            model.changes_generation += 1;
             (git, counted)
         });
         // The composer's worktree status counts the same commits and files, and otherwise reads

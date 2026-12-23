@@ -92,6 +92,7 @@ pub fn focused_chat(
             }
         }
     }
+    w.count_reply_time(cx);
     // The files under a reply load after it first draws and add rows beneath it, so a chat just
     // chosen waits for its last replies' files rather than jumping up as they arrive.
     // A chat not in use holds only its last turn until the rest is read, so it waits for that

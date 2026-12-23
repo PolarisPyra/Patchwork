@@ -18,7 +18,7 @@ pub(crate) use files::make_project;
 #[doc(inline)]
 pub use manage::folder_found;
 #[doc(inline)]
-pub use media::{FileMedia, PreviewKind, file_media};
+pub use media::{FileMedia, MAX_MEDIA_PATHS, PreviewKind, file_media};
 pub use pdf::pdf_pages;
 pub(crate) use types::ProjectWatch;
 #[doc(inline)]

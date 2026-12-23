@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, FontWeight, Role, div, prelude::*, px};
@@ -14,7 +16,7 @@ pub(crate) const CHATS_SECTION: &str = "section:chats";
 
 pub(crate) fn chats_section(
     w: &Sidebar,
-    chats: &[&Chat],
+    chats: &[&Arc<Chat>],
     first: bool,
     rows: &mut Vec<Row>,
     selected: Option<&str>,

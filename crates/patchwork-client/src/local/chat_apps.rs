@@ -8,10 +8,8 @@ use std::sync::Arc;
 use patchwork_services::core::Core;
 use patchwork_services::core::gateway::{ChatApps, Platform, Status};
 
-use super::AppState;
-
 /// The chat apps each chat came from or has on it now, and where each connection stands.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChatAppsStore {
     /// The chat apps on each chat, by chat id.
     pub by_chat: Arc<HashMap<String, ChatApps>>,
@@ -34,12 +32,5 @@ impl ChatAppsStore {
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&ChatApps> {
         self.by_chat.get(id)
-    }
-}
-
-impl AppState {
-    /// Reads the chats' chat apps and each connection's status again.
-    pub fn reload_chat_apps(&mut self) {
-        self.chat_apps = ChatAppsStore::read(&self.core);
     }
 }

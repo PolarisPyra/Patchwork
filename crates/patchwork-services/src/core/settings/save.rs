@@ -131,7 +131,7 @@ impl Core {
         self.store.set_state(key, value)
     }
 
-    pub fn saved_prompts(&self) -> Result<Vec<String>, Error> {
+    pub fn saved_prompts(&self) -> Vec<String> {
         self.store.saved_prompts()
     }
 

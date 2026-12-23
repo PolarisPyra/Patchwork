@@ -17,7 +17,7 @@ mod settings;
 use std::sync::Arc;
 use patchwork_domain::provider::{AgentKind, ModelOption};
 
-use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
+use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Global, Subscription};
 use patchwork_services::core::Core;
 use patchwork_domain::chats::Chat;
 
@@ -61,6 +61,8 @@ pub struct AppState {
     pub clis: u64,
     /// Counts the API provider saves and removals since launch, so model pickers list them again.
     pub api_providers: u64,
+    /// Counts the changes that a view could show, which is what [`AppState::observe`] follows.
+    pub(crate) revision: u64,
 }
 
 impl Global for AppState {}
@@ -87,6 +89,7 @@ impl AppState {
             error: None,
             clis: 0,
             api_providers: 0,
+            revision: 0,
             core,
         }
     }
@@ -103,7 +106,27 @@ impl AppState {
 
     /// Changes the state with `change`, then draws again every view that observes it.
     pub fn update(cx: &mut App, change: impl FnOnce(&mut Self)) {
-        cx.update_global::<Self, _>(|state, _| change(state));
+        cx.update_global::<Self, _>(|state, _| {
+            change(state);
+            state.revision += 1;
+        });
+    }
+
+    /// Runs `changed` on the view each time the state changes in a way a view could show.
+    ///
+    /// `cx.observe_global` also runs for each step of an agent's work in any chat (see
+    /// [`AppState::reload_chats`]), so a view that only draws the state follows this instead.
+    pub fn observe<V: 'static>(
+        cx: &mut Context<V>,
+        mut changed: impl FnMut(&mut V, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        let mut seen = Self::get(cx).revision;
+        cx.observe_global::<Self>(move |view, cx| {
+            let now = Self::get(cx).revision;
+            if std::mem::replace(&mut seen, now) != now {
+                changed(view, cx);
+            }
+        })
     }
 
     /// The core the state is read from.

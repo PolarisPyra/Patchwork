@@ -16,10 +16,10 @@ mod types;
 #[doc(inline)]
 pub use patchwork_domain::chats::{
     Approval, ApprovalStatus, Attachment, AttachmentKind, BackgroundTask, CheckFailure,
-    CheckStatus, EditLines, MAX_TOOL_OUTPUT, Message, MessageStatus, Part, PlanStep, Question,
-    QuestionOption, Refusal, ReviewStatus, Role, StepStatus, SubAgent, TaskStatus, TokenUsage,
-    ToolCall, TurnChecks, TurnReview, TurnTrees, answer_with_attachments, image_media_type,
-    tool_output,
+    CheckStatus, EditLines, MAX_TOOL_OUTPUT, Message, MessageStatus, Part, Parts, PlanStep,
+    Question, QuestionOption, Refusal, ReviewStatus, Role, StepStatus, SubAgent, TaskStatus,
+    TokenUsage, ToolCall, TurnChecks, TurnReview, TurnTrees, answer_with_attachments,
+    image_media_type, tool_output,
 };
 pub(crate) use messages::{ApprovalExt, AttachmentExt, MessageExt};
 #[doc(inline)]

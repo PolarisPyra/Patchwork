@@ -10,11 +10,16 @@ use std::time::Duration;
 use gpui::{
     Animation, AnimationExt as _, App, Bounds, ContentMask, Element, ElementId, GlobalElementId,
     Hsla, InspectorElementId, IntoElement, LayoutId, LineLayout, ParentElement as _, Pixels, Point,
-    RenderOnce, SharedString, StyleRefinement, Styled, StyledText, TextAlign, Window, WrapBoundary,
-    div, point, px, size,
+    RenderOnce, SharedString, StyleRefinement, Styled, StyledText, TextAlign, TextLayout, Window,
+    WrapBoundary, div, point, px, size,
 };
 
 use crate::StyledExt as _;
+use overlay::Slot;
+
+mod overlay;
+
+pub use overlay::{ShimmerCover, ShimmerOverlay};
 
 /// How many nested masks the band is painted through.
 ///
@@ -104,6 +109,7 @@ pub struct ShimmerText {
     highlight_color: Option<Hsla>,
     spread: ShimmerSpread,
     id: Option<ElementId>,
+    on_overlay: bool,
 }
 
 impl ShimmerText {
@@ -117,6 +123,7 @@ impl ShimmerText {
             highlight_color: None,
             spread: ShimmerSpread::default(),
             id: None,
+            on_overlay: false,
         }
     }
 
@@ -125,6 +132,15 @@ impl ShimmerText {
     #[must_use]
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    /// Leaves the highlight to the window's [`ShimmerOverlay`], if it has one, so a sweep does
+    /// not redraw the view this text is in. For text the overlay is drawn over: not in a dialog
+    /// or a popover.
+    #[must_use]
+    pub fn on_overlay(mut self) -> Self {
+        self.on_overlay = true;
         self
     }
 
@@ -162,6 +178,7 @@ impl fmt::Debug for ShimmerText {
             .field("highlight_color", &self.highlight_color)
             .field("spread", &self.spread)
             .field("id", &self.id)
+            .field("on_overlay", &self.on_overlay)
             .finish_non_exhaustive()
     }
 }
@@ -173,7 +190,7 @@ impl Styled for ShimmerText {
 }
 
 impl RenderOnce for ShimmerText {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.unwrap_or_else(|| self.text.clone().into());
         let container = div().min_w_0().refine_style(&self.style);
 
@@ -184,16 +201,21 @@ impl RenderOnce for ShimmerText {
         }
 
         let theme = quilt_swatch::theme(cx);
+        let on_overlay = self.on_overlay && ShimmerOverlay::is_in(window, cx);
         let shimmer = Glyphs {
             text: StyledText::new(self.text),
+            overlay: on_overlay.then(|| (id.clone(), self.duration)),
             highlight_color: self.highlight_color,
             background: theme.bg_app,
             foreground: theme.text,
             dark: theme.is_dark(),
             spread: self.spread,
             phase: 0.,
+        };
+        if on_overlay {
+            return container.child(shimmer).into_any_element();
         }
-        .with_animation(id, sweep(self.duration), |mut this, phase| {
+        let shimmer = shimmer.with_animation(id, sweep(self.duration), |mut this, phase| {
             this.phase = phase;
             this
         });
@@ -213,6 +235,8 @@ fn sweep(duration: Duration) -> Animation {
 /// GPUI's glyph cache; nested content masks give a soft band without new text runs per frame.
 struct Glyphs {
     text: StyledText,
+    /// Set when the window's overlay draws the band: this text's id there, and a sweep's length.
+    overlay: Option<(ElementId, Duration)>,
     highlight_color: Option<Hsla>,
     background: Hsla,
     foreground: Hsla,
@@ -222,24 +246,53 @@ struct Glyphs {
 }
 
 impl Glyphs {
-    fn paint_highlight(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    /// What the band needs to be painted over this text, laid out in `bounds`.
+    fn lit(&self, bounds: Bounds<Pixels>, window: &Window) -> Lit {
+        let style = window.text_style();
+        Lit {
+            layout: self.text.layout().clone(),
+            bounds,
+            color: highlight_color(
+                style.color,
+                self.background,
+                self.foreground,
+                self.dark,
+                self.highlight_color,
+            ),
+            text_align: style.text_align,
+            spread: self.spread,
+        }
+    }
+}
+
+/// Laid-out text and the look of the band that crosses it.
+struct Lit {
+    layout: TextLayout,
+    bounds: Bounds<Pixels>,
+    color: Hsla,
+    text_align: TextAlign,
+    spread: ShimmerSpread,
+}
+
+impl Lit {
+    /// Paints the band as it is at `phase` of a sweep, leaving out the glyphs under `covers`.
+    fn paint(&self, phase: f32, covers: &[Bounds<Pixels>], window: &mut Window, cx: &mut App) {
+        let Self {
+            layout,
+            bounds,
+            color,
+            text_align,
+            spread,
+        } = self;
+        let (bounds, color, text_align) = (*bounds, *color, *text_align);
         let masks = std::array::from_fn::<_, LAYERS, _>(|layer| {
-            band_bounds(bounds, self.phase, self.spread, layer).map(|bounds| ContentMask { bounds })
+            band_bounds(bounds, phase, *spread, layer).map(|bounds| ContentMask { bounds })
         });
         if masks.iter().all(Option::is_none) {
             return;
         }
 
-        let color = highlight_color(
-            window.text_style().color,
-            self.background,
-            self.foreground,
-            self.dark,
-            self.highlight_color,
-        );
-        let layout = self.text.layout();
         let line_height = layout.line_height();
-        let text_align = window.text_style().text_align;
         let mut line_origin = bounds.origin;
 
         window.paint_layer(|window| {
@@ -294,6 +347,9 @@ impl Glyphs {
                         }
 
                         let glyph_bounds = Bounds::new(glyph_origin, glyph_size);
+                        if covers.iter().any(|cover| cover.intersects(&glyph_bounds)) {
+                            continue;
+                        }
                         let paint_origin =
                             glyph_origin + baseline_offset + point(px(0.), glyph.position.y);
 
@@ -327,7 +383,7 @@ impl Element for Glyphs {
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
-        None
+        self.overlay.as_ref().map(|(id, _)| id.clone())
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -376,7 +432,13 @@ impl Element for Glyphs {
             window,
             cx,
         );
-        self.paint_highlight(bounds, window, cx);
+        let lit = self.lit(bounds, window);
+        match (id, &self.overlay) {
+            (Some(id), Some((_, duration))) => {
+                ShimmerOverlay::show(id, Slot::text(lit, *duration, window), window, cx);
+            }
+            _ => lit.paint(self.phase, &[], window, cx),
+        }
     }
 }
 
