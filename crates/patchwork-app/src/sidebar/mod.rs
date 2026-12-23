@@ -28,8 +28,9 @@ use std::path::PathBuf;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{Empty, FocusHandle, ScrollHandle, Subscription, Window, prelude::*};
+use gpui::{Empty, FocusHandle, ScrollHandle, Subscription, Task, Window, prelude::*};
 use patchwork_client::local::core::Core;
 use patchwork_domain::chats::Chat;
 use patchwork_client::AppState;
@@ -41,6 +42,9 @@ pub use split::sidebar_split;
 use provider_folders::SortUndo;
 use rename_field::Renaming;
 use rows::Picking;
+
+/// How often the rows' ages, which count minutes, are drawn again.
+const AGES_AGAIN: Duration = Duration::from_secs(60);
 
 /// The sidebar: the views the activity bar switches between, and what they keep between frames.
 pub struct Sidebar {
@@ -72,6 +76,8 @@ pub struct Sidebar {
     /// The cursor moved, so its row is scrolled into view once drawn.
     reveal_cursor: Rc<Cell<bool>>,
     _state: Subscription,
+    /// Draws the rows again as their ages pass, since nothing else may.
+    _ages: Task<()>,
 }
 
 impl fmt::Debug for Sidebar {
@@ -110,7 +116,15 @@ impl Sidebar {
             tree_scroll: ScrollHandle::new(),
             keyboard_cursor: false,
             reveal_cursor: Rc::new(Cell::new(false)),
-            _state: cx.observe_global::<AppState>(|_, cx| cx.notify()),
+            _state: AppState::observe(cx, |_, cx| cx.notify()),
+            _ages: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(AGES_AGAIN).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            }),
         }
     }
 

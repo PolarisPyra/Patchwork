@@ -142,12 +142,12 @@ pub const APP_VIEW: &str = "Patchwork app view: ";
 /// The page showing the app view of an MCP tool's result, when the result has one.
 #[must_use]
 pub fn app_view(output: &str) -> Option<&str> {
-    output
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix(APP_VIEW))
-        .map(str::trim)
-        .filter(|page| !page.is_empty())
+    // Every call of a chat is asked as the chat opens, and nearly none has a view.
+    let line = memchr::memmem::find_iter(output.as_bytes(), APP_VIEW)
+        .filter(|&at| at == 0 || output.as_bytes()[at - 1] == b'\n')
+        .last()?;
+    let page = output[line + APP_VIEW.len()..].lines().next()?.trim();
+    (!page.is_empty()).then_some(page)
 }
 
 /// The tool an agent tells the person something with while it keeps working. What it says is

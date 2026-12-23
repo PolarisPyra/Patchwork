@@ -2,31 +2,42 @@
 //! change is written through to the database before it is visible. Writes for a chat only
 //! touch its row and the messages that actually changed, since a streaming turn updates its
 //! message on every event.
+//!
+//! What is in memory and the database have a lock each. The one on memory is held only to read
+//! or change it, never for a query, since the UI thread takes it while drawing.
 
 mod codec;
 mod copy;
+mod db;
 mod open;
 mod read;
 mod state;
 mod write;
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use rusqlite::Connection;
+use db::Database;
 use super::chats::{light_facts, light_keeps, load_whole, save_message, slim, slims, without_output};
 use crate::core::projects::Folder;
 use crate::core::settings::Settings;
-use crate::core::chats::{Chat, Message};
+use crate::core::chats::{Chat, Message, ToolCall};
+use crate::core::system::Locked;
 
 pub(super) use codec::{dec, decode_list, enc, err, from_json, json};
+pub(super) use state::{forget_state, write_state};
 pub(crate) use open::DB_FILE;
 
 #[derive(Debug)]
 pub struct Store {
     inner: Mutex<Inner>,
+    /// Whoever changes what is in memory holds the writer from reading it until the change is
+    /// both saved and in memory, so changes come one at a time and in the same order in both.
+    /// It is always taken before `inner`, never while holding that.
+    database: Database,
     /// The lock on the data folder, held while this is the first Patchwork using it. A second
     /// one running beside it holds none.
     owner: Option<std::fs::File>,
@@ -37,20 +48,31 @@ pub struct Store {
 
 #[derive(Debug)]
 pub(super) struct Inner {
-    pub(super) conn: Connection,
     pub(super) settings: Settings,
     pub(super) chats: Vec<Held>,
     pub(super) folders: Vec<Folder>,
+    /// The `app_state` table, but for the settings of chats, which are in their `Chat`.
+    state: BTreeMap<String, String>,
     /// Messages changed in memory and not yet written, by chat and message id, with when each
     /// was first left unwritten.
     unwritten: HashMap<(String, String), Instant>,
     /// How long the last deferred write took, so a long message is written less often.
     write_cost: Duration,
-    /// When each unfinished message was last written, by chat and message id, and its row's size.
-    rewrites: HashMap<(String, String), (Instant, usize)>,
+    /// How each unfinished message was last written, by chat and message id.
+    rewrites: HashMap<(String, String), Rewrite>,
     /// Whether another Patchwork owns the data, so a reply streaming in the database is shown as
     /// stopped here rather than taken for this one's.
     shared: bool,
+}
+
+/// The last write of a message that is still growing.
+#[derive(Debug)]
+struct Rewrite {
+    at: Instant,
+    /// The size of its row.
+    size: usize,
+    /// Its tool calls as they were then, whose outputs need no writing again.
+    tools: Vec<Arc<ToolCall>>,
 }
 
 /// How many chats stay whole when nothing else keeps them so: the one open, a pane beside it,
@@ -114,6 +136,17 @@ impl Held {
         self.epoch += 1;
     }
 
+    /// Puts `chat`, made from this one while it was whole, in its place.
+    fn replace(&mut self, chat: Chat) {
+        self.chat = chat;
+        self.summary.take();
+        // Made light meanwhile, so a read of the messages it held then is stale.
+        if !self.whole {
+            self.whole = true;
+            self.epoch += 1;
+        }
+    }
+
     /// Drops the messages and tool outputs a light chat does not keep, and keeps those no
     /// longer live `slim`.
     ///
@@ -154,40 +187,41 @@ impl Held {
 impl Inner {
     /// Whether the message at `key` can be written again without passing `REWRITE_RATE`.
     fn may_rewrite(&self, key: &(String, String)) -> bool {
-        self.rewrites.get(key).is_none_or(|(at, size)| {
-            at.elapsed() >= Duration::from_millis(*size as u64 * 1000 / REWRITE_RATE)
+        self.rewrites.get(key).is_none_or(|last| {
+            last.at.elapsed() >= Duration::from_millis(last.size as u64 * 1000 / REWRITE_RATE)
         })
     }
 
-    /// Notes that the message at `key` was written as a row of `size` bytes.
-    fn note_write(&mut self, key: (String, String), size: usize, finished: bool) {
-        if finished {
+    /// The tool calls of the message at `key` whose outputs are saved as they are.
+    fn saved_tools(&self, key: &(String, String)) -> Vec<Arc<ToolCall>> {
+        self.rewrites
+            .get(key)
+            .map(|last| last.tools.clone())
+            .unwrap_or_default()
+    }
+
+    /// Notes that `message`, at `key`, was written as a row of `size` bytes.
+    fn note_write(&mut self, key: (String, String), message: &Message, size: usize) {
+        if message.finished_at.is_some() {
             self.rewrites.remove(&key);
         } else {
-            self.rewrites.insert(key, (Instant::now(), size));
+            let last = Rewrite {
+                at: Instant::now(),
+                size,
+                tools: message.tools.clone(),
+            };
+            self.rewrites.insert(key, last);
         }
+    }
+
+    /// Where the chat `id` is among the chats. It stays there while the writer is held.
+    fn index(&self, id: &str) -> Option<usize> {
+        self.chats.iter().position(|t| t.id == id)
     }
 
     /// Notes the chat at `index` as just used.
     fn touch(&mut self, index: usize) {
         self.chats[index].used = Instant::now();
-    }
-
-    /// Makes the chat at `index` whole, once, and the chats used least light again.
-    ///
-    /// Done before a chat is handed out whole or changed, so no save writes it without them.
-    fn hydrate(&mut self, index: usize) -> rusqlite::Result<()> {
-        self.touch(index);
-        if self.chats[index].whole {
-            return Ok(());
-        }
-        let mut messages = load_whole(&self.conn, &self.chats[index].id)?;
-        if self.shared {
-            stop_streaming(&mut messages);
-        }
-        self.chats[index].install(messages);
-        self.lighten_unused();
-        Ok(())
     }
 
     /// Makes light every whole chat past the `WHOLE_CHATS` used last and not used within
@@ -213,12 +247,6 @@ impl Inner {
             }
         }
     }
-
-    /// The index of the chat `id`, made whole.
-    fn hydrated(&mut self, id: &str) -> Option<Result<usize, String>> {
-        let index = self.chats.iter().position(|t| t.id == id)?;
-        Some(self.hydrate(index).map(|()| index).map_err(err))
-    }
 }
 
 /// Shows the replies still streaming in `messages` as stopped: they belong to another Patchwork.
@@ -229,14 +257,17 @@ pub(super) fn stop_streaming(messages: &mut [Arc<Message>]) {
         .for_each(|m| Arc::make_mut(m).status = crate::core::chats::MessageStatus::Cancelled);
 }
 
-impl Drop for Inner {
+impl Drop for Store {
     fn drop(&mut self) {
-        let unwritten: Vec<(String, String)> = self.unwritten.drain().map(|(key, _)| key).collect();
-        let Ok(tx) = self.conn.transaction() else {
+        let mut db = self.database.writer();
+        let mut inner = self.inner.locked();
+        let unwritten: Vec<(String, String)> =
+            inner.unwritten.drain().map(|(key, _)| key).collect();
+        let Ok(tx) = db.transaction() else {
             return;
         };
         for (id, message_id) in unwritten {
-            let Some(chat) = self.chats.iter().find(|t| t.id == id) else {
+            let Some(chat) = inner.chats.iter().find(|t| t.id == id) else {
                 continue;
             };
             let Some((position, message)) = chat
@@ -273,16 +304,56 @@ impl DerefMut for Held {
 }
 
 impl Store {
-    /// The database file, or None for one kept in memory.
-    pub(crate) fn database_path(&self) -> Option<std::path::PathBuf> {
-        let inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner
-            .conn
-            .path()
-            .filter(|p| !p.is_empty())
-            .map(std::path::PathBuf::from)
+    /// The database file.
+    pub(crate) fn database_path(&self) -> &std::path::Path {
+        self.database.path()
+    }
+
+    /// What is in memory with the chat `id` whole, and where that chat is in it. The chats used
+    /// least are made light again.
+    ///
+    /// Done before a chat is handed out whole or changed, so no save writes it without all its
+    /// messages. They are read from `conn`, or from a connection of its own for None, and
+    /// nothing is held meanwhile, so nobody waits for the read but the caller.
+    fn whole(
+        &self,
+        id: &str,
+        conn: Option<&Connection>,
+    ) -> Option<Result<(MutexGuard<'_, Inner>, usize), String>> {
+        loop {
+            let (epoch, shared) = {
+                let mut inner = self.lock();
+                let index = inner.index(id)?;
+                inner.touch(index);
+                if inner.chats[index].whole {
+                    return Some(Ok((inner, index)));
+                }
+                (inner.chats[index].epoch, inner.shared)
+            };
+            let read = match conn {
+                Some(conn) => load_whole(conn, id),
+                None => self
+                    .database
+                    .reader()
+                    .and_then(|conn| load_whole(&conn, id)),
+            };
+            let mut messages = match read {
+                Ok(messages) => messages,
+                Err(e) => return Some(Err(err(e))),
+            };
+            if shared {
+                stop_streaming(&mut messages);
+            }
+            let mut inner = self.lock();
+            let index = inner.index(id)?;
+            // A chat made whole meanwhile, and maybe changed and made light again, is newer than
+            // what was read.
+            if inner.chats[index].epoch == epoch {
+                inner.chats[index].install(messages);
+                inner.touch(index);
+                inner.lighten_unused();
+                return Some(Ok((inner, index)));
+            }
+        }
     }
 }

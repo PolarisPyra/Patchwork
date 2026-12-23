@@ -15,8 +15,8 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub(crate) fn save_reply_costs(&self, rows: &[ReplyCost]) -> Result<(), Error> {
-        let mut inner = self.lock();
-        let tx = inner.conn.transaction().map_err(err)?;
+        let mut db = self.writer();
+        let tx = db.transaction().map_err(err)?;
         for r in rows {
             tx.execute(
                 "INSERT OR REPLACE INTO reply_costs (message_id, chat_id, title, project, agent,
@@ -45,9 +45,8 @@ impl Store {
 
     /// Every reply cost kept.
     pub(crate) fn reply_costs(&self) -> Vec<ReplyCost> {
-        let inner = self.lock();
-        let rows = inner
-            .conn
+        let rows = self
+            .writer()
             .prepare(
                 "SELECT message_id, chat_id, title, project, agent, model, at, input,
                  cache_read, cache_write, output, cost_micros FROM reply_costs",

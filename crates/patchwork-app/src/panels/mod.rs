@@ -11,10 +11,12 @@ pub(crate) mod dock;
 mod home;
 mod keys;
 
+use std::sync::Arc;
 use gpui::{AnyElement, StyleRefinement, Window, div, prelude::*, px, relative};
 use quilt::button::ButtonVariants as _;
 use quilt::Sizable as _;
 use patchwork_client::AppState;
+use patchwork_services::core::Core;
 use patchwork_ui::text::display_title;
 use patchwork_ui::{STATUSBAR_H, Toast, font_ui, fs_md, push_toast, remove_toast, theme};
 
@@ -24,6 +26,7 @@ use crate::window::Workspace;
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let start = patchwork_startup::frame_timer();
+        patchwork_ui::frame_began(cx);
         let view = self.render_workspace(window, cx);
         if let Some(start) = start {
             patchwork_startup::frame_report(&format!(
@@ -120,6 +123,7 @@ impl Workspace {
                         ),
                     )),
             )
+            .child(self.shimmers.clone())
             .child(
                 self.status_region.clone().cached(
                     StyleRefinement::default()
@@ -129,6 +133,7 @@ impl Workspace {
                 ),
             )
             .child(self.dialogs.clone())
+            .child(pointer_use(&self.core))
             .into_any_element()
     }
 
@@ -153,6 +158,30 @@ impl Workspace {
             self.title = title;
         }
     }
+}
+
+/// Tells the core when the window is scrolled or something in it is dragged. It draws nothing, and
+/// sees the events before whatever answers them.
+fn pointer_use(core: &Arc<Core>) -> impl IntoElement + use<> {
+    let core = Arc::clone(core);
+    gpui::canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let scrolled = Arc::clone(&core);
+            window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, _| {
+                if phase.capture() {
+                    scrolled.put_window_first();
+                }
+            });
+            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, _| {
+                if phase.capture() && event.pressed_button.is_some() {
+                    core.put_window_first();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// The id the error notification goes by, so a newer error replaces it.

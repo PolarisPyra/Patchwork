@@ -17,10 +17,8 @@ impl Store {
     ///
     /// Returns an error when the database cannot insert the folder.
     pub fn create_folder(&self, folder: Folder) -> Result<(), Error> {
-        let mut inner = self.lock();
-        inner
-            .conn
-            .execute(
+        let db = self.writer();
+        db.execute(
                 "INSERT INTO folders (id, project_id, name, sorted_by, position)
                  VALUES (?1, ?2, ?3, ?4,
                          (SELECT COALESCE(MAX(position), -1) + 1 FROM folders WHERE project_id = ?2))",
@@ -32,7 +30,7 @@ impl Store {
                 ],
             )
             .map_err(err)?;
-        inner.folders.push(folder);
+        self.lock().folders.push(folder);
         Ok(())
     }
 
@@ -42,15 +40,13 @@ impl Store {
     ///
     /// Returns an error when the database cannot update the folder.
     pub fn rename_folder(&self, id: &str, name: &str) -> Result<(), Error> {
-        let mut inner = self.lock();
-        inner
-            .conn
-            .execute(
-                "UPDATE folders SET name = ?1 WHERE id = ?2",
-                params![name, id],
-            )
-            .map_err(err)?;
-        if let Some(folder) = inner.folders.iter_mut().find(|f| f.id == id) {
+        let db = self.writer();
+        db.execute(
+            "UPDATE folders SET name = ?1 WHERE id = ?2",
+            params![name, id],
+        )
+        .map_err(err)?;
+        if let Some(folder) = self.lock().folders.iter_mut().find(|f| f.id == id) {
             folder.name = name.into();
         }
         Ok(())
@@ -58,8 +54,8 @@ impl Store {
 
     /// Removes a folder. Its tasks move to the project's top level.
     pub(crate) fn delete_folder(&self, id: &str) -> Result<(), Error> {
-        let mut inner = self.lock();
-        let tx = inner.conn.transaction().map_err(err)?;
+        let mut db = self.writer();
+        let tx = db.transaction().map_err(err)?;
         // Back to the default order at the top level: newest first, as for a new task.
         tx.execute(
             "UPDATE chats SET folder_id = NULL, position = -created_at WHERE folder_id = ?1",
@@ -69,6 +65,7 @@ impl Store {
         tx.execute("DELETE FROM folders WHERE id = ?1", [id])
             .map_err(err)?;
         tx.commit().map_err(err)?;
+        let mut inner = self.lock();
         inner.folders.retain(|f| f.id != id);
         for t in &mut inner.chats {
             if t.folder_id.as_deref() == Some(id) {
@@ -88,10 +85,11 @@ impl Store {
     ///
     /// Returns an error when the database cannot save the new order.
     pub fn reorder_chats(&self, ids: &[String], folder_id: Option<&str>) -> Result<(), Error> {
-        let mut inner = self.lock();
+        let mut db = self.writer();
         // Listed elsewhere in the sidebar, so not among the rows that were dragged.
         let held = |t: &Chat| t.archived_at.is_some() || t.pinned || t.favorite;
         let ids = {
+            let inner = self.lock();
             let project_id = ids
                 .first()
                 .and_then(|id| inner.chats.iter().find(|t| t.id == *id))
@@ -121,7 +119,7 @@ impl Store {
             order.extend(moved.cloned());
             order
         };
-        let tx = inner.conn.transaction().map_err(err)?;
+        let tx = db.transaction().map_err(err)?;
         for (i, id) in ids.iter().enumerate() {
             tx.execute(
                 "UPDATE chats SET position = ?1, folder_id = ?2 WHERE id = ?3",
@@ -130,7 +128,7 @@ impl Store {
             .map_err(err)?;
         }
         tx.commit().map_err(err)?;
-        for t in &mut inner.chats {
+        for t in &mut self.lock().chats {
             if let Some(i) = ids.iter().position(|id| *id == t.id) {
                 t.position = i as i64;
                 t.folder_id = folder_id.map(String::from);

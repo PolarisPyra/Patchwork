@@ -447,7 +447,7 @@ pub struct Message {
     /// The reply's text, reasoning, and tool calls in the order they happened. Replies saved
     /// before this was kept have none.
     #[serde(default)]
-    pub parts: Vec<Part>,
+    pub parts: super::Parts,
     /// When the reply finished (ms since epoch); None while it runs.
     #[serde(default)]
     pub finished_at: Option<u64>,

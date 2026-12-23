@@ -735,55 +735,66 @@ impl RenderOnce for Button {
             Some(icon) => Some(icon),
             None => loading.then(|| ButtonIcon::Spinner(Spinner::new())),
         };
-        let content = div()
-            .id("label")
-            .flex()
-            .flex_row()
-            .size_full()
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .items_center()
-            .justify_center()
-            .map(|this| match size {
-                Size::XSmall => this.text_xs(),
-                Size::Small | Size::Medium => this.text_sm(),
-                _ => this.text_base(),
-            })
-            .map(|this| match size {
-                Size::XSmall | Size::Small => this.gap_1(),
-                _ => this.gap_2(),
-            })
-            .when_some(icon, |this, icon| this.child(icon.sized(icon_size)))
-            .when_some(self.label, |this, label| {
-                this.child(
-                    div()
-                        .min_w_0()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(label),
-                )
-            })
-            .children(self.children)
-            .when(self.dropdown_caret, |this| {
-                this.when(has_content, Styled::justify_between).child(
-                    Icon::new("icons/chevron-down.svg", None)
-                        .map(|icon| match size {
-                            Size::XSmall => icon.size_3(),
-                            Size::Small => icon.size_3p5(),
-                            _ => icon.size_4(),
-                        })
-                        .flex_none()
-                        .text_color(normal.fg.opacity(0.75)),
-                )
-            });
+        // A lone icon is centered by the button itself, unless the caller aligned the button.
+        let lone_icon = icon_only
+            && !self.dropdown_caret
+            && instance_style.align_items.is_none()
+            && instance_style.justify_content.is_none();
+        let (icon, content) = if lone_icon {
+            (icon.map(|icon| icon.sized(icon_size)), None)
+        } else {
+            (None, Some(icon))
+        };
+        let content = content.map(|icon| {
+            div()
+                .flex()
+                .flex_row()
+                .size_full()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .items_center()
+                .justify_center()
+                .map(|this| match size {
+                    Size::XSmall => this.text_xs(),
+                    Size::Small | Size::Medium => this.text_sm(),
+                    _ => this.text_base(),
+                })
+                .map(|this| match size {
+                    Size::XSmall | Size::Small => this.gap_1(),
+                    _ => this.gap_2(),
+                })
+                .when_some(icon, |this, icon| this.child(icon.sized(icon_size)))
+                .when_some(self.label, |this, label| {
+                    this.child(
+                        div()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(label),
+                    )
+                })
+                .children(self.children)
+                .when(self.dropdown_caret, |this| {
+                    this.when(has_content, Styled::justify_between).child(
+                        Icon::new("icons/chevron-down.svg", None)
+                            .map(|icon| match size {
+                                Size::XSmall => icon.size_3(),
+                                Size::Small => icon.size_3p5(),
+                                _ => icon.size_4(),
+                            })
+                            .flex_none()
+                            .text_color(normal.fg.opacity(0.75)),
+                    )
+                })
+        });
 
         let corner = quilt_seam::corner_of(root.style(), window);
         let border = quilt_seam::border_width(root.style(), window);
         let on_click = self.on_click.filter(|_| interactive);
         let on_hover = self.on_hover.filter(|_| interactive);
 
-        if let Some((state, _)) = &tooltip {
+        if let Some((state, _)) = tooltip.as_ref().filter(|(s, _)| s.read(cx).needs_place()) {
             let state = state.clone();
             root = root.relative().child(
                 gpui::canvas(
@@ -842,7 +853,8 @@ impl RenderOnce for Button {
         .track_focus(&focus_handle)
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop && !disabled)
-        .child(content)
+        .children(icon)
+        .children(content)
         .children(overlay)
         // Fade the whole button while loading, so every look dims alike.
         .when(loading && !disabled, |this| this.opacity(0.8))

@@ -2,11 +2,12 @@ use crate::core::Error;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use super::super::chats::{
     MessageRow, copy_outputs, load_chat, save_chat_row, save_message, write_message,
 };
 use crate::core::chats::Chat;
+use super::state::{forget_state, write_state};
 use super::{WRITE_DELAY, Held, err, Store};
 
 impl Store {
@@ -17,21 +18,20 @@ impl Store {
         id: &str,
         edit: impl FnOnce(&mut Chat) -> R,
     ) -> Result<R, Error> {
-        let mut inner = self.lock();
-        let index = inner
-            .chats
-            .iter()
-            .position(|chat| chat.id == id)
-            .ok_or(crate::core::chats::NOT_FOUND)?;
-        let mut next = inner.chats[index].with_messages(Vec::new());
+        let mut db = self.writer();
+        let (mut next, index) = {
+            let inner = self.lock();
+            let index = inner.index(id).ok_or(crate::core::chats::NOT_FOUND)?;
+            (inner.chats[index].with_messages(Vec::new()), index)
+        };
         let result = edit(&mut next);
         if next.id != id || !next.messages.is_empty() {
             return Err("A metadata update cannot replace the chat or its messages".into());
         }
-        let tx = inner.conn.transaction().map_err(err)?;
+        let tx = db.transaction().map_err(err)?;
         save_chat_row(&tx, &next).map_err(err)?;
         tx.commit().map_err(err)?;
-        let held = &mut inner.chats[index];
+        let held = &mut self.lock().chats[index];
         next.messages = std::mem::take(&mut held.chat.messages);
         held.chat = next;
         held.summary.take();
@@ -50,8 +50,8 @@ impl Store {
     }
 
     fn insert(&self, chats: Vec<Chat>, copies: &[(String, String)]) -> Result<(), Error> {
-        let mut inner = self.lock();
-        let tx = inner.conn.transaction().map_err(err)?;
+        let mut db = self.writer();
+        let tx = db.transaction().map_err(err)?;
         for t in &chats {
             save_chat_row(&tx, t).map_err(err)?;
             for (i, m) in t.messages.iter().enumerate() {
@@ -60,7 +60,7 @@ impl Store {
         }
         copy_outputs(&tx, copies).map_err(err)?;
         tx.commit().map_err(err)?;
-        inner.chats.extend(chats.into_iter().map(Held::new));
+        self.lock().chats.extend(chats.into_iter().map(Held::new));
         Ok(())
     }
 
@@ -85,30 +85,29 @@ impl Store {
         expected: Option<&crate::core::chats::Goal>,
         last_user: Option<&Option<String>>,
     ) -> Result<bool, Error> {
-        let mut inner = self.lock();
-        let index = inner
-            .chats
-            .iter()
-            .position(|chat| chat.id == id)
-            .ok_or(crate::core::chats::NOT_FOUND)?;
-        if expected.is_some_and(|goal| inner.chats[index].goal.as_ref() != Some(goal)) {
-            return Ok(false);
-        }
-        if last_user.is_some_and(|last| {
-            crate::core::orchestration::goal::last_user_message(&inner.chats[index]) != *last
-        }) {
-            return Ok(false);
-        }
-        let tx = inner.conn.transaction().map_err(err)?;
-        tx.execute(
-            "INSERT INTO app_state (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![format!("dismissed-goal:{id}"), signature],
-        )
-        .map_err(err)?;
+        let mut db = self.writer();
+        let index = {
+            let inner = self.lock();
+            let index = inner.index(id).ok_or(crate::core::chats::NOT_FOUND)?;
+            let chat = &inner.chats[index];
+            if expected.is_some_and(|goal| chat.goal.as_ref() != Some(goal)) {
+                return Ok(false);
+            }
+            if last_user.is_some_and(|last| {
+                crate::core::orchestration::goal::last_user_message(chat) != *last
+            }) {
+                return Ok(false);
+            }
+            index
+        };
+        let key = format!("dismissed-goal:{id}");
+        let tx = db.transaction().map_err(err)?;
+        write_state(&tx, &key, signature).map_err(err)?;
         tx.execute("UPDATE chats SET goal = NULL WHERE id = ?1", [id])
             .map_err(err)?;
         tx.commit().map_err(err)?;
+        let mut inner = self.lock();
+        inner.state.insert(key, signature.to_owned());
         inner.chats[index].goal = None;
         Ok(true)
     }
@@ -124,23 +123,16 @@ impl Store {
         key: Option<&str>,
         f: impl FnOnce(&mut Chat, &mut Option<String>),
     ) -> Result<(), Error> {
-        let mut inner = self.lock();
-        let Some(index) = inner.hydrated(id).transpose()? else {
-            return Ok(());
+        let mut db = self.writer();
+        let (before, mut state, index) = {
+            let Some((inner, index)) = self.whole(id, Some(&db)).transpose()? else {
+                return Ok(());
+            };
+            let state = key.and_then(|key| inner.state.get(key).cloned());
+            (inner.chats[index].chat.clone(), state, index)
         };
-        let mut state = match key {
-            Some(key) => inner
-                .conn
-                .query_row("SELECT value FROM app_state WHERE key = ?1", [key], |row| {
-                    row.get(0)
-                })
-                .optional()
-                .map_err(err)?,
-            None => None,
-        };
-        let mut next = inner.chats[index].chat.clone();
+        let mut next = before.clone();
         f(&mut next, &mut state);
-        let before = &inner.chats[index];
         // A message `f` left alone is still the one allocation, which is told without reading it.
         let changed: Vec<usize> = (0..next.messages.len())
             .filter(|&i| {
@@ -158,15 +150,14 @@ impl Store {
             .filter(|old| !kept.contains(old.id.as_str()))
             .map(|message| message.id.clone())
             .collect();
-        let tx = inner.conn.transaction().map_err(err)?;
+        let tx = db.transaction().map_err(err)?;
         save_chat_row(&tx, &next).map_err(err)?;
         if let Some(key) = key {
-            if let Some(value) = state {
-                tx.execute("INSERT INTO app_state (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value", params![key, value]).map_err(err)?;
-            } else {
-                tx.execute("DELETE FROM app_state WHERE key = ?1", [key])
-                    .map_err(err)?;
+            match &state {
+                Some(value) => write_state(&tx, key, value),
+                None => forget_state(&tx, key),
             }
+            .map_err(err)?;
         }
         for message_id in removed {
             tx.execute(
@@ -179,9 +170,14 @@ impl Store {
             save_message(&tx, &next.id, i, &next.messages[i]).map_err(err)?;
         }
         tx.commit().map_err(err)?;
-        let held = &mut inner.chats[index];
-        held.chat = next;
-        held.summary.take();
+        let mut inner = self.lock();
+        inner.chats[index].replace(next);
+        if let Some(key) = key {
+            match state {
+                Some(value) => inner.state.insert(key.to_owned(), value),
+                None => inner.state.remove(key),
+            };
+        }
         Ok(())
     }
 
@@ -190,16 +186,14 @@ impl Store {
     /// Only for a reply still streaming, whose end writes it: a chat with one is never made light,
     /// so the change cannot be dropped before then.
     pub(crate) fn update_unsaved(&self, id: &str, f: impl FnOnce(&mut Chat)) {
-        let mut inner = self.lock();
-        let index = match inner.hydrated(id) {
-            None => return,
-            Some(Ok(index)) => index,
+        let db = self.writer();
+        match self.whole(id, Some(&db)) {
+            None => {}
+            Some(Ok((mut inner, index))) => f(&mut inner.chats[index]),
             Some(Err(e)) => {
                 log::warn!(chat:% = id, error:% = e; "could not read the messages of {{chat}}: {{error}}");
-                return;
             }
-        };
-        f(&mut inner.chats[index]);
+        }
     }
 
     /// Mutates one chat in place (no-op if missing) and saves its row and the message
@@ -212,47 +206,48 @@ impl Store {
         message_id: Option<&str>,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
-        let mut guard = self.lock();
-        let inner = &mut *guard;
-        let Some(index) = inner.hydrated(id).transpose()? else {
-            return Ok(());
-        };
-        let chat = &mut inner.chats[index];
-        f(chat);
-        let conn = &mut inner.conn;
-        let written: rusqlite::Result<_> = (|| {
-            let tx = conn.transaction()?;
-            save_chat_row(&tx, chat)?;
+        let mut db = self.writer();
+        let key = message_id.map(|mid| (id.to_owned(), mid.to_owned()));
+        let (chat, message, index) = {
+            let Some((mut inner, index)) = self.whole(id, Some(&db)).transpose()? else {
+                return Ok(());
+            };
+            f(&mut inner.chats[index]);
+            let chat = &inner.chats[index];
             let message = message_id
-                .and_then(|mid| chat.messages.iter().enumerate().find(|(_, m)| m.id == mid));
-            let mut size = None;
-            if let Some((i, m)) = message {
-                let row = MessageRow::new(m);
-                write_message(&tx, &chat.id, i, &row)?;
-                size = Some((row.size(), m.finished_at.is_some()));
-            }
-            tx.commit()?;
-            Ok(size)
-        })();
-        let size = match written {
-            Ok(size) => size,
-            Err(e) => {
-                // The chat goes back to what is stored, so memory never runs ahead of the disk.
-                // Read back rather than copied first: this runs for every piece of a streamed reply.
-                if let Ok(Some(stored)) = load_chat(conn, id) {
-                    chat.chat = stored;
-                    chat.summary.take();
-                }
-                return Err(err(e).into());
-            }
+                .and_then(|mid| chat.messages.iter().enumerate().find(|(_, m)| m.id == mid))
+                .map(|(position, message)| (position, Arc::clone(message)));
+            (chat.with_messages(Vec::new()), message, index)
         };
-        if let Some(mid) = message_id {
-            let key = (id.to_owned(), mid.to_owned());
+        let row = message
+            .as_ref()
+            .zip(key.as_ref())
+            .map(|((position, message), key)| {
+                let saved = self.lock().saved_tools(key);
+                (*position, MessageRow::new(message, &saved))
+            });
+        let written = db.transaction().and_then(|tx| {
+            save_chat_row(&tx, &chat)?;
+            if let Some((position, row)) = &row {
+                write_message(&tx, id, *position, row)?;
+            }
+            tx.commit()
+        });
+        if let Err(e) = written {
+            // The chat goes back to what is stored, so memory never runs ahead of the disk.
+            // Read back rather than copied first: this runs for every piece of a streamed reply.
+            if let Ok(Some(stored)) = load_chat(&db, id) {
+                self.lock().chats[index].replace(stored);
+            }
+            return Err(err(e).into());
+        }
+        if let Some(key) = key {
+            let mut inner = self.lock();
             inner.unwritten.remove(&key);
-            if let Some((size, finished)) = size {
-                inner.note_write(key, size, finished);
+            if let Some(((_, message), (_, row))) = message.zip(row) {
+                inner.note_write(key, &message, row.size());
                 // A reply has ended, so the chats that ran beside it may have gone quiet.
-                if finished {
+                if message.finished_at.is_some() {
                     inner.lighten_unused();
                 }
             }
@@ -271,11 +266,10 @@ impl Store {
         f: impl FnOnce(&mut Chat),
     ) {
         let due = {
-            let mut guard = self.lock();
-            let inner = &mut *guard;
-            let index = match inner.hydrated(id) {
+            let db = self.writer();
+            let (mut inner, index) = match self.whole(id, Some(&db)) {
                 None => return,
-                Some(Ok(index)) => index,
+                Some(Ok(whole)) => whole,
                 Some(Err(e)) => {
                     log::warn!(chat:% = id, error:% = e; "could not read the messages of {{chat}}: {{error}}");
                     return;
@@ -311,7 +305,7 @@ impl Store {
     /// Writes the message `message_id` of the chat `id` if it changed in memory only.
     pub(crate) fn write_message_now(&self, id: &str, message_id: &str) {
         let key = (id.to_owned(), message_id.to_owned());
-        let (message, since) = {
+        let (message, since, saved) = {
             let mut inner = self.lock();
             let Some(since) = inner.unwritten.remove(&key) else {
                 return;
@@ -323,32 +317,36 @@ impl Store {
                 .and_then(|t| t.messages.iter().find(|m| m.id == message_id))
                 .map(Arc::clone);
             match message {
-                Some(message) => (message, since),
+                Some(message) => (message, since, inner.saved_tools(&key)),
                 None => return,
             }
         };
         let started = Instant::now();
-        let row = MessageRow::new(&message);
-        let mut guard = self.lock();
-        let inner = &mut *guard;
-        let Some(chat) = inner.chats.iter().find(|t| t.id == id) else {
-            return;
-        };
+        let row = MessageRow::new(&message, &saved);
+        drop(saved);
+        let mut db = self.writer();
         // A message changed meanwhile was either written by that change or left unwritten again.
-        let Some(position) = chat.messages.iter().position(|m| Arc::ptr_eq(m, &message)) else {
+        let Some(position) = self
+            .lock()
+            .chats
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.messages.iter().position(|m| Arc::ptr_eq(m, &message)))
+        else {
             return;
         };
-        let written = inner.conn.transaction().and_then(|tx| {
+        let written = db.transaction().and_then(|tx| {
             write_message(&tx, id, position, &row)?;
             tx.commit()
         });
+        let mut inner = self.lock();
         if let Err(e) = written {
             log::warn!(chat:% = id, error:% = e; "could not save a message of {{chat}}: {{error}}");
             inner.unwritten.entry(key).or_insert(since);
             return;
         }
         inner.write_cost = started.elapsed();
-        inner.note_write(key, row.size(), message.finished_at.is_some());
+        inner.note_write(key, &message, row.size());
     }
 
     /// Writes every message of the chat `id` that changed in memory only.

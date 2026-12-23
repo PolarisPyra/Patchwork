@@ -309,7 +309,11 @@ impl Core {
             self.forget_chat(&child.id);
         }
         self.forget_chat(id);
-        if self.store.chat(id).is_some_and(|t| t.project_id.is_none()) {
+        if self
+            .store
+            .with_chat_as_held(id, |t| t.project_id.is_none())
+            .unwrap_or_default()
+        {
             let _ = std::fs::remove_dir_all(self.chat_dir(id));
         }
         // What its replies cost still counts in Settings → Costs.

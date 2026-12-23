@@ -280,6 +280,7 @@ fn other_pane(
         let _scope = scheme.map(InScheme::enter);
         let t = *theme(cx);
         sync_transcript(w, cx);
+        w.count_reply_time(cx);
         let body = match &w.chat {
             Some(chat) if !chat.messages.is_empty() => {
                 transcript(w, Some(id), chat, &t, window, cx).into_any_element()

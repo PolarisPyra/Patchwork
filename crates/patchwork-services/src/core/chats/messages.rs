@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::core::Error;
 use patchwork_domain::chats::{
-    Approval, ApprovalStatus, Attachment, Message, MessageStatus, Part, Role,
+    Approval, ApprovalStatus, Attachment, Message, MessageStatus, Part, Parts, Role,
 };
 
 /// Making an approval request.
@@ -82,7 +82,7 @@ impl MessageExt for Message {
             background: Vec::new(),
             cut_off: false,
             refusal: None,
-            parts: Vec::new(),
+            parts: Parts::new(),
             finished_at: None,
             usage: None,
             turn: None,
@@ -108,7 +108,7 @@ impl MessageExt for Message {
         for approval in &mut self.approvals {
             hide(&mut approval.detail);
         }
-        for part in &mut self.parts {
+        for part in self.parts.iter_mut() {
             match part {
                 Part::Text { text } | Part::Thinking { text, .. } | Part::Plan { text } => {
                     hide(text);

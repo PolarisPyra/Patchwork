@@ -453,8 +453,8 @@ impl Core {
             return crate::core::desktop::connected(window);
         }
         self.store
-            .chat(chat_id)
-            .is_some_and(|chat| chat.archived_at.is_none())
+            .with_chat_as_held(chat_id, |chat| chat.archived_at.is_none())
+            .unwrap_or_default()
     }
 
     fn board_shown(&self, board: &Board) -> Value {
@@ -463,10 +463,13 @@ impl Core {
             .iter()
             .map(|task| {
                 let owner = task.owner.as_deref().map(|id| {
-                    let title = self.store.chat(id).map(|chat| chat.title).or_else(|| {
-                        crate::core::desktop::window_name(id)
-                            .map(|name| format!("{name} (Claude Desktop)"))
-                    });
+                    let title = self
+                        .store
+                        .with_chat_as_held(id, |chat| chat.title.clone())
+                        .or_else(|| {
+                            crate::core::desktop::window_name(id)
+                                .map(|name| format!("{name} (Claude Desktop)"))
+                        });
                     json!({"chat_id": id, "title": title, "here": self.board_present(id)})
                 });
                 json!({
@@ -489,8 +492,7 @@ impl Core {
             return "the person".into();
         }
         self.store
-            .chat(id)
-            .map(|chat| chat.title)
+            .with_chat_as_held(id, |chat| chat.title.clone())
             .or_else(|| {
                 crate::core::desktop::window_name(id).map(|name| format!("{name} (Claude Desktop)"))
             })

@@ -71,7 +71,7 @@ pub use slider::{Slider, SliderEvent, SliderState, SliderValue, base as slider_b
 pub use collapsible::Collapsible;
 pub use marker::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
 pub use message::MessageAlignment;
-pub use shimmer::{ShimmerSpread, ShimmerText};
+pub use shimmer::{ShimmerCover, ShimmerOverlay, ShimmerSpread, ShimmerText};
 pub use button_group::*;
 pub use description_list::*;
 pub use group_box::*;

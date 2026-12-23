@@ -61,6 +61,26 @@ impl Message {
     pub fn is_streaming(&self) -> bool {
         self.status == MessageStatus::Streaming
     }
+
+    /// Whether a list draws the message's chat the same with `other` in its place. What a
+    /// reply still being written says and does is not in any list.
+    #[must_use]
+    pub fn lists_as(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.role == other.role
+            && self.status == other.status
+            && self.created_at == other.created_at
+            && self.finished_at == other.finished_at
+            && self.queued == other.queued
+            && self.error == other.error
+            && self.approvals == other.approvals
+            && self
+                .background
+                .iter()
+                .map(|task| task.status)
+                .eq(other.background.iter().map(|task| task.status))
+            && (self.is_streaming() || self.text == other.text)
+    }
 }
 
 impl Chat {

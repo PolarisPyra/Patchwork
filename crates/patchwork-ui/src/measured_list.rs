@@ -6,35 +6,23 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, FollowMode, Global, ListAlignment, ListOffset,
-    ListState, Pixels, Point, Size, Window, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, Global, ListAlignment, ListOffset, ListState, Pixels,
+    Point, Size, Window, point, px, size,
 };
 use quilt_seam::ScrollbarHandle;
 
 /// Where the scrollbar last showed the list: its offset, and how far the list could scroll.
 type Shown = (Point<Pixels>, Pixels);
 
-/// Whether rows are being laid out off screen only to learn their heights.
-#[derive(Default)]
-struct Measuring(bool);
+/// When the window began to draw the present frame.
+struct FrameBegan(Instant);
 
-impl Global for Measuring {}
+impl Global for FrameBegan {}
 
-/// Whether what is drawn now is a row laid out off screen only to learn its height.
-///
-/// What such a row draws is thrown away once it is measured, so it should keep nothing and
-/// start no work whose result only shows: a text keeps no state, and a picture is not decoded.
-#[must_use]
-pub fn measuring(cx: &App) -> bool {
-    cx.try_global::<Measuring>().is_some_and(|m| m.0)
-}
-
-/// Runs `f`, which lays out rows off screen only to learn their heights; see [`measuring`].
-fn while_measuring<R>(cx: &mut App, f: impl FnOnce(&mut App) -> R) -> R {
-    cx.set_global(Measuring(true));
-    let out = f(cx);
-    cx.set_global(Measuring(false));
-    out
+/// Notes that a window begins to draw a frame, so that rows are measured only in what is left of
+/// it. The window's root view calls this first thing as it renders.
+pub fn frame_began(cx: &mut App) {
+    cx.set_global(FrameBegan(Instant::now()));
 }
 
 /// Draws row `ix` of a [`MeasuredList`], as its list does.
@@ -53,11 +41,11 @@ pub type RenderRow = Rc<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 pub struct MeasuredList {
     state: ListState,
     heights: Rc<RefCell<Heights>>,
-    /// Whether the list follows rows added at its end, as a log does.
-    tail: bool,
     moved: Rc<Cell<bool>>,
     shown: Rc<Cell<Option<Shown>>>,
     held: Rc<Cell<bool>>,
+    /// Whether the last frame had no time left to measure rows in.
+    waited: Rc<Cell<bool>>,
 }
 
 impl std::fmt::Debug for MeasuredList {
@@ -65,10 +53,10 @@ impl std::fmt::Debug for MeasuredList {
         f.debug_struct("MeasuredList")
             .field("rows", &self.state.item_count())
             .field("unmeasured", &self.heights.borrow().pending)
-            .field("tail", &self.tail)
             .field("moved", &self.moved.get())
             .field("shown", &self.shown.get())
             .field("held", &self.held.get())
+            .field("waited", &self.waited.get())
             .finish()
     }
 }
@@ -77,18 +65,7 @@ impl MeasuredList {
     /// No rows, starting at the top, with rows laid out `overdraw` past the view.
     #[must_use]
     pub fn new(overdraw: Pixels) -> Self {
-        Self::with_state(ListState::new(0, ListAlignment::Top, overdraw), false)
-    }
-
-    /// No rows, following rows added at the end, with rows laid out `overdraw` past the view.
-    #[must_use]
-    pub fn following_tail(overdraw: Pixels) -> Self {
         let state = ListState::new(0, ListAlignment::Top, overdraw);
-        state.set_follow_mode(FollowMode::Tail);
-        Self::with_state(state, true)
-    }
-
-    fn with_state(state: ListState, tail: bool) -> Self {
         let moved = Rc::new(Cell::new(false));
         state.set_scroll_handler({
             let moved = Rc::clone(&moved);
@@ -97,10 +74,10 @@ impl MeasuredList {
         Self {
             state,
             heights: Rc::default(),
-            tail,
             moved,
             shown: Rc::default(),
             held: Rc::default(),
+            waited: Rc::default(),
         }
     }
 
@@ -108,41 +85,6 @@ impl MeasuredList {
     #[must_use]
     pub fn state(&self) -> &ListState {
         &self.state
-    }
-
-    /// Follows new rows from the end of the list again.
-    pub fn follow_tail(&self) {
-        self.moved.set(true);
-        self.state.set_follow_mode(FollowMode::Tail);
-    }
-
-    /// Follows new rows again and scrolls to the end.
-    pub fn jump_to_end(&self) {
-        self.moved.set(true);
-        self.state.set_follow_mode(FollowMode::Tail);
-        self.state.scroll_to_end();
-    }
-
-    /// Whether the list is scrolled up from its end.
-    #[must_use]
-    pub fn is_scrolled_up(&self) -> bool {
-        let max = self.max_offset();
-        // The list cannot say where its end is until it has drawn every row; the heights can.
-        let at_end = self.state.is_scrolled_to_end().unwrap_or_else(|| {
-            let top = self.state.logical_scroll_top();
-            self.heights.borrow().above(top.item_ix) + top.offset_in_item >= max
-        });
-        is_scrolled_up(max, self.state.is_following_tail(), at_end)
-    }
-
-    /// Starts over with `count` rows: at the end if the list follows it, else at the top.
-    pub fn reset(&self, count: usize) {
-        self.shown.set(None);
-        self.state.reset(count);
-        if self.tail {
-            self.state.set_follow_mode(FollowMode::Tail);
-        }
-        self.heights.borrow_mut().splice(0..usize::MAX, count);
     }
 
     /// Puts `count` rows where `range` was.
@@ -163,34 +105,10 @@ impl MeasuredList {
         self.heights.borrow_mut().stale(range);
     }
 
-    /// The row at the top of the view, and how far into it the list is scrolled.
-    #[must_use]
-    pub fn logical_scroll_top(&self) -> ListOffset {
-        self.state.logical_scroll_top()
-    }
-
     /// Scrolls so that `offset` is at the top of the view.
     pub fn scroll_to(&self, offset: ListOffset) {
         self.moved.set(true);
         self.state.scroll_to(offset);
-    }
-
-    /// Scrolls by `delta`, down when positive.
-    pub fn scroll_by(&self, delta: Pixels) {
-        self.moved.set(true);
-        self.state.scroll_by(delta);
-    }
-
-    /// The list's view, as last laid out.
-    #[must_use]
-    pub fn viewport_bounds(&self) -> Bounds<Pixels> {
-        self.state.viewport_bounds()
-    }
-
-    /// Row `ix`, if it was laid out last frame.
-    #[must_use]
-    pub fn bounds_for_item(&self, ix: usize) -> Option<Bounds<Pixels>> {
-        self.state.bounds_for_item(ix)
     }
 
     /// How far the list can scroll: its rows' whole height less the view's.
@@ -201,10 +119,11 @@ impl MeasuredList {
     /// Brings the rows' heights up to date, after the list has laid out its own for the frame.
     ///
     /// The rows the list drew report their heights. Of the rest, those not measured at `width`
-    /// are drawn with `render` and laid out off screen until [`MEASURE_BUDGET`] is spent or
-    /// [`MEASURE_ROWS`] are, and another frame is asked for while any are left. The texts they
-    /// draw are not kept once measured. A frame whose width differs from the last measures
-    /// nothing: a resize changes it every frame, and each would only undo the last.
+    /// are drawn with `render` and laid out off screen until the frame is [`FRAME_SHARE`] old or
+    /// [`MEASURE_ROWS`] are, and another frame is asked for while any are left. A frame that took
+    /// longer than that to draw measures none, and the next one at least one, so a busy list still
+    /// gets there. A frame whose width differs from the last measures nothing: a resize changes it
+    /// every frame, and each would only undo the last.
     pub fn measure(
         &self,
         width: Pixels,
@@ -227,19 +146,25 @@ impl MeasuredList {
         let _ = (top..count).try_for_each(drawn);
         let _ = (0..top).rev().try_for_each(drawn);
         let space = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
-        let started = Instant::now();
+        let began = cx
+            .try_global::<FrameBegan>()
+            .map_or_else(Instant::now, |frame| frame.0);
+        let spent = || began.elapsed() >= FRAME_SHARE;
+        if self.heights.borrow().pending > 0 && spent() && !self.waited.replace(true) {
+            window.request_animation_frame();
+            return;
+        }
+        self.waited.set(false);
         for _ in 0..MEASURE_ROWS {
             // The book is not borrowed while a row draws: drawing one can reach back here.
             let Some(ix) = self.heights.borrow_mut().next_stale() else {
                 return;
             };
-            let height = while_measuring(cx, |cx| {
-                render(ix, window, cx)
-                    .layout_as_root(space, window, cx)
-                    .height
-            });
+            let height = render(ix, window, cx)
+                .layout_as_root(space, window, cx)
+                .height;
             self.heights.borrow_mut().record(ix, height);
-            if started.elapsed() >= MEASURE_BUDGET {
+            if spent() {
                 break;
             }
         }
@@ -274,12 +199,8 @@ impl ScrollbarHandle for MeasuredList {
 
     fn offset(&self) -> Point<Pixels> {
         let max = self.max_offset();
-        let scrolled = if self.state.is_following_tail() {
-            max
-        } else {
-            let top = self.state.logical_scroll_top();
-            (self.heights.borrow().above(top.item_ix) + top.offset_in_item).min(max)
-        };
+        let top = self.state.logical_scroll_top();
+        let scrolled = (self.heights.borrow().above(top.item_ix) + top.offset_in_item).min(max);
         let offset = point(px(0.), -scrolled);
         let moved = self.moved.replace(false);
         let held = !moved && !self.state.is_scrollbar_dragging();
@@ -297,7 +218,6 @@ impl ScrollbarHandle for MeasuredList {
     fn set_offset(&self, offset: Point<Pixels>) {
         self.moved.set(true);
         let scrolled = -offset.y;
-        // At the bottom the list takes up following new output again.
         if scrolled >= self.max_offset() {
             self.state.scroll_to_end();
             return;
@@ -313,7 +233,6 @@ impl ScrollbarHandle for MeasuredList {
         let view = self.state.viewport_bounds().size;
         let max = match self.shown.get() {
             None if self.held.get() => px(0.),
-            Some((_, max)) if self.held.get() && self.state.is_following_tail() => max,
             _ => self.max_offset(),
         };
         size(view.width, view.height + max)
@@ -328,23 +247,18 @@ impl ScrollbarHandle for MeasuredList {
     }
 }
 
-/// How long one frame spends laying out rows out of sight for their heights.
-const MEASURE_BUDGET: Duration = Duration::from_millis(5);
+/// How old a frame may be and still lay out another row out of sight for its height. The rest of
+/// the 8.3 ms a 120 Hz frame has is for that row, for painting, and for sending the frame out.
+const FRAME_SHARE: Duration = Duration::from_millis(5);
 
 /// The most rows out of sight one frame lays out for their heights. Their elements share the
 /// frame's layout with the rows drawn, and the window keeps room for as many as its busiest frame
-/// held, so a fast machine filling the time budget would leave the transcript holding megabytes
+/// held, so a fast machine filling the time budget would leave the window holding megabytes
 /// of layout it never draws. Eight rows take about as long as a frame can spare on a slow one.
 const MEASURE_ROWS: usize = 8;
 
 /// What a row counts for until it has been measured, when no other row has been either.
 const UNMEASURED_ROW: Pixels = px(96.);
-
-/// Whether a list is scrolled up from its end: it can scroll, it does not follow new output, and
-/// it is not at the bottom.
-fn is_scrolled_up(max_offset_y: Pixels, following: bool, at_end: bool) -> bool {
-    max_offset_y > px(0.) && !following && !at_end
-}
 
 /// One row's height in the book.
 #[derive(Clone, Copy, Default)]

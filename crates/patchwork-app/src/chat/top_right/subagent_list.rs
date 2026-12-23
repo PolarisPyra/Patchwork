@@ -17,12 +17,15 @@ use gpui::{
     Anchor, Div, FocusHandle, FontWeight, Role, SharedString, Stateful, Window, div, prelude::*,
     px, relative,
 };
-use patchwork_client::local::core::chats::{Role as MessageRole, StepStatus, Chat, ToolCall};
+use patchwork_client::local::core::chats::{Chat, Message, Role as MessageRole, StepStatus, ToolCall};
+use patchwork_ui::chat::turn_contents::StepView;
 
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_sm, fs_xs, radius, radius_lg, Theme};
 use patchwork_ui::text::{compact_elapsed, full_elapsed};
 use patchwork_ui::icons::icon;
+use crate::chat::transcript::message_list::plan_in;
+use crate::chat::transcript::view_state::TranscriptView;
 use crate::chat::window::{is_working};
 
 /// How long a row is hovered before its details card opens.
@@ -40,8 +43,8 @@ pub struct Lineage {
     focus: HashMap<String, FocusHandle>,
 }
 
-/// Tool calls of the current turn: every assistant message since the last non-steer user message.
-fn current_turn_tools(chat: &Chat) -> Vec<&ToolCall> {
+/// Replies of the current turn: every assistant message since the last non-steer user message.
+fn current_turn(chat: &Chat) -> impl Iterator<Item = &Message> {
     let start = chat
         .messages
         .iter()
@@ -49,9 +52,30 @@ fn current_turn_tools(chat: &Chat) -> Vec<&ToolCall> {
         .map_or(0, |i| i + 1);
     chat.messages[start..]
         .iter()
+        .map(|m| &**m)
         .filter(|m| m.role == MessageRole::Assistant)
-        .flat_map(|m| m.tools.iter().map(|tool| &**tool))
-        .collect()
+}
+
+/// Subagents of the current turn, which the transcript's step plans know without reading each of
+/// a long reply's calls.
+fn current_subagents<'a>(
+    chat: &'a Chat,
+    transcript: &TranscriptView,
+    view: StepView,
+) -> Vec<&'a ToolCall> {
+    let mut found = Vec::new();
+    for m in current_turn(chat) {
+        match plan_in(transcript, m, view) {
+            Some(plan) => found.extend(plan.subagents(m)),
+            None => found.extend(
+                m.tools
+                    .iter()
+                    .map(|tool| &**tool)
+                    .filter(|c| c.subagent.is_some()),
+            ),
+        }
+    }
+    found
 }
 
 /// Running or about to run. Finished calls are done or failed.
@@ -115,14 +139,15 @@ impl Workspace {
 /// Floating card to the left of a row: what the subagent is and what it did last.
 fn details_card(
     tool: &ToolCall,
-    tools: &[&ToolCall],
+    chat: &Chat,
     elapsed: Option<u64>,
     t: &Theme,
     cx: &gpui::App,
 ) -> Div {
-    let last = tools
-        .iter()
-        .rfind(|c| c.parent.as_deref() == Some(tool.id.as_str()) && c.subagent.is_none());
+    let last = current_turn(chat)
+        .flat_map(|m| &m.tools)
+        .filter(|c| c.parent.as_deref() == Some(tool.id.as_str()) && c.subagent.is_none())
+        .last();
     let model = tool
         .subagent
         .as_ref()
@@ -175,6 +200,7 @@ fn details_card(
         .border_1()
         .border_color(t.border)
         .bg(t.bg_panel)
+        .child(quilt::ShimmerCover::new("details-cover"))
         .px_4()
         .py_3()
         .text_size(px(fs_sm()))
@@ -222,15 +248,10 @@ fn details_card(
 }
 
 /// One subagent: provider avatar with a status dot, title, and elapsed time.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each argument is a separate piece of what it draws"
-)]
 fn subagent_row(
     lineage: &mut Lineage,
     chat: &Chat,
     tool: &ToolCall,
-    tools: &[&ToolCall],
     now: u64,
     t: &Theme,
     window: &Window,
@@ -345,21 +366,16 @@ fn subagent_row(
                 .min_w_5()
                 .child(trailing),
         )
-        .when(shown, |d| {
-            d.child(details_card(tool, tools, elapsed, t, cx))
-        })
+        .when(shown, |d| d.child(details_card(tool, chat, elapsed, t, cx)))
 }
 
 /// The subagents the card lists as running, while it is open. The background strip leaves these
 /// to the card, so a running subagent is listed once.
-pub fn running_ids(w: &Workspace) -> Vec<String> {
+pub fn running_ids(w: &Workspace, cx: &gpui::App) -> Vec<String> {
     let Some(chat) = w.chat.as_ref() else {
         return Vec::new();
     };
-    let subagents: Vec<&ToolCall> = current_turn_tools(chat)
-        .into_iter()
-        .filter(|c| c.subagent.is_some())
-        .collect();
+    let subagents = current_subagents(chat, &w.transcript, w.step_view(cx));
     let closed = subagents
         .last()
         .is_none_or(|newest| w.lineage.closed_at.get(&chat.id) == Some(&newest.id));
@@ -413,8 +429,8 @@ fn review_actions(chat: &Chat, agents: &[&ToolCall], cx: &Context<Workspace>) ->
                     else {
                         return;
                     };
-                    let reports = current_turn_tools(current)
-                        .into_iter()
+                    let reports = current_turn(current)
+                        .flat_map(|m| &m.tools)
                         .filter(|tool| tool.subagent.is_some() && !is_active(tool))
                         .filter_map(|tool| {
                             let output = tool.output.as_deref()?.trim();
@@ -447,14 +463,15 @@ pub fn lineage_card(
     window: &Window,
     cx: &mut Context<Workspace>,
 ) -> Option<Stateful<Div>> {
-    let crate::chat::ChatUi { chat, lineage, .. } = &mut **w;
+    let view = w.step_view(cx);
+    let crate::chat::ChatUi {
+        chat,
+        lineage,
+        transcript,
+        ..
+    } = &mut **w;
     let chat = chat.as_ref()?;
-    let tools = current_turn_tools(chat);
-    let subagents: Vec<&ToolCall> = tools
-        .iter()
-        .copied()
-        .filter(|c| c.subagent.is_some())
-        .collect();
+    let subagents = current_subagents(chat, transcript, view);
     let newest = subagents.last()?.id.clone();
     if lineage.closed_at.get(&chat.id) == Some(&newest) {
         return None;
@@ -474,7 +491,7 @@ pub fn lineage_card(
                 cx: &mut Context<Workspace>| {
         let rows: Vec<_> = list
             .iter()
-            .map(|tool| subagent_row(lineage, chat, tool, &tools, now, t, window, cx))
+            .map(|tool| subagent_row(lineage, chat, tool, now, t, window, cx))
             .collect();
         div()
             .id(label)
@@ -532,6 +549,7 @@ pub fn lineage_card(
         .border_1()
         .border_color(t.border)
         .bg(t.bg_panel)
+        .child(quilt::ShimmerCover::new("lineage-cover"))
         .text_size(px(fs_sm()))
         .child(
             div()

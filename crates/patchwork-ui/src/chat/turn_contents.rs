@@ -1,6 +1,10 @@
 //! What a turn holds, derived from its message. Plain functions of the message, so every view
 //! folds and words a turn alike.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+
 use patchwork_domain::chats::{Message, MessageStatus, Part, StepStatus, ToolCall};
 
 use crate::text::full_elapsed;
@@ -94,6 +98,9 @@ const HIDDEN_TOOLS: [&str; 5] = [
     "TaskGet",
 ];
 
+/// The most parts whose calls are each looked up from the end of the reply's list.
+const FEW_PARTS: usize = 32;
+
 /// How a chat's replies are cut into steps, which depends on the chat and its agent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StepView {
@@ -107,7 +114,7 @@ pub struct StepView {
 /// The reply's parts as steps. A reply saved before parts were kept shows its calls, then its text.
 #[must_use]
 pub fn steps_of(message: &Message, view: StepView) -> Vec<Step<'_>> {
-    StepPlan::of(message, view)
+    StepPlan::after(None, message, view)
         .steps(message)
         .unwrap_or_default()
 }
@@ -117,7 +124,87 @@ pub fn steps_of(message: &Message, view: StepView) -> Vec<Step<'_>> {
 pub struct StepPlan {
     steps: Vec<StepAt>,
     view: StepView,
-    shape: [usize; 5],
+    shape: Shape,
+    /// What was read from each of the message's calls, in the message's order.
+    calls: Vec<CallRead>,
+    /// The calls that are subagents, whether they are drawn or not.
+    subagents: Vec<usize>,
+    /// What was read from each of the message's parts, in the message's order.
+    parts: Vec<PartRead>,
+}
+
+/// What reading a call's whole output told, kept so a long reply is not read again for each
+/// change to its last lines.
+#[derive(Debug)]
+struct CallRead {
+    /// The call that was read. A call that changes is another allocation.
+    of: Weak<ToolCall>,
+    shown: CallShown,
+    url: OnceCell<Option<String>>,
+}
+
+impl CallRead {
+    fn new(call: &Arc<ToolCall>, view: StepView) -> Self {
+        Self {
+            of: Arc::downgrade(call),
+            shown: CallShown::of(call, view),
+            url: OnceCell::new(),
+        }
+    }
+
+    fn is_of(&self, call: &Arc<ToolCall>) -> bool {
+        std::ptr::eq(self.of.as_ptr(), Arc::as_ptr(call))
+    }
+}
+
+/// What a call is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CallShown {
+    Nothing,
+    Card,
+    Note,
+    /// A subagent, which is its own card, however many of them ran in a row.
+    Agent,
+    Work,
+}
+
+impl CallShown {
+    fn of(tool: &ToolCall, view: StepView) -> Self {
+        if tool.parent.is_some() || HIDDEN_TOOLS.contains(&tool.name.as_str()) {
+            Self::Nothing
+        } else if shows_card(tool) {
+            Self::Card
+        } else if view.notes && patchwork_tool(tool).is_some() {
+            Self::Note
+        } else if tool.subagent.is_some() {
+            Self::Agent
+        } else {
+            Self::Work
+        }
+    }
+}
+
+/// A part that was read into the steps, and where they stood before it, so reading can go back
+/// to it and on from there.
+#[derive(Debug)]
+struct PartRead {
+    /// The part that was read. A part that changes is another allocation.
+    of: Weak<Part>,
+    /// How many steps there were.
+    steps: usize,
+    /// How many entries the last of them held.
+    entries: usize,
+    found: Found,
+}
+
+/// What a part names in its message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Found {
+    /// The part names nothing.
+    Whole,
+    Call(usize),
+    /// A call or approval that is not in the message, or not yet.
+    Missing,
 }
 
 #[derive(Debug)]
@@ -142,116 +229,230 @@ enum EntryAt {
 }
 
 /// What a plan was made from, which a change to its steps also changes.
-fn shape_of(message: &Message) -> [usize; 5] {
-    let last = match message.parts.last() {
-        Some(Part::Text { text } | Part::Thinking { text, .. } | Part::Plan { text }) => text.len(),
-        _ => 0,
+///
+/// The words of a text are not part of it, only whether it has any: a text that grows stays the
+/// same step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shape {
+    parts: usize,
+    tools: usize,
+    approvals: usize,
+    has_text: bool,
+    has_last: bool,
+}
+
+fn shape_of(message: &Message) -> Shape {
+    let has_last = match message.parts.last() {
+        Some(Part::Text { text } | Part::Thinking { text, .. } | Part::Plan { text }) => {
+            !text.trim().is_empty()
+        }
+        _ => false,
     };
-    [
-        message.parts.len(),
-        message.tools.len(),
-        message.approvals.len(),
-        message.text.len(),
-        last,
-    ]
+    Shape {
+        parts: message.parts.len(),
+        tools: message.tools.len(),
+        approvals: message.approvals.len(),
+        has_text: !message.text.trim().is_empty(),
+        has_last,
+    }
 }
 
 impl StepPlan {
-    /// The steps of `message` as `steps_of` reads them.
+    /// The steps of `message` as `steps_of` reads them. `previous`, the message's plan before it
+    /// changed, saves reading again the calls that did not and the parts before the first change.
     #[must_use]
-    pub fn of(message: &Message, view: StepView) -> Self {
-        let notes = view.notes;
-        // By id, as a long turn has hundreds of calls to look up.
-        let mut tools = std::collections::HashMap::new();
-        for (i, t) in message.tools.iter().enumerate() {
-            if t.parent.is_none() && !HIDDEN_TOOLS.contains(&t.name.as_str()) {
-                tools.entry(t.id.as_str()).or_insert(i);
+    pub fn after(previous: Option<Self>, message: &Message, view: StepView) -> Self {
+        let mut plan = match previous {
+            Some(plan) if plan.fits(message, view) && plan.is_current(message) => return plan,
+            Some(plan) if plan.view == view => plan,
+            _ => Self {
+                steps: Vec::new(),
+                view,
+                shape: shape_of(message),
+                calls: Vec::new(),
+                subagents: Vec::new(),
+                parts: Vec::new(),
+            },
+        };
+        let from = plan.unchanged_parts(message).min(plan.read_calls(message));
+        plan.go_back_to(from);
+        plan.read_parts(message);
+        plan.shape = shape_of(message);
+        plan
+    }
+
+    /// Reads the calls of `message` that changed, and returns the first part that shows one of
+    /// them as something else than before.
+    fn read_calls(&mut self, message: &Message) -> usize {
+        // A call that went takes its place in the list from those after it.
+        let mut from = if message.tools.len() < self.calls.len() {
+            0
+        } else {
+            usize::MAX
+        };
+        self.calls.truncate(message.tools.len());
+        self.subagents.retain(|&i| i < message.tools.len());
+        for (i, call) in message.tools.iter().enumerate() {
+            if self.calls.get(i).is_some_and(|read| read.is_of(call)) {
+                continue;
+            }
+            match (self.subagents.binary_search(&i), call.subagent.is_some()) {
+                (Err(at), true) => self.subagents.insert(at, i),
+                (Ok(at), false) => {
+                    self.subagents.remove(at);
+                }
+                _ => {}
+            }
+            let Some(read) = self.calls.get_mut(i) else {
+                self.calls.push(CallRead::new(call, self.view));
+                continue;
+            };
+            let before = read.shown;
+            *read = CallRead::new(call, self.view);
+            if read.shown != before {
+                let shown = self.parts.iter().position(|p| p.found == Found::Call(i));
+                from = from.min(shown.unwrap_or(0));
             }
         }
-        let mut steps: Vec<StepAt> = Vec::new();
-        let push = |steps: &mut Vec<StepAt>, entry: EntryAt| {
-            if let EntryAt::Tool(i) = entry {
-                let tool = &message.tools[i];
-                if shows_card(tool) {
-                    steps.push(StepAt::Card(i));
-                    return;
-                }
-                if notes && patchwork_tool(tool).is_some() {
-                    steps.push(StepAt::Note(i));
-                    return;
-                }
-                // A subagent is its own card, however many of them ran in a row.
-                if tool.subagent.is_some() {
-                    match steps.last_mut() {
-                        Some(StepAt::Agents(tools)) => tools.push(i),
-                        _ => steps.push(StepAt::Agents(vec![i])),
-                    }
-                    return;
-                }
+        from
+    }
+
+    /// How many of the message's first parts are the ones the steps were made from.
+    fn unchanged_parts(&self, message: &Message) -> usize {
+        if message.approvals.len() < self.shape.approvals {
+            return 0;
+        }
+        self.parts
+            .iter()
+            .zip(message.parts.shared())
+            .take_while(|(read, part)| {
+                read.found != Found::Missing && std::ptr::eq(read.of.as_ptr(), Arc::as_ptr(part))
+            })
+            .count()
+    }
+
+    /// Takes the steps back to where they stood before part `from` was read.
+    fn go_back_to(&mut self, from: usize) {
+        if from == 0 {
+            self.steps.clear();
+            self.parts.clear();
+        } else if let Some(read) = self.parts.get(from) {
+            self.steps.truncate(read.steps);
+            match self.steps.last_mut() {
+                Some(StepAt::Work(entries)) => entries.truncate(read.entries),
+                Some(StepAt::Agents(held) | StepAt::Approvals(held)) => held.truncate(read.entries),
+                _ => {}
             }
-            match steps.last_mut() {
-                Some(StepAt::Work(entries)) => entries.push(entry),
-                _ => steps.push(StepAt::Work(vec![entry])),
-            }
-        };
+            self.parts.truncate(from);
+        }
+    }
+
+    /// Reads the parts of `message` after those already read.
+    fn read_parts(&mut self, message: &Message) {
         if message.parts.is_empty() {
-            for t in &message.tools {
-                if let Some(&i) = tools.get(t.id.as_str()) {
-                    push(&mut steps, EntryAt::Tool(i));
-                }
+            for i in 0..message.tools.len() {
+                self.push_call(i);
             }
             if !message.text.trim().is_empty() {
-                steps.push(StepAt::WholeText);
+                self.steps.push(StepAt::WholeText);
             }
-        } else {
-            for (index, part) in message.parts.iter().enumerate() {
-                let entry = match part {
-                    Part::Text { text } => {
-                        if !text.trim().is_empty() {
-                            steps.push(StepAt::Text(index));
-                        }
-                        continue;
-                    }
-                    Part::Plan { .. } => {
-                        steps.push(StepAt::Plan(index));
-                        continue;
-                    }
-                    Part::Compaction { .. } => {
-                        steps.push(StepAt::Compaction(index));
-                        continue;
-                    }
-                    Part::Approval { id } => {
-                        let Some(at) = message.approvals.iter().position(|a| &a.id == id) else {
-                            continue;
-                        };
-                        match steps.last_mut() {
-                            Some(StepAt::Approvals(ids)) => ids.push(at),
-                            _ => steps.push(StepAt::Approvals(vec![at])),
-                        }
-                        continue;
-                    }
-                    Part::Thinking { text, .. } => {
-                        if text.trim().is_empty() {
-                            continue;
-                        }
-                        if view.thoughts {
-                            steps.push(StepAt::Thought(index));
-                            continue;
-                        }
-                        EntryAt::Thinking(index)
-                    }
-                    Part::Tool { id } => match tools.get(id.as_str()) {
-                        Some(&i) => EntryAt::Tool(i),
-                        None => continue,
-                    },
-                };
-                push(&mut steps, entry);
+            return;
+        }
+        let ahead = message.parts.len() - self.parts.len();
+        // By id, as a long reply read from its start has thousands of calls to look up.
+        let mut by_id = HashMap::new();
+        if ahead > FEW_PARTS {
+            for (i, call) in message.tools.iter().enumerate() {
+                by_id.entry(call.id.as_str()).or_insert(i);
             }
         }
-        Self {
-            steps,
-            view,
-            shape: shape_of(message),
+        self.parts.reserve(ahead);
+        for index in self.parts.len()..message.parts.len() {
+            let part = &message.parts.shared()[index];
+            let steps = self.steps.len();
+            let entries = match self.steps.last() {
+                Some(StepAt::Work(entries)) => entries.len(),
+                Some(StepAt::Agents(held) | StepAt::Approvals(held)) => held.len(),
+                _ => 0,
+            };
+            let found = match &**part {
+                Part::Tool { id } => {
+                    let call = if ahead > FEW_PARTS {
+                        by_id.get(id.as_str()).copied()
+                    } else {
+                        // The parts still to read name the last calls.
+                        message.tools.iter().rposition(|call| call.id == *id)
+                    };
+                    match call {
+                        Some(i) => {
+                            self.push_call(i);
+                            Found::Call(i)
+                        }
+                        None => Found::Missing,
+                    }
+                }
+                Part::Approval { id } => match message.approvals.iter().position(|a| a.id == *id) {
+                    Some(at) => {
+                        match self.steps.last_mut() {
+                            Some(StepAt::Approvals(ids)) => ids.push(at),
+                            _ => self.steps.push(StepAt::Approvals(vec![at])),
+                        }
+                        Found::Whole
+                    }
+                    None => Found::Missing,
+                },
+                part => {
+                    self.push_words(index, part);
+                    Found::Whole
+                }
+            };
+            self.parts.push(PartRead {
+                of: Arc::downgrade(part),
+                steps,
+                entries,
+                found,
+            });
+        }
+    }
+
+    /// Adds call `i` to the steps, as what it is drawn as.
+    fn push_call(&mut self, i: usize) {
+        match self.calls[i].shown {
+            CallShown::Nothing => {}
+            CallShown::Card => self.steps.push(StepAt::Card(i)),
+            CallShown::Note => self.steps.push(StepAt::Note(i)),
+            CallShown::Agent => match self.steps.last_mut() {
+                Some(StepAt::Agents(tools)) => tools.push(i),
+                _ => self.steps.push(StepAt::Agents(vec![i])),
+            },
+            CallShown::Work => self.push_entry(EntryAt::Tool(i)),
+        }
+    }
+
+    fn push_entry(&mut self, entry: EntryAt) {
+        match self.steps.last_mut() {
+            Some(StepAt::Work(entries)) => entries.push(entry),
+            _ => self.steps.push(StepAt::Work(vec![entry])),
+        }
+    }
+
+    /// Adds `part`, the message's part `index`, which names nothing else in the message.
+    fn push_words(&mut self, index: usize, part: &Part) {
+        match part {
+            Part::Text { text } if !text.trim().is_empty() => self.steps.push(StepAt::Text(index)),
+            Part::Thinking { text, .. } if !text.trim().is_empty() => {
+                if self.view.thoughts {
+                    self.steps.push(StepAt::Thought(index));
+                } else {
+                    self.push_entry(EntryAt::Thinking(index));
+                }
+            }
+            Part::Plan { .. } => self.steps.push(StepAt::Plan(index)),
+            Part::Compaction { .. } => self.steps.push(StepAt::Compaction(index)),
+            Part::Text { .. }
+            | Part::Thinking { .. }
+            | Part::Tool { .. }
+            | Part::Approval { .. } => {}
         }
     }
 
@@ -259,6 +460,78 @@ impl StepPlan {
     #[must_use]
     pub fn fits(&self, message: &Message, view: StepView) -> bool {
         self.view == view && self.shape == shape_of(message)
+    }
+
+    /// Whether every call of `message` is still the one the plan was made from.
+    #[must_use]
+    pub fn is_current(&self, message: &Message) -> bool {
+        self.calls.len() == message.tools.len()
+            && self
+                .calls
+                .iter()
+                .zip(&message.tools)
+                .all(|(read, call)| read.is_of(call))
+    }
+
+    /// How many steps there are.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// The first entry of step `i` of `message` and how many it holds, when it is a group of
+    /// calls. A long group is not read whole for them, as [`Self::step`] reads it.
+    #[must_use]
+    pub fn group<'a>(&self, message: &'a Message, i: usize) -> Option<(Entry<'a>, usize)> {
+        let StepAt::Work(entries) = self.steps.get(i)? else {
+            return None;
+        };
+        Some((entry_at(message, *entries.first()?)?, entries.len()))
+    }
+
+    /// The calls of `message` that are subagents, in its order.
+    pub fn subagents<'a>(&self, message: &'a Message) -> impl Iterator<Item = &'a ToolCall> {
+        self.subagents
+            .iter()
+            .filter_map(|&i| message.tools.get(i).map(|call| &**call))
+    }
+
+    /// The part of the message whose text step `i` is, when it is one.
+    #[must_use]
+    pub fn text_part(&self, i: usize) -> Option<usize> {
+        match self.steps.get(i)? {
+            StepAt::Text(part) | StepAt::Thought(part) => Some(*part),
+            _ => None,
+        }
+    }
+
+    /// The address of the last dev server a command in step `i` of `message` started, as
+    /// `local_url` reads it.
+    #[must_use]
+    pub fn url_in_step(&self, message: &Message, i: usize) -> Option<String> {
+        let StepAt::Work(entries) = self.steps.get(i)? else {
+            return None;
+        };
+        entries.iter().rev().find_map(|entry| match *entry {
+            EntryAt::Tool(i) => self.url_of(message, i),
+            EntryAt::Thinking(_) => None,
+        })
+    }
+
+    /// The address of the last dev server a command anywhere in `message` started.
+    #[must_use]
+    pub fn last_url(&self, message: &Message) -> Option<String> {
+        (0..message.tools.len())
+            .rev()
+            .find_map(|i| self.url_of(message, i))
+    }
+
+    fn url_of(&self, message: &Message, i: usize) -> Option<String> {
+        let call = message.tools.get(i)?;
+        match self.calls.get(i).filter(|read| read.is_of(call)) {
+            Some(read) => read.url.get_or_init(|| local_url(call)).clone(),
+            None => local_url(call),
+        }
     }
 
     /// Every step of `message`, or None when the plan no longer fits it.
@@ -292,20 +565,33 @@ fn display_text(text: &str, status: MessageStatus, last_text: bool) -> &str {
     }
 }
 
+fn entry_at(message: &Message, at: EntryAt) -> Option<Entry<'_>> {
+    match at {
+        EntryAt::Thinking(index) => match message.parts.get(index)? {
+            Part::Thinking { text, ended_at, .. } => Some(Entry::Thinking {
+                text,
+                ended: ended_at.is_some(),
+                index,
+            }),
+            _ => None,
+        },
+        EntryAt::Tool(i) => message.tools.get(i).map(|tool| Entry::Tool(tool)),
+    }
+}
+
 fn step_at<'a>(message: &'a Message, at: &StepAt) -> Option<Step<'a>> {
     let tool = |i: usize| message.tools.get(i).map(|tool| &**tool);
     Some(match at {
         StepAt::Text(index) => match message.parts.get(*index)? {
             Part::Text { text } => {
-                let last_text = message
-                    .parts
-                    .iter()
-                    .rposition(|part| matches!(part, Part::Text { .. }));
-                Step::Text(display_text(
-                    text,
-                    message.status,
-                    last_text == Some(*index),
-                ))
+                // Only a finished reply's last text is read apart, so only one looks for it.
+                let last_text = message.status == MessageStatus::Complete
+                    && message
+                        .parts
+                        .iter()
+                        .rposition(|part| matches!(part, Part::Text { .. }))
+                        == Some(*index);
+                Step::Text(display_text(text, message.status, last_text))
             }
             _ => return None,
         },
@@ -317,17 +603,7 @@ fn step_at<'a>(message: &'a Message, at: &StepAt) -> Option<Step<'a>> {
         StepAt::Work(entries) => Step::Work(
             entries
                 .iter()
-                .map(|entry| match *entry {
-                    EntryAt::Thinking(index) => match message.parts.get(index)? {
-                        Part::Thinking { text, ended_at, .. } => Some(Entry::Thinking {
-                            text,
-                            ended: ended_at.is_some(),
-                            index,
-                        }),
-                        _ => None,
-                    },
-                    EntryAt::Tool(i) => tool(i).map(Entry::Tool),
-                })
+                .map(|entry| entry_at(message, *entry))
                 .collect::<Option<_>>()?,
         ),
         StepAt::Agents(tools) => {

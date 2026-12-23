@@ -26,7 +26,7 @@ impl Project {
 }
 
 /// A folder inside a project. Its chats are those whose `folder_id` names it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
     pub id: String,

@@ -44,8 +44,9 @@ use futures::StreamExt;
 use futures::FutureExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui::{
-    App, Bounds, Task, Window, WindowHandle, Font, FontStyle, FontWeight, TitlebarOptions,
-    WindowAppearance, WindowBounds, WindowOptions, div, font, prelude::*, px, size,
+    App, Bounds, Task, Window, WindowHandle, Font, FontStyle, FontWeight, SharedString, TextRun,
+    TitlebarOptions, WindowAppearance, WindowBounds, WindowOptions, WindowTextSystem, div, font,
+    prelude::*, px, size,
 };
 use quilt_base::Root;
 use patchwork_services::core::Core;
@@ -55,6 +56,10 @@ use patchwork_ui::chat::sigils;
 use patchwork_ui::actions::{Quit, app_title};
 use patchwork_ui as theme;
 use crate::window::Workspace;
+
+/// What a font is set in to warm it: letters, figures and the marks prose is full of.
+const FONT_SAMPLE: &str =
+    "Sphinx of black quartz, judge my vow. 0123456789 (a-z) \u{2022} \u{2026}";
 
 /// Outer geometry shared by the startup shell and live window frame.
 const WINDOW_INSET: u32 = 20;
@@ -119,9 +124,20 @@ fn start_scheduled_tasks(core: Arc<Core>) {
 /// not seen yet otherwise reads every installed font while a frame waits, which with a few
 /// thousand fonts stalls a scroll for a frame or two. One font at a time, so a frame can shape
 /// text in between.
+///
+/// Each is then set in a line nobody sees, which reads its file: the first chat opened would
+/// otherwise read several in the frame that draws it.
 fn prewarm_fonts(cx: &App) {
     let mut fonts = Vec::new();
-    for family in [theme::FONT_UI, theme::FONT_MONO] {
+    let mut families = vec![
+        SharedString::new_static(theme::FONT_UI),
+        SharedString::new_static(theme::FONT_MONO),
+        theme::font_ui(),
+        theme::font_mono(),
+    ];
+    families.sort();
+    families.dedup();
+    for family in families {
         for weight in [
             FontWeight::NORMAL,
             FontWeight::MEDIUM,
@@ -132,15 +148,22 @@ fn prewarm_fonts(cx: &App) {
                 fonts.push(Font {
                     weight,
                     style,
-                    ..font(family)
+                    ..font(family.clone())
                 });
             }
         }
     }
     let text_system = Arc::clone(cx.text_system());
     cx.background_spawn(async move {
+        let lines = WindowTextSystem::new(Arc::clone(&text_system));
         for font in fonts {
-            text_system.prewarm_fonts(&[font]);
+            text_system.prewarm_fonts(std::slice::from_ref(&font));
+            let run = TextRun {
+                len: FONT_SAMPLE.len(),
+                font,
+                ..TextRun::default()
+            };
+            lines.layout_line(FONT_SAMPLE, px(13.), &[run], None);
         }
     })
     .detach();

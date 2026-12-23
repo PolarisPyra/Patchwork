@@ -56,10 +56,6 @@ struct Texts {
     active_found: HashMap<SharedString, Found>,
 }
 
-/// The longest text whose state parses it as it is made. A longer one is parsed in the
-/// background, and needs its state kept to take the result, measured or not.
-const PARSED_AT_ONCE: usize = 4 << 10;
-
 impl Global for Texts {}
 
 /// The state of the text `key`, holding `source`, made the first time it is asked for.
@@ -92,11 +88,6 @@ pub(super) fn state_for(
         state.update(cx, |s, cx| s.set_text(raw, cx));
         mark_all(key, cx);
         return state;
-    }
-    // A row laid out off screen for its height gets a state let go with its elements, as a row
-    // out of sight needs none kept.
-    if crate::measured_list::measuring(cx) && raw.len() <= PARSED_AT_ONCE {
-        return cx.new(|cx| TextViewState::markdown(raw, cx));
     }
     let state = cx.new(|cx| TextViewState::markdown(raw, cx));
     let pending_find = {

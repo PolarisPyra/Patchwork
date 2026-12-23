@@ -241,6 +241,13 @@ impl Core {
     /// Records that a key or the mouse was used in Patchwork's window just now.
     pub fn note_activity(&self) {
         self.presence.active.store(now_ms(), Ordering::Relaxed);
+        self.put_window_first();
+    }
+
+    /// Has the window come before the agents on the processor for the next moments, because it is
+    /// scrolled, dragged in or resized just now.
+    pub fn put_window_first(&self) {
+        crate::platform::processes::scope::window_used();
     }
 
     /// How long ago the window was last used, in milliseconds: 0 until the desktop reports.
@@ -294,8 +301,8 @@ impl Core {
             }
             let parent_project = self
                 .store
-                .chat(&parent.chat_id)
-                .and_then(|c| c.project_id)
+                .with_chat_as_held(&parent.chat_id, |c| c.project_id.clone())
+                .flatten()
                 .or_else(|| chat.project_id.clone());
             (parent.chat_id.as_str(), parent_project)
         } else {

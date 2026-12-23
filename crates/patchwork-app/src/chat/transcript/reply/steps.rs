@@ -19,8 +19,7 @@ use patchwork_ui::chat::{
     turn_contents::CommandResult, turn_contents::Entry, turn_contents::Step,
     turn_contents::action_of, turn_contents::command_result, turn_contents::details_of,
     turn_contents::entry_active, turn_contents::entry_label, turn_contents::lines_of,
-    turn_contents::local_url, turn_contents::steps_of, turn_contents::work_summary,
-    turn_contents::work_key,
+    turn_contents::StepPlan, turn_contents::work_summary, turn_contents::work_key,
 };
 use super::{approvals, subagent_cards, tool_cards};
 use crate::chat::above_composer::proposed_plan;
@@ -38,11 +37,14 @@ pub(super) fn reply_step(
     cx: &mut Context<Workspace>,
 ) -> Div {
     let notes = w.step_view(cx);
-    let step = match crate::chat::transcript::message_list::plan_for(w, m, notes) {
-        Some(plan) => plan.step(m, i),
-        None => steps_of(m, notes).into_iter().nth(i),
+    let made;
+    let plan = if let Some(plan) = crate::chat::transcript::message_list::plan_for(w, m, notes) {
+        plan
+    } else {
+        made = StepPlan::after(None, m, notes);
+        &made
     };
-    let Some(step) = step else {
+    let Some(step) = plan.step(m, i) else {
         return div();
     };
     match &step {
@@ -87,7 +89,12 @@ pub(super) fn reply_step(
             t,
             cx,
         )),
-        Step::Work(entries) => work_strip(w, m, entries, part, t, cx),
+        Step::Work(entries) => {
+            let url = (part.end >= entries.len())
+                .then(|| plan.url_in_step(m, i))
+                .flatten();
+            work_strip(w, m, entries, part, url, t, cx)
+        }
         Step::Agents(tools) => subagent_cards::subagents(w, m, tools, t, cx),
         Step::Note(tool) => note_pill(m, i, tool, t),
         Step::Card(tool) => tool_cards::tool_card(m, i, tool, t, cx),
@@ -134,12 +141,14 @@ pub(super) fn work_group_key(m: &Message, entries: &[Entry]) -> String {
 }
 
 /// A group of calls and reasoning between two of the reply's texts, as one quiet line: what runs
-/// now while the reply streams, else what the group did. A click opens its rows.
+/// now while the reply streams, else what the group did. A click opens its rows. `url` is the dev
+/// server one of the calls started, offered under them.
 fn work_strip(
     w: &Workspace,
     m: &Message,
     entries: &[Entry],
     part: Range<usize>,
+    url: Option<String>,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
@@ -155,15 +164,7 @@ fn work_strip(
             cx.notify();
         })
     };
-    let preview = (part.end >= entries.len())
-        .then(|| {
-            entries.iter().rev().find_map(|e| match e {
-                Entry::Tool(tool) => local_url(tool),
-                Entry::Thinking { .. } => None,
-            })
-        })
-        .flatten()
-        .map(|url| div().mt_1().flex().child(preview_link(&key, url, t, cx)));
+    let preview = url.map(|url| div().mt_1().flex().child(preview_link(&key, url, t, cx)));
     let live = (m.is_streaming() && !open)
         .then(|| entries.iter().rev().find(|e| entry_active(e)))
         .flatten()

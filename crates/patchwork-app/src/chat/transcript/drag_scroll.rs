@@ -15,10 +15,9 @@ use std::time::Duration;
 
 use quilt_base::{AutoScroll, TextSelection};
 use gpui::{
-    Bounds, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, Task, Window, canvas, point, prelude::*, px,
+    Bounds, ListState, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, PlatformInput, Point, Task, Window, canvas, point, prelude::*, px,
 };
-use patchwork_ui::MeasuredList;
 
 /// How often the transcript steps while the pointer is held past an edge: once a frame at 60 Hz,
 /// the rate quilt-base's own drag scroll uses.
@@ -83,7 +82,7 @@ fn delta_for(y: Pixels, bounds: Bounds<Pixels>) -> Option<Pixels> {
 
 impl DragScroll {
     /// An element over the transcript's rows that listens for selection drags past its edges.
-    pub(crate) fn layer(&self, list: MeasuredList) -> impl IntoElement + use<> {
+    pub(crate) fn layer(&self, list: ListState) -> impl IntoElement + use<> {
         let this = self.clone();
         canvas(
             |_, _, _| {},
@@ -97,7 +96,7 @@ impl DragScroll {
         .size_full()
     }
 
-    fn listen(&self, bounds: Bounds<Pixels>, list: MeasuredList, window: &mut Window) {
+    fn listen(&self, bounds: Bounds<Pixels>, list: ListState, window: &mut Window) {
         self.0.borrow_mut().bounds = bounds;
 
         let state = Rc::clone(&self.0);
@@ -131,7 +130,7 @@ impl DragScroll {
             }
             if !this.0.borrow().armed
                 || cx.has_active_drag()
-                || list.state().is_scrollbar_dragging()
+                || list.is_scrollbar_dragging()
                 || !TextSelection::has_selection(window, cx)
             {
                 this.0.borrow_mut().stop();
@@ -150,7 +149,7 @@ impl DragScroll {
     }
 
     /// Steps the scroll until the pointer comes back within the edges or lets go.
-    fn run(&self, list: MeasuredList, window: &Window, cx: &gpui::App) -> Task<()> {
+    fn run(&self, list: ListState, window: &Window, cx: &gpui::App) -> Task<()> {
         let state = Rc::downgrade(&self.0);
         window.spawn(cx, async move |cx| {
             loop {

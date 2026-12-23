@@ -59,6 +59,15 @@ fn single_line(text: &str) -> String {
 impl LiveReply {
     pub(super) fn of(chat: &Chat) -> Option<Self> {
         let reply = chat.live_reply()?;
+        // The newest running call, and whether a message to the person is among those after it,
+        // in one walk, as a long reply has thousands of calls.
+        let mut writes = false;
+        let running = reply.tools.iter().rfind(|t| {
+            let runs = t.status == StepStatus::Running;
+            let message = runs && is_message_call(&t.name, &t.summary);
+            writes |= message;
+            runs && !message
+        });
         let (kind, description, waiting) = if let Some(approval) = reply
             .approvals
             .iter()
@@ -80,11 +89,7 @@ impl LiveReply {
                 }
             };
             ("Waiting".to_string(), description, true)
-        } else if let Some(tool) = reply
-            .tools
-            .iter()
-            .rfind(|t| t.status == StepStatus::Running && !is_message_call(&t.name, &t.summary))
-        {
+        } else if let Some(tool) = running {
             let name = single_line(&tool.name);
             let summary = single_line(&tool.summary);
             let (kind, description) = match (name.is_empty(), summary.is_empty()) {
@@ -107,11 +112,7 @@ impl LiveReply {
             Some(Part::Thinking { ended_at: None, .. })
         ) {
             ("Reply".to_string(), "Thinking…".to_string(), false)
-        } else if reply
-            .tools
-            .iter()
-            .any(|t| t.status == StepStatus::Running && is_message_call(&t.name, &t.summary))
-        {
+        } else if writes {
             // A message to the person reads as the reply being written, as text does.
             ("Reply".to_string(), "Writing reply…".to_string(), false)
         } else if reply.text.trim().is_empty() {

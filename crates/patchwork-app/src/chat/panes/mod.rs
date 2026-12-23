@@ -227,7 +227,9 @@ impl Workspace {
     }
 
     /// Reads each pane's chat out of focus from the store again, as the open chat is on a reload.
-    pub(crate) fn reload_pane_chats(&mut self) {
+    /// Returns whether one changed.
+    pub(crate) fn reload_pane_chats(&mut self) -> bool {
+        let mut changed = false;
         let core = std::sync::Arc::clone(&self.core);
         for layout in self.layouts.values_mut() {
             for pane in &mut layout.panes {
@@ -238,13 +240,14 @@ impl Workspace {
                     continue;
                 };
                 match core.chat(&id) {
-                    Ok(chat) => view.chat = Some(chat),
+                    Ok(chat) => changed |= crate::chat::session::put(&mut view.chat, chat),
                     Err(e) => {
                         log::warn!(chat:% = id, error:% = e; "reloading chat {{chat}}: {{error}}");
                     }
                 }
             }
         }
+        changed
     }
 
     /// The chat `id` held by a pane out of focus, for an agent's event to stream into.
@@ -257,26 +260,35 @@ impl Workspace {
             .find(|c| c.id == id)
     }
 
+    /// The chat `id` held by a pane out of focus, and its transcript's state.
+    pub(crate) fn pane_chat(&self, id: &str) -> Option<(&Chat, &TranscriptView)> {
+        self.layouts
+            .values()
+            .flat_map(|l| &l.panes)
+            .filter_map(|p| p.view.as_ref())
+            .find_map(|v| Some((v.chat.as_ref().filter(|c| c.id == id)?, &v.transcript)))
+    }
+
     /// Gives each pane of the shown layout out of focus its chat to draw, read from the store
     /// when it has none or holds one whose tab it no longer has, or that left the task list.
     pub(crate) fn load_pane_views(&mut self, cx: &mut App) {
         let core = std::sync::Arc::clone(&self.core);
         // Only a chat still in the task list is read, so a deleted one is not asked for each frame.
-        let listed: HashSet<String> = AppState::get(cx)
-            .chats
-            .iter()
-            .filter(|c| c.archived_at.is_none())
-            .map(|c| c.id.clone())
-            .collect();
+        let listed = |id: &str, cx: &App| {
+            AppState::get(cx)
+                .chats
+                .iter()
+                .any(|c| c.id == id && c.archived_at.is_none())
+        };
         let layout = self.shown_layout(cx);
         let focused = layout.focused;
         for pane in layout.panes.iter_mut().filter(|p| p.id != focused) {
             if pane
                 .shown
                 .as_ref()
-                .is_none_or(|s| !pane.tabs.contains(s) || !listed.contains(s))
+                .is_none_or(|s| !pane.tabs.contains(s) || !listed(s, cx))
             {
-                pane.shown = pane.tabs.iter().find(|t| listed.contains(*t)).cloned();
+                pane.shown = pane.tabs.iter().find(|t| listed(t, cx)).cloned();
             }
             let Some(shown) = pane.shown.clone() else {
                 pane.view = None;
@@ -322,6 +334,16 @@ impl Workspace {
         self.swap_view(&mut slot);
         self.put_pane_view(id, slot);
         Some(out)
+    }
+
+    /// The messages of the chats every pane shows, the one drawn now included.
+    pub(crate) fn shown_message_ids(&self) -> HashSet<&str> {
+        let panes = self.layouts.values().flat_map(|l| &l.panes);
+        let chats = panes.filter_map(|p| p.view.as_ref()?.chat.as_ref());
+        chats
+            .chain(self.chat.as_ref())
+            .flat_map(|c| c.messages.iter().map(|m| m.id.as_str()))
+            .collect()
     }
 
     /// The worktree pane `id`'s chat works in, as [`PaneChat::folder`].

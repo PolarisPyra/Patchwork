@@ -422,7 +422,8 @@ const SKIPPED_DIRS: [&str; 3] = [".git", "node_modules", "target"];
 
 /// Decides which event paths are reported.
 struct Filter {
-    /// The root `.gitignore` and `.git/info/exclude`. Nested ignore files are left out: git
+    /// The root `.gitignore`, `.git/info/exclude` and the user's global `core.excludesFile`.
+    /// Nested ignore files are left out: git
     /// leaves the paths they name out of its status anyway, so missing one costs a refresh, not
     /// a wrong list.
     ignored: Gitignore,
@@ -433,12 +434,16 @@ impl Filter {
         let mut builder = GitignoreBuilder::new(root);
         builder.add(root.join(".gitignore"));
         builder.add(root.join(".git/info/exclude"));
+        if let Some(global) = ignore::gitignore::gitconfig_excludes_path() {
+            builder.add(global);
+        }
         let ignored = builder.build().unwrap_or_else(|_| Gitignore::empty());
         Self { ignored }
     }
 
     /// Whether a change to `path`, which is `rel` under the root, is reported. In `.git` its top
-    /// level counts, without git's index lock and watchman's cookie files, and so do its branches
+    /// level counts, without git's index lock, watchman's cookie files and the temporary indexes
+    /// earlier builds of Patchwork wrote there, and so do its branches
     /// and tags, which is all a push changes, and its reftable in a repository that keeps refs
     /// there. Patchwork's own refs for reply snapshots don't.
     fn keeps(&self, path: &Path, rel: &Path) -> bool {
@@ -459,7 +464,10 @@ impl Filter {
             if name == "reftable" {
                 return rel.extension().is_none_or(|ext| ext != "lock");
             }
-            return parts.next().is_none() && name != "index.lock" && !is_cookie(name);
+            return parts.next().is_none()
+                && name != "index.lock"
+                && !is_cookie(name)
+                && !name.to_string_lossy().starts_with("patchwork-index-");
         }
         if is_cookie(rel.file_name().unwrap_or_default()) {
             return false;

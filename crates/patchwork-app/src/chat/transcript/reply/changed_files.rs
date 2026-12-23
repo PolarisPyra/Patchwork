@@ -1,17 +1,21 @@
 //! What a reply's files look like now, and the two lists under a reply that show them: its produced
 //! files and its changed files.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
+
 use crate::window::Workspace;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::Sizable as _;
 
 use gpui::{Div, ObjectFit, Role, SharedString, div, img, prelude::*, px};
 use patchwork_client::local::core::orchestration::changes::checkpoint;
-use patchwork_client::local::core::orchestration::changes::turn_files::{TurnFileState, turn_files};
-use patchwork_client::local::core::chats::{Message, Role as MessageRole};
+use patchwork_client::local::core::orchestration::changes::turn_files::{
+    TurnFile, TurnFileState, turns_files,
+};
+use patchwork_client::local::core::chats::{Message, Role as MessageRole, TurnTrees};
 use patchwork_client::local::core::{
     source_control::FileChange,
-    projects::{FileMedia, PreviewKind, file_media, missing_files},
+    projects::{FileMedia, MAX_MEDIA_PATHS, PreviewKind, file_media, missing_files},
 };
 
 use patchwork_ui::icons::IconName;
@@ -25,9 +29,102 @@ const SUMMARY_FILES: usize = 5;
 /// Most files the cards show, as the summary lists most of its files.
 const SHOWN_CARDS: usize = 3;
 const BYTE_UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-/// Replies whose files are kept, across the chats opened; past it, those of chats not drawn now
+/// Replies whose files are kept, across the chats opened; past it, those of chats no pane shows
 /// are let go, and read again if their chat is opened again.
 const KEPT_REPLY_FILES: usize = 400;
+
+/// A reply whose files are to be read.
+struct StaleReply {
+    id: String,
+    files: Vec<String>,
+    turn: Option<TurnTrees>,
+    /// The message that asked for a reply still running, whose turn has no end snapshot yet.
+    asked: Option<String>,
+}
+
+/// What was read of a reply's files, to keep in its [`ReplyFiles`].
+struct ReadReply {
+    id: String,
+    turn_files: Option<Vec<TurnFile>>,
+    missing: HashSet<String>,
+    media: Option<Vec<FileMedia>>,
+}
+
+/// Reads the files of `replies` in the project at `root`, together: a chat of many replies names
+/// the same files over and over, and a `git` command for each would fill every core.
+fn read_reply_files(root: &str, chat_id: &str, replies: Vec<StaleReply>) -> Vec<ReadReply> {
+    let mut at = Vec::new();
+    let mut turns = Vec::new();
+    for (index, reply) in replies.iter().enumerate() {
+        let turn = reply.turn.clone().or_else(|| {
+            let asked = reply.asked.as_ref()?;
+            checkpoint::turn_so_far(root, chat_id, asked, &reply.files)
+        });
+        if let Some(turn) = turn {
+            at.push(index);
+            turns.push((turn, reply.files.clone()));
+        }
+    }
+    let read = turns_files(root, &turns).unwrap_or_else(|e| {
+        log::warn!(
+            error:% = e;
+            "could not read the turns' files: {{error}}"
+        );
+        Vec::new()
+    });
+    let mut turn_files: HashMap<usize, Vec<TurnFile>> = at
+        .into_iter()
+        .zip(read)
+        .filter_map(|(index, files)| Some((index, files?)))
+        .collect();
+    let paths: Vec<String> = replies
+        .iter()
+        .flat_map(|reply| &reply.files)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .cloned()
+        .collect();
+    let missing: HashSet<String> = missing_files(root, &paths).into_iter().collect();
+    let media = paths
+        .chunks(MAX_MEDIA_PATHS)
+        .map(|paths| file_media(root, paths))
+        .collect::<Result<Vec<_>, _>>()
+        .inspect_err(|e| {
+            log::warn!(
+                error:% = e;
+                "could not read the replies' files: {{error}}"
+            );
+        })
+        .ok();
+    let media: Option<HashMap<String, FileMedia>> = media.map(|media| {
+        media
+            .into_iter()
+            .flatten()
+            .map(|file| (file.path.clone(), file))
+            .collect()
+    });
+    replies
+        .into_iter()
+        .enumerate()
+        .map(|(index, reply)| {
+            let of_reply = |media: &HashMap<String, FileMedia>| {
+                let files = reply.files.iter().take(MAX_MEDIA_PATHS);
+                files.filter_map(|path| media.get(path).cloned()).collect()
+            };
+            ReadReply {
+                turn_files: turn_files.remove(&index),
+                missing: reply
+                    .files
+                    .iter()
+                    .filter(|path| missing.contains(*path))
+                    .cloned()
+                    .collect(),
+                media: media.as_ref().map(of_reply),
+                id: reply.id,
+            }
+        })
+        .collect()
+}
 
 impl Workspace {
     /// Loads the files of every reply in the open chat whose state is missing or out of date.
@@ -45,8 +142,9 @@ impl Workspace {
         };
         let root = folder.unwrap_or_else(|| project.path.clone());
         if GitModel::read(cx).reply_files.len() > KEPT_REPLY_FILES {
-            let shown: std::collections::HashSet<&str> =
-                chat.messages.iter().map(|m| m.id.as_str()).collect();
+            // Every pane's, so panes drawn in turn don't let go of each other's and read them
+            // again on every frame.
+            let shown = self.shown_message_ids();
             // Read while the window draws, so its observers aren't told: nothing drawn changes.
             GitModel::entity(cx).update(cx, |git, _| {
                 git.reply_files
@@ -63,8 +161,9 @@ impl Workspace {
             .filter(|(_, m)| !m.files.is_empty())
             .filter(|(_, m)| {
                 git.reply_files.get(&m.id).is_none_or(|f| {
+                    // One being read is looked at again when that read ends and draws the chat.
                     let (files, loaded) = &f.loaded_for;
-                    *files != m.files || *loaded != generation
+                    !f.loading && (*files != m.files || *loaded != generation)
                 })
             })
             .map(|(at, m)| {
@@ -79,59 +178,44 @@ impl Workspace {
                             .map(|u| u.id.clone())
                     })
                     .flatten();
-                (m.id.clone(), m.files.clone(), m.turn.clone(), asked)
+                StaleReply {
+                    id: m.id.clone(),
+                    files: m.files.clone(),
+                    turn: m.turn.clone(),
+                    asked,
+                }
             })
             .collect();
-        for (id, files, turn, asked) in stale {
-            // Read while the window draws, so its observers aren't told: the files' own load
-            // tells them when it ends.
-            GitModel::entity(cx).update(cx, |git, _| {
-                let entry = git.reply_files.entry(id.clone()).or_default();
-                entry.loaded_for = (files.clone(), generation);
-                entry.loading = true;
-            });
-            let (root, chat_id) = (root.clone(), chat_id.clone());
-            let load = cx.background_spawn(async move {
-                let turn = turn.or_else(|| {
-                    asked.and_then(|asked| checkpoint::turn_so_far(&root, &chat_id, &asked, &files))
-                });
-                let turn = turn.as_ref().and_then(|turn| {
-                    turn_files(&root, turn, &files)
-                        .inspect_err(|e| {
-                            log::warn!(
-                                error:% = e;
-                                "could not read the turn's files: {{error}}"
-                            );
-                        })
-                        .ok()
-                });
-                let missing = missing_files(&root, &files).into_iter().collect();
-                let media = file_media(&root, &files)
-                    .inspect_err(|e| {
-                        log::warn!(
-                            error:% = e;
-                            "could not read the reply's files: {{error}}"
-                        );
-                    })
-                    .ok();
-                (id, turn, missing, media)
-            });
-            cx.spawn(async move |this, cx| {
-                let (id, turn, missing, media) = load.await;
-                let _ = this.update(cx, |_, cx| {
-                    GitModel::entity(cx).update(cx, |git, cx| {
-                        if let Some(files) = git.reply_files.get_mut(&id) {
-                            files.turn_files = turn;
-                            files.missing = missing;
-                            files.media = media;
-                            files.loading = false;
-                            cx.notify();
-                        }
-                    });
-                });
-            })
-            .detach();
+        if stale.is_empty() {
+            return;
         }
+        // Read while the window draws, so its observers aren't told: the files' own load tells
+        // them when it ends.
+        GitModel::entity(cx).update(cx, |git, _| {
+            for reply in &stale {
+                let entry = git.reply_files.entry(reply.id.clone()).or_default();
+                entry.loaded_for = (reply.files.clone(), generation);
+                entry.loading = true;
+            }
+        });
+        let load = cx.background_spawn(async move { read_reply_files(&root, &chat_id, stale) });
+        cx.spawn(async move |this, cx| {
+            let read = load.await;
+            let _ = this.update(cx, |_, cx| {
+                GitModel::entity(cx).update(cx, |git, cx| {
+                    for reply in read {
+                        if let Some(files) = git.reply_files.get_mut(&reply.id) {
+                            files.turn_files = reply.turn_files;
+                            files.missing = reply.missing;
+                            files.media = reply.media;
+                            files.loading = false;
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
     }
 
     /// Opens a file of the reply `message_id` names: a reply with snapshots keeps its turn's diff,

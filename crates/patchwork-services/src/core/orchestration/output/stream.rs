@@ -175,7 +175,10 @@ pub(in crate::core::orchestration) fn save_event(
     | ChatEvent::ToolFinished { message_id, .. }
     | ChatEvent::FileTouched { message_id, .. }
     | ChatEvent::PlanUpdated { message_id, .. }
-    | ChatEvent::Usage { message_id, .. } = event
+    | ChatEvent::Usage { message_id, .. }
+    | ChatEvent::Cursor { message_id, .. }
+    | ChatEvent::BackgroundTaskUpdated { message_id, .. }
+    | ChatEvent::Compacting { message_id, .. } = event
     {
         core.store
             .update_message_later(chat_id, message_id, |t| apply(t, event));
@@ -388,9 +391,7 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
                 done,
             }) = msg
                 .parts
-                .iter_mut()
-                .rev()
-                .find(|p| matches!(p, Part::Compaction { .. }))
+                .rfind_mut(|p| matches!(p, Part::Compaction { .. }))
             {
                 if summary.is_some() {
                     last.clone_from(summary);

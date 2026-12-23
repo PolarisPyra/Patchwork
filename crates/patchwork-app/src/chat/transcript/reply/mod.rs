@@ -11,4 +11,4 @@ pub mod steps;
 pub mod subagent_cards;
 pub mod tool_cards;
 
-pub use pieces::{is_open, pieces_of, reply_piece};
+pub use pieces::{Cut, TextCuts, is_open, pieces_of, reply_piece};

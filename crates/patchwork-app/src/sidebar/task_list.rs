@@ -52,9 +52,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .collect();
     let here_ids: HashSet<&str> = here.iter().map(|p| p.id.as_str()).collect();
     let mut rows: Vec<Row> = Vec::new();
-    let favorites: Vec<&Chat> = live
+    let favorites: Vec<&Arc<Chat>> = live
         .iter()
-        .map(Arc::as_ref)
         .filter(|th| {
             th.favorite
                 && th
@@ -99,9 +98,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         tree = tree.child(fav_list);
     }
     if host.is_none() {
-        let mut chats: Vec<&Chat> = live
+        let mut chats: Vec<&Arc<Chat>> = live
             .iter()
-            .map(Arc::as_ref)
             .filter(|th| th.project_id.is_none() && !th.favorite)
             .collect();
         chats.sort_by_key(|th| !th.pinned);
@@ -220,8 +218,8 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         ));
     }
 
-    let mut tasks_by_project: HashMap<&str, Vec<&Chat>> = HashMap::new();
-    for th in live.iter().map(Arc::as_ref).filter(|th| !th.favorite) {
+    let mut tasks_by_project: HashMap<&str, Vec<&Arc<Chat>>> = HashMap::new();
+    for th in live.iter().filter(|th| !th.favorite) {
         if let Some(id) = th.project_id.as_deref().filter(|id| here_ids.contains(id)) {
             tasks_by_project.entry(id).or_default().push(th);
         }
@@ -238,12 +236,12 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
     let mut projects = div().mx(px(-8.)).flex_none();
     for (project_ix, p) in here.iter().enumerate().filter(|_| projects_open) {
         let open = !w.collapsed.contains(&p.id);
-        let tasks: Vec<&Chat> = tasks_by_project
+        let tasks: Vec<&Arc<Chat>> = tasks_by_project
             .get(p.id.as_str())
             .cloned()
             .unwrap_or_default();
-        let pinned: Vec<&&Chat> = tasks.iter().filter(|th| th.pinned).collect();
-        let unpinned: Vec<&&Chat> = tasks.iter().filter(|th| !th.pinned).collect();
+        let pinned: Vec<&&Arc<Chat>> = tasks.iter().filter(|th| th.pinned).collect();
+        let unpinned: Vec<&&Arc<Chat>> = tasks.iter().filter(|th| !th.pinned).collect();
         let folders: Vec<_> = folders_by_project.get(&p.id).cloned().unwrap_or_default();
         let id = p.id.clone();
         let caret_id = p.id.clone();

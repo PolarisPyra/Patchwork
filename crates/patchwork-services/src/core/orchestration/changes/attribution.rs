@@ -357,6 +357,14 @@ impl Core {
     /// the burst. A reply working in another folder of the project is left out: its baseline is
     /// that folder's status, so the two would read as changes it made. A file two replies could
     /// claim goes to those whose call named it, and to neither when none did.
+    /// Whether a reply under way works in `folder`, so that changes there could be its.
+    pub(crate) fn replies_under_way_in(&self, folder: &str) -> bool {
+        self.runner
+            .attributions()
+            .into_iter()
+            .any(|(_, root, _)| root == folder)
+    }
+
     pub(crate) fn note_project_changes(
         &self,
         project_id: &str,

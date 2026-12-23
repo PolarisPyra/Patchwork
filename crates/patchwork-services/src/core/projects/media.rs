@@ -12,7 +12,7 @@ use crate::core::Error;
 const MAX_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
 
 /// Most paths one `file_media` call looks at. The rest of a long reply stays in the text list.
-const MAX_MEDIA_PATHS: usize = 50;
+pub const MAX_MEDIA_PATHS: usize = 50;
 
 /// How a file a reply produced is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -4,10 +4,10 @@
 use crate::core::Error;
 use std::collections::HashMap;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{dec, enc, err, json};
-use super::store::{Inner, Store};
+use super::store::Store;
 use crate::core::provider::AgentKind;
 use crate::core::scheduled::{RunOutcome, Schedule, Run, Task};
 use crate::core::system::now_ms;
@@ -32,9 +32,8 @@ struct Row {
     run_on: Option<String>,
 }
 
-pub(super) fn load(inner: &Inner) -> Result<Vec<Task>, Error> {
-    let mut stmt = inner
-        .conn
+pub(super) fn load(conn: &Connection) -> Result<Vec<Task>, Error> {
+    let mut stmt = conn
         .prepare(
             "SELECT id, name, prompt, schedule, project_id, agent, model, access_mode, enabled,
                     last_run_at, next_run_at, created_at, run_on
@@ -61,7 +60,7 @@ pub(super) fn load(inner: &Inner) -> Result<Vec<Task>, Error> {
         })
         .map_err(err)?;
     let rows = rows.collect::<Result<Vec<_>, _>>().map_err(err)?;
-    let mut runs = recent_runs(inner)?;
+    let mut runs = recent_runs(conn)?;
     rows.into_iter()
         .map(|row| {
             let schedule: Schedule = serde_json::from_str(&row.schedule)
@@ -94,9 +93,8 @@ pub(super) fn load(inner: &Inner) -> Result<Vec<Task>, Error> {
 }
 
 /// The newest runs of every task, newest first, by task id, in one query.
-fn recent_runs(inner: &Inner) -> Result<HashMap<String, Vec<Run>>, Error> {
-    let mut stmt = inner
-        .conn
+fn recent_runs(conn: &Connection) -> Result<HashMap<String, Vec<Run>>, Error> {
+    let mut stmt = conn
         .prepare(
             "SELECT task_id, started_at, chat_id, outcome, detail FROM (
                  SELECT *, ROW_NUMBER() OVER (
@@ -130,33 +128,27 @@ fn recent_runs(inner: &Inner) -> Result<HashMap<String, Vec<Run>>, Error> {
 }
 
 /// Adds a run to a task's history and drops all but its newest few.
-fn record_run(inner: &Inner, task_id: &str, run: &Run) -> Result<(), Error> {
-    inner
-        .conn
-        .execute(
-            "INSERT INTO scheduled_task_runs (task_id, started_at, chat_id, outcome, detail)
+fn record_run(conn: &Connection, task_id: &str, run: &Run) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO scheduled_task_runs (task_id, started_at, chat_id, outcome, detail)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![task_id, run.at, run.chat_id, enc(&run.outcome), run.detail],
-        )
-        .map_err(err)?;
-    inner
-        .conn
-        .execute(
-            "DELETE FROM scheduled_task_runs WHERE task_id = ?1 AND id NOT IN (
+        params![task_id, run.at, run.chat_id, enc(&run.outcome), run.detail],
+    )
+    .map_err(err)?;
+    conn.execute(
+        "DELETE FROM scheduled_task_runs WHERE task_id = ?1 AND id NOT IN (
                  SELECT id FROM scheduled_task_runs WHERE task_id = ?1
                  ORDER BY started_at DESC, id DESC LIMIT ?2
              )",
-            params![task_id, RECENT_RUNS],
-        )
-        .map_err(err)?;
+        params![task_id, RECENT_RUNS],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
-fn save(inner: &Inner, task: &Task) -> Result<(), Error> {
-    inner
-        .conn
-        .execute(
-            "INSERT INTO scheduled_tasks
+fn save(conn: &Connection, task: &Task) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO scheduled_tasks
                  (id, name, prompt, schedule, project_id, agent, model, access_mode, enabled,
                   last_run_at, next_run_at, created_at, run_on)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
@@ -166,30 +158,30 @@ fn save(inner: &Inner, task: &Task) -> Result<(), Error> {
                  access_mode = excluded.access_mode, enabled = excluded.enabled,
                  last_run_at = excluded.last_run_at, next_run_at = excluded.next_run_at,
                  run_on = excluded.run_on",
-            params![
-                task.id,
-                task.name,
-                task.prompt,
-                json(&task.schedule),
-                task.project_id,
-                enc(&task.agent),
-                task.model,
-                enc(&task.access_mode),
-                i64::from(task.enabled),
-                task.last_run_at,
-                task.next_run_at,
-                task.created_at,
-                json(&task.trigger),
-            ],
-        )
-        .map_err(err)?;
+        params![
+            task.id,
+            task.name,
+            task.prompt,
+            json(&task.schedule),
+            task.project_id,
+            enc(&task.agent),
+            task.model,
+            enc(&task.access_mode),
+            i64::from(task.enabled),
+            task.last_run_at,
+            task.next_run_at,
+            task.created_at,
+            json(&task.trigger),
+        ],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
 impl Store {
     pub fn scheduled_tasks(&self) -> Vec<Task> {
-        let inner = self.lock();
-        match load(&inner) {
+        let db = self.writer();
+        match load(&db) {
             Ok(tasks) => tasks,
             Err(e) => {
                 // A row that cannot be read would otherwise stop every schedule without a word,
@@ -206,8 +198,8 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub fn save_scheduled_task(&self, task: &Task) -> Result<(), Error> {
-        let inner = self.lock();
-        save(&inner, task)
+        let db = self.writer();
+        save(&db, task)
     }
 
     /// Deletes the scheduled task `id` and its runs.
@@ -216,14 +208,10 @@ impl Store {
     ///
     /// Returns an error when the database cannot delete the task or its runs.
     pub fn remove_scheduled_task(&self, id: &str) -> Result<(), Error> {
-        let inner = self.lock();
-        inner
-            .conn
-            .execute("DELETE FROM scheduled_tasks WHERE id = ?1", [id])
+        let db = self.writer();
+        db.execute("DELETE FROM scheduled_tasks WHERE id = ?1", [id])
             .map_err(err)?;
-        inner
-            .conn
-            .execute("DELETE FROM scheduled_task_runs WHERE task_id = ?1", [id])
+        db.execute("DELETE FROM scheduled_task_runs WHERE task_id = ?1", [id])
             .map_err(err)?;
         Ok(())
     }
@@ -237,9 +225,8 @@ impl Store {
         next: Option<i64>,
         started: Result<&str, &str>,
     ) -> Result<(), Error> {
-        let inner = self.lock();
-        let changed = inner
-            .conn
+        let db = self.writer();
+        let changed = db
             .execute(
                 "UPDATE scheduled_tasks SET last_run_at = ?2, next_run_at = ?3 WHERE id = ?1",
                 params![id, at, next],
@@ -262,7 +249,7 @@ impl Store {
                 detail: Some(why.to_string()),
             },
         };
-        record_run(&inner, id, &run)
+        record_run(&db, id, &run)
     }
 
     /// Records that a task's slot went by too long ago to run late, and moves it on to `next`.
@@ -273,9 +260,8 @@ impl Store {
         next: Option<i64>,
         detail: String,
     ) -> Result<(), Error> {
-        let inner = self.lock();
-        let missed: Option<i64> = inner
-            .conn
+        let db = self.writer();
+        let missed: Option<i64> = db
             .query_row(
                 "SELECT next_run_at FROM scheduled_tasks WHERE id = ?1",
                 [id],
@@ -284,19 +270,17 @@ impl Store {
             .optional()
             .map_err(err)?
             .ok_or("The scheduled task no longer exists")?;
-        inner
-            .conn
-            .execute(
-                "UPDATE scheduled_tasks SET next_run_at = ?2 WHERE id = ?1",
-                params![id, next],
-            )
-            .map_err(err)?;
+        db.execute(
+            "UPDATE scheduled_tasks SET next_run_at = ?2 WHERE id = ?1",
+            params![id, next],
+        )
+        .map_err(err)?;
         let run = Run {
             at: missed.unwrap_or_else(|| now_ms() as i64),
             chat_id: None,
             outcome: RunOutcome::Skipped,
             detail: Some(detail),
         };
-        record_run(&inner, id, &run)
+        record_run(&db, id, &run)
     }
 }
