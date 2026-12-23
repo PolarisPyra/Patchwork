@@ -397,7 +397,7 @@ pub fn command_scope(cmd: Command) -> (Command, Option<String>) {
 fn in_scope(cmd: Command, kind: &str, stop_after: &str) -> (Command, Option<String>) {
     #[cfg(target_os = "linux")]
     let cmd = raise_oom_score(&cmd);
-    let (mut out, unit) = match systemd_run() {
+    let (out, unit) = match systemd_run() {
         None => (cmd, None),
         Some(run) => {
             let unit = format!("patchwork-{kind}-{}.scope", uuid::Uuid::new_v4().simple());
@@ -408,11 +408,11 @@ fn in_scope(cmd: Command, kind: &str, stop_after: &str) -> (Command, Option<Stri
         }
     };
     #[cfg(target_os = "linux")]
-    without_huge_pages(&mut out);
+    let out = without_huge_pages(out);
     (out, unit)
 }
 
-/// Has `cmd`, and everything it starts, use plain pages instead of transparent huge pages.
+/// `cmd` set to use, with everything it starts, plain pages instead of transparent huge pages.
 ///
 /// A build an agent runs asks for huge pages by the gigabyte, and the kernel frees whole
 /// contiguous blocks for them by reclaiming memory, even with plenty free. Among what it reclaims
@@ -423,7 +423,7 @@ fn in_scope(cmd: Command, kind: &str, stop_after: &str) -> (Command, Option<Stri
     unsafe_code,
     reason = "a child's setup before exec has only an unsafe interface"
 )]
-fn without_huge_pages(cmd: &mut Command) {
+fn without_huge_pages(mut cmd: Command) -> Command {
     use std::os::unix::process::CommandExt as _;
     // SAFETY: the closure runs in the child between fork and exec, where it makes one system
     // call, which is async-signal-safe, and touches no memory shared with the parent.
@@ -432,8 +432,9 @@ fn without_huge_pages(cmd: &mut Command) {
             // The flag is kept across exec and fork. A kernel without it still runs the agent.
             let _ = libc::prctl(libc::PR_SET_THP_DISABLE, 1, 0, 0, 0);
             Ok(())
-        });
-    }
+        })
+    };
+    cmd
 }
 
 fn carry_setup(from: &Command, to: &mut Command) {
