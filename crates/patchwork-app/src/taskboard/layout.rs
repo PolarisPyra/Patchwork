@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AnyElement, Bounds, Entity, Hsla, ObjectFit, Pixels, Role, Subscription, WeakEntity, Window,
-    div, hsla, img, point, prelude::*, px, size,
+    AnyElement, Entity, Hsla, ObjectFit, Role, Subscription, WeakEntity, Window, div, hsla, img,
+    prelude::*, px,
 };
 use patchwork_domain::themes::{Applied, Scene, Scheme, Shown};
 
@@ -16,12 +16,8 @@ use patchwork_ui::backgrounds::{Fallback, butterfly_field, preset_fill, scene_fi
 
 use patchwork_ui::{applied, font_ui, glass_over, ink_over, theme};
 
-/// The chat box: as wide as it grows, about as tall as it is empty, the room kept at its sides,
-/// and the room under it, as a chat keeps them.
-const BOX_W: f32 = 760.;
-const BOX_H: f32 = 128.;
+/// The room kept around the page's content.
 const GUTTER: f32 = 24.;
-const BOX_BOTTOM: f32 = 16.;
 /// Whether the page is over a light backdrop, so its text is dark. The page's render sets it
 /// before anything on the page is drawn, and the one window draws on one chat.
 static LIGHT: AtomicBool = AtomicBool::new(false);
@@ -77,19 +73,6 @@ fn shown_scene(look: &Arc<Applied>) -> Option<&Scene> {
     }
 }
 
-/// Where the chat box is on a page with these bounds, which is where the layout below puts it.
-/// The backdrop draws what is behind it as glows.
-fn box_bounds(page: Bounds<Pixels>) -> Bounds<Pixels> {
-    let width = (page.size.width - px(GUTTER * 2.)).clamp(px(0.), px(BOX_W));
-    Bounds::new(
-        point(
-            page.center().x - width / 2.,
-            page.bottom() - px(BOX_BOTTOM + BOX_H),
-        ),
-        size(width, px(BOX_H)),
-    )
-}
-
 /// How much of the window's color is laid over a picture, so the page reads over it.
 const PICTURE_DIM: f32 = 0.45;
 
@@ -103,7 +86,7 @@ impl Orchestrator {
             Shown::None => div().size_full().bg(t.bg_app).into_any_element(),
             Shown::Butterfly => {
                 let flight = Rc::clone(&self.flight);
-                butterfly_field(box_bounds, still, flight, None).into_any_element()
+                butterfly_field(still, flight, None).into_any_element()
             }
             Shown::Image { path } => {
                 // The picture before this one stays under it until this one is loaded, so
@@ -140,7 +123,7 @@ impl Orchestrator {
                     surface: t.bg_app,
                     faint: t.text_muted,
                 };
-                scene_field(look, shown_scene, fallback, box_bounds, still, None).into_any_element()
+                scene_field(look, shown_scene, fallback, still, None).into_any_element()
             }
         }
     }

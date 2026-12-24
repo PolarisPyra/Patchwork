@@ -11,8 +11,8 @@ use gpui::{
 use patchwork_domain::themes::{CellSize, Color, Dust, Motion, SavedScene, Scene, Sprite};
 
 use super::field::{
-    FLY, Grid, Ink, PREVIEW_PAGE, SKY, cell_width, depth_in_pill, draw_again_at, draw_layer,
-    in_sight, no_pill, scale_of, scatter, step_now, time_of,
+    FLY, Grid, Ink, PREVIEW_PAGE, SKY, cell_width, draw_again_at, draw_layer, in_sight, scale_of,
+    scatter, step_now, time_of,
 };
 use super::picture::{Picture, paint_kept};
 use super::sky;
@@ -244,12 +244,11 @@ fn glow(
     picture.shadow(place, Corners::all(place.size.height / 2.), light);
 }
 
-/// Paints a filled sprite as tiles. A tile behind `frost` is only a trace of its color.
+/// Paints a filled sprite as tiles.
 fn tiles(
     sprite: &Sprite,
     origin: gpui::Point<Pixels>,
     side: f32,
-    frost: Bounds<Pixels>,
     fallback: Fallback,
     picture: &mut Picture,
 ) {
@@ -264,8 +263,7 @@ fn tiles(
             );
             let tile = Bounds::new(at, size(px(side), px(side)));
             let color = Hsla::from(gpui::rgb(color_of(sprite, glyph, fallback).0));
-            let behind = depth_in_pill(frost, tile.center()) > 0.;
-            picture.quad(fill(tile, color.opacity(if behind { 0.2 } else { 1. })));
+            picture.quad(fill(tile, color));
         }
     }
 }
@@ -331,13 +329,11 @@ fn sky(scene: &Scene, bounds: Bounds<Pixels>, fallback: Fallback, picture: &mut 
     }
 }
 
-/// Draws the scene at `time` over `bounds`, with what is behind `frost` drawn as glows.
-#[expect(clippy::too_many_arguments, reason = "one call, from the field")]
+/// Draws the scene at `time` over `bounds`.
 fn draw(
     picture: &mut Picture,
     scene: &Scene,
     bounds: Bounds<Pixels>,
-    frost: Bounds<Pixels>,
     fallback: Fallback,
     time: f32,
     page: &Page,
@@ -372,7 +368,7 @@ fn draw(
             glow(sprite, place, fallback, scale, picture);
         }
         if sprite.filled {
-            tiles(sprite, origin, cell.0 * scale, frost, fallback, picture);
+            tiles(sprite, origin, cell.0 * scale, fallback, picture);
         } else {
             let grid = if is_small { &mut small } else { &mut large };
             write(sprite, grid, corner, fallback);
@@ -380,22 +376,20 @@ fn draw(
     }
     large.shrink(scale);
     small.shrink(scale);
-    draw_layer(picture, &large, bounds, frost, SKY.0 * scale, false, window);
-    draw_layer(picture, &small, bounds, frost, FLY.0 * scale, false, window);
+    draw_layer(picture, &large, bounds, SKY.0 * scale, false, window);
+    draw_layer(picture, &small, bounds, FLY.0 * scale, false, window);
     picture.recycle(small);
     picture.recycle(large);
 }
 
 /// A scene filling its parent, read from `holder` each frame.
 ///
-/// Nothing is drawn while it has none. `frost` gives the part of it, such as the pill's bounds,
-/// where characters are drawn as glows, and `still` holds it still when the system asks for less
+/// Nothing is drawn while it has none. `still` holds it still when the system asks for less
 /// motion. With `tall`, it is a page that many pixels high, drawn small enough to fit.
 pub fn scene_field<T: 'static>(
     holder: T,
     scene: fn(&T) -> Option<&Scene>,
     fallback: Fallback,
-    frost: fn(Bounds<Pixels>) -> Bounds<Pixels>,
     still: bool,
     tall: Option<f32>,
 ) -> impl IntoElement {
@@ -416,14 +410,13 @@ pub fn scene_field<T: 'static>(
             if !still {
                 draw_again_at(pose.until(scene, step, &page), window, cx);
             }
-            let frost = frost(bounds);
             // The scene is copied only for a moment the kept picture does not show.
-            let rest = (fallback, pose, bounds, frost, scale, font_mono());
+            let rest = (fallback, pose, bounds, scale, font_mono());
             let moment = || (scene.clone(), rest.clone());
             let shows = |kept: &(Scene, _)| kept.0 == *scene && kept.1 == rest;
             let time = time_of(step);
             paint_kept(moment, shows, window, cx, |picture, window, _| {
-                draw(picture, scene, bounds, frost, fallback, time, &page, window);
+                draw(picture, scene, bounds, fallback, time, &page, window);
             });
         },
     )
@@ -440,14 +433,7 @@ pub fn scene_preview(
     still: bool,
 ) -> impl IntoElement + use<> {
     let fallback = Fallback { surface, faint };
-    scene_field(
-        saved,
-        saved_scene,
-        fallback,
-        no_pill,
-        still,
-        Some(PREVIEW_PAGE),
-    )
+    scene_field(saved, saved_scene, fallback, still, Some(PREVIEW_PAGE))
 }
 
 /// An animated background at its full size, filling its parent, as a chat shows it.
@@ -458,7 +444,7 @@ pub fn scene_backdrop(
     still: bool,
 ) -> impl IntoElement + use<> {
     let fallback = Fallback { surface, faint };
-    scene_field(saved, saved_scene, fallback, no_pill, still, None)
+    scene_field(saved, saved_scene, fallback, still, None)
 }
 
 /// The scene of a file.
