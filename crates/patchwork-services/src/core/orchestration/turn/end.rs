@@ -41,19 +41,27 @@ pub(in crate::core::orchestration) fn record_turn(turn: &Turn, replies: &[String
     if chat.project_id.is_none() {
         return;
     }
-    // The snapshot before the turn belongs to the user message the first reply answers.
+    // The snapshot before the turn belongs to the user message the first reply answers. A steer
+    // carries that turn on, so the snapshot is the one from before the message it steered.
     let Some(at) = chat.messages.iter().position(|m| &m.id == first) else {
         return;
     };
     let Some(asked) = chat.messages[..at]
         .iter()
-        .rev()
-        .find(|m| m.role == Role::User && !m.queued)
+        .rposition(|m| m.role == Role::User && !m.queued && !m.steer)
     else {
         return;
     };
-    if let Some(trees) = checkpoint::record_end(&turn.root, &turn.chat_id, &asked.id, replies) {
-        for id in replies {
+    // The replies before a steer are part of the turn too, so they show what all of it changed.
+    let replies: Vec<String> = chat.messages[asked + 1..at]
+        .iter()
+        .filter(|m| m.role == Role::Assistant && !replies.contains(&m.id))
+        .map(|m| m.id.clone())
+        .chain(replies.iter().cloned())
+        .collect();
+    let asked = &chat.messages[asked].id;
+    if let Some(trees) = checkpoint::record_end(&turn.root, &turn.chat_id, asked, &replies) {
+        for id in &replies {
             turn.publish(ChatEvent::TurnRecorded {
                 message_id: id.clone(),
                 turn: trees.clone(),

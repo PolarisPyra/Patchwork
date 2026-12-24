@@ -90,6 +90,29 @@ fn send_steers(turn: &Turn) -> bool {
     false
 }
 
+/// Steers the turn that just started with the messages sent as steers before the agent named it.
+/// On a thread of its own, as steering a queued message takes the runner and the chat.
+fn steer_on_start(turn: &Turn) {
+    let ids: Vec<String> = turn
+        .queue
+        .locked()
+        .iter()
+        .filter(|f| f.steer_on_start)
+        .map(|f| f.message_id.clone())
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let (core, chat_id) = (Arc::clone(&turn.core), turn.chat_id.clone());
+    std::thread::spawn(move || {
+        for id in ids {
+            if let Err(e) = core.steer_queued(&chat_id, &id) {
+                log::warn!(error:% = e; "failed to steer the turn once it started: {{error}}");
+            }
+        }
+    });
+}
+
 impl Reading {
     /// Hands one parsed event to what handles it. `value` is the line it came from.
     pub(super) fn dispatch(&mut self, item: Parsed, value: &Value) {
@@ -333,6 +356,7 @@ impl Reading {
             Parsed::TurnStarted(id) => {
                 self.ended = false;
                 *self.turn.native.locked() = Some(id);
+                steer_on_start(&self.turn);
             }
             // Patchwork shows its own compaction of the reply already.
             Parsed::Compacting | Parsed::Compacted(_)

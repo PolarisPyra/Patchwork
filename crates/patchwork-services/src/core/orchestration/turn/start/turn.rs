@@ -62,8 +62,8 @@ pub(in crate::core::orchestration) struct Turn {
     /// Patchwork stopped the Antigravity reply to compact it. A steer meanwhile waits for the
     /// compaction to end instead of stopping it.
     pub(in crate::core::orchestration) compacting: Arc<AtomicBool>,
-    /// Antigravity was sent a cancel for a steer and has yet to take the steers. A steer
-    /// meanwhile joins them instead of sending another cancel.
+    /// An agent that stops its reply for a steer was sent the stop and has yet to take the
+    /// steers. A steer meanwhile joins them instead of sending another stop.
     pub(in crate::core::orchestration) cancelling: Arc<AtomicBool>,
     /// Starts the reply to a message the idle agent was sent, before the agent says anything.
     pub(in crate::core::orchestration) wake: Wake,
