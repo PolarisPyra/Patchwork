@@ -9,8 +9,9 @@ use quilt::Sizable as _;
 use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use quilt::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui::{
-    AnyElement, ClipboardEntry, Div, EventEmitter, FocusHandle, FontWeight, KeyDownEvent,
-    ObjectFit, Role, SharedString, Window, canvas, div, img, prelude::*, px, relative,
+    AnyElement, ClipboardEntry, ClipboardItem, Div, EventEmitter, FocusHandle, FontWeight,
+    KeyDownEvent, ObjectFit, Role, SharedString, Window, canvas, div, img, prelude::*, px,
+    relative,
 };
 use patchwork_client::local::core::Core;
 use patchwork_client::local::core::backgrounds::{BackgroundImage, ChatBackground, RemovedBackground};
@@ -219,23 +220,37 @@ impl BackgroundPicker {
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
+        let read = patchwork_clipboard::read(cx);
+        cx.spawn(async move |this, cx| {
+            let item = read.await;
+            let _ = this.update(cx, |this, cx| this.paste_item(item.as_ref(), cx));
+        })
+        .detach();
+    }
+
+    /// Adds the pictures in `item`, as files or as pixels.
+    fn paste_item(&mut self, item: Option<&ClipboardItem>, cx: &mut Context<Self>) {
         let (mut paths, mut pixels) = (Vec::new(), None);
-        for entry in cx
-            .read_from_clipboard()
-            .iter()
-            .flat_map(gpui::ClipboardItem::entries)
-        {
+        let usable = |p: &str| is_picture(p) && std::path::Path::new(p).is_file();
+        for entry in item.iter().flat_map(|item| item.entries()) {
             match entry {
                 ClipboardEntry::Image(image) => pixels = Some(image.bytes.clone()),
                 ClipboardEntry::String(s) => paths.extend(
                     s.text()
                         .lines()
                         .map(|l| l.trim().trim_start_matches("file://").to_string())
-                        .filter(|p| is_picture(p) && std::path::Path::new(p).is_file()),
+                        .filter(|p| usable(p)),
                 ),
-                ClipboardEntry::ExternalPaths(_) => {}
+                ClipboardEntry::ExternalPaths(files) => paths.extend(
+                    files
+                        .paths()
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .filter(|p| usable(p)),
+                ),
             }
         }
+        paths.dedup();
         self.add(
             move |s| match pixels {
                 _ if !paths.is_empty() => {

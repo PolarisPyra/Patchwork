@@ -5,7 +5,7 @@ use quilt::overlay::DialogExt as _;
 use quilt::button::ButtonVariants as _;
 use quilt::overlay::Dialog;
 use quilt::ScrollableElement as _;
-use gpui::{ClipboardItem, FontWeight, SharedString, WeakEntity, Window, div, prelude::*, px};
+use gpui::{FontWeight, SharedString, WeakEntity, Window, div, prelude::*, px};
 use patchwork_domain::chats::{CheckStatus, Message, Role};
 use patchwork_ui::text::display_title;
 use patchwork_ui::{font_mono, fs_sm, fs_xs, radius, theme};
@@ -313,9 +313,7 @@ pub(crate) fn open_activity_replay(
                             .ghost()
                             .label("Copy timeline")
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    markdown_copy.clone(),
-                                ));
+                                patchwork_clipboard::write_text(markdown_copy.clone(), cx);
                             }),
                     )
                     .child(

@@ -539,15 +539,17 @@ impl Composer {
                     cx.stop_propagation();
                 }
             }))
-            // A picture or a file on the clipboard is attached; text is the editor's to paste.
+            // A picture or a file on the clipboard is attached; text goes in the editor. Ctrl+Shift+V
+            // pastes the same way, as the editor only takes text.
             .capture_action(cx.listener(|this, _: &Paste, window, cx| {
-                if this.paste_attachments(window, cx) {
+                if this.editor.focus_handle(cx).is_focused(window) {
+                    this.paste(window, cx);
                     cx.stop_propagation();
                 }
             }))
-            // Ctrl+Shift+V attaches the same way; only text short enough for the field goes in plain.
             .capture_action(cx.listener(|this, _: &PastePlain, window, cx| {
-                if this.paste_attachments(window, cx) {
+                if this.editor.focus_handle(cx).is_focused(window) {
+                    this.paste(window, cx);
                     cx.stop_propagation();
                 }
             }))

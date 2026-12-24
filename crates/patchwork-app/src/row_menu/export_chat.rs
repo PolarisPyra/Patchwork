@@ -151,7 +151,7 @@ impl Workspace {
                 return;
             }
         };
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(chat_markdown(&chat)));
+        patchwork_clipboard::write_text(chat_markdown(&chat), cx);
     }
 
     pub(crate) fn export_chat(&mut self, id: &str, cx: &mut Context<Self>) {

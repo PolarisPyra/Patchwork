@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use patchwork_ui::logos::agent_label;
 use gpui::{
-    AnyElement, ClipboardItem, FocusHandle, HighlightStyle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, Role, SharedString, StyledText, Task,
-    UniformListScrollHandle, WeakEntity, Window, div, font, prelude::*, px, uniform_list,
+    AnyElement, FocusHandle, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, Role, SharedString, StyledText, Task, UniformListScrollHandle,
+    WeakEntity, Window, div, font, prelude::*, px, uniform_list,
 };
 use quilt::{Empty, EmptyHeader, EmptyTitle};
 use quilt::menu::PopupMenuItem;
@@ -248,7 +248,7 @@ impl Dock {
         let ks = &e.keystroke;
         let copy = ks.key == "c" && (ks.modifiers.control || ks.modifiers.platform);
         if copy && let Some(text) = self.output_selected() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            patchwork_clipboard::write_text(text, cx);
             cx.stop_propagation();
         }
     }

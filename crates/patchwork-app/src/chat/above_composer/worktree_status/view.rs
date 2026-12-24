@@ -6,10 +6,7 @@ use quilt::{GroupBox, GroupBoxVariants as _};
 use quilt::Tag;
 use quilt::Toolbar;
 
-use gpui::{
-    Anchor, ClipboardItem, FontWeight, Role, SharedString, Stateful, StyleRefinement, div,
-    prelude::*, px,
-};
+use gpui::{Anchor, FontWeight, Role, SharedString, Stateful, StyleRefinement, div, prelude::*, px};
 use patchwork_services::platform::ssh::is_remote;
 use patchwork_client::local::core::merge_queue::MergeStage;
 
@@ -375,7 +372,7 @@ fn worktree_menu(root: &str, cx: &Context<Workspace>) -> Vec<Choice> {
     let mut items = vec![{
         let root = root.to_owned();
         Choice::new("Copy path", move |_, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(root.clone()));
+            patchwork_clipboard::write_text(root.clone(), cx);
         })
         .icon(IconName::Copy)
     }];

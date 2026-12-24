@@ -249,8 +249,19 @@ impl BrowserPane {
                 // As a press anywhere else in the window does, so a copy is the page's.
                 patchwork_ui::text::selection::clear(window, cx);
                 #[cfg(target_os = "linux")]
-                if let Some(shown) = &self.shown {
-                    shown.offer_copied(cx);
+                if self.shown.is_some() {
+                    let read = patchwork_clipboard::read_text(cx);
+                    cx.spawn(async move |this, cx| {
+                        let Some(text) = read.await else {
+                            return;
+                        };
+                        let _ = this.update(cx, |this, _| {
+                            if let Some(shown) = &this.shown {
+                                shown.offer_copied(text);
+                            }
+                        });
+                    })
+                    .detach();
                 }
             }
         }
@@ -265,7 +276,7 @@ impl BrowserPane {
         #[cfg(target_os = "linux")]
         let copied = copied.or_else(|| view.display()?.take_copied());
         if let Some(text) = copied {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            patchwork_clipboard::write_text(text, cx);
         }
         #[cfg(not(target_os = "linux"))]
         if let Some(shown) = &mut self.shown

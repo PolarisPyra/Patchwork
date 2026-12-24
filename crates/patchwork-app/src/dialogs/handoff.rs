@@ -7,9 +7,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{
-    AnyElement, App, ClipboardItem, Entity, Role, Task, WeakEntity, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, App, Entity, Role, Task, WeakEntity, Window, div, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_ui::editor::{TextArea, Textarea};
 use patchwork_ui::icons::{IconName, icon};
@@ -120,7 +118,7 @@ impl HandoffEditor {
 
     fn copy(&self, cx: &mut Context<Self>) {
         if let Some(text) = self.text(cx) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            patchwork_clipboard::write_text(text, cx);
         }
     }
 

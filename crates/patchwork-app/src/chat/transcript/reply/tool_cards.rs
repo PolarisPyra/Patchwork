@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use quilt::Sizable as _;
-use gpui::{ClipboardItem, Div, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px};
+use gpui::{Div, FontWeight, ObjectFit, SharedString, Window, div, img, prelude::*, px};
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Message, StepStatus, ToolCall};
 use patchwork_domain::chats::{CardAction, CardKind, CardRow, ToolCard};
@@ -532,7 +532,7 @@ fn run_action(
                 .update(cx, |c, cx| c.set_draft(text, Vec::new(), cx));
         }
         CardAction::Copy { text, .. } => {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            patchwork_clipboard::write_text(text.clone(), cx);
             push_toast(Toast::new("Copied"), window, cx);
         }
         CardAction::StartChat { prompt, .. } => {

@@ -242,7 +242,7 @@ pub fn agent_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) ->
                     .label("Copy command")
                     .accessibility_label(format!("Copy {} sign-in command", agent_label(kind)))
                     .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.to_owned()));
+                        patchwork_clipboard::write_text(command.to_owned(), cx);
                     })
                     .into_any_element(),
             );

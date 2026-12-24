@@ -4,8 +4,8 @@ use quilt::button::ButtonVariants as _;
 use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use quilt::ScrollableElement as _;
 use gpui::{
-    ClipboardItem, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    MouseButton, ScrollHandle, SharedString, Window, div, prelude::*, px,
+    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 use patchwork_client::AppState;
 use patchwork_services::core::chats::{Attachment, Role};
@@ -402,7 +402,7 @@ impl Render for PromptHistoryDialog {
                     .when_some(copy_text, |row, text| {
                         row.child(button("history-copy").ghost().label("Copy").on_click(
                             move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                patchwork_clipboard::write_text(text.clone(), cx);
                             },
                         ))
                     })

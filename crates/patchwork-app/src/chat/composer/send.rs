@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, ClipboardEntry, Context, Focusable, PathPromptOptions, Pixels, Point,
-    Window,
+    App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Focusable, PathPromptOptions,
+    Pixels, Point, Window,
 };
 use patchwork_domain::composer::{attachment_mention, mentions};
 use patchwork_client::local::core::Core;
@@ -496,34 +496,68 @@ impl Composer {
         .detach();
     }
 
-    /// Attaches the pictures and files on the clipboard, and text too long for the field as a
-    /// file. False when it holds shorter text, which is the editor's to paste.
-    pub(super) fn paste_attachments(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+    /// Pastes what the clipboard holds once it arrives: pictures and files are attached, and text
+    /// too long for the field as a file. Shorter text goes in the field, unless it lost focus or
+    /// its selection moved meanwhile.
+    pub(super) fn paste(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let read = patchwork_clipboard::read(cx);
+        let editor = self.editor.clone();
+        let at = editor.read(cx).paste_target();
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(item) = read.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(text) = this.attach_pasted(&item, window, cx) else {
+                    return;
+                };
+                editor.update(cx, |editor, cx| {
+                    if editor.focus_handle(cx).is_focused(window) && editor.paste_target() == at {
+                        editor.insert_pasted(&text, window, cx);
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Attaches the pictures and files in `item`, and text too long for the field as a file.
+    /// Returns shorter text, which is the field's to take.
+    fn attach_pasted(
+        &mut self,
+        item: &ClipboardItem,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let (mut paths, mut pictures, mut texts) = (Vec::new(), Vec::new(), Vec::new());
         // Text copied along with a picture is still pasted as text.
-        let mut written = false;
-        for entry in cx
-            .read_from_clipboard()
+        let mut written = None;
+        // Files come with their paths written out as text too, which is no text of the user's.
+        let files = item
+            .entries()
             .iter()
-            .flat_map(gpui::ClipboardItem::entries)
-        {
+            .any(|entry| matches!(entry, ClipboardEntry::ExternalPaths(_)));
+        for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(image) => pictures.push(image.bytes.clone()),
-                ClipboardEntry::ExternalPaths(files) => paths.extend(files.paths().iter().cloned()),
-                // A file copied in a file manager comes as its address.
+                ClipboardEntry::ExternalPaths(copied) => {
+                    paths.extend(copied.paths().iter().cloned());
+                }
+                ClipboardEntry::String(_) if files => {}
+                // A file copied in a file manager can come as its address.
                 ClipboardEntry::String(text) => {
                     let copied = copied_files(text.text());
                     if copied.is_empty() && is_long_paste(text.text()) {
                         texts.push(text.text().to_owned());
-                    } else {
-                        written |= copied.is_empty() && !text.text().trim().is_empty();
+                    } else if copied.is_empty() && !text.text().trim().is_empty() {
+                        written = Some(text.text().to_owned());
                     }
                     paths.extend(copied);
                 }
             }
         }
         if paths.is_empty() && pictures.is_empty() && texts.is_empty() {
-            return false;
+            return written;
         }
         let paths: Vec<String> = paths
             .iter()
@@ -543,7 +577,7 @@ impl Composer {
             },
             cx,
         );
-        !written
+        written
     }
 }
 

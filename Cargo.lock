@@ -5137,6 +5137,7 @@ dependencies = [
  "lru",
  "nnnoiseless",
  "patchwork-client",
+ "patchwork-clipboard",
  "patchwork-domain",
  "patchwork-services",
  "patchwork-startup",
@@ -5181,6 +5182,20 @@ dependencies = [
  "ureq 3.6.0",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "patchwork-clipboard"
+version = "26.12.79"
+dependencies = [
+ "futures",
+ "gpui",
+ "log",
+ "rustix",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "x11rb",
 ]
 
 [[package]]
@@ -5316,6 +5331,7 @@ dependencies = [
  "log",
  "lru",
  "miniz_oxide 0.8.9",
+ "patchwork-clipboard",
  "patchwork-domain",
  "pulldown-cmark",
  "quilt",
@@ -5815,6 +5831,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "patchwork-clipboard",
  "raw-window-handle",
  "regex",
  "ropey",

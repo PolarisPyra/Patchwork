@@ -1429,7 +1429,7 @@ impl Orchestrator {
             let page = page.clone();
             let id = id.clone();
             menu.item(PopupMenuItem::new("Copy task").on_click(move |_, _, cx| {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                patchwork_clipboard::write_text(text.clone(), cx);
             }))
             .item(
                 PopupMenuItem::new("Duplicate as draft").on_click(move |_, _, cx| {

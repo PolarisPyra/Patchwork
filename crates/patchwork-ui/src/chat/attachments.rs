@@ -555,7 +555,7 @@ fn copy_image(
             .background_spawn(async move { clipboard_png(&image) })
             .await;
         if let Some(image) = png {
-            cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image)));
+            cx.update(|cx| patchwork_clipboard::write(gpui::ClipboardItem::new_image(&image), cx));
         } else {
             let _ = handle.update(cx, |_, window, cx| {
                 push_toast(Toast::error("Couldn't copy the image"), window, cx);

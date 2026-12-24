@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use gpui::{ClipboardItem, EntityInputHandler, Window, point, prelude::*, px};
+use gpui::{EntityInputHandler, Window, point, prelude::*, px};
 use super::field::{
     Arrow, Backspace, BackspaceEmpty, Bottom, Copy, CtrlSubmit, Cut, Delete, DeleteWordLeft,
     DeleteWordRight, Down, Edge, End, Home, Left, Newline, PageDown, PageUp, Paste, PastePlain,
@@ -412,27 +412,49 @@ impl TextArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.insert_pasted(&text, window, cx);
-        }
+        self.paste_with(window, cx, |text| text);
     }
 
     pub fn paste_as_code_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        self.paste_with(window, cx, |text| {
             let normalized = text.replace("\r\n", "\n");
             let trimmed = normalized.trim_end_matches('\n');
-            let fenced = format!("```\n{trimmed}\n```");
-            self.insert_pasted(&fenced, window, cx);
-        }
+            format!("```\n{trimmed}\n```")
+        });
+    }
+
+    /// Pastes the clipboard's text, as `shape` makes it, once it arrives. A paste that arrives
+    /// after the field lost focus or the selection moved is dropped, as it would land somewhere
+    /// the user no longer means.
+    fn paste_with(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        shape: impl FnOnce(String) -> String + 'static,
+    ) {
+        let read = patchwork_clipboard::read_text(cx);
+        let at = self.paste_target();
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(text) = read.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.focus.is_focused(window) && this.paste_target() == at {
+                    this.insert_pasted(&shape(text), window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Where a paste would land: the selection, and the text's length as a cheap sign of an edit.
+    /// A paste read before an edit or a move no longer lands where it was meant to.
+    pub fn paste_target(&self) -> (Range<usize>, usize) {
+        (self.selected.clone(), self.content.len())
     }
 
     /// Puts pasted `text` in place of the selection, as one undo step of its own.
-    pub(crate) fn insert_pasted(
-        &mut self,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn insert_pasted(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.replace("\r\n", "\n");
         // A one-line field has no line to break, and a token copied with its line end is not
         // the token.
@@ -454,17 +476,13 @@ impl TextArea {
         }
         // A masked field's text stays in it, as its menu says.
         if !self.masked {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected.clone()].to_string(),
-            ));
+            patchwork_clipboard::write_text(self.content[self.selected.clone()].to_string(), cx);
         }
     }
 
     pub(crate) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected.is_empty() && !self.masked {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected.clone()].to_string(),
-            ));
+            patchwork_clipboard::write_text(self.content[self.selected.clone()].to_string(), cx);
             self.history.typing_at = None;
             self.replace_text_in_range(None, "", window, cx);
         }
