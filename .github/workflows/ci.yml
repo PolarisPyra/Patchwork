@@ -1,6 +1,6 @@
 name: CI
 
-# Checks every PR, every push to main or hotfix/**, a run started by hand and a weekly run on main. Jobs run in
+# Checks every PR, every push to main, hotfix/** or preview/**, a run started by hand and a weekly run on main. Jobs run in
 # parallel and skip unchanged areas on PRs so feedback is fast:
 #
 #   changes ─┬─► fmt            (rustfmt)
@@ -19,7 +19,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, "hotfix/**"]
+    branches: [main, "hotfix/**", "preview/**"]
     paths-ignore: ["site/**", "**.md"]
   workflow_dispatch:
   schedule:

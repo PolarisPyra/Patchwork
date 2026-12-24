@@ -17,9 +17,11 @@ pub enum UpdateChannel {
     /// Weekly releases, such as `26.12.67`.
     #[default]
     Stable,
-    /// Builds of `main` cut on request, such as `26.12.67-pre.2`.
+    /// Release candidates for Stable, cut weekly from Nightly onto a frozen branch that only takes
+    /// backported fixes, such as `26.12.67-pre.2`.
     Preview,
-    /// Daily builds of `main`, such as `26.12.67-nightly.20261218.560`.
+    /// A build of every merge to `main`, such as `26.12.68-nightly.20261218.560`. Nightlies carry
+    /// the version after the newest preview's, so they stay ahead of Preview.
     Nightly,
 }
 

@@ -31,9 +31,10 @@ Run all Git commands from the repository root.
 
 ## Releases
 
-The release workflow (`.github/workflows/release.yml`) handles Stable, Preview, Nightly, post-stable hotfixes, and withdrawals, and `.github/workflows/hotfix.yml` prepares hotfix branches from merged fixes on `main`:
+Builds move Nightly → Preview → Stable as a weekly release train. Nightly builds automatically on every merge to `main`. Every Monday (03:13 UTC) Preview is cut from the commit Nightly is on: it takes the next version, ships as `YY.M.N-pre.1` and opens a frozen `preview/YY.M.N` branch. That branch only takes backported fixes, and each one ships as the next `-pre.K`. Stable is run by hand and promotes the newest Preview under the version it was cut as. The release workflow (`.github/workflows/release.yml`) handles Stable, Preview, Nightly, post-stable hotfixes, and withdrawals, and `.github/workflows/hotfix.yml` backports merged fixes on `main` to a hotfix or preview branch:
 
-- Preview from `main`: `gh workflow run release.yml -f mode=preview`
+- Cut a Preview now, from Nightly's commit: `gh workflow run release.yml -f mode=preview`
+- Backport a fix to the current Preview: `gh workflow run hotfix.yml -f to=preview -f commits=<pr-or-sha>`
 - Stable from newest preview: `gh workflow run release.yml`
 - Stable directly from `main`: `gh workflow run release.yml -f mode=release -f source=branch`
 - Nightly from `main`: `gh workflow run release.yml -f mode=nightly`
