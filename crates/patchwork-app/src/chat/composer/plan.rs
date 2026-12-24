@@ -5,13 +5,13 @@
 //! while it waits to be resumed, and the replies that resume it show it until the agent writes a
 //! new one.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::ScrollableElement as _;
 use gpui::{AnyElement, Role, SharedString, deferred, div, prelude::*, px, relative};
-use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_ui::icons::{IconName, Spinner, icon};
 use patchwork_ui::text::markdown::markdown;
@@ -22,9 +22,16 @@ use super::draft::Composer;
 /// How long a finished plan stays before it folds away.
 const FOLD_MS: u64 = 1200;
 
-/// The tasks button's own state, kept on the composer.
+/// The tasks button's own state for each chat, kept on the composer, so opening or closing one
+/// chat's tasks leaves the others as they were.
 #[derive(Debug, Default)]
 pub(crate) struct PlanState {
+    chats: HashMap<String, ChatPlan>,
+}
+
+/// The tasks button's state in one chat.
+#[derive(Debug, Default)]
+struct ChatPlan {
     /// The user expanded the checklist.
     open: bool,
     /// The reply whose plan the button shows.
@@ -53,6 +60,8 @@ fn turn_plan(chat: &Chat) -> Option<(&Message, bool)> {
 /// The turn's plan, as the button takes it.
 #[derive(Debug)]
 pub(super) struct TurnPlan {
+    /// The chat it is in.
+    chat_id: String,
     /// The reply that holds it.
     id: String,
     steps: Vec<PlanStep>,
@@ -64,6 +73,7 @@ impl TurnPlan {
     /// The plan of `chat`'s current turn, if it has one.
     pub(super) fn of(chat: &Chat) -> Option<Self> {
         turn_plan(chat).map(|(holder, live)| Self {
+            chat_id: chat.id.clone(),
             id: holder.id.clone(),
             steps: holder.plan.clone(),
             live,
@@ -90,34 +100,41 @@ impl Composer {
     /// The steps the button shows. A finished plan, or one whose turn ended, stays a moment, then
     /// folds away; a new plan brings it back. Plans that ended before the chat was opened are not
     /// shown.
-    fn plan_steps(&mut self, plan: Option<TurnPlan>, cx: &mut Context<Self>) -> Vec<PlanStep> {
-        let Some(TurnPlan { id, steps, live }) = plan else {
-            return Vec::new();
-        };
-        if live && self.plan.shown.as_deref() != Some(id.as_str()) {
-            self.plan.shown = Some(id.clone());
-            self.plan.folded = None;
+    fn plan_steps(&mut self, plan: TurnPlan, cx: &mut Context<Self>) -> Vec<PlanStep> {
+        let TurnPlan {
+            chat_id,
+            id,
+            steps,
+            live,
+        } = plan;
+        let state = self.plan.chats.entry(chat_id.clone()).or_default();
+        if live && state.shown.as_deref() != Some(id.as_str()) {
+            state.shown = Some(id.clone());
+            state.folded = None;
         }
-        if self.plan.shown.as_deref() != Some(id.as_str()) {
+        if state.shown.as_deref() != Some(id.as_str()) {
             return Vec::new();
         }
         let key = steps_key(&steps);
         let over = !live || steps.iter().all(|s| s.status == StepStatus::Done);
-        if !over || AppState::get(cx).settings.keep_tasks_open {
-            self.plan.folded = None;
+        if !over {
+            state.folded = None;
             return steps;
         }
-        if self.plan.folded.as_deref() == Some(key.as_str()) {
+        if state.folded.as_deref() == Some(key.as_str()) {
             return Vec::new();
         }
-        if self.plan.fold_queued.as_deref() != Some(key.as_str()) {
-            self.plan.fold_queued = Some(key.clone());
+        if state.fold_queued.as_deref() != Some(key.as_str()) {
+            state.fold_queued = Some(key.clone());
             patchwork_ui::tasks::after(cx, Duration::from_millis(FOLD_MS), move |this, cx| {
-                if this.plan.fold_queued.as_deref() == Some(key.as_str())
-                    && this.plan.shown.as_deref() == Some(id.as_str())
+                let Some(state) = this.plan.chats.get_mut(&chat_id) else {
+                    return;
+                };
+                if state.fold_queued.as_deref() == Some(key.as_str())
+                    && state.shown.as_deref() == Some(id.as_str())
                 {
-                    this.plan.folded = Some(key);
-                    this.plan.open = false;
+                    state.folded = Some(key);
+                    state.open = false;
                     cx.notify();
                 }
             });
@@ -133,13 +150,19 @@ impl Composer {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
+        let Some(plan) = plan else {
+            return (None, None);
+        };
+        let chat_id = plan.chat_id.clone();
         let steps = self.plan_steps(plan, cx);
+        let Some(state) = self.plan.chats.get_mut(&chat_id) else {
+            return (None, None);
+        };
         if steps.is_empty() {
-            self.plan.open = false;
+            state.open = false;
             return (None, None);
         }
-        let pinned = AppState::get(cx).settings.keep_tasks_open;
-        let open = self.plan.open || pinned;
+        let open = state.open;
         let done = done_count(&steps);
         let label = format!("Tasks {done} of {} done", steps.len());
         let button = patchwork_ui::button("plan-steps")
@@ -161,12 +184,12 @@ impl Composer {
                     .child(icon(IconName::ListChecks, 13.).flex_none())
                     .child(format!("{done}/{}", steps.len())),
             );
-        let button = button.when(!pinned, |button| {
-            button.on_click(cx.listener(|this, _, _, cx| {
-                this.plan.open = !this.plan.open;
+        let button = button.on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(state) = this.plan.chats.get_mut(&chat_id) {
+                state.open = !state.open;
                 cx.notify();
-            }))
-        });
+            }
+        }));
         let body = open.then(|| plan_overlay(&steps, t).into_any_element());
         (Some(button.into_any_element()), body)
     }
