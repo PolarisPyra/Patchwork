@@ -8,7 +8,12 @@
 
 // Rust guideline compliant 2026-10-09
 
-use std::{cell::RefCell, fmt, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    fmt,
+    rc::Rc,
+    time::Instant,
+};
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, DispatchPhase, Element, ElementId, GlobalElementId,
@@ -20,6 +25,21 @@ use super::{ScrollbarHandle, max_scroll};
 
 /// Called after a wheel turn moved the area.
 type OnScroll = Rc<dyn Fn(&mut Window, &mut App)>;
+
+thread_local! {
+    /// When a wheel turn last moved one of these areas.
+    static LAST_TURN: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// When a wheel turn last moved a [`ScrollWheel`] area.
+///
+/// An area takes its turn before the listeners painted after it see it, so a scrollbar over
+/// the area reads this, with the pointer's place, to tell the user's scroll from the area
+/// moving by itself.
+#[must_use]
+pub fn last_wheel_turn() -> Option<Instant> {
+    LAST_TURN.with(Cell::get)
+}
 
 /// A scroll area's wheel handling: it takes a vertical wheel turn while it can move that way.
 ///
@@ -196,6 +216,7 @@ impl Element for ScrollWheel {
             };
             cx.stop_propagation();
             if next != offset {
+                LAST_TURN.with(|turn| turn.set(Some(Instant::now())));
                 handle.set_offset(next);
                 cx.notify(view);
                 if let Some(handler) = &on_scroll {

@@ -15,7 +15,7 @@ use quilt_seam::{Visibility, WidthAnimation};
 
 /// A scrollbar's state, shared by its listeners and its next frame.
 #[derive(Debug, Clone)]
-pub(super) struct ScrollbarState(Rc<Cell<Inner>>);
+pub(super) struct ScrollbarState(Rc<Cell<Inner>>, Rc<Cell<Option<Instant>>>);
 
 /// One frame's copy of a scrollbar's state.
 #[derive(Debug, Clone, Copy)]
@@ -51,21 +51,24 @@ pub(super) struct Inner {
 impl Default for ScrollbarState {
     fn default() -> Self {
         let now = Instant::now();
-        Self(Rc::new(Cell::new(Inner {
-            hovered_axis: None,
-            hovered_on_thumb: None,
-            dragged_axis: None,
-            drag_pos: point(px(0.), px(0.)),
-            last_scroll_offset: point(px(0.), px(0.)),
-            last_scroll_time: None,
-            last_update: now,
-            drag_update_scheduled: false,
-            drag_update_generation: 0,
-            idle_timer_scheduled: false,
-            visibility: Visibility::hidden(now),
-            vertical_width: WidthAnimation::new(now),
-            horizontal_width: WidthAnimation::new(now),
-        })))
+        Self(
+            Rc::new(Cell::new(Inner {
+                hovered_axis: None,
+                hovered_on_thumb: None,
+                dragged_axis: None,
+                drag_pos: point(px(0.), px(0.)),
+                last_scroll_offset: point(px(0.), px(0.)),
+                last_scroll_time: None,
+                last_update: now,
+                drag_update_scheduled: false,
+                drag_update_generation: 0,
+                idle_timer_scheduled: false,
+                visibility: Visibility::hidden(now),
+                vertical_width: WidthAnimation::new(now),
+                horizontal_width: WidthAnimation::new(now),
+            })),
+            Rc::default(),
+        )
     }
 }
 
@@ -73,6 +76,16 @@ impl ScrollbarState {
     /// The state now.
     pub fn get(&self) -> Inner {
         self.0.get()
+    }
+
+    /// When a wheel turn over the area last came.
+    pub fn wheel_time(&self) -> Option<Instant> {
+        self.1.get()
+    }
+
+    /// A wheel turn came over the area now.
+    pub fn wheel_turned(&self) {
+        self.1.set(Some(Instant::now()));
     }
 
     /// Replaces the state.
