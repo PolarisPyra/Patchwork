@@ -611,7 +611,13 @@ pub fn transcript(
                         // The whole chat, which Ctrl+A selects.
                         .child(patchwork_ui::text::selection::whole_chat()),
                 )
-                // No scrollbar: the turn rail beside the transcript shows where the chat is.
+                // A thin bar at the edge, read from every row's measured height. It shows only
+                // while the user scrolls, not while the chat follows a reply coming in.
+                .child(
+                    quilt::Scrollbar::new(&list)
+                        .id("transcript-scrollbar")
+                        .user_scroll_only(),
+                )
                 .context_menu({
                     let composer = pane.is_none().then(|| w.composer.clone());
                     move |menu, window, cx| text_menu(menu, composer.clone(), window, cx)

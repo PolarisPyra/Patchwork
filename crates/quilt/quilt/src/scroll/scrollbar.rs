@@ -38,6 +38,9 @@ const THUMB_INSET: Pixels = px(3.);
 const RADIUS_FULL: Pixels = px(9999.);
 /// The most times a second a drag redraws the view.
 const MAX_FPS: f64 = 120.;
+/// How long after a wheel turn the area moving still counts as the user's scroll, which covers
+/// a smooth scroll easing to its stop.
+const USER_SCROLL: Duration = Duration::from_millis(400);
 
 /// Whether the platform is a phone, where the resting thumb is fully round.
 const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
@@ -50,6 +53,8 @@ pub struct Scrollbar {
     id: ElementId,
     handle: Rc<dyn ScrollbarHandle>,
     axis: ScrollbarAxis,
+    /// Whether only the user's own scrolling shows it, not the area moving by itself.
+    user_scroll_only: bool,
 }
 
 impl fmt::Debug for Scrollbar {
@@ -57,6 +62,7 @@ impl fmt::Debug for Scrollbar {
         f.debug_struct("Scrollbar")
             .field("id", &self.id)
             .field("axis", &self.axis)
+            .field("user_scroll_only", &self.user_scroll_only)
             .finish_non_exhaustive()
     }
 }
@@ -68,6 +74,7 @@ impl Scrollbar {
             id: "scrollbar".into(),
             handle: Rc::new(handle.clone()),
             axis: ScrollbarAxis::Vertical,
+            user_scroll_only: false,
         }
     }
 
@@ -77,6 +84,7 @@ impl Scrollbar {
             id: "scrollbar".into(),
             handle,
             axis: ScrollbarAxis::Vertical,
+            user_scroll_only: false,
         }
     }
 
@@ -91,6 +99,14 @@ impl Scrollbar {
     #[must_use]
     pub fn axis(mut self, axis: impl Into<ScrollbarAxis>) -> Self {
         self.axis = axis.into();
+        self
+    }
+
+    /// Shows it only while the user scrolls, with the wheel or by its thumb, and not when the
+    /// area moves by itself, as one following new content does.
+    #[must_use]
+    pub fn user_scroll_only(mut self) -> Self {
+        self.user_scroll_only = true;
         self
     }
 }
@@ -229,7 +245,21 @@ impl Element for Scrollbar {
         let mut inner = state.get();
         let offset = self.handle.offset();
         if offset != inner.last_scroll_offset {
-            inner = inner.with_last_scroll(offset, Some(now));
+            let recent = |at: Instant| now.saturating_duration_since(at) < USER_SCROLL;
+            // A ScrollWheel area takes its turn before this bar's listener sees it, so a turn
+            // there counts when the pointer is over this bar's area.
+            let wheel_here = quilt_seam::last_wheel_turn().is_some_and(recent)
+                && hitbox.bounds.contains(&window.mouse_position());
+            let by_user = !self.user_scroll_only
+                || inner.dragged_axis.is_some()
+                || wheel_here
+                || state.wheel_time().is_some_and(recent);
+            let time = if by_user {
+                Some(now)
+            } else {
+                inner.last_scroll_time
+            };
+            inner = inner.with_last_scroll(offset, time);
         }
         let hovered = inner.hovered_axis.is_some() || inner.hovered_on_thumb.is_some();
         let dragging = inner.dragged_axis.is_some();

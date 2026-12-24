@@ -14,4 +14,4 @@ pub use motion::{
     SCROLLBAR_ENTER, SCROLLBAR_EXIT, SCROLLBAR_EXPAND, SCROLLBAR_IDLE, ScrollbarEntrance,
     ScrollbarMode, Visibility, VisibilitySample, WidthAnimation, ease_in_cubic, ease_out_cubic,
 };
-pub use wheel::{ScrollWheel, sideways_wheel, takes_wheel};
+pub use wheel::{ScrollWheel, last_wheel_turn, sideways_wheel, takes_wheel};

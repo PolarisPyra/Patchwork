@@ -22,6 +22,7 @@ pub use popover::{POPOVER_PAD, POPOVER_ROW, POPOVER_WIDTH, PopoverRoom, place_po
 pub use scroll::{
     SCROLLBAR_ENTER, SCROLLBAR_EXIT, SCROLLBAR_EXPAND, SCROLLBAR_IDLE, ScrollWheel, ScrollbarAxis,
     ScrollbarEntrance, ScrollbarHandle, ScrollbarMode, ThumbGeometry, Visibility, VisibilitySample,
-    WidthAnimation, ease_in_cubic, ease_out_cubic, max_scroll, sideways_wheel, takes_wheel,
+    WidthAnimation, ease_in_cubic, ease_out_cubic, last_wheel_turn, max_scroll, sideways_wheel,
+    takes_wheel,
 };
 pub use tooltip::{TOOLTIP_DELAY, TooltipContent, TooltipState};

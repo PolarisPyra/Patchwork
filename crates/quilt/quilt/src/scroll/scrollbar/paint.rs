@@ -52,6 +52,11 @@ impl Scrollbar {
             let state = state.clone();
             let handle = Rc::clone(&self.handle);
             move |event: &ScrollEvent, phase, _, cx| {
+                if phase.bubble() && hitbox_bounds.contains(&event.position) {
+                    // The area may move on this turn after this sees it; the next frame takes
+                    // that as the user's scroll.
+                    state.wheel_turned();
+                }
                 if phase.bubble()
                     && hitbox_bounds.contains(&event.position)
                     && handle.offset() != state.get().last_scroll_offset
