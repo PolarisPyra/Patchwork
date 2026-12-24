@@ -52,6 +52,7 @@ chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 futures = { workspace = true, default-features = true }
 gpui.workspace = true
+patchwork-clipboard.workspace = true
 gpui_platform.workspace = true
 quilt-base.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "webp"] }

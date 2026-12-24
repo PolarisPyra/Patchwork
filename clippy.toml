@@ -15,4 +15,11 @@ disallowed-methods = [
     # A console program Patchwork starts on Windows flashes a terminal window unless started with
     # CREATE_NO_WINDOW, which these constructors apply.
     { path = "std::process::Command::new", reason = "make commands with `patchwork_runtime::platform::command` or `host_command`, which start without a console window on Windows" },
+    # gpui's Linux clipboard needs a focused window to copy and blocks the window while it pastes;
+    # Patchwork's serves both from a thread of its own.
+    { path = "gpui::App::write_to_clipboard", reason = "copy with `patchwork_clipboard::write` or `write_text`" },
+    { path = "gpui::App::read_from_clipboard", reason = "paste with `patchwork_clipboard::read` or `read_text`, which don't block the window" },
+    { path = "gpui::App::read_from_clipboard_async", reason = "paste with `patchwork_clipboard::read` or `read_text`" },
+    { path = "gpui::App::write_to_primary", reason = "use `patchwork_clipboard::write_primary`" },
+    { path = "gpui::App::read_from_primary", reason = "use `patchwork_clipboard::read_primary`, which doesn't block the window" },
 ]

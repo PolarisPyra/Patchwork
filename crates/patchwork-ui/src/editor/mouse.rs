@@ -222,13 +222,25 @@ impl TextArea {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(text) = from_primary(cx) else {
-            return;
-        };
-        window.focus(&self.focus, cx);
-        self.move_to(self.offset_at(event.position), window, cx);
-        self.insert_pasted(&text, window, cx);
+        let read = from_primary(cx);
+        let offset = self.offset_at(event.position);
+        let at = self.paste_target();
         cx.stop_propagation();
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(text) = read.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Typed into meanwhile, the place the click meant has moved.
+                if this.paste_target() != at {
+                    return;
+                }
+                window.focus(&this.focus, cx);
+                this.move_to(offset, window, cx);
+                this.insert_pasted(&text, window, cx);
+            });
+        })
+        .detach();
     }
 
     /// A right click: the caret moves there unless it is on the selection, and the field takes

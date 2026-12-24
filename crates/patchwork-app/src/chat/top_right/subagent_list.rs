@@ -444,9 +444,7 @@ fn review_actions(chat: &Chat, agents: &[&ToolCall], cx: &Context<Workspace>) ->
                         })
                         .collect::<Vec<_>>();
                     if !reports.is_empty() {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            reports.join("\n\n"),
-                        ));
+                        patchwork_clipboard::write_text(reports.join("\n\n"), cx);
                     }
                 });
             })

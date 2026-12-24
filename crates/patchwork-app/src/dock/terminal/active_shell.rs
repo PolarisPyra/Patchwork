@@ -188,9 +188,10 @@ impl Dock {
                         window.focus(&this.term_focus, cx);
                         if this.report_mouse(Mouse::Press(1), e.position, e.modifiers, &metrics) {
                             this.mouse_held = Some(1);
-                        } else if let Some(text) = from_primary(cx) {
+                        } else {
                             // A middle click pastes the primary selection, as in xterm.
-                            this.paste_text(&text, window, cx);
+                            let read = from_primary(cx);
+                            this.paste_when(read, window, cx);
                         }
                     }
                 }),

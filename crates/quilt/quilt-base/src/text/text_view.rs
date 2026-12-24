@@ -1041,7 +1041,7 @@ impl Element for TextView {
                     cx.propagate();
                     return;
                 }
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                patchwork_clipboard::write_text(text, cx);
             })
             .on_action(window.listener_for(&state, TextViewState::on_action_select_all))
             .map(|this| {

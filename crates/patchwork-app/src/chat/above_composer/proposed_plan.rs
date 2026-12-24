@@ -11,8 +11,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui::{
-    Anchor, ClipboardItem, Div, FontWeight, SharedString, div, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    Anchor, Div, FontWeight, SharedString, div, linear_color_stop, linear_gradient, prelude::*, px,
 };
 
 use patchwork_ui::text::markdown::markdown;
@@ -209,7 +208,7 @@ fn plan_menu(title: String, text: String, cx: &Context<Workspace>) -> Vec<Choice
             } else {
                 copy.clone()
             };
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            patchwork_clipboard::write_text(text, cx);
         })
         .icon(IconName::Copy),
         Choice::new("Download as Markdown…", move |_, cx| {

@@ -707,7 +707,7 @@ fn text_menu(
         .on_click(|_, window, cx| {
             let text = TextSelection::selected_text(window, cx).trim().to_owned();
             if !text.is_empty() {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                patchwork_clipboard::write_text(text, cx);
             }
         }),
     );

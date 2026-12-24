@@ -1,6 +1,6 @@
 use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::{ClipboardItem, Div, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Div, Role, SharedString, Stateful, div, prelude::*, px};
 use patchwork_services::git::warning_message;
 use patchwork_ui::{Theme, fs_sm};
 
@@ -36,7 +36,7 @@ pub(crate) fn git_warning(id: &'static str, detail: String, t: &Theme) -> Statef
                         .small()
                         .label("Copy details")
                         .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(detail.clone()));
+                            patchwork_clipboard::write_text(detail.clone(), cx);
                         }),
                 ),
         )

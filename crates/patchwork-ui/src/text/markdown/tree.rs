@@ -10,8 +10,8 @@ use quilt::menu::{ContextMenuExt as _, PopupMenuItem};
 use quilt::{h_flex, v_flex};
 use quilt::Sizable as _;
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, Entity, FontWeight, Pixels, Role, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    AnyElement, App, ElementId, Entity, FontWeight, Pixels, Role, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 use crate::icons::{IconName, icon};
 use crate::{
@@ -479,9 +479,7 @@ impl TreeView {
                                     .icon(IconName::Copy)
                                     .accessibility_label("Copy path")
                                     .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            path.to_string(),
-                                        ));
+                                        patchwork_clipboard::write_text(path.to_string(), cx);
                                     }),
                             )
                             .child(
@@ -654,14 +652,14 @@ impl Render for TreeView {
                         PopupMenuItem::new("Copy path")
                             .icon(IconName::Copy)
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(path.to_string()));
+                                patchwork_clipboard::write_text(path.to_string(), cx);
                             }),
                     )
                     .item(
                         PopupMenuItem::new("Copy name")
                             .icon(IconName::File)
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(name.to_string()));
+                                patchwork_clipboard::write_text(name.to_string(), cx);
                             }),
                     )
                     .separator()
@@ -669,9 +667,7 @@ impl Render for TreeView {
                         PopupMenuItem::new("Copy tree")
                             .icon(IconName::Code)
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    tree_source.to_string(),
-                                ));
+                                patchwork_clipboard::write_text(tree_source.to_string(), cx);
                             }),
                     )
                 })

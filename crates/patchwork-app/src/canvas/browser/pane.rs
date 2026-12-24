@@ -79,12 +79,10 @@ impl Shown {
         drop(self);
     }
 
-    /// Lets the page paste what was copied elsewhere.
+    /// Lets the page paste `text`, copied elsewhere.
     #[cfg(target_os = "linux")]
-    pub(super) fn offer_copied(&self, cx: &App) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|copied| copied.text()) {
-            self.display.offer(text);
-        }
+    pub(super) fn offer_copied(&self, text: String) {
+        self.display.offer(text);
     }
 
     /// Puts what the browser changed in the pane on the screen.

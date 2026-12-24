@@ -33,9 +33,14 @@ impl BrowserPane {
         let shortcut = stroke.modifiers.secondary(cx) && !stroke.modifiers.alt;
         match stroke.key.as_str() {
             "v" if shortcut => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.send(live::Input::Text(text));
-                }
+                let read = patchwork_clipboard::read_text(cx);
+                cx.spawn(async move |this, cx| {
+                    let Some(text) = read.await else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, _| this.send(live::Input::Text(text)));
+                })
+                .detach();
             }
             "c" if shortcut => self.send(live::Input::Copy),
             key => {

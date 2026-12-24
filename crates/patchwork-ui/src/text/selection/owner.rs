@@ -2,7 +2,7 @@
 //! primary selection a middle click pastes.
 
 use quilt_base::TextSelection;
-use gpui::{App, EntityId};
+use gpui::{App, EntityId, Task};
 
 /// Which selection is the latest: only one is kept at a time, so Ctrl+C copies the one last made.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,21 +40,12 @@ pub fn owner(cx: &App) -> Owner {
 
 /// Puts `text` in the primary selection, which a middle click pastes, where the system has one.
 pub fn to_primary(text: &str, cx: &mut App) {
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if !text.is_empty() {
-        cx.write_to_primary(gpui::ClipboardItem::new_string(text.to_string()));
+        patchwork_clipboard::write_primary(text, cx);
     }
-    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-    let _ = (text, cx);
 }
 
-/// The text in the primary selection, where the system has one.
-pub fn from_primary(cx: &mut App) -> Option<String> {
-    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-    return cx.read_from_primary().and_then(|item| item.text());
-    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-    {
-        let _ = cx;
-        None
-    }
+/// The text in the primary selection once it arrives, where the system has one.
+pub fn from_primary(cx: &mut App) -> Task<Option<String>> {
+    patchwork_clipboard::read_primary(cx)
 }

@@ -2,9 +2,9 @@
 use crate::input::Copy;
 use crate::{StyledExt, TextSelectionLayer};
 use gpui::{
-    Action, AnyElement, AnyView, App, AppContext, ClipboardItem, Context, Div, Entity, Global,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, Stateful, StyleRefinement,
-    Styled, Subscription, Window, actions, div, prelude::FluentBuilder as _,
+    Action, AnyElement, AnyView, App, AppContext, Context, Div, Entity, Global, InteractiveElement,
+    IntoElement, KeyBinding, ParentElement, Render, Stateful, StyleRefinement, Styled,
+    Subscription, Window, actions, div, prelude::FluentBuilder as _,
 };
 use std::{any::TypeId, rc::Rc};
 
@@ -283,7 +283,7 @@ impl Root {
             cx.propagate();
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        patchwork_clipboard::write_text(text, cx);
     }
 }
 impl Styled for Root {

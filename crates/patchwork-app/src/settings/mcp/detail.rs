@@ -401,7 +401,7 @@ pub fn render(
                 .icon(IconName::Copy)
                 .accessibility_label("Copy server diagnostics")
                 .on_click(cx.listener(move |d, _, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(diagnostics.clone()));
+                    patchwork_clipboard::write_text(diagnostics.clone(), cx);
                     d.mcp.notice = Some("Copied server diagnostics".into());
                     cx.notify();
                 })),

@@ -3,8 +3,8 @@
 use std::time::Instant;
 
 use gpui::{
-    App, ClipboardItem, KeyDownEvent, Keystroke, Modifiers, Pixels, Point, PromptLevel,
-    ScrollEvent, Window, prelude::*, px,
+    App, KeyDownEvent, Keystroke, Modifiers, Pixels, Point, PromptLevel, ScrollEvent, Task, Window,
+    prelude::*, px,
 };
 
 use crate::dock::Dock;
@@ -97,14 +97,29 @@ impl Dock {
         let Some(text) = self.selected_output() else {
             return false;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        patchwork_clipboard::write_text(text, cx);
         true
     }
 
     pub(crate) fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-            self.paste_text(&text, window, cx);
-        }
+        let read = patchwork_clipboard::read_text(cx);
+        self.paste_when(read, window, cx);
+    }
+
+    /// Pastes the text `read` brings once it arrives.
+    pub(crate) fn paste_when(
+        &mut self,
+        read: Task<Option<String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(text) = read.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.paste_text(&text, window, cx));
+        })
+        .detach();
     }
 
     /// Pastes `text` into the shell. A line copied with its line end would run as soon as it
@@ -231,9 +246,8 @@ impl Dock {
         }
         // Shift+Insert pastes the primary selection, as in xterm.
         if ks.key == "insert" && m.shift && !m.control && !m.alt && !m.platform {
-            if let Some(text) = from_primary(cx) {
-                self.paste_text(&text, window, cx);
-            }
+            let read = from_primary(cx);
+            self.paste_when(read, window, cx);
             cx.stop_propagation();
             return;
         }

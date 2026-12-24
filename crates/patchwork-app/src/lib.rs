@@ -582,6 +582,7 @@ pub fn run() -> i32 {
     mark(Event::Assets);
     app.run(move |cx: &mut App| {
         mark(Event::Run);
+        patchwork_clipboard::init(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

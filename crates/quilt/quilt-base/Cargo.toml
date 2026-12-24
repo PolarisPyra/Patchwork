@@ -14,6 +14,7 @@ inspector = ["gpui_macros/inspector", "gpui/inspector"]
 
 [dependencies]
 gpui.workspace = true
+patchwork-clipboard.workspace = true
 gpui_macros = { version = "=0.3.0", package = "gpui-macros" }
 sum-tree = { version = "=0.3.0", package = "gpui_sum_tree" }
 aho-corasick = "1.1.3"

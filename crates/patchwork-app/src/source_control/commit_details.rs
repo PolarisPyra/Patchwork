@@ -2,7 +2,7 @@
 
 use quilt::Sizable as _;
 use patchwork_ui::icons::Spinner;
-use gpui::{AnyElement, ClipboardItem, Role, SharedString, WeakEntity, div, prelude::*, px};
+use gpui::{AnyElement, Role, SharedString, WeakEntity, div, prelude::*, px};
 use patchwork_client::local::core::source_control::{FileRevision, GitCommit, RepoAction};
 
 use super::header_menu::{Ask, item};
@@ -85,11 +85,11 @@ pub(super) fn commit_items(
         PopupMenuItem::separator(),
         PopupMenuItem::new("Copy hash")
             .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copy_hash.clone()));
+                patchwork_clipboard::write_text(copy_hash.clone(), cx);
             })
             .icon(IconName::Copy),
         PopupMenuItem::new("Copy message").on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copy_subject.clone()));
+            patchwork_clipboard::write_text(copy_subject.clone(), cx);
         }),
     ]
 }

@@ -20,6 +20,7 @@ members = [
   "crates/patchwork-socket",
   "crates/patchwork-storage",
   "crates/patchwork-webview",
+  "crates/patchwork-clipboard",
 ]
 # A bare `cargo run` or `cargo build` is for the app.
 default-members = ["apps/desktop"]
@@ -50,6 +51,7 @@ patchwork-storage = { path = "crates/patchwork-storage" }
 patchwork-protocol = { path = "crates/patchwork-protocol" }
 patchwork-socket = { path = "crates/patchwork-socket" }
 patchwork-webview = { path = "crates/patchwork-webview" }
+patchwork-clipboard = { path = "crates/patchwork-clipboard" }
 patchwork-ui = { path = "crates/patchwork-ui", default-features = false }
 quilt = { path = "crates/quilt/quilt", default-features = false }
 quilt-seam = { path = "crates/quilt/quilt-seam", default-features = false }
@@ -140,6 +142,7 @@ vt100 = { version = "0.16", default-features = false }
 wayland-backend = { version = "0.3", default-features = false }
 wayland-client = { version = "0.31", default-features = false }
 wayland-protocols = { version = "0.32", default-features = false }
+wayland-protocols-wlr = { version = "0.3", default-features = false }
 webview2-com = "0.39"
 win32job = { version = "2", default-features = false }
 # The release gpui builds, as the window hands its surfaces over as types of it.

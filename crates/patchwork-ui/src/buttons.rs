@@ -4,7 +4,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, ClipboardItem, ElementId, SharedString, Window, prelude::*};
+use gpui::{App, ElementId, SharedString, Window, prelude::*};
 use quilt::{Button, ButtonVariants as _, Sizable, Size};
 
 use crate::icons::IconName;
@@ -152,7 +152,7 @@ impl RenderOnce for Clipboard {
                     let text = value_fn
                         .as_ref()
                         .map_or_else(|| value.clone(), |f| f(window, cx));
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                    patchwork_clipboard::write_text(text.to_string(), cx);
                     state.update(cx, |s, cx| {
                         s.copied = true;
                         cx.notify();
