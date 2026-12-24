@@ -219,13 +219,27 @@ impl Workspace {
         }
     }
 
-    /// Opens that dialog on `host`, or on this computer when it is none.
+    /// Opens that dialog on `host`. On this computer (`host` none) the system's own folder
+    /// picker opens instead, where a new folder can be made too.
     pub(crate) fn open_folder_on(
         &mut self,
         host: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if host.is_none() {
+            patchwork_ui::tasks::pick_paths(
+                cx,
+                gpui::PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: true,
+                    prompt: Some("Add project".into()),
+                },
+                |this, paths, cx| this.add_dropped_folders(&paths, cx),
+            );
+            return;
+        }
         if let Some(dialog) = self.dialogs.read(cx).add_project.clone() {
             dialog.update(cx, |d, cx| d.open_machine(host, cx));
             return;
