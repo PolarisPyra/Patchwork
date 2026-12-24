@@ -67,8 +67,10 @@ jobs:
           base="$BASE"
           if [ "$TO" = preview ]; then
             base=$(git tag -l '*-pre.*' | sed 's/-pre\..*//' | sort -uV | tail -n 1)
-            [ -n "$base" ] && git rev-parse --verify -q "refs/remotes/origin/preview/$base" > /dev/null \
-              || { echo "::error::There is no preview branch to backport to."; exit 1; }
+            if [ -z "$base" ] || ! git rev-parse --verify -q "refs/remotes/origin/preview/$base" > /dev/null; then
+              echo "::error::There is no preview branch to backport to."
+              exit 1
+            fi
             ! git rev-parse -q --verify "refs/tags/$base" > /dev/null \
               || { echo "::error::preview/$base already shipped as $base. Backport with to=stable instead."; exit 1; }
           elif [ -z "$base" ]; then
