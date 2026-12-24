@@ -1,10 +1,15 @@
 name: Hotfix
 
-# Creates or updates a post-stable hotfix branch (hotfix/<base>) by cherry-picking one or more
-# merged fixes from main onto a Stable release tag. Pushing with the deploy key triggers CI on the
-# hotfix branch; once CI is green, ship it with:
+# Backports one or more merged fixes from main by cherry-picking them.
+#
+# to=stable (the default) creates or updates a post-stable hotfix branch (hotfix/<base>) from a
+# Stable release tag. Pushing with the deploy key triggers CI on the hotfix branch; once CI is
+# green, ship it with:
 #
 #   gh workflow run release.yml -f mode=hotfix -f branch=hotfix/<base>
+#
+# to=preview adds them to the newest preview branch (preview/<version>), the frozen release
+# candidate for the next Stable. The push builds and publishes the next preview of it.
 #
 # Actions are pinned to commits; the comment after each names the version it was.
 
@@ -15,8 +20,16 @@ on:
         description: "PR number (e.g. 826) or space-separated commit SHAs from main to cherry-pick"
         required: true
         type: string
+      to:
+        description: "Where the fixes go: a hotfix of a Stable release, or the current preview branch"
+        required: false
+        default: stable
+        type: choice
+        options:
+          - stable
+          - preview
       base:
-        description: "Base Stable tag (e.g. 26.12.74); leave empty for the latest Stable tag"
+        description: "Base Stable tag (e.g. 26.12.74); leave empty for the latest Stable tag. Unused for to=preview."
         required: false
         type: string
 
@@ -24,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: hotfix-${{ inputs.base || 'latest' }}
+  group: hotfix-${{ inputs.to == 'preview' && 'preview' || inputs.base || 'latest' }}
   cancel-in-progress: false
 
 jobs:
@@ -46,12 +59,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base }}
+          TO: ${{ inputs.to || 'stable' }}
           COMMITS: ${{ inputs.commits }}
         run: |
           set -euo pipefail
 
           base="$BASE"
-          if [ -z "$base" ]; then
+          if [ "$TO" = preview ]; then
+            base=$(git tag -l '*-pre.*' | sed 's/-pre\..*//' | sort -uV | tail -n 1)
+            if [ -z "$base" ] || ! git rev-parse --verify -q "refs/remotes/origin/preview/$base" > /dev/null; then
+              echo "::error::There is no preview branch to backport to."
+              exit 1
+            fi
+            ! git rev-parse -q --verify "refs/tags/$base" > /dev/null \
+              || { echo "::error::preview/$base already shipped as $base. Backport with to=stable instead."; exit 1; }
+          elif [ -z "$base" ]; then
             base=$(git tag -l '[0-9]*.[0-9]*.[0-9]*' | grep -v -- - | sort -V | tail -n 1)
             [ -n "$base" ] || { echo "::error::No Stable release tag found."; exit 1; }
           fi
@@ -91,6 +113,7 @@ jobs:
           done
 
           branch="hotfix/$base"
+          [ "$TO" != preview ] || branch="preview/$base"
           if git rev-parse --verify "refs/remotes/origin/$branch" > /dev/null 2>&1; then
             start_ref="origin/$branch"
             git checkout -B "$branch" "refs/remotes/origin/$branch"
@@ -120,6 +143,19 @@ jobs:
           done
 
           git push origin "HEAD:refs/heads/$branch"
+
+          if [ "$TO" = preview ]; then
+            {
+              echo "## Backported to \`$branch\`"
+              echo ""
+              for entry in "${applied[@]}"; do
+                echo "- \`$entry\`"
+              done
+              echo ""
+              echo "The push builds the next $base preview. Stable ships it with \`gh workflow run release.yml\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
           {
             echo "## Hotfix branch ready: \`$branch\`"

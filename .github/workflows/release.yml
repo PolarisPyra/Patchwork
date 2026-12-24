@@ -13,18 +13,30 @@ name: Release
 #
 # Tags are the record of what shipped. A release promotes a preview (source=preview, the default),
 # so Stable only ships what Preview users already ran: pass `preview` to pin a specific preview tag
-# or leave it blank to promote the newest preview. Stable is always triggered manually (no weekly
-# auto-promotion). source=branch builds the branch the run was started on.
+# or leave it blank to promote the newest preview. It ships as the version that preview was cut as,
+# or as the next free one when a hotfix took that number. Stable is always triggered manually.
+# source=branch builds the branch the run was started on.
 #
 # A manual `mode=hotfix` run (with `branch=hotfix/<base>`, dispatched from main) builds and
 # publishes a post-stable hotfix off that branch as the next YY.M.N without pulling in newer main
 # commits or downgrading Preview users.
 #
-# A manual `mode=preview` run builds main as YY.M.N-pre.K, publishes it as its own prerelease, and
-# points the `preview` release's latest.json at it. The daily run, or a manual `mode=nightly` one,
-# builds main for the Nightly channel, moves the `nightly` tag to it, and skips when the tag
-# already points at main. Both build the Android APK too and list it in the channel's latest.json with
-# its version code, which the phone compares with its own before it offers the update.
+# Builds move Nightly → Preview → Stable, each channel shipping only what the one before it ran.
+#
+# Nightly follows main: every push to main (or a manual `mode=nightly` run) builds main for the
+# Nightly channel, moves the `nightly` tag to it, and skips when the tag already points at main.
+# Nightly runs never cancel one another mid-publish; a newer push waits, and only the newest
+# waiting one runs.
+#
+# Preview is the release candidate for Stable, run as a weekly train. Each Monday's run (or a
+# manual `mode=preview` one on main) cuts the commit the `nightly` tag is on: it takes the next
+# free version, publishes it as YY.M.N-pre.1 and opens the branch preview/YY.M.N there. That branch
+# is frozen: it only takes fixes backported with hotfix.yml (`-f to=preview`), and each push to it
+# builds the next YY.M.N-pre.K. A preview publishes as its own prerelease and points the `preview`
+# release's latest.json at it. Only the newest preview branch builds; a cut skips when Nightly's
+# commit already has a preview. Stable then promotes a preview. Both channels build the Android APK
+# too and list it in the channel's latest.json with its version code, which the phone compares with
+# its own before it offers the update.
 #
 # A manual `mode=withdraw` run with `version` set pulls that Stable release: the release before it
 # becomes the latest again, its latest.json lists the pulled version as withdrawn, and copies
@@ -37,8 +49,8 @@ name: Release
 
 run-name: >-
   ${{
-    (github.event.schedule == '13 3 * * *' || inputs.mode == 'nightly') && 'Desktop nightly'
-    || inputs.mode == 'preview' && 'Desktop preview'
+    (github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.mode == 'nightly') && 'Desktop nightly'
+    || (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) && 'Desktop preview'
     || inputs.mode == 'withdraw' && format('Withdraw {0}', inputs.version)
     || inputs.mode == 'hotfix' && format('Hotfix {0}', inputs.branch || 'branch')
     || github.ref_type == 'tag' && format('Release {0}', github.ref_name)
@@ -49,8 +61,12 @@ run-name: >-
 
 on:
   schedule:
-    - cron: "13 3 * * *"
+    # The Preview train leaves every Monday.
+    - cron: "13 3 * * 1"
   push:
+    # Every merge to main builds Nightly, and every backport to a preview branch builds Preview. The
+    # "Release YY.M.N [skip ci]" commit publish makes does not.
+    branches: [main, "preview/**"]
     # Preview tags (YY.M.N-pre.K) are pushed by the run that publishes them.
     tags: ["[0-9]*.[0-9]*.[0-9]*", "!*-*"]
   workflow_dispatch:
@@ -96,13 +112,13 @@ permissions:
 concurrency:
   group: >-
     release-${{
-      (github.event.schedule == '13 3 * * *' || inputs.mode == 'nightly') && 'nightly' ||
-      inputs.mode == 'preview' && 'preview' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.mode == 'nightly') && 'nightly' ||
+      (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) && 'preview' ||
       (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'hotfix' || inputs.mode == 'withdraw')))
       && (github.ref_type == 'tag' && github.ref_name || 'publish')
       || 'check'
     }}
-  cancel-in-progress: ${{ !(inputs.mode == 'preview' || inputs.mode == 'withdraw' || inputs.mode == 'hotfix' || (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
+  cancel-in-progress: ${{ !((github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.mode == 'nightly') || (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) || inputs.mode == 'withdraw' || inputs.mode == 'hotfix' || (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
 
 env:
   # Avoid serial whole-program LLVM optimization on every release.
@@ -118,7 +134,7 @@ jobs:
   # which the app shows in Settings → Updates. A preview or nightly gets only the commit and its
 # version, or a skip.
   notes:
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check' && inputs.mode != 'withdraw')
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref_type == 'branch') || (github.event_name == 'workflow_dispatch' && inputs.mode != 'check' && inputs.mode != 'withdraw')
     runs-on: ubuntu-24.04
     permissions:
       # GitHub's generated notes need write access, though nothing is written.
@@ -134,6 +150,8 @@ jobs:
       channel: ${{ steps.source.outputs.channel }}
       # true when shipping a post-stable hotfix branch.
       hotfix: ${{ steps.source.outputs.hotfix }}
+      # true when a preview cuts a new preview branch.
+      cut: ${{ steps.source.outputs.cut }}
       skip: ${{ steps.origin.outputs.skip || steps.source.outputs.skip }}
     steps:
       # A release started by hand pushes its own tag (publish says why), and that push starts this
@@ -163,14 +181,16 @@ jobs:
       # A tag builds itself. A release promotes a preview's commit, unless source=branch, and checks
       # it out so the notes edit that commit's files (using `preview` when pinned, or the newest
       # published preview). A hotfix builds origin/<branch> (always dispatched from main so it uses
-      # the newest workflow and main's warm caches). A preview or nightly builds main. A scheduled
-      # nightly with nothing new to ship, and a preview of a commit already previewed, stop here.
+      # the newest workflow and main's warm caches). A nightly builds main. A preview cut builds the
+      # commit the nightly tag is on; a preview branch builds itself. A nightly with nothing new to
+      # ship, a cut of a commit already previewed or shipped, and a build of a closed or superseded
+      # preview branch stop here.
       - name: Pick the commit to build
         if: steps.origin.outputs.skip != 'true'
         id: source
         env:
           MODE: ${{ inputs.mode || 'release' }}
-          CHANNEL: ${{ (github.event.schedule == '13 3 * * *' || inputs.mode == 'nightly') && 'nightly' || inputs.mode == 'preview' && 'preview' || '' }}
+          CHANNEL: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.mode == 'nightly') && 'nightly' || (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) && 'preview' || '' }}
           SOURCE: ${{ inputs.source || 'preview' }}
           PREVIEW_TAG: ${{ inputs.preview }}
           HOTFIX_BRANCH: ${{ inputs.branch }}
@@ -178,28 +198,56 @@ jobs:
         run: |
           sha=$GITHUB_SHA
           skip() { echo "::notice::$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          # The next Stable version: this month's next number, or .0 in a new month. A preview or
-          # nightly is a semver prerelease of it, so it sorts below that release and above the one before.
+          # The next free version: one past this month's highest Stable or preview version, or .0 in
+          # a new month. A preview cut, a nightly and a hotfix take it, so none of them reuses a
+          # number a preview branch already holds. A preview or nightly is a semver prerelease of its
+          # version, so it sorts below that release and above the one before. Semver also puts
+          # "nightly" before "pre", which is why Nightly moves past every preview's version.
           ym=$(date -u +%y.%-m)
-          latest=$(git tag -l "${ym}.*" | grep -v -- - | sort -V | tail -n 1 || true)
-          if [ -n "$latest" ]; then next="${ym}.$(( ${latest##*.} + 1 ))"; else next="${ym}.0"; fi
-          echo "next=$next" >> "$GITHUB_OUTPUT"
+          top=$(git tag -l "${ym}.*" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-pre\.[0-9]+)?$' | sed 's/-.*//' | sort -uV | tail -n 1 || true)
+          if [ -n "$top" ]; then fresh="${ym}.$(( ${top##*.} + 1 ))"; else fresh="${ym}.0"; fi
+          ship=$fresh
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           case $CHANNEL in
             nightly)
               tagged=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
-              if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$tagged" = "$GITHUB_SHA" ]; then
+              if [ "$GITHUB_EVENT_NAME" = push ] && [ "$tagged" = "$GITHUB_SHA" ]; then
                 skip "The nightly tag already points at $GITHUB_SHA, so there is nothing new to build."
               fi
-              echo "prerelease=$next-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT" ;;
+              echo "prerelease=$fresh-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT" ;;
             preview)
-              [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::A preview builds main"; exit 1; }
-              last=$(git tag -l "$next-pre.*" | sort -V | tail -n 1)
-              if [ -n "$last" ] && [ "$(git rev-parse "$last^{commit}")" = "$GITHUB_SHA" ]; then
-                skip "$last is already a preview of $GITHUB_SHA."
+              newest=$(git tag -l '*-pre.*' | sed 's/-pre\..*//' | sort -uV | tail -n 1)
+              if [[ "$GITHUB_REF" == refs/heads/preview/* ]]; then
+                # A build of a preview branch: the next YY.M.N-pre.K of the version it was cut as.
+                base=${GITHUB_REF_NAME#preview/}
+                [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+                  || { echo "::error::$GITHUB_REF_NAME is not a preview branch (preview/YY.M.N)"; exit 1; }
+                previewed=$(git tag -l --points-at "$sha" "$base-pre.*" | sort -V | tail -n 1)
+                [ -z "$previewed" ] || skip "$sha is already $previewed."
+                ! git rev-parse -q --verify "refs/tags/$base" > /dev/null \
+                  || skip "$base has shipped to Stable, so $GITHUB_REF_NAME is closed. Backport to its hotfix branch instead."
+                [ "$newest" = "$base" ] \
+                  || skip "$GITHUB_REF_NAME is no longer the newest preview (preview/$newest is), so it does not build."
+                last=$(git tag -l "$base-pre.*" | sort -V | tail -n 1)
+                echo "Building $GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+              else
+                # A cut: Nightly's commit becomes YY.M.N-pre.1 on a new preview/YY.M.N branch.
+                [ "$GITHUB_REF" = refs/heads/main ] \
+                  || { echo "::error::A preview cut runs from main, and a preview build from its preview/YY.M.N branch"; exit 1; }
+                sha=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}') \
+                  || { echo "::error::There is no nightly to cut a preview from"; exit 1; }
+                previewed=$(git tag -l --points-at "$sha" '*-pre.*' | sort -V | tail -n 1)
+                [ -z "$previewed" ] || skip "$previewed is already a preview of Nightly's $sha."
+                shipped=$(git describe --tags --abbrev=0 --match '[0-9]*.*.*' --exclude '*-*' "$sha" 2> /dev/null || true)
+                if [ -n "$shipped" ] && [ "$(git rev-parse "$shipped^{commit}")" = "$sha" ]; then
+                  skip "Nightly's $sha already shipped as $shipped."
+                fi
+                base=$fresh last=
+                echo "cut=true" >> "$GITHUB_OUTPUT"
+                echo "Cutting preview/$base from Nightly's $sha" >> "$GITHUB_STEP_SUMMARY"
               fi
               k=${last##*.}
-              echo "prerelease=$next-pre.$(( ${k:-0} + 1 ))" >> "$GITHUB_OUTPUT" ;;
+              echo "prerelease=$base-pre.$(( ${k:-0} + 1 ))" >> "$GITHUB_OUTPUT" ;;
             *)
               if [ "$MODE" = hotfix ]; then
                 [[ "$HOTFIX_BRANCH" =~ ^hotfix/[0-9A-Za-z._-]+$ ]] \
@@ -240,13 +288,23 @@ jobs:
                 if [ -n "$shipped" ] && git merge-base --is-ancestor "$sha" "$shipped"; then
                   echo "::error::$picked shipped in $shipped already"; exit 1
                 fi
-                echo "Promoting $picked" >> "$GITHUB_STEP_SUMMARY"
+                # Stable ships as the version the preview was cut as, unless Stable has moved past it
+                # (a hotfix took a newer number), when it takes the next free one.
+                cut=${picked%-pre.*}
+                stable=$(git tag -l | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)
+                if [ "$(printf '%s\n' "$cut" "$stable" | sort -V | tail -n 1)" = "$cut" ] && [ "$cut" != "$stable" ]; then
+                  ship=$cut
+                fi
+                # Fixes backported to a preview branch are cherry-picks, so the notes may need their subjects.
+                git merge-base --is-ancestor "$sha" HEAD || echo "hotfix=true" >> "$GITHUB_OUTPUT"
+                echo "Promoting $picked as $ship" >> "$GITHUB_STEP_SUMMARY"
                 git checkout -q --detach "$sha"
               elif [[ "$GITHUB_REF_NAME" == hotfix/* ]]; then
                 echo "hotfix=true" >> "$GITHUB_OUTPUT"
               fi
               echo "release=true" >> "$GITHUB_OUTPUT" ;;
           esac
+          echo "next=$ship" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Building $sha" >> "$GITHUB_STEP_SUMMARY"
 
@@ -273,7 +331,14 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::$version is not a version tag (YY.M.N)"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          previous=$(git describe --tags --abbrev=0 --match '[0-9]*.*.*' --match 'v*.*.*' --exclude '*-*' "$previous_ref" 2> /dev/null || true)
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            previous=$(git describe --tags --abbrev=0 --match '[0-9]*.*.*' --match 'v*.*.*' --exclude '*-*' "$previous_ref" 2> /dev/null || true)
+          else
+            # The Stable release before this one by version. Preview and hotfix branches carry
+            # cherry-picks, so the last release may not be an ancestor of this commit.
+            previous=$( { git tag -l | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; echo "$version"; } | sort -uV \
+              | grep -B 1 -xF "$version" | grep -vxF "$version" || true)
+          fi
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           range="${previous:+$previous..}$SHA"
           if [ "$GITHUB_REF_TYPE" != "tag" ] \
@@ -558,6 +623,7 @@ jobs:
       contents: write
     env:
       CHANNEL: ${{ needs.notes.outputs.channel }}
+      CUT: ${{ needs.notes.outputs.cut }}
       VERSION: ${{ needs.notes.outputs.prerelease }}
       SHA: ${{ needs.notes.outputs.sha }}
       ANDROID_VERSION_CODE: ${{ needs.android.outputs.version_code }}
@@ -658,6 +724,11 @@ jobs:
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               tag -a "$VERSION" "$SHA" -m "Made by release run $GITHUB_RUN_ID"
             git -C main push -q origin "refs/tags/$VERSION"
+          fi
+          # A cut opens its preview branch after the tag, so the build the branch push starts sees
+          # the commit is previewed already and does nothing.
+          if [ "$CUT" = true ]; then
+            git -C main push -q origin "$SHA:refs/heads/preview/${VERSION%-pre.*}"
           fi
           # A nightly's helpers are kept in that month's archive release, which needs a tag of its own.
           if [ "$CHANNEL" = nightly ]; then
@@ -1281,8 +1352,7 @@ jobs:
 
       # Preview users move to a Stable release only when it actually contains everything already in
       # Preview (checked by git ancestry), so a post-stable hotfix never downgrades Preview users.
-      # If Preview was on a colliding prerelease of this exact version (e.g. 26.12.75-pre.1 while
-      # hotfix 26.12.75 ships), trigger a fresh Preview from main so Preview advances to 26.12.76-pre.1.
+      # A hotfix takes a version past every preview branch, so it never collides with one.
       - name: Point the Preview channel at the release
         if: steps.release.outputs.latest == 'true'
         continue-on-error: true
@@ -1300,10 +1370,6 @@ jobs:
           preview_sha=$(git -C main rev-parse -q --verify 'refs/tags/preview^{commit}' || true)
           if [ -n "$preview_sha" ] && ! git -C main merge-base --is-ancestor "$preview_sha" "$SHA"; then
             echo "Preview is on $current ($preview_sha), which has commits not in $VERSION ($SHA)."
-            if [ "${current%%-*}" = "$VERSION" ]; then
-              echo "Preview's base version collides with $VERSION; dispatching a fresh Preview from main."
-              gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=preview || true
-            fi
             exit 0
           fi
           if [ "$(printf '%s\n' "$VERSION" "${current%%-*}" | sort -V | tail -n 1)" != "$VERSION" ]; then

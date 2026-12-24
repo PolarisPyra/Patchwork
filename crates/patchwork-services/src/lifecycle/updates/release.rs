@@ -116,7 +116,8 @@ fn is_own_asset(name: &str) -> bool {
 }
 
 /// `26.11.32`, `26.12.0-pre.2` or `26.12.0-nightly.20261218.560`, ordered the way semver orders
-/// versions: a prerelease comes before the release it leads to, and a nightly before a preview.
+/// versions: a prerelease comes before the release it leads to, and a nightly before a preview of
+/// the same version, which is why a nightly built after a preview carries the next version.
 fn parse(version: &str) -> Option<Version> {
     Version::parse(version.trim_start_matches('v')).ok()
 }
