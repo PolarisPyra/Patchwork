@@ -134,7 +134,6 @@ pub struct Settings {
     #[serde(default)]
     pub copy_as_plain_text: bool,
     pub voice: VoiceSettings,
-    pub keep_tasks_open: bool,
     /// Each chat picks the agent, model and effort of its orchestrator and its executor.
     pub granular_chats: bool,
     /// Agents are not given Patchwork's tools to start, message and wait on other chats.
@@ -224,7 +223,6 @@ impl Default for Settings {
             compact_tools: false,
             copy_as_plain_text: false,
             voice: VoiceSettings::default(),
-            keep_tasks_open: false,
             granular_chats: false,
             chat_tools_off: false,
             allow_concurrent_agents: false,

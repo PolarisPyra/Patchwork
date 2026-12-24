@@ -12,7 +12,6 @@ use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::ScrollableElement as _;
 use gpui::{AnyElement, Role, SharedString, deferred, div, prelude::*, px, relative};
-use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_ui::icons::{IconName, Spinner, icon};
 use patchwork_ui::text::markdown::markdown;
@@ -108,7 +107,6 @@ impl Composer {
             steps,
             live,
         } = plan;
-        let keep_open = AppState::get(cx).settings.keep_tasks_open;
         let state = self.plan.chats.entry(chat_id.clone()).or_default();
         if live && state.shown.as_deref() != Some(id.as_str()) {
             state.shown = Some(id.clone());
@@ -119,7 +117,7 @@ impl Composer {
         }
         let key = steps_key(&steps);
         let over = !live || steps.iter().all(|s| s.status == StepStatus::Done);
-        if !over || keep_open {
+        if !over {
             state.folded = None;
             return steps;
         }
@@ -164,8 +162,7 @@ impl Composer {
             state.open = false;
             return (None, None);
         }
-        let pinned = AppState::get(cx).settings.keep_tasks_open;
-        let open = state.open || pinned;
+        let open = state.open;
         let done = done_count(&steps);
         let label = format!("Tasks {done} of {} done", steps.len());
         let button = patchwork_ui::button("plan-steps")
@@ -187,14 +184,12 @@ impl Composer {
                     .child(icon(IconName::ListChecks, 13.).flex_none())
                     .child(format!("{done}/{}", steps.len())),
             );
-        let button = button.when(!pinned, |button| {
-            button.on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(state) = this.plan.chats.get_mut(&chat_id) {
-                    state.open = !state.open;
-                    cx.notify();
-                }
-            }))
-        });
+        let button = button.on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(state) = this.plan.chats.get_mut(&chat_id) {
+                state.open = !state.open;
+                cx.notify();
+            }
+        }));
         let body = open.then(|| plan_overlay(&steps, t).into_any_element());
         (Some(button.into_any_element()), body)
     }
