@@ -38,7 +38,7 @@ type Flag = (
     fn(&Settings) -> bool,
     fn(&mut Settings, bool),
 );
-const FLAGS: [Flag; 9] = [
+const FLAGS: [Flag; 10] = [
     (
         "allow-concurrent-agents",
         "Allow concurrent agents in the same folder",
@@ -62,6 +62,12 @@ const FLAGS: [Flag; 9] = [
         "Copy as plain text",
         |s| s.copy_as_plain_text,
         |s, on| s.copy_as_plain_text = on,
+    ),
+    (
+        "keep-finished-tasks",
+        "Keep task list open when done",
+        |s| s.keep_finished_tasks,
+        |s, on| s.keep_finished_tasks = on,
     ),
     (
         "confirm-answers",

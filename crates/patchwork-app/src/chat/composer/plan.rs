@@ -12,6 +12,7 @@ use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::ScrollableElement as _;
 use gpui::{AnyElement, Role, SharedString, deferred, div, prelude::*, px, relative};
+use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_ui::icons::{IconName, Spinner, icon};
 use patchwork_ui::text::markdown::markdown;
@@ -97,8 +98,9 @@ fn done_count(steps: &[PlanStep]) -> usize {
 }
 
 impl Composer {
-    /// The steps the button shows. A finished plan, or one whose turn ended, stays a moment, then
-    /// folds away; a new plan brings it back. Plans that ended before the chat was opened are not
+    /// The steps the button shows. A finished plan, or one whose turn ended, stays, or with
+    /// "Keep task list open when done" off stays a moment, then folds away; a new plan brings it
+    /// back. Plans that ended before the chat was opened are not
     /// shown.
     fn plan_steps(&mut self, plan: TurnPlan, cx: &mut Context<Self>) -> Vec<PlanStep> {
         let TurnPlan {
@@ -107,6 +109,7 @@ impl Composer {
             steps,
             live,
         } = plan;
+        let keep_finished = AppState::get(cx).settings.keep_finished_tasks;
         let state = self.plan.chats.entry(chat_id.clone()).or_default();
         if live && state.shown.as_deref() != Some(id.as_str()) {
             state.shown = Some(id.clone());
@@ -117,7 +120,7 @@ impl Composer {
         }
         let key = steps_key(&steps);
         let over = !live || steps.iter().all(|s| s.status == StepStatus::Done);
-        if !over {
+        if !over || keep_finished {
             state.folded = None;
             return steps;
         }
