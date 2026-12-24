@@ -116,7 +116,7 @@ impl Composer {
                 }
             }));
         // Look the microphones up ahead of time, so the menu opens with them at once.
-        drop(super::engine::inputs());
+        super::engine::prefetch_inputs();
         let picker = self.dictation_menu(variant(), t, cx);
         div()
             .flex()

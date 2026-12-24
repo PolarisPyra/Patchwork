@@ -169,8 +169,17 @@ impl Core {
     /// doesn't stand in for it, where restoring a checkpoint or discarding a file would change
     /// the user's checkout.
     pub fn chat_root(&self, chat_id: &str) -> Result<String, Error> {
-        let chat = self.store.chat(chat_id).ok_or(NOT_FOUND)?;
-        let owner = chat.parent.as_ref().map_or(chat_id, |p| p.chat_id.as_str());
+        // Only the parent and the project are needed, which a light chat has too.
+        let (parent, project_id) = self
+            .store
+            .with_chat_as_held(chat_id, |c| {
+                (
+                    c.parent.as_ref().map(|p| p.chat_id.clone()),
+                    c.project_id.clone(),
+                )
+            })
+            .ok_or(NOT_FOUND)?;
+        let owner = parent.as_deref().unwrap_or(chat_id);
         if let Some(record) = self.worktree_record(owner) {
             return if record.parked {
                 Err(
@@ -183,7 +192,7 @@ impl Core {
                 Err(NOT_OURS.into())
             };
         }
-        match &chat.project_id {
+        match &project_id {
             Some(project) => self.project_root(project),
             None => Ok(self.chat_dir(chat_id).to_string_lossy().into_owned()),
         }
@@ -241,8 +250,7 @@ impl Core {
             .sharers(&worktree.top)
             .into_iter()
             .filter(|id| id != chat_id)
-            .filter_map(|id| self.store.chat(&id))
-            .map(|t| t.title)
+            .filter_map(|id| self.store.with_chat_as_held(&id, |t| t.title.clone()))
             .collect();
         Ok(Some(WorktreeState {
             worktree,
@@ -291,8 +299,12 @@ impl Core {
 
     /// The top folder of the repository task `chat_id`'s project is in.
     pub(super) fn project_top(&self, chat_id: &str) -> Result<String, Error> {
-        let chat = self.store.chat(chat_id).ok_or(NOT_FOUND)?;
-        let project = self.project_root(chat.project_id.as_deref().ok_or(NOT_FOUND)?)?;
+        let project_id = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.project_id.clone())
+            .flatten()
+            .ok_or(NOT_FOUND)?;
+        let project = self.project_root(&project_id)?;
         Ok(git(&project, &["rev-parse", "--show-toplevel"])?
             .trim()
             .to_owned())

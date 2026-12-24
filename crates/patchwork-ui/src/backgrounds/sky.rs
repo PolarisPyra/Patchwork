@@ -74,15 +74,21 @@ fn dust(grid: &mut Grid, time: f32) {
     }
 }
 
-/// A shooting star: now and then a short streak crosses one of the top corners, in these
-/// colors from its head to the end of its tail.
-pub(super) fn shooting_star(grid: &mut Grid, time: f32, inks: [Ink; 3]) {
+/// The shooting star crossing at `time`, if one is: the number it is drawn from, and how far
+/// along its way it is, which its tail follows a little past the end.
+pub(super) fn crossing(time: f32) -> Option<(u32, f32)> {
     let slot = (time / SHOOT_EVERY).floor();
     let h = scatter(slot as u32, 0xA57);
     let along = (time - slot * SHOOT_EVERY) / SHOOT;
-    if !h.is_multiple_of(3) || along > 1.3 {
+    (h.is_multiple_of(3) && along <= 1.3).then_some((h, along))
+}
+
+/// A shooting star: now and then a short streak crosses one of the top corners, in these
+/// colors from its head to the end of its tail.
+pub(super) fn shooting_star(grid: &mut Grid, time: f32, inks: [Ink; 3]) {
+    let Some((h, along)) = crossing(time) else {
         return;
-    }
+    };
     let (width, height) = (grid.width(), grid.height());
     let side = if h & 8 == 0 { 0. } else { 1. };
     let start = 0.16 + ((h >> 4) & 15) as f32 * 0.01;

@@ -12,7 +12,7 @@ use patchwork_ui::{InScheme, Theme, fs_sm, theme};
 use super::{Axis, Node, PaneId, TabDrag, Zone};
 use crate::chat::ChatView;
 use crate::chat::backdrop;
-use crate::chat::tabs::{STRIP_HEIGHT, tab_strip};
+use crate::chat::tabs::{STRIP_HEIGHT, separate_strip, tab_strip};
 use patchwork_ui::in_scheme;
 use crate::chat::transcript::message_list::{sync_transcript, transcript};
 
@@ -258,7 +258,7 @@ fn pane(
                     .bg(t.accent),
             )
         })
-        .child(drop_zones(id, t, cx))
+        .child(drop_zones(id, separate_strip(w), t, cx))
         .into_any_element()
 }
 
@@ -334,11 +334,15 @@ fn quiet(text: &'static str, t: &Theme) -> Empty {
 
 /// Where a tab dragged over pane `id` can drop, clear of its tabs: each edge splits the pane
 /// there, and the middle joins its tabs. Each lights up while a tab is over it.
-fn drop_zones(id: PaneId, t: &Theme, cx: &mut Context<Workspace>) -> Div {
+fn drop_zones(id: PaneId, separate: bool, t: &Theme, cx: &mut Context<Workspace>) -> Div {
     let quarter = relative(0.25);
     div()
         .absolute()
-        .top(px(STRIP_HEIGHT))
+        .top(if separate {
+            gpui::Pixels::ZERO
+        } else {
+            px(STRIP_HEIGHT)
+        })
         .left_0()
         .right_0()
         .bottom_0()

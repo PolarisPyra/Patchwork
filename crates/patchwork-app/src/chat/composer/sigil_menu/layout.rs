@@ -14,7 +14,7 @@ use super::rows;
 use patchwork_client::AppState;
 use std::rc::Rc;
 use gpui::{AnyElement, WeakEntity, Window, deferred, div, prelude::*, px, relative};
-use patchwork_domain::provider::{AgentKind, ProviderSlashCommand};
+use patchwork_domain::provider::AgentKind;
 use crate::chat::composer::Composer;
 use crate::chat::composer::menus::Roles;
 use crate::chat::host::Mention;
@@ -30,7 +30,6 @@ impl Composer {
     pub(in crate::chat::composer) fn sigil_menu(
         &mut self,
         agent: AgentKind,
-        provider: &[ProviderSlashCommand],
         t: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -70,14 +69,18 @@ impl Composer {
                 // `/new` and `/clear` only run as the whole message, so later in a draft they
                 // are not offered: picking one would have to replace what is written. Any other
                 // command typed later moves to the front when the message is sent.
-                SigilKind::Commands => commands(agent, provider)
-                    .into_iter()
-                    .filter(|item| {
-                        tk.whole
-                            || runs_of(&item.name) != Some(Runs::Send)
-                            || item.name == "/compact"
-                    })
-                    .collect(),
+                // Read only while "/" is typed, not copied for every frame.
+                SigilKind::Commands => commands(
+                    agent,
+                    self.host
+                        .chat(cx)
+                        .map_or(&[][..], |chat| chat.slash_commands.as_slice()),
+                )
+                .into_iter()
+                .filter(|item| {
+                    tk.whole || runs_of(&item.name) != Some(Runs::Send) || item.name == "/compact"
+                })
+                .collect(),
                 SigilKind::Skills => self
                     .sigil
                     .skills

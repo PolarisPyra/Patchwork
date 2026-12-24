@@ -43,8 +43,7 @@ pub(super) fn branch_unshipped(
     branch: &str,
     project_head: &str,
 ) -> Result<usize, Error> {
-    source_control::fetch_remote(repo);
-    let base = source_control::base_ref(repo);
+    let base = source_control::fetch_base_ref(repo);
     let local = base
         .as_deref()
         .and_then(|base| base.split_once('/'))

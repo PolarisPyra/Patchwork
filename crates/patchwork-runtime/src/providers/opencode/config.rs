@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use crate::providers::core::{
     AgentKind, AgentStatus, ModelOption, PROBE_TIMEOUT, command_at, find_binary, located_or,
-    probe_at, probe_command,
+    probe_at, probe_command, version_output,
 };
 use crate::platform::Locked;
 use crate::platform::files::paths::home_dir;
@@ -119,9 +119,9 @@ pub fn major_version() -> u32 {
         return *major;
     }
     let major = bin
-        .and_then(|bin| probe_at(&bin, &["--version"]))
-        .and_then(|p| {
-            p.stdout
+        .and_then(|bin| version_output(&bin, || probe_at(&bin, &["--version"])))
+        .and_then(|stdout| {
+            stdout
                 .split_whitespace()
                 .find_map(|w| w.trim_start_matches('v').split('.').next()?.parse().ok())
         })

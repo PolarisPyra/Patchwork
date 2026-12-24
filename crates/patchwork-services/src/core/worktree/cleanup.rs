@@ -84,9 +84,12 @@ impl Core {
             // by its record's id, which names the same folder.
             let owner = sharers
                 .iter()
-                .filter_map(|id| self.store.chat(id))
-                .min_by_key(|t| t.created_at)
-                .map_or_else(|| id.to_owned(), |t| t.id);
+                .filter_map(|id| {
+                    self.store
+                        .with_chat_as_held(id, |t| (t.created_at, t.id.clone()))
+                })
+                .min_by_key(|(created_at, _)| *created_at)
+                .map_or_else(|| id.to_owned(), |(_, id)| id);
             match self.delete_if_stale(keep, &owner, &worktree, &mut mode) {
                 Ok(true) => removed += 1,
                 Ok(false) => {}
@@ -140,7 +143,7 @@ impl Core {
             owners.sort();
             let tasks = owners
                 .iter()
-                .filter_map(|id| self.store.chat(id).map(|chat| chat.title))
+                .filter_map(|id| self.store.with_chat_as_held(id, |chat| chat.title.clone()))
                 .collect();
             let candidate = CleanupCandidate {
                 worktree: worktree.clone(),
@@ -159,7 +162,7 @@ impl Core {
             }
         }
         log::info!(branch:% = worktree.branch; "deleting the stale worktree on {{branch}}");
-        if self.store.chat(owner).is_some() {
+        if self.store.has_chat(owner) {
             self.park_worktree(worktree, &top)?;
         } else {
             Self::drop_worktree(worktree, &top)?;

@@ -26,11 +26,27 @@ impl Workspace {
 
     /// Like [`Self::load_git`], but asks where the branch stands (over the network) only when
     /// `sync` is set or Source Control's folder changed, as it does on moving to another task.
+    ///
+    /// Reads asked for while handling one event run once, after it, with the newest project and
+    /// chat; a read already under way is dropped at once, as it was before.
     pub(crate) fn read_git(&mut self, sync: bool, cx: &mut Context<Self>) {
-        let seq = GitModel::update(cx, |git, _| {
-            git.git_seq += 1;
-            git.git_seq
+        GitModel::update(cx, |git, _| git.git_seq += 1);
+        if let Some(queued) = self.git_read_queued.as_mut() {
+            *queued |= sync;
+            return;
+        }
+        self.git_read_queued = Some(sync);
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| {
+                let sync = this.git_read_queued.take().unwrap_or(sync);
+                this.start_git_read(sync, cx);
+            });
         });
+    }
+
+    fn start_git_read(&mut self, sync: bool, cx: &mut Context<Self>) {
+        let seq = GitModel::read(cx).git_seq;
         let Some(project) = self.project(cx) else {
             GitModel::update(cx, |git, _| {
                 git.branch = None;

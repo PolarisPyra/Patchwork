@@ -6,7 +6,7 @@ use futures::channel::oneshot;
 use gpui::{PromptButton, PromptLevel, Window, prelude::*};
 
 use super::labels::discard_detail;
-use super::{QUEUE_POLL, Step, WorktreeStrip, key_of};
+use super::{QUEUE_POLL, Read, Step, WorktreeStrip, key_of};
 
 impl Workspace {
     /// The folder the open task works in when that is its own worktree.
@@ -44,6 +44,7 @@ impl Workspace {
             let strip = match self.parked_worktrees.remove(&key.0) {
                 Some(parked) => WorktreeStrip {
                     key: key.clone(),
+                    read: Read::Done,
                     ..parked
                 },
                 None => WorktreeStrip {
@@ -57,23 +58,41 @@ impl Workspace {
                     note: None,
                     queued: None,
                     open: false,
+                    read: Read::Done,
                 },
             };
             self.worktree = Some(strip);
         }
         self.follow_merge(cx);
+        self.read_worktree(cx);
+    }
+
+    /// Reads the open task's worktree off the main thread, one read at a time: a change while
+    /// one is under way reads it once more when that one ends.
+    fn read_worktree(&mut self, cx: &mut Context<Self>) {
+        let Some(strip) = self.worktree.as_mut() else {
+            return;
+        };
+        if strip.read != Read::Done {
+            strip.read = Read::Again;
+            return;
+        }
+        strip.read = Read::Reading;
+        let id = strip.key.0.clone();
         let core = Arc::clone(&self.core);
-        let id = key.0.clone();
-        let task =
+        let task = {
+            let id = id.clone();
             cx.background_spawn(
                 async move { (core.worktree_state(&id), core.worktree_failure(&id)) },
-            );
+            )
+        };
         cx.spawn(async move |this, cx| {
             let (read, failed) = task.await;
             this.update(cx, |this, cx| {
-                let Some(strip) = this.worktree.as_mut().filter(|s| s.key == key) else {
+                let Some(strip) = this.worktree.as_mut().filter(|s| s.key.0 == id) else {
                     return;
                 };
+                let again = std::mem::take(&mut strip.read) == Read::Again;
                 let had = strip.state.as_ref().map(|s| s.worktree.root.clone());
                 strip.failed = failed;
                 match read {
@@ -89,6 +108,9 @@ impl Workspace {
                     this.read_git(false, cx);
                 }
                 this.sync_panel(cx);
+                if again {
+                    this.read_worktree(cx);
+                }
                 cx.notify();
             })
         })

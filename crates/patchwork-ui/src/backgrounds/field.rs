@@ -5,7 +5,7 @@
 //! a character behind the pill is drawn as a soft glow of its color in place of its glyph.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -24,7 +24,7 @@ pub(super) const SKY: (f32, f32) = (13., 16.);
 pub(super) const FLY: (f32, f32) = (8., 10.);
 
 /// How often the picture changes. A frame between two changes paints the picture it kept.
-pub(super) const FRAMES_PER_SECOND: f32 = 20.;
+const FRAMES_PER_SECOND: f32 = 20.;
 
 /// The colors the picture is drawn in.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -360,36 +360,64 @@ pub(super) fn cell_width(font_size: f32, window: &Window) -> f32 {
 }
 
 /// Seconds since the page's clock started.
-pub(super) fn now() -> f32 {
+fn now() -> f64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START
         .get_or_init(std::time::Instant::now)
         .elapsed()
-        .as_secs_f32()
+        .as_secs_f64()
 }
 
-/// Draws the view being painted again when the picture next changes, instead of on every frame
-/// the screen shows, which would lay out the whole window up to the screen's rate. While another
-/// window is active the picture holds still; the window draws itself again when it is active.
-pub(super) fn next_frame(window: &Window, cx: &App) {
+/// The step of the page's clock now: a picture changes only from one step to the next.
+pub(super) fn step_now() -> u64 {
+    (now() * f64::from(FRAMES_PER_SECOND)) as u64
+}
+
+/// Seconds from the start of the page's clock to a step.
+pub(super) fn time_of(step: u64) -> f32 {
+    step as f32 / FRAMES_PER_SECOND
+}
+
+/// Draws the view being painted again at `step`, when its picture next changes, instead of on
+/// every frame the screen shows, which would draw the window up to the screen's rate. While
+/// another window is active the picture holds still; the window draws itself again when it is
+/// active.
+pub(super) fn draw_again_at(step: u64, window: &Window, cx: &App) {
     if !window.is_window_active() {
         return;
     }
     thread_local! {
-        /// The views already waiting for the picture's next change.
-        static WAITING: RefCell<HashSet<EntityId>> = RefCell::new(HashSet::new());
+        /// The views waiting for a picture's next change, and the step each waits for. A view
+        /// with several pictures waits for the first of them to change.
+        static WAITING: RefCell<HashMap<EntityId, u64>> = RefCell::new(HashMap::new());
     }
     let view = window.current_view();
-    if !WAITING.with_borrow_mut(|waiting| waiting.insert(view)) {
+    let sooner = WAITING.with_borrow_mut(|waiting| {
+        let sooner = waiting.get(&view).is_none_or(|waited| step < *waited);
+        if sooner {
+            waiting.insert(view, step);
+        }
+        sooner
+    });
+    if !sooner {
         return;
     }
-    let step = 1. / FRAMES_PER_SECOND;
-    let wait = Duration::from_secs_f32(step - now() % step);
+    let due = step as f64 / f64::from(FRAMES_PER_SECOND);
+    let wait = Duration::from_secs_f64((due - now()).max(0.));
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(wait).await;
-            WAITING.with_borrow_mut(|waiting| waiting.remove(&view));
-            let _ = cx.update(|_, cx| cx.notify(view));
+            // A wait for an earlier step took this one's place, and drew the view itself.
+            let current = WAITING.with_borrow_mut(|waiting| {
+                let current = waiting.get(&view) == Some(&step);
+                if current {
+                    waiting.remove(&view);
+                }
+                current
+            });
+            if current {
+                let _ = cx.update(|_, cx| cx.notify(view));
+            }
         })
         .detach();
 }
@@ -475,14 +503,12 @@ pub fn butterfly_field(
             if !in_sight(bounds, window) {
                 return;
             }
+            let step = if still { 0 } else { step_now() };
             if !still {
-                next_frame(window, cx);
+                // The butterfly never rests, so its picture changes at every step.
+                draw_again_at(step + 1, window, cx);
             }
-            let time = if still {
-                0.
-            } else {
-                (now() * FRAMES_PER_SECOND).floor() / FRAMES_PER_SECOND
-            };
+            let time = time_of(step);
             let scale = scale_of(bounds, tall);
             let frost = frost(bounds);
             let moment = (time, still, bounds, frost, scale, font_mono());

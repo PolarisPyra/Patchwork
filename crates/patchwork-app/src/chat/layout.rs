@@ -121,26 +121,12 @@ pub fn focused_chat(
         _ => empty_chat(w, &t, cx).into_any_element(),
     };
     let is_new = w.chat.as_ref().is_none_or(|t| t.messages.is_empty());
-    let banner = w.approval_banner(cx);
-    w.shown_choice = None;
-    let prompt = agent_questions::panel(w, &t, window, cx);
-    // What sits over the composer is as wide as it and centred with it.
-    let centred = || {
-        div()
-            .w_full()
-            .min_w_0()
-            .max_w(px(crate::chat::composer::layout::MAX_W))
-            .mx_auto()
-    };
-    // The composer shows the worktree's status on the line above it.
-    w.load_worktree(cx);
-    w.load_worktree_told(cx);
-    let missing = missing_folder::missing_folder(w, &t, cx);
-    let away = in_terminal::in_terminal(w, &t, cx);
+    // Drawn apart, the chat's panel draws the composer under this view instead.
+    let apart = composer_apart(w);
+    let block = (w.composer_shown() && !apart).then(|| composer_block(w, &t, window, cx));
     let parent = subagent_footer(w, &t, cx);
     let header = (!is_new).then(|| header(w, v, &t, window, cx));
     w.reveal_find(v, window, cx);
-    let narrow_window = quilt::window::window_inner_size(window).width < px(640.);
     let composer = w.composer.clone();
     let content = div()
         .relative()
@@ -154,32 +140,16 @@ pub fn focused_chat(
         .child(body)
         .children(header)
         .when_some(parent, gpui::ParentElement::child)
-        .when(w.composer_shown(), |c| {
+        .when_some(block, |c, block| {
             c.on_drop(move |files: &gpui::ExternalPaths, window, cx| {
                 composer.update(cx, |c, cx| c.drop_paths(files.paths(), None, window, cx));
             })
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex_none()
-                    .when(narrow_window, |d| d.px_2().pb_2())
-                    .when(!narrow_window, |d| d.px_4().pb_4())
-                    .child(
-                        centred()
-                            .children(banner)
-                            .children(missing)
-                            .children(away)
-                            .children(prompt)
-                            .child(w.composer.clone()),
-                    ),
-            )
+            .child(block)
             .child(drop_overlay(&t))
         });
     let chat = div()
         .id("chat")
-        .role(Role::Main)
-        .aria_label("Chat")
+        .when(!apart, |d| d.role(Role::Main).aria_label("Chat"))
         // Timers, counts and diff columns throughout the chat change in place; equal-width
         // digits keep them from jittering. Letters are unaffected.
         .font_features(patchwork_ui::tabular_figures())
@@ -191,7 +161,12 @@ pub fn focused_chat(
         .min_h_0()
         .text_color(t.text)
         .child(content);
-    let chat = match tabs::tab_strip(w, pane, &t, cx) {
+    let strip = if tabs::separate_strip(w) {
+        None
+    } else {
+        tabs::tab_strip(w, pane, &t, cx)
+    };
+    let chat = match strip {
         Some(strip) => div()
             .flex()
             .flex_col()
@@ -206,6 +181,88 @@ pub fn focused_chat(
     match scheme {
         Some(scheme) => in_scheme(scheme, chat).into_any_element(),
         None => chat.into_any_element(),
+    }
+}
+
+/// Whether the chat's panel draws the composer under the chat view rather than the view drawing
+/// it. Then what changes in the composer alone, such as typing, its caret and its motion, draws
+/// the composer again without drawing the transcript again. That is so for one pane showing a
+/// chat with messages: a new chat centres the composer with what it shows first, and split panes
+/// draw it in the focused pane.
+pub(crate) fn composer_apart(w: &Workspace) -> bool {
+    tabs::separate_strip(w)
+        && w.composer_shown()
+        && w.chat
+            .as_ref()
+            .is_some_and(|chat| !chat.messages.is_empty())
+}
+
+/// The foot of the chat: what sits over the composer, as wide as it and centred with it, and the
+/// composer.
+fn composer_block(
+    w: &mut Workspace,
+    t: &Theme,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Div {
+    let banner = w.approval_banner(cx);
+    w.shown_choice = None;
+    let prompt = agent_questions::panel(w, t, window, cx);
+    let centred = div()
+        .w_full()
+        .min_w_0()
+        .max_w(px(crate::chat::composer::layout::MAX_W))
+        .mx_auto();
+    // The composer shows the worktree's status on the line above it.
+    w.load_worktree(cx);
+    w.load_worktree_told(cx);
+    let missing = missing_folder::missing_folder(w, t, cx);
+    let away = in_terminal::in_terminal(w, t, cx);
+    let narrow_window = quilt::window::window_inner_size(window).width < px(640.);
+    div()
+        .w_full()
+        .min_w_0()
+        .flex_none()
+        .when(narrow_window, |d| d.px_2().pb_2())
+        .when(!narrow_window, |d| d.px_4().pb_4())
+        .child(
+            centred
+                .children(banner)
+                .children(missing)
+                .children(away)
+                .children(prompt)
+                .child(w.composer.clone()),
+        )
+}
+
+/// The composer drawn apart from the chat, under the chat's scheme: what sits over it and the
+/// composer itself.
+pub(crate) fn apart_composer(
+    w: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let scheme = backdrop::chat_scheme(w, cx);
+    let _scope = scheme.map(InScheme::enter);
+    let t = *theme(cx);
+    let block = composer_block(w, &t, window, cx)
+        .font_features(patchwork_ui::tabular_figures())
+        .text_color(t.text)
+        .into_any_element();
+    match scheme {
+        Some(scheme) => in_scheme(scheme, block).into_any_element(),
+        None => block,
+    }
+}
+
+/// What covers the chat while files are dragged over it, under the chat's scheme.
+pub(crate) fn chat_drop_overlay(w: &mut Workspace, cx: &mut Context<Workspace>) -> AnyElement {
+    let scheme = backdrop::chat_scheme(w, cx);
+    let _scope = scheme.map(InScheme::enter);
+    let overlay = drop_overlay(theme(cx)).into_any_element();
+    match scheme {
+        Some(scheme) => in_scheme(scheme, overlay).into_any_element(),
+        None => overlay,
     }
 }
 

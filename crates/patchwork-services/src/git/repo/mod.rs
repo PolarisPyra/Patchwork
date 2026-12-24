@@ -44,8 +44,9 @@ pub use operation::{
 };
 #[doc(inline)]
 pub use remote::{
-    CheckState, base_ref, branch_summary, check_state, create_pull_request, fetch_remote, gh,
-    git_sync_state, landed, pr_merged, pull_request_checks, pull_request_view, unattended_ssh,
+    CheckState, base_ref, branch_summary, check_state, create_pull_request, fetch_base_ref,
+    fetch_remote, gh, git_sync_state, landed, pr_merged, pull_request_checks, pull_request_view,
+    unattended_ssh,
 };
 #[doc(inline)]
 pub use run::{git, git_branch, own_commands, warning_message};

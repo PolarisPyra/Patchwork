@@ -464,17 +464,12 @@ pub(super) fn slims(m: &Message) -> bool {
 }
 
 /// The ids of the messages each chat keeps while not in use, each with whether it is live, read
-/// without their contents. The tests on the stored JSON may take a message that is not live for
-/// live, never miss one that is.
+/// without their contents. `live_messages`, which the database keeps as messages are written,
+/// may take a message that is not live for live, never miss one that is.
 fn light_ids(conn: &Connection) -> rusqlite::Result<HashMap<String, bool>> {
     let mut stmt = conn.prepare(
         "SELECT chat_id, id, role = 'user' AND NOT queued,
-                status = 'streaming' OR queued
-                OR instr(coalesce(background, ''), '\"status\":\"running\"') > 0
-                OR instr(coalesce(background, ''), '\"status\":\"waiting\"') > 0
-                OR instr(approvals, '\"status\":\"pending\"') > 0
-                OR instr(tools, '\"status\":\"running\"') > 0
-                OR instr(coalesce(checks, ''), '\"status\":\"running\"') > 0
+                status = 'streaming' OR queued OR id IN (SELECT id FROM live_messages)
          FROM messages ORDER BY chat_id, position",
     )?;
     let rows: Vec<(String, String, (bool, bool))> = stmt

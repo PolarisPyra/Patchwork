@@ -391,22 +391,24 @@ fn built_chat_row(
         .and_then(|mark| worktree_mark(mark, &t));
     let has_draft = w.host.has_draft(&th.id, cx);
     let app_mark = chat_app_mark(AppState::get(cx).chat_apps.get(&th.id), &t, cx);
-    let label = match &worktree {
-        Some((_, says)) => format!("{title}, {}", says.to_lowercase()),
-        None => title.clone(),
-    };
-    let label = if has_draft {
-        format!("{label}, draft")
-    } else {
-        label
-    };
-    let label: SharedString = match status {
-        RowStatus::Waiting => format!("{label}, waiting for input").into(),
-        RowStatus::Working => format!("{label}, working").into(),
-        RowStatus::Failed => format!("{label}, failed").into(),
-        RowStatus::Unread => format!("{label}, unread").into(),
-        RowStatus::Idle => label.into(),
-    };
+    // Built in one string: every row on screen says this each frame.
+    let mut label = String::with_capacity(title.len() + 40);
+    label.push_str(&title);
+    if let Some((_, says)) = &worktree {
+        label.push_str(", ");
+        label.push_str(&says.to_lowercase());
+    }
+    if has_draft {
+        label.push_str(", draft");
+    }
+    label.push_str(match status {
+        RowStatus::Waiting => ", waiting for input",
+        RowStatus::Working => ", working",
+        RowStatus::Failed => ", failed",
+        RowStatus::Unread => ", unread",
+        RowStatus::Idle => "",
+    });
+    let label = SharedString::from(label);
     let archive = ArchiveButton {
         id: SharedString::from(format!("archive:{}", th.id)).into(),
         label: format!("Archive {title}").into(),

@@ -559,6 +559,21 @@ pub(crate) fn inputs() -> Vec<String> {
     known.1.clone()
 }
 
+/// Looks the microphones up once, ahead of the menu that shows them.
+///
+/// Unlike [`inputs`], this does not look them up again as the list ages, so a composer that
+/// draws it on every frame starts no lookups; the open menu keeps the list fresh itself.
+pub(crate) fn prefetch_inputs() {
+    let never = INPUTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0
+        .is_none();
+    if never {
+        drop(inputs());
+    }
+}
+
 pub(crate) fn devices() -> (Vec<String>, Vec<String>) {
     use rodio::cpal::traits::HostTrait as _;
     let tidy = |mut names: Vec<String>| {

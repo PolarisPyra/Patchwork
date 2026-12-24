@@ -66,7 +66,7 @@ pub use locate::{
     user_command,
 };
 #[doc(inline)]
-pub use probe::{PROBE_TIMEOUT, Probe, probe_at, probe_command, stop, version_in};
+pub use probe::{PROBE_TIMEOUT, Probe, probe_at, probe_command, stop, version_in, version_output};
 #[doc(inline)]
 pub use patchwork_domain::provider::{
     AgentKind, AgentStatus, ClaudeFeature, ClaudeInfo, ClaudeModel, CliInfo, CliSetting,

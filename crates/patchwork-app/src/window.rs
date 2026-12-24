@@ -53,6 +53,10 @@ pub struct Workspace {
     pub devices_view: Option<Entity<crate::machines::DevicesView>>,
     /// Where git's state arrives from the project watcher's chat.
     pub(crate) project_events: mpsc::UnboundedSender<ProjectChanged>,
+    /// A read of git asked for while handling the current event, and whether it syncs. The
+    /// reads asked for together (opening a chat, restoring the place, showing the window) run
+    /// once, at the end.
+    pub(crate) git_read_queued: Option<bool>,
     /// Where changes to files outside the project arrive from their watcher.
     pub(crate) outside_events: mpsc::UnboundedSender<Vec<String>>,
     pub(crate) outside_watch: crate::screens::outside::OutsideWatch,
@@ -69,6 +73,9 @@ pub struct Workspace {
     pub(crate) shimmers: Entity<quilt::ShimmerOverlay>,
     /// The status bar, so its spinner redraws only the bar as it turns, not the whole workspace.
     pub(crate) status_region: Entity<Region>,
+    /// The toolbar and the activity bar, so a frame of the page beside them reuses both.
+    pub(crate) toolbar_region: Entity<Region>,
+    pub(crate) activity_region: Entity<Region>,
     /// The sidebar's width beside the page, which the edge between them drags.
     pub(crate) sidebar_split: Entity<ResizableState>,
     /// The wait for the clock or the sun to change the theme.
@@ -143,10 +150,38 @@ impl Workspace {
         .detach();
         cx.observe(&credentials, |_, _, cx| cx.notify()).detach();
         let dialogs = cx.new(|_| crate::dialogs::Dialogs::new(credentials));
+        let bar_motion = cx.new(|_| crate::bars::BarMotion::default());
+        // Both bars light the button of an open dialog or menu, which the workspace doesn't follow.
+        let toolbar_region = cx.new(|cx| {
+            Region::new(
+                &entity,
+                |w, window, cx| w.toolbar(window, cx).into_any_element(),
+                cx,
+            )
+            .watching(&dialogs, cx)
+        });
+        let activity_region = cx.new(|cx| {
+            Region::new(
+                &entity,
+                |w, _, cx| w.activity_bar(cx).into_any_element(),
+                cx,
+            )
+            .watching(&dialogs, cx)
+            .watching(&bar_motion, cx)
+        });
+        let strip = cx.new(|cx| Region::new(&entity, crate::chat::tabs::panel_strip, cx));
+        let composer_layer =
+            cx.new(|cx| crate::panels::ComposerLayer::new(&entity, chat_view.entity_id(), cx));
         let chat_panel = crate::panels::ChatPanel::new(
-            backdrop_region.into(),
-            chat_view.clone().into(),
+            entity.downgrade(),
+            crate::panels::ChatLayers {
+                backdrop: backdrop_region.into(),
+                strip: strip.into(),
+                chat: chat_view.clone().into(),
+                composer: composer_layer,
+            },
             home_focus.clone(),
+            cx,
         );
         let chat_dock =
             crate::panels::ChatDock::new(&core, &dock, chat_panel, SIDEBAR_WIDTH, window, cx);
@@ -155,7 +190,7 @@ impl Workspace {
             ui,
             view: Some(View::Tasks),
             page: Page::Orchestrator,
-            bar_motion: cx.new(|_| crate::bars::BarMotion::default()),
+            bar_motion,
             orchestrator,
             orchestrator_backdrop,
             saved_place: None,
@@ -165,6 +200,7 @@ impl Workspace {
             changes_view,
             devices_view: None,
             project_events,
+            git_read_queued: None,
             outside_events,
             outside_watch: crate::screens::outside::OutsideWatch::default(),
             canvas: None,
@@ -174,6 +210,8 @@ impl Workspace {
             chat_view,
             shimmers: cx.new(|cx| quilt::ShimmerOverlay::new(window, cx)),
             status_region,
+            toolbar_region,
+            activity_region,
             sidebar_split: cx.new(|_| ResizableState::default()),
             theme_switch: None,
             themed_project,
@@ -317,7 +355,7 @@ impl Workspace {
 
 type Draw = fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> AnyElement;
 
-/// One part of the workspace drawn as its own view: the sidebar, the chat, the status bar.
+/// One part of the workspace drawn as its own view: the chat's backdrop, the bars.
 ///
 /// GPUI redraws a view that is notified and reuses the last frame of every other cached one.
 /// A scroll notifies the view it happens in, so with the chat in its own region a scroll of the
@@ -326,7 +364,7 @@ type Draw = fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> AnyEleme
 pub struct Region {
     workspace: WeakEntity<Workspace>,
     draw: Draw,
-    _changes: Subscription,
+    changes: Vec<Subscription>,
 }
 
 impl Region {
@@ -334,8 +372,15 @@ impl Region {
         Self {
             workspace: workspace.downgrade(),
             draw,
-            _changes: cx.observe(workspace, |_, _, cx| cx.notify()),
+            changes: vec![cx.observe(workspace, |_, _, cx| cx.notify())],
         }
+    }
+
+    /// Draws the region again with `entity` too, for state it reads outside the workspace.
+    fn watching<T: 'static>(mut self, entity: &Entity<T>, cx: &mut Context<Self>) -> Self {
+        self.changes
+            .push(cx.observe(entity, |_, _, cx| cx.notify()));
+        self
     }
 }
 

@@ -120,6 +120,17 @@ fn start_scheduled_tasks(core: Arc<Core>) {
         );
 }
 
+static FONTS_WARMED: AtomicBool = AtomicBool::new(false);
+
+/// Warms the remaining fonts on the next frame, once the first chat with rows has been laid
+/// out. Its text is shaped by then: warming any earlier holds the text system's lock through
+/// that chat's first layout, which runs several times longer while it waits.
+pub(crate) fn prewarm_fonts_after(window: &gpui::Window) {
+    if !FONTS_WARMED.load(Ordering::Relaxed) {
+        window.on_next_frame(|_, cx| prewarm_fonts(cx));
+    }
+}
+
 /// Finds each font's fallbacks before any text needs them. The first line in a weight or style
 /// not seen yet otherwise reads every installed font while a frame waits, which with a few
 /// thousand fonts stalls a scroll for a frame or two. One font at a time, so a frame can shape
@@ -128,23 +139,43 @@ fn start_scheduled_tasks(core: Arc<Core>) {
 /// Each is then set in a line nobody sees, which reads its file: the first chat opened would
 /// otherwise read several in the frame that draws it.
 fn prewarm_fonts(cx: &App) {
-    let mut fonts = Vec::new();
-    let mut families = vec![
+    if FONTS_WARMED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let families = [
         SharedString::new_static(theme::FONT_UI),
         SharedString::new_static(theme::FONT_MONO),
         theme::font_ui(),
         theme::font_mono(),
     ];
-    families.sort();
-    families.dedup();
-    for family in families {
-        for weight in [
+    let fonts = fonts_of(
+        families,
+        &[
             FontWeight::NORMAL,
             FontWeight::MEDIUM,
             FontWeight::SEMIBOLD,
             FontWeight::BOLD,
-        ] {
-            for style in [FontStyle::Normal, FontStyle::Italic] {
+        ],
+        &[FontStyle::Normal, FontStyle::Italic],
+    );
+    let text_system = Arc::clone(cx.text_system());
+    cx.background_spawn(async move { warm_fonts(&text_system, fonts) })
+        .detach();
+}
+
+/// Each family in each weight and style, once.
+fn fonts_of(
+    families: impl IntoIterator<Item = SharedString>,
+    weights: &[FontWeight],
+    styles: &[FontStyle],
+) -> Vec<Font> {
+    let mut families = families.into_iter().collect::<Vec<_>>();
+    families.sort();
+    families.dedup();
+    let mut fonts = Vec::new();
+    for family in families {
+        for &weight in weights {
+            for &style in styles {
                 fonts.push(Font {
                     weight,
                     style,
@@ -153,20 +184,22 @@ fn prewarm_fonts(cx: &App) {
             }
         }
     }
-    let text_system = Arc::clone(cx.text_system());
-    cx.background_spawn(async move {
-        let lines = WindowTextSystem::new(Arc::clone(&text_system));
-        for font in fonts {
-            text_system.prewarm_fonts(std::slice::from_ref(&font));
-            let run = TextRun {
-                len: FONT_SAMPLE.len(),
-                font,
-                ..TextRun::default()
-            };
-            lines.layout_line(FONT_SAMPLE, px(13.), &[run], None);
-        }
-    })
-    .detach();
+    fonts
+}
+
+fn warm_fonts(text_system: &Arc<gpui::TextSystem>, fonts: Vec<Font>) {
+    let lines = WindowTextSystem::new(Arc::clone(text_system));
+    for font in fonts {
+        text_system.prewarm_fonts(std::slice::from_ref(&font));
+        let run = TextRun {
+            len: FONT_SAMPLE.len(),
+            font,
+            ..TextRun::default()
+        };
+        lines.layout_line(FONT_SAMPLE, px(13.), std::slice::from_ref(&run), None);
+        // An empty line, as an empty field is, is shaped in the text system's default font.
+        lines.layout_line("", px(13.), &[TextRun { len: 0, ..run }], None);
+    }
 }
 
 /// Applies each message `received` brings to the window's workspace, in order, until the
@@ -516,6 +549,8 @@ pub fn run() -> i32 {
     }
     // Before the app's memory grows; the helpers above are left as they were.
     let pages = patchwork_services::platform::machine::memory::small_pages();
+    // Before any thread starts, as it sets the environment the renderer reads.
+    patchwork_services::platform::machine::graphics::skip_software_drivers();
     // The logos crate names an API model's provider from the providers saved in Patchwork's data.
     patchwork_ui::logos::set_api_provider_loader(
         patchwork_services::core::provider::api::providers,
@@ -560,17 +595,39 @@ pub fn run() -> i32 {
             let _ = events.unbounded_send(event);
         });
         let text = Arc::clone(cx.text_system());
-        let fonts = cx.background_spawn(async move {
+        let (added, fonts) = oneshot::channel();
+        cx.background_spawn(async move {
             mark(Event::FontStart);
-            let result = text.add_fonts(theme::fonts());
+            let _ = added.send(text.add_fonts(theme::fonts()));
             mark(Event::Fonts);
-            result
-        });
+            // While the window opens, which takes longer: the first frame's text would
+            // otherwise read every installed font while the frame waits.
+            let ui = SharedString::new_static(theme::FONT_UI);
+            let mono = SharedString::new_static(theme::FONT_MONO);
+            let mut first = fonts_of(
+                [ui],
+                &[
+                    FontWeight::NORMAL,
+                    FontWeight::MEDIUM,
+                    FontWeight::SEMIBOLD,
+                    FontWeight::BOLD,
+                ],
+                &[FontStyle::Normal],
+            );
+            first.extend(fonts_of(
+                [mono],
+                &[FontWeight::NORMAL, FontWeight::BOLD],
+                &[FontStyle::Normal],
+            ));
+            warm_fonts(&text, first);
+            mark(Event::FontsWarm);
+        })
+        .detach();
         let mut loaded = cx.background_spawn(async move {
             mark(Event::CoreStart);
             let core = Core::open(&dirs, &app_data, sink);
             mark(Event::CoreReady);
-            if let Err(e) = fonts.await {
+            if let Ok(Err(e)) = fonts.await {
                 log::warn!(error:% = e; "could not load the fonts: {{error}}");
             }
             core
@@ -673,16 +730,13 @@ pub fn run() -> i32 {
                 start_background_services(Arc::clone(&core));
                 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
                 tray::start(Arc::clone(&core), window, cx);
-                // Prewarm fonts only after the first frame is presented,
-                // so `CosmicTextSystem`'s write lock does not block first-frame text shaping.
-                // In standby mode, minimize once warmed and prewarm immediately while idle.
+                // In standby mode, minimize once warmed and prewarm the remaining fonts while idle.
+                // Otherwise the first chat drawn warms them, after its own text is shaped.
                 let _ = window.update(cx, |_, window, _| {
                     window.on_next_frame(move |window, cx| {
                         if standby {
                             window.minimize_window();
                             prewarm_fonts(cx);
-                        } else {
-                            window.on_next_frame(|_, cx| prewarm_fonts(cx));
                         }
                     });
                 });

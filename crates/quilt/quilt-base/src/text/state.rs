@@ -46,6 +46,9 @@ const MAX_COALESCED_UPDATES_PER_PARSE: usize = 64;
 // Preserve exact first-layout height for small documents while bounding the
 // amount of source parsed synchronously on the UI thread.
 const MAX_SYNC_FULL_REPLACE_BYTES: usize = 4 * 1024;
+// An append parsed on the spot copies the whole source once, so it is bounded
+// by the source's length as well as by the text it parses again.
+const MAX_SYNC_APPEND_SOURCE_BYTES: usize = 256 * 1024;
 // Repaint a streamed fade at about 30 fps, not at the display refresh rate.
 const STREAM_FADE_TICK: Duration = Duration::from_millis(33);
 
@@ -600,7 +603,25 @@ impl TextViewState {
             },
             pending_text: text.to_string(),
             markdown_extensions: self.markdown_extensions.clone(),
+            baseline: None,
         };
+
+        // A small append is parsed at once, so the frame that hands the text
+        // over draws it, instead of drawing the text before it and then again
+        // when the background parse lands. The background parser takes the
+        // parsed document as its own rather than parsing the text again.
+        if append && self.appends_in_place(text) {
+            let result = parse_content(self.format, self.parsed_content.clone(), &update_options);
+            if let Ok(content) = &result {
+                _ = self.tx.try_send(UpdateOptions {
+                    pending_text: String::new(),
+                    baseline: Some(content.clone()),
+                    ..update_options.clone()
+                });
+            }
+            self.commit_parsed_update(ParsedUpdate::new(&update_options, result), cx);
+            return;
+        }
 
         // Keep small full replacements synchronous so their first layout has
         // the exact content height. Larger replacements use the existing
@@ -635,6 +656,24 @@ impl TextViewState {
         }
 
         _ = self.tx.try_send(update_options);
+    }
+
+    /// Whether `text`, just appended, can be parsed on the UI thread: every
+    /// earlier update is committed, the document is not one parsed whole, and
+    /// the source parsed again with it is small.
+    fn appends_in_place(&self, text: &str) -> bool {
+        let document = &self.parsed_content.document;
+        let reparsed = document
+            .blocks
+            .last()
+            .and_then(|block| block.span())
+            .map_or(0, |span| document.source.len().saturating_sub(span.start));
+        self.parsed_error.is_none()
+            && self.committed_revision + 1 == self.revision
+            && self.full_update_revision <= self.committed_revision
+            && !document.parses_whole()
+            && document.source.len() <= MAX_SYNC_APPEND_SOURCE_BYTES
+            && reparsed + text.len() <= MAX_SYNC_FULL_REPLACE_BYTES
     }
 
     /// Whether [`Self::commit_parsed_update`] commits `parsed_update`: it is
@@ -1546,11 +1585,20 @@ impl Future for UpdateFuture {
                     let hit_coalesce_budget =
                         merge_pending_options(&mut options, self.rx.as_ref().get_ref());
 
-                    let res = parse_content(self.format, self.content.clone(), &options);
-                    if let Ok(content) = &res {
-                        self.content = content.clone();
+                    match options.baseline.take() {
+                        // A document the UI thread parsed itself, with nothing after it.
+                        Some(baseline) if options.pending_text.is_empty() => {
+                            self.content = baseline;
+                        }
+                        baseline => {
+                            let content = baseline.unwrap_or_else(|| self.content.clone());
+                            let res = parse_content(self.format, content, &options);
+                            if let Ok(content) = &res {
+                                self.content = content.clone();
+                            }
+                            _ = self.tx_result.try_send(ParsedUpdate::new(&options, res));
+                        }
                     }
-                    _ = self.tx_result.try_send(ParsedUpdate::new(&options, res));
                     if hit_coalesce_budget {
                         cx.waker().wake_by_ref();
                         return Poll::Pending;
@@ -1571,11 +1619,15 @@ struct UpdateOptions {
     append: bool,
     mode: ParseMode,
     markdown_extensions: Arc<MarkdownExtensions>,
+    /// The document the UI thread parsed for this revision, which the
+    /// background parser takes instead of parsing `pending_text`; text
+    /// appended after it is merged in as `pending_text`.
+    baseline: Option<ParsedContent>,
 }
 
 impl UpdateOptions {
     fn merge(&mut self, next: UpdateOptions) {
-        if next.append {
+        if next.append && next.baseline.is_none() {
             self.pending_text.push_str(&next.pending_text);
             self.revision = next.revision;
             if self.mode != ParseMode::Replace {

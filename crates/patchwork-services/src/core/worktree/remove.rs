@@ -1,6 +1,7 @@
 //! Removing a task's worktree: with its task, by the cleanup rules, or when it is no longer
 //! Patchwork's, and sweeping folders no record names.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use crate::core::system::ssh;
@@ -16,6 +17,9 @@ const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(60 * 60)
 
 /// How long the background cleanup waits between runs.
 const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// How long after launch the first cleanup waits, so its git runs stay out of startup.
+const FIRST_CLEANUP_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 
 impl Core {
     /// Deletes the Cargo build folder of the worktree at `top`, as the worktree goes.
@@ -75,6 +79,7 @@ impl Core {
         }
         let core = Arc::clone(self);
         std::thread::spawn(move || {
+            std::thread::sleep(FIRST_CLEANUP_AFTER);
             loop {
                 core.clean_worktrees();
                 std::thread::sleep(CLEANUP_EVERY);
@@ -100,7 +105,8 @@ impl Core {
             tops.push(top.trim().to_owned());
         }
         // Told apart before `prune`, after which a deleted folder looks like a worktree git
-        // removed.
+        // removed. Tasks of one project share its top, so git is asked once for each.
+        let mut project_tops: HashMap<String, Option<String>> = HashMap::new();
         let records: Vec<(String, Worktree, Option<Condition>)> = self
             .store
             .state_keys("worktree:")
@@ -109,9 +115,20 @@ impl Core {
                 let stored = self.store.state(&record)?;
                 let stored = serde_json::from_str::<Worktree>(&stored).ok()?;
                 let chat_id = record.strip_prefix("worktree:").unwrap_or(&record);
-                let found = (!stored.parked && self.store.chat(chat_id).is_some())
-                    .then(|| self.project_top(chat_id).ok())
-                    .flatten()
+                let project = (!stored.parked)
+                    .then(|| {
+                        self.store
+                            .with_chat_as_held(chat_id, |c| c.project_id.clone())
+                    })
+                    .flatten();
+                let found = project
+                    .and_then(|project| {
+                        let project = project.unwrap_or_default();
+                        project_tops
+                            .entry(project)
+                            .or_insert_with(|| self.project_top(chat_id).ok())
+                            .clone()
+                    })
                     .map(|repo| repaired_condition(&stored, &repo));
                 Some((record, stored, found))
             })
@@ -126,8 +143,7 @@ impl Core {
             let chat_id = record.strip_prefix("worktree:").unwrap_or(&record);
             // A cleanup rule removed its folder; its task makes it again, so the record stays.
             if stored.parked
-                && (self.store.chat(chat_id).is_some()
-                    || self.shared_with_others(&stored.top, chat_id))
+                && (self.store.has_chat(chat_id) || self.shared_with_others(&stored.top, chat_id))
             {
                 continue;
             }
@@ -167,7 +183,7 @@ impl Core {
                 }
                 // Its project's repository can't be read now, so what became of the worktree
                 // waits for it; forgetting the record would leave the task in the project's folder.
-                None if self.store.chat(chat_id).is_some() => {
+                None if self.store.has_chat(chat_id) => {
                     if !Path::new(&stored.top).exists() {
                         continue;
                     }
@@ -176,7 +192,7 @@ impl Core {
             }
             if let Ok(top) = std::fs::canonicalize(&stored.top) {
                 recorded.push(top);
-                if self.store.chat(chat_id).is_none() {
+                if !self.store.has_chat(chat_id) {
                     self.remove_orphan(chat_id, &stored);
                 }
                 continue;

@@ -291,13 +291,18 @@ impl Workspace {
                     )
                     .child(div().flex_none().w(px(1.)).h(px(20.)).ml_1().bg(t.border)),
             );
-        div().id("toolbar").role(Role::Banner).flex_none().child(
-            crate::title_bar::TitleBar::new()
-                .h(px(TOOLBAR_H))
-                .bg(t.bg_app)
-                .border_color(t.border)
-                .child(controls),
-        )
+        div()
+            .id("toolbar")
+            .role(Role::Banner)
+            .flex_none()
+            .w_full()
+            .child(
+                crate::title_bar::TitleBar::new()
+                    .h(px(TOOLBAR_H))
+                    .bg(t.bg_app)
+                    .border_color(t.border)
+                    .child(controls),
+            )
     }
 
     /// The title bar's middle: what fills the window, without the app's name before it.
