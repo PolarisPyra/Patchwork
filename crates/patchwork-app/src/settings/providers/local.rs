@@ -380,7 +380,14 @@ impl SettingsDialog {
                         cx.notify();
                     })),
             )
-            .children(provider_actions(view, "local-", prompting, &t, cx));
+            .children(provider_actions(
+                view,
+                "local-",
+                prompting,
+                self.movable(p),
+                &t,
+                cx,
+            ));
         let mut rows = vec![row.into_any_element()];
         if !checking && !reachable {
             rows.push(self.repair_row(view, window, cx).into_any_element());

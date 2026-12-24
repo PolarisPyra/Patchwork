@@ -20,4 +20,4 @@ pub use secrets::{
     delete_secret, forget_secrets, key, old_copies, read_secret, remove_old_copies, store_secret,
 };
 #[doc(inline)]
-pub use store::{init, list, move_to, provider, providers, remove, save, sessions_dir};
+pub use store::{init, list, move_provider, move_to, provider, providers, remove, save, sessions_dir};
