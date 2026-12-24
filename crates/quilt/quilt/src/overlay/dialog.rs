@@ -383,6 +383,9 @@ impl RenderOnce for Dialog {
             .flex()
             .flex_col()
             .bg(t.bg_app)
+            // The dialog draws over the window's root, so it sets the text color its title and
+            // anything else without one of its own takes.
+            .text_color(t.text)
             .border_1()
             .border_color(t.border)
             .rounded(px(radius_lg()))
