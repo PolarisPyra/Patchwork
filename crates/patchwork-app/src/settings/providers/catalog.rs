@@ -8,6 +8,7 @@ use patchwork_client::local::core::provider::api::{self, ApiProvider, KeyChange,
 use patchwork_client::local::core::provider::{
     AgentKind, AgentStatus, CliUpdate, DISPLAY_ORDER, ModelOption,
 };
+use patchwork_client::local::core::settings::Settings;
 use crate::settings::SettingsDialog;
 use super::AntigravityAuth;
 use super::cli;
@@ -75,6 +76,37 @@ pub struct ProvidersState {
     pub(super) details: Option<cli::Details>,
     pub(super) local: local::LocalState,
     pub(super) error: Option<String>,
+}
+
+/// Whether the `provider/model` id belongs to a provider in `saved`.
+fn api_model_saved(model: &str, saved: &HashSet<String>) -> bool {
+    model
+        .split_once('/')
+        .is_some_and(|(provider, _)| saved.contains(provider))
+}
+
+/// Clears every model setting that names a model of an API provider no longer in `saved`, so new
+/// tasks, titles, handoffs and images fall back to the default instead of a provider that is gone.
+fn forget_removed_models(s: &mut Settings, saved: &HashSet<String>) {
+    let gone = |model: &str| !api_model_saved(model, saved);
+    if s.tokens
+        .default_models
+        .get(&AgentKind::Api)
+        .is_some_and(|m| gone(m))
+    {
+        s.tokens.default_models.remove(&AgentKind::Api);
+    }
+    for model in [&mut s.tokens.title_model, &mut s.tokens.handoff_model] {
+        if model.as_deref().is_some_and(gone) {
+            *model = None;
+        }
+    }
+    if s.vision
+        .as_ref()
+        .is_some_and(|v| v.agent == AgentKind::Api && gone(&v.model))
+    {
+        s.vision = None;
+    }
 }
 
 impl SettingsDialog {
@@ -181,17 +213,37 @@ impl SettingsDialog {
                 let usable = list
                     .iter()
                     .any(|p| p.provider.enabled && !p.provider.models.is_empty());
-                if usable != d.settings.agents.contains(&AgentKind::Api) {
+                let saved: HashSet<String> = list.iter().map(|p| p.provider.id.clone()).collect();
+                let stale = |model: &Option<String>| {
+                    model
+                        .as_deref()
+                        .is_some_and(|m| !api_model_saved(m, &saved))
+                };
+                let tokens = &d.settings.tokens;
+                // An empty list may be a file that could not be read, so nothing is forgotten then.
+                let forgotten = !list.is_empty()
+                    && (stale(&tokens.default_models.get(&AgentKind::Api).cloned())
+                        || stale(&tokens.title_model)
+                        || stale(&tokens.handoff_model)
+                        || d.settings.vision.as_ref().is_some_and(|v| {
+                            v.agent == AgentKind::Api && !api_model_saved(&v.model, &saved)
+                        }));
+                if forgotten || usable != d.settings.agents.contains(&AgentKind::Api) {
                     d.update(
                         |s| {
-                            if usable {
+                            if usable && !s.agents.contains(&AgentKind::Api) {
                                 s.agents.push(AgentKind::Api);
-                            } else {
+                            } else if !usable {
                                 s.agents.retain(|k| *k != AgentKind::Api);
+                            }
+                            // A model of a provider that was removed goes back to the default.
+                            if forgotten {
+                                forget_removed_models(s, &saved);
                             }
                         },
                         cx,
                     );
+                    AppState::update(cx, AppState::reload_settings);
                 }
                 let ids: Vec<String> = list
                     .iter()
