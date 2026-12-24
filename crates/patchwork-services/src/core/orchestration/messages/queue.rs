@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 
 use crate::core::system::Locked;
 use crate::core::{provider, Error, orchestration, Core};
+use crate::core::provider::ProviderKind;
 use crate::core::chats::{Attachment, Chat, Message, StepStatus};
 use crate::core::orchestration::output::stream::mark_queued;
 use crate::core::orchestration::turn::process::write_to;
@@ -24,6 +25,9 @@ pub(in crate::core::orchestration) struct FollowUp {
     pub(in crate::core::orchestration) images: Vec<provider::Image>,
     /// The other user messages whose text this carries, when queued messages went as one.
     pub(in crate::core::orchestration) merged: Vec<String>,
+    /// Sent as a steer before the agent named its turn, so it steers the turn once it starts
+    /// instead of waiting for it to end.
+    pub(in crate::core::orchestration) steer_on_start: bool,
 }
 
 impl FollowUp {
@@ -74,6 +78,7 @@ impl Runner {
                 attachments: input.attachments.to_vec(),
                 images: input.images.to_vec(),
                 merged: input.merged.to_vec(),
+                steer_on_start: false,
             });
             true
         })
@@ -184,9 +189,10 @@ fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> bo
         return false;
     }
     let line = provider::steer_input(turn.agent, prompt, session_id, turn_id.as_deref());
-    // As in `steer`: during Patchwork's compaction, or when Antigravity is already cancelling
-    // for an earlier steer, wait instead of writing another cancel.
-    let already_cancelling = turn.agent.speaks_acp() && turn.cancelling.load(Ordering::SeqCst);
+    // As in `steer`: during Patchwork's compaction, or when the agent is already stopping its
+    // reply for an earlier steer, wait instead of writing another stop.
+    let already_cancelling = turn.agent.capabilities().steer == provider::Steer::StopsReply
+        && turn.cancelling.load(Ordering::SeqCst);
     let waits = turn.compacting.load(Ordering::SeqCst) || already_cancelling;
     if waits {
         turn.steers.locked().push_back(follow_up);

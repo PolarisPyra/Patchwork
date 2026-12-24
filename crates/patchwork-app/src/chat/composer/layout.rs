@@ -570,8 +570,8 @@ impl Composer {
                 // Without this the workspace, which is focusable too, takes the focus back.
                 window.prevent_default();
             })
-            .child(row)
-            .children(checklist)
+            // The checklist floats above the row, over the chat, rather than pushing the row up.
+            .child(row.relative().children(checklist))
             .children(queued)
             .child(card);
         // The token use, on the line just above the frame.

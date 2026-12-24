@@ -61,8 +61,8 @@ pub(in crate::core::orchestration) struct RunningTurn {
     /// Patchwork stopped the Antigravity reply to compact it. A steer meanwhile waits for the
     /// compaction to end instead of stopping it.
     pub(in crate::core::orchestration) compacting: Arc<AtomicBool>,
-    /// Antigravity was sent a cancel for a steer and has yet to take the steers. A steer
-    /// meanwhile joins them instead of sending another cancel.
+    /// An agent that stops its reply for a steer was sent the stop and has yet to take the
+    /// steers. A steer meanwhile joins them instead of sending another stop.
     pub(in crate::core::orchestration) cancelling: Arc<AtomicBool>,
     /// The chat's access mode, shared with the turn so a change applies to the reply under way.
     pub(in crate::core::orchestration) mode: Arc<Mutex<AccessMode>>,

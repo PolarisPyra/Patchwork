@@ -174,7 +174,9 @@ impl Workspace {
                         chat.messages[..at]
                             .iter()
                             .rev()
-                            .find(|u| u.role == MessageRole::User)
+                            // A steer carries the turn on, so its snapshot is the one before
+                            // the message it steered.
+                            .find(|u| u.role == MessageRole::User && !u.queued && !u.steer)
                             .map(|u| u.id.clone())
                     })
                     .flatten();

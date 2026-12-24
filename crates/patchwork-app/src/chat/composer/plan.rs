@@ -1,20 +1,21 @@
-//! The workspace row toggles the task list below it inside the composer.
+//! The workspace row's tasks button opens the task list in a card over the chat, above the row.
 //!
-//! The plan belongs to the turn, not to one reply. A turn the app's closing cut off keeps its
-//! plan while it waits to be resumed, and the replies that resume it show it until the agent
-//! writes a new one.
+//! The plan belongs to the turn, not to one reply. A steer sent while the turn runs carries the
+//! turn on, so the plan written before it stays until the agent writes a new one. A turn the app's closing cut off keeps its plan
+//! while it waits to be resumed, and the replies that resume it show it until the agent writes a
+//! new one.
 
 use std::time::Duration;
 
 use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::ScrollableElement as _;
-use gpui::{AnyElement, Role, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Role, SharedString, deferred, div, prelude::*, px, relative};
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_ui::icons::{IconName, Spinner, icon};
 use patchwork_ui::text::markdown::markdown;
-use patchwork_ui::{Theme, fs_sm, fs_xs, line_height};
+use patchwork_ui::{Theme, fs_sm, fs_xs, line_height, radius_lg};
 
 use super::draft::Composer;
 
@@ -36,14 +37,14 @@ pub(crate) struct PlanState {
 
 /// The reply holding the turn's plan, and whether the turn still goes on: a reply runs, or the
 /// last one was cut off and waits to be resumed. The plan is the newest one written since the
-/// person's last message.
+/// person's last message, a steer not counting as one: it goes on with the same turn.
 fn turn_plan(chat: &Chat) -> Option<(&Message, bool)> {
     let holder = chat
         .messages
         .iter()
         .rev()
         .filter(|m| !m.queued)
-        .take_while(|m| m.role != MessageRole::User)
+        .take_while(|m| m.role != MessageRole::User || m.steer)
         .find(|m| m.role == MessageRole::Assistant && !m.plan.is_empty())?;
     let live = chat.is_replying() || chat.resumable_reply().is_some();
     Some((holder, live))
@@ -124,7 +125,8 @@ impl Composer {
         steps
     }
 
-    /// The tasks button and inline checklist, while the turn has a plan.
+    /// The tasks button, and the checklist that floats above the row while it is open, while the
+    /// turn has a plan.
     pub(super) fn plan_parts(
         &mut self,
         plan: Option<TurnPlan>,
@@ -165,7 +167,7 @@ impl Composer {
                 cx.notify();
             }))
         });
-        let body = open.then(|| plan_body(&steps, t).into_any_element());
+        let body = open.then(|| plan_overlay(&steps, t).into_any_element());
         (Some(button.into_any_element()), body)
     }
 }
@@ -186,6 +188,24 @@ fn step_icon(status: StepStatus, t: &Theme) -> AnyElement {
             .child(icon(IconName::Circle, 14.).text_color(t.text_subtle))
             .into_any_element(),
     }
+}
+
+/// The checklist in a card over the chat, above the row it is placed in, so opening it moves
+/// nothing below.
+fn plan_overlay(steps: &[PlanStep], t: &Theme) -> impl IntoElement + use<> {
+    let card = quilt::popover_surface(div(), t)
+        .occlude()
+        .w_full()
+        .overflow_hidden()
+        .rounded(px(radius_lg()))
+        .child(plan_body(steps, t));
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(relative(1.))
+        .pb_1p5()
+        .child(deferred(card).with_priority(1))
 }
 
 fn plan_body(steps: &[PlanStep], t: &Theme) -> impl IntoElement + use<> {

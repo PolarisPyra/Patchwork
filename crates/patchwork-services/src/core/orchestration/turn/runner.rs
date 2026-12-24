@@ -16,7 +16,7 @@ use crate::core::orchestration::turn::process::{
     INTERRUPT_GRACE, QUIT_GRACE, terminate, write_line, write_to,
 };
 use crate::core::orchestration::turn::start::{RunningTurn, Turn};
-use crate::core::provider;
+use crate::core::provider::{self, ProviderKind};
 use crate::core::source_control;
 use crate::core::system::processes::{running, scope};
 
@@ -419,12 +419,13 @@ impl Runner {
             let Some(turn) = &run.turn else {
                 return Delivery::NotRunning;
             };
-            let follow_up = FollowUp {
+            let mut follow_up = FollowUp {
                 message_id: message_id.into(),
                 text: text.into(),
                 attachments: attachments.to_vec(),
                 images: images.to_vec(),
                 merged: merged.to_vec(),
+                steer_on_start: false,
             };
             run.handed_over.insert(message_id.into());
             // A stopped turn takes nothing more; the message starts the next turn.
@@ -478,17 +479,19 @@ impl Runner {
                 turn.steers.locked().push_back(follow_up);
                 return Delivery::Steered;
             }
-            // Antigravity steers by cancelling the in-flight prompt and sending all accumulated
-            // steers once it settles; a second `session/cancel` would race with the steered
-            // prompt. A message that only resumed the idle agent waits there too, but cancels
-            // nothing.
-            if turn.agent == provider::AgentKind::Antigravity
+            // An agent that stops its reply for a steer is sent every steer so far once it has
+            // stopped; another stop now would race with the steered prompt. A message that only
+            // resumed the idle agent waits there too, but stops nothing.
+            if turn.agent.capabilities().steer == provider::Steer::StopsReply
                 && turn.cancelling.load(Ordering::SeqCst)
             {
                 turn.steers.locked().push_back(follow_up);
                 return Delivery::Steered;
             }
             let line = provider::steer_input(turn.agent, prompt, session_id, turn_id.as_deref());
+            // An agent that steers its turn by id cannot be steered before it names the turn;
+            // the message steers it as soon as it does instead of waiting for the turn to end.
+            follow_up.steer_on_start = line.is_none() && turn_id.is_none();
             if let Some(line) = line
                 && write_to(&mut stdin, &line)
             {
@@ -672,26 +675,27 @@ impl Runner {
     }
 }
 
-/// How long Antigravity gets to stop its reply for a steer before the stop is written again:
-/// agy drops a `session/cancel` that arrives before it has taken the prompt in.
+/// How long an agent that stops its reply for a steer gets before the stop is written again: an
+/// ACP agent such as agy drops a `session/cancel` that arrives before it has taken the prompt in.
 const STEER_RETRY: Duration = Duration::from_secs(3);
 
-/// How long Antigravity gets to stop its reply for a steer before its process is stopped. The
+/// How long an agent gets to stop its reply for a steer before its process is stopped. The
 /// turn's end then sends the steer in a new turn, so it is never left waiting.
 const STEER_GRACE: Duration = Duration::from_secs(30);
 
-/// How often a steer's watch checks whether Antigravity answered the stop.
+/// How often a steer's watch checks whether the agent answered the stop.
 const STEER_POLL: Duration = Duration::from_millis(100);
 
-/// Watches the stop `cancel` that Antigravity was sent for the steer `message_id` until the
-/// reply ends and the steer goes out, writing it again once and stopping the process past
-/// `STEER_GRACE`. Other agents take steers without stopping, so they are not watched.
+/// Watches the stop `cancel` that an agent which stops its reply for a steer was sent for the
+/// steer `message_id` until the reply ends and the steer goes out, writing it again once and
+/// stopping the process past `STEER_GRACE`. Other agents take steers without stopping, so they
+/// are not watched.
 pub(in crate::core::orchestration) fn watch_steer(
     turn: &RunningTurn,
     message_id: &str,
     cancel: String,
 ) {
-    if turn.agent != provider::AgentKind::Antigravity {
+    if turn.agent.capabilities().steer != provider::Steer::StopsReply {
         return;
     }
     turn.cancelling.store(true, Ordering::SeqCst);
@@ -711,7 +715,7 @@ pub(in crate::core::orchestration) fn watch_steer(
         while waiting() {
             let waited = started.elapsed();
             if waited >= STEER_GRACE {
-                log::warn!("Antigravity did not stop its reply for a steer; stopping its process");
+                log::warn!("the agent did not stop its reply for a steer; stopping its process");
                 terminate(pid, exited);
                 if let Some(unit) = scope {
                     scope::stop(&unit);
