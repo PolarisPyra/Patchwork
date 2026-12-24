@@ -209,6 +209,9 @@ impl Canvas {
                         .id("diff-x-scroll")
                         .size_full()
                         .overflow_x_scroll()
+                        // The list scrolls down on its own; without this the wheel also
+                        // scrolls this sideways and the view drifts diagonally.
+                        .restrict_scroll_to_axis()
                         .track_scroll(&self.diff_x_scroll)
                         .child(div().h_full().min_w_full().min_w(px(min_w)).child(viewer)),
                 )
