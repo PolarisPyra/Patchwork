@@ -8,7 +8,7 @@ use gpui::{App, Context, Window};
 use patchwork_ui::Choice;
 use patchwork_ui::icons::IconName;
 use patchwork_domain::provider::AgentKind;
-use patchwork_ui::logos::agent_label;
+use patchwork_ui::logos::{agent_label, api_provider_name};
 use patchwork_client::AppState;
 
 use super::effort_name;
@@ -42,7 +42,9 @@ impl Composer {
                 });
             }
         };
-        let model_row = |row: &ModelRow, named: bool| {
+        // `named` shows the agent beside the model; `grouped` leaves out the API provider, for a
+        // row already in its provider's submenu.
+        let model_row = |row: &ModelRow, named: bool, grouped: bool| {
             let mut item = Choice::new(
                 row.item.label.clone(),
                 pick(Pick::Model(row.kind, row.item.id.clone())),
@@ -50,7 +52,7 @@ impl Composer {
             .radio(row.kind == agent && row.item.id.as_deref() == model);
             let place = if named {
                 Some(agent_label(row.kind).to_string())
-            } else if row.kind == AgentKind::Api {
+            } else if row.kind == AgentKind::Api && !grouped {
                 provider_of(&row.item)
             } else {
                 None
@@ -78,9 +80,17 @@ impl Composer {
                 ("Orchestrator", IconName::Robot, Vec::new()),
                 ("Other models", IconName::Brain, Vec::new()),
             ];
-            let mut items = Vec::new();
-            for row in &current {
-                let item = model_row(row, false);
+            let grouped = (kind == AgentKind::Api)
+                .then(|| by_provider(&current, &model_row))
+                .flatten();
+            let flat = if grouped.is_some() {
+                &[][..]
+            } else {
+                &*current
+            };
+            let mut items = grouped.unwrap_or_default();
+            for row in flat {
+                let item = model_row(row, false, false);
                 match family(kind, &row.item.label) {
                     Family::Own => items.push(item),
                     Family::Orchestrator => groups[0].2.push(item),
@@ -98,7 +108,10 @@ impl Composer {
                 }
             }
             if !older.is_empty() {
-                let older = older.iter().map(|row| model_row(row, false)).collect();
+                let older = older
+                    .iter()
+                    .map(|row| model_row(row, false, false))
+                    .collect();
                 let older = Choice::submenu("Older models", older).icon(IconName::Clock);
                 items.push(if items.is_empty() {
                     older
@@ -112,11 +125,14 @@ impl Composer {
         let mut items: Vec<Choice> = self
             .starred(&agents)
             .iter()
-            .map(|row| model_row(row, agents.len() > 1))
+            .map(|row| model_row(row, agents.len() > 1, false))
             .collect();
         let recent = self.recent_models(&agents, cx);
         if !recent.is_empty() {
-            let choices = recent.iter().map(|row| model_row(row, true)).collect();
+            let choices = recent
+                .iter()
+                .map(|row| model_row(row, true, false))
+                .collect();
             items.push(Choice::submenu("Recently used", choices));
         }
         let starred = !items.is_empty();
@@ -310,6 +326,36 @@ impl Composer {
         AppState::update(cx, AppState::reload_settings);
         cx.notify();
     }
+}
+
+/// API models in a submenu for each provider, in the order the providers are saved, or none when
+/// they all come from one provider and the plain list reads better.
+fn by_provider(
+    rows: &[&ModelRow],
+    model_row: &impl Fn(&ModelRow, bool, bool) -> Choice,
+) -> Option<Vec<Choice>> {
+    let mut groups: Vec<(String, Vec<Choice>)> = Vec::new();
+    for row in rows {
+        let id = row.item.id.as_deref().unwrap_or_default();
+        let provider = id.split_once('/').map_or(id, |(provider, _)| provider);
+        let item = model_row(row, false, true);
+        match groups.iter_mut().find(|(p, _)| p == provider) {
+            Some((_, items)) => items.push(item),
+            None => groups.push((provider.to_string(), vec![item])),
+        }
+    }
+    if groups.len() < 2 {
+        return None;
+    }
+    Some(
+        groups
+            .into_iter()
+            .map(|(provider, items)| {
+                let name = api_provider_name(&format!("{provider}/")).unwrap_or(provider);
+                Choice::submenu(name, items)
+            })
+            .collect(),
+    )
 }
 
 /// Which group of its agent's menu a model sits in.
