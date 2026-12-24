@@ -75,7 +75,7 @@
           "name": "Can Antigravity ask for approval in the chat?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Not yet. The CLI cannot ask questions in the mode Patchwork runs it in, so in Supervised mode it skips actions that would need approval."
+            "text": "Yes. In Supervised mode its requests to run commands, edit files, read outside the project or fetch a page show in the chat for you to answer."
           }
         },
         {
@@ -83,7 +83,23 @@
           "name": "Can I steer Antigravity mid-turn?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. A message sent while it is working waits for the next turn."
+            "text": "Yes. A message sent while it is working stops the current reply, and Antigravity carries on from your message."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does /goal work with Antigravity?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Not yet. Antigravity has no goals of its own, and Patchwork can't yet tell when its work is done, so goals are off in Antigravity chats."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Do I need an API key?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Antigravity uses your Google sign-in. A GEMINI_API_KEY or GOOGLE_API_KEY in your environment is passed to it as usual."
           }
         },
         {
@@ -101,7 +117,7 @@
     </script>
     <link rel="preload" href="../fonts/AlloLatin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../styles.css?v=39" />
-    <script src="../site.js?v=15"></script>
+    <script defer src="../site.js?v=16"></script>
     <script defer src="../particles.js?v=10"></script>
   </head>
   <body id="top">
@@ -158,27 +174,96 @@
             <ul class="cards cards-plain">
               <li class="card">
                 <h3>Installed for you</h3>
-                <p>No CLI yet? Settings can download Google&#x27;s installer and keep the CLI in Patchwork&#x27;s own folder.</p>
+                <p>No CLI yet? Settings → Providers runs Google's installer, which puts agy in <code>~/.local/bin</code>, or in <code>%LOCALAPPDATA%\agy\bin</code> on Windows, where Patchwork adds it to your PATH.</p>
               </li>
               <li class="card">
-                <h3>Your Gemini CLI chats</h3>
-                <p>Chats saved by the earlier Gemini CLI are imported with their projects.</p>
+                <h3>Sign in with Google</h3>
+                <p>Select Sign in under Settings → Providers, finish in your browser, then paste the code back into Patchwork.</p>
               </li>
               <li class="card">
-                <h3>Four access modes</h3>
-                <p>Supervised, Auto-accept edits, Auto and Full access, set for each task.</p>
+                <h3>Approve in the chat</h3>
+                <p>In Supervised mode, Antigravity's requests to run a command, edit files, read outside the project, fetch a web page or use an MCP tool show in the chat.</p>
               </li>
               <li class="card">
-                <h3>Goals</h3>
-                <p>Set a goal with /goal and Antigravity works until it has checked that the goal is met.</p>
+                <h3>Steer mid-turn</h3>
+                <p>Send a message while Antigravity is working. Patchwork stops the current reply and Antigravity picks up from your message.</p>
               </li>
               <li class="card">
-                <h3>Rules for commands</h3>
-                <p>Allow, ask or deny rules are checked before every tool call Antigravity makes.</p>
+                <h3>Questions and plans</h3>
+                <p>Questions Antigravity asks show in the chat, and so do its plan updates.</p>
+              </li>
+              <li class="card">
+                <h3>Subagents and swarms</h3>
+                <p>Each subagent gets its own chat, swarm workers show with their state, and long shell commands are listed as background tasks.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Permission modes and rules</h2>
+              <p>A mode change takes effect without restarting Antigravity, except to or from Full access.</p>
+            </header>
+            <ul class="cards cards-plain">
+              <li class="card">
+                <h3>Supervised</h3>
+                <p>Runs Antigravity in its default mode, so it asks in the chat before acting.</p>
+              </li>
+              <li class="card">
+                <h3>Auto-accept edits</h3>
+                <p>Runs Antigravity in its accept-edits mode. Edits go through, other actions still ask.</p>
+              </li>
+              <li class="card">
+                <h3>Auto</h3>
+                <p>Runs Antigravity in its auto mode.</p>
+              </li>
+              <li class="card">
+                <h3>Full access</h3>
+                <p>Turns off Antigravity's prompts and its terminal sandbox. Your deny rules still apply.</p>
+              </li>
+              <li class="card">
+                <h3>Rules for every call</h3>
+                <p>Allow, ask and deny rules are checked before every tool call through a hook. If Antigravity doesn't load it, Patchwork refuses the turn instead of running without your rules.</p>
               </li>
               <li class="card">
                 <h3>Usage</h3>
-                <p>The Usage panel shows what Antigravity&#x27;s own /usage command reports.</p>
+                <p>Usage shows Antigravity's weekly and 5-hour session limits for each model family, with your plan tier.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Chats, models and extensions</h2>
+            </header>
+            <ul class="cards cards-plain">
+              <li class="card">
+                <h3>Your old chats</h3>
+                <p>Antigravity's own conversations and chats from the earlier Gemini CLI are imported with their projects. Your requests and the model's replies come along.</p>
+              </li>
+              <li class="card">
+                <h3>Picking up a session</h3>
+                <p>Patchwork resumes Antigravity's own session. If that can't be done, it starts a new one with the conversation so far.</p>
+              </li>
+              <li class="card">
+                <h3>Models and thinking</h3>
+                <p>The model menu comes from Antigravity, with each model's thinking levels from low to xhigh grouped under it.</p>
+              </li>
+              <li class="card">
+                <h3>MCP servers and hooks</h3>
+                <p>Your enabled MCP servers are handed to Antigravity for local projects, and your PreToolUse hooks run before its tool calls.</p>
+              </li>
+              <li class="card">
+                <h3>Attachments</h3>
+                <p>Images go in the message, text files up to 1 MiB are included, PDFs are sent as links, and folders outside the project are opened to it.</p>
+              </li>
+              <li class="card">
+                <h3>Slash commands</h3>
+                <p>Antigravity's own commands are listed in the / menu. When a chat grows past its compact window, Patchwork runs /compact first.</p>
               </li>
             </ul>
           </div>
@@ -190,17 +275,55 @@
             <ol class="steps" aria-label="Steps">
               <li>
                 <span class="step-dot" aria-hidden="true">1</span>
-                <span><b>Get the CLI.</b> Install it from Settings, or use the one already on your system, and sign in.</span>
+                <span><b>Get the CLI.</b> Install it from Settings → Providers, or let Patchwork find the agy already on your PATH. It needs version 1.5.0 or newer.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">2</span>
-                <span><b>Add a project.</b> Point Patchwork at a folder of your code.</span>
+                <span><b>Sign in with Google.</b> Select Sign in, finish in your browser and paste the code back.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">3</span>
+                <span><b>Import your chats.</b> Bring in your Antigravity and Gemini CLI history.</span>
+              </li>
+              <li>
+                <span class="step-dot" aria-hidden="true">4</span>
                 <span><b>Start a task.</b> Pick Antigravity in the agent menu and say what you want done.</span>
               </li>
             </ol>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Troubleshooting</h2>
+            </header>
+            <div class="faq">
+              <details class="faq-item">
+                <summary><h3>The Antigravity CLI is too old</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Run <code>agy update</code> to get version 1.5.0 or newer.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Antigravity authentication required</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Sign in under Settings → Providers, then send the message again.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Antigravity did not provide a Google sign-in link</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Check your network and try again. On Linux, sign-in finishes by pasting the code from Google back into Patchwork.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>You have reached your Antigravity quota</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Wait for the quota to reset, or pick another model. Patchwork offers to carry on when it resets.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Antigravity did not load Patchwork's permission hook</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Patchwork won't run a turn without your rules. Restart Patchwork and send the message again.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>A response was blocked by the model's content safety filters</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Rephrase the request, or try another model.</p>
+              </details>
+            </div>
           </div>
         </section>
 
@@ -216,15 +339,23 @@
               </details>
               <details class="faq-item">
                 <summary><h3>Can Antigravity ask for approval in the chat?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Not yet. The CLI cannot ask questions in the mode Patchwork runs it in, so in Supervised mode it skips actions that would need approval.</p>
+                <p>Yes. In Supervised mode its requests to run commands, edit files, read outside the project or fetch a page show in the chat for you to answer.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Can I steer Antigravity mid-turn?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>No. A message sent while it is working waits for the next turn.</p>
+                <p>Yes. A message sent while it is working stops the current reply, and Antigravity carries on from your message.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Does /goal work with Antigravity?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Not yet. Antigravity has no goals of its own, and Patchwork can't yet tell when its work is done, so goals are off in Antigravity chats.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Do I need an API key?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>No. Antigravity uses your Google sign-in. A <code>GEMINI_API_KEY</code> or <code>GOOGLE_API_KEY</code> in your environment is passed to it as usual.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Does it replace the Gemini CLI?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Antigravity is Google&#x27;s newer CLI. Patchwork imports the chats the Gemini CLI saved, so you keep that history.</p>
+                <p>Antigravity is Google's newer CLI. Patchwork imports the chats the Gemini CLI saved, so you keep that history.</p>
               </details>
             </div>
           </div>

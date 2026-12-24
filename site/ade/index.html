@@ -67,7 +67,7 @@
           "name": "What is an agentic development environment?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "An ADE is a workspace for directing coding agents, where an IDE is a workspace for writing code by hand. It shows what each agent is doing, lets you approve or steer it, and keeps its changes reviewable."
+            "text": "A desktop workspace built around coding agents rather than around a text editor. You describe the work, agents plan and change the code, and the ADE is where you supervise them, review their changes and run several at once."
           }
         },
         {
@@ -75,7 +75,7 @@
           "name": "How is an ADE different from an AI code editor?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "An AI editor adds an agent to an editor. An ADE starts from the agents: several can run at once, each on its own task, and the editor is one view among several."
+            "text": "An AI code editor is an editor first, with an assistant beside your code. An ADE puts the agents first: tasks, approvals, diffs and parallel runs are the main view, and you review the code they change."
           }
         },
         {
@@ -83,7 +83,15 @@
           "name": "Which agents does Patchwork run?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Claude Code, Codex, Antigravity and OpenCode, through each CLI's own sign-in, and any OpenAI-compatible API through its built-in agent."
+            "text": "Claude Code, Codex, Antigravity, OpenCode, Qwen Code, Kimi Code and Auggie, through each CLI's own sign-in, plus a built-in agent for DeepSeek, OpenRouter or any OpenAI-compatible API."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I use it without a CLI subscription?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Add an API key for a provider such as DeepSeek or OpenRouter, or point it at a local server such as LM Studio, and use the built-in agent."
           }
         },
         {
@@ -91,7 +99,15 @@
           "name": "Which systems does it run on?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Linux (x86-64 AppImage), Windows (x64) and macOS on Apple silicon."
+            "text": "Linux (x86-64 AppImage), Windows (x64) and macOS on Apple silicon, with an Android app for following your chats."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is it free?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Patchwork is free and open source under the MIT License."
           }
         }
       ]
@@ -101,7 +117,7 @@
     </script>
     <link rel="preload" href="../fonts/AlloLatin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../styles.css?v=39" />
-    <script src="../site.js?v=15"></script>
+    <script defer src="../site.js?v=16"></script>
     <script defer src="../particles.js?v=10"></script>
   </head>
   <body id="top">
@@ -158,27 +174,75 @@
             <ul class="cards cards-plain">
               <li class="card">
                 <h3>Every agent, one window</h3>
-                <p>Claude Code, Codex, Antigravity, OpenCode and API models share the same chat, plan and code views.</p>
+                <p>Claude Code, Codex, Antigravity, OpenCode, Qwen Code, Kimi Code and Auggie run side by side, each through its own CLI and sign-in.</p>
               </li>
               <li class="card">
-                <h3>An orchestrator</h3>
-                <p>One page sends each request to the right project and agent, and shows every running task as a card.</p>
+                <h3>A built-in agent for any API</h3>
+                <p>No CLI? Add a key for DeepSeek, OpenAI, Gemini, Grok, Mistral, OpenRouter, Groq and more, any OpenAI-compatible endpoint, or a local server such as LM Studio.</p>
+              </li>
+              <li class="card">
+                <h3>A Board for parallel work</h3>
+                <p>Plan tasks in columns, give each its own agent and worktree, and run them side by side.</p>
               </li>
               <li class="card">
                 <h3>Supervision</h3>
-                <p>Four access modes for each task, rules for which commands may run, and approvals in the chat.</p>
+                <p>Four access modes per task, approvals in the chat, and allow, ask or deny rules for what agents may run.</p>
               </li>
               <li class="card">
-                <h3>Extensions for every agent</h3>
-                <p>Skills, MCP servers and hooks are set up once and work with each agent.</p>
-              </li>
-              <li class="card">
-                <h3>Automation</h3>
-                <p>Goals keep an agent working until they are met, and scheduled tasks start on their own.</p>
+                <h3>Review and stage</h3>
+                <p>Read each change in context, then stage, unstage or discard it file by file.</p>
               </li>
               <li class="card">
                 <h3>Native desktop app</h3>
-                <p>Patchwork is written in Rust and runs on Linux, Windows and macOS.</p>
+                <p>Written in Rust on GPUI, for Linux, Windows and macOS, with an Android app to follow along.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Shared by every agent</h2>
+            </header>
+            <ul class="cards cards-plain">
+              <li class="card">
+                <h3>Skills</h3>
+                <p>Write a skill once in one folder and every agent can use it. Skills in <code>~/.claude/skills</code> and <code>~/.agents/skills</code> are shared too.</p>
+              </li>
+              <li class="card">
+                <h3>MCP servers</h3>
+                <p>Set up a server once, OAuth sign-in included, and Patchwork hands it to each agent.</p>
+              </li>
+              <li class="card">
+                <h3>Hooks</h3>
+                <p>Hooks run for every agent, as Codex-style plugin bundles.</p>
+              </li>
+              <li class="card">
+                <h3>Imports</h3>
+                <p>Bring in past chats from Claude Code, Codex, Antigravity, the Gemini CLI and OpenCode.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Away from your desk</h2>
+            </header>
+            <ul class="cards cards-plain">
+              <li class="card">
+                <h3>Scheduled tasks</h3>
+                <p>Run a prompt on a schedule, or when a pull request opens or a GitHub Actions run fails.</p>
+              </li>
+              <li class="card">
+                <h3>Chat apps</h3>
+                <p>Send tasks and answer approvals from Telegram, Discord, Slack, Matrix, Mattermost, Signal or QQ.</p>
+              </li>
+              <li class="card">
+                <h3>Android app</h3>
+                <p>Pair your phone in Settings → Devices with a QR code. Follow chats as they run, send messages and answer approvals over your own network.</p>
               </li>
             </ul>
           </div>
@@ -190,15 +254,19 @@
             <ol class="steps" aria-label="Steps">
               <li>
                 <span class="step-dot" aria-hidden="true">1</span>
-                <span><b>Agents.</b> Patchwork finds the CLIs you are signed in to.</span>
+                <span><b>Download Patchwork.</b> It is free, with no account to make.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">2</span>
-                <span><b>Projects.</b> Point it at your code.</span>
+                <span><b>Add your agents.</b> Patchwork finds the agent CLIs you are signed in to, or add an API key for the built-in agent.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">3</span>
-                <span><b>Tasks.</b> Give an agent a task and watch it work.</span>
+                <span><b>Import your chats.</b> Carry on the conversations you had in other tools.</span>
+              </li>
+              <li>
+                <span class="step-dot" aria-hidden="true">4</span>
+                <span><b>Start a task.</b> Open a project, pick an agent and describe the change.</span>
               </li>
             </ol>
           </div>
@@ -212,19 +280,27 @@
             <div class="faq">
               <details class="faq-item">
                 <summary><h3>What is an agentic development environment?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>An ADE is a workspace for directing coding agents, where an IDE is a workspace for writing code by hand. It shows what each agent is doing, lets you approve or steer it, and keeps its changes reviewable.</p>
+                <p>A desktop workspace built around coding agents rather than around a text editor. You describe the work, agents plan and change the code, and the ADE is where you supervise them, review their changes and run several at once.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>How is an ADE different from an AI code editor?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>An AI editor adds an agent to an editor. An ADE starts from the agents: several can run at once, each on its own task, and the editor is one view among several.</p>
+                <p>An AI code editor is an editor first, with an assistant beside your code. An ADE puts the agents first: tasks, approvals, diffs and parallel runs are the main view, and you review the code they change.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Which agents does Patchwork run?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Claude Code, Codex, Antigravity and OpenCode, through each CLI&#x27;s own sign-in, and any OpenAI-compatible API through its built-in agent.</p>
+                <p>Claude Code, Codex, Antigravity, OpenCode, Qwen Code, Kimi Code and Auggie, through each CLI's own sign-in, plus a built-in agent for DeepSeek, OpenRouter or any OpenAI-compatible API.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Can I use it without a CLI subscription?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Yes. Add an API key for a provider such as DeepSeek or OpenRouter, or point it at a local server such as LM Studio, and use the built-in agent.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Which systems does it run on?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Linux (x86-64 AppImage), Windows (x64) and macOS on Apple silicon.</p>
+                <p>Linux (x86-64 AppImage), Windows (x64) and macOS on Apple silicon, with an Android app for following your chats.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Is it free?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Yes. Patchwork is free and open source under the MIT License.</p>
               </details>
             </div>
           </div>

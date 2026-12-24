@@ -75,7 +75,7 @@
           "name": "Do I need an account?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. OpenCode's free models need none, and Patchwork has no account of its own."
+            "text": "Not for Patchwork, which has no account of its own. OpenCode uses the providers you add with opencode auth login."
           }
         },
         {
@@ -83,7 +83,7 @@
           "name": "Which OpenCode versions work?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Both 1.x and 2.x. Approvals, questions and steering in the chat need 2.x."
+            "text": "Both 1.x and 2.x. Approvals, questions, steering and OpenCode's slash commands in the chat need 2.x."
           }
         },
         {
@@ -91,7 +91,15 @@
           "name": "Does /goal work with OpenCode?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. OpenCode has no slash commands in Patchwork, /goal included."
+            "text": "Yes. Set a goal with /goal and OpenCode keeps working until a review finds it met."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I use local models?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. The menu lists whatever OpenCode offers, and chats with OpenCode aren't blocked when you are offline."
           }
         }
       ]
@@ -101,7 +109,7 @@
     </script>
     <link rel="preload" href="../fonts/AlloLatin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../styles.css?v=39" />
-    <script src="../site.js?v=15"></script>
+    <script defer src="../site.js?v=16"></script>
     <script defer src="../particles.js?v=10"></script>
   </head>
   <body id="top">
@@ -158,27 +166,96 @@
             <ul class="cards cards-plain">
               <li class="card">
                 <h3>Every OpenCode model</h3>
-                <p>The model menu lists what opencode models reports, the free ones included. Those need no account.</p>
+                <p>The model menu lists what <code>opencode models</code> reports, with low, medium and high effort. Chats with local models keep working offline.</p>
               </li>
               <li class="card">
                 <h3>Approve in the chat</h3>
-                <p>With OpenCode 2, permission requests and questions show in the chat.</p>
+                <p>With OpenCode 2, requests to edit files, run a command, work outside the folder or use the web show in the chat.</p>
               </li>
               <li class="card">
                 <h3>Steer mid-turn</h3>
-                <p>With OpenCode 2, a message sent while it is working is delivered to the running turn.</p>
+                <p>With OpenCode 2, a message sent while it is working, images included, goes into the running turn. Stop keeps the work done so far.</p>
+              </li>
+              <li class="card">
+                <h3>Questions</h3>
+                <p>With OpenCode 2, its questions and forms show in the chat with single or multiple choice.</p>
+              </li>
+              <li class="card">
+                <h3>Goals</h3>
+                <p>Set a goal with /goal and OpenCode keeps working until a review finds the goal met.</p>
               </li>
               <li class="card">
                 <h3>Local only</h3>
                 <p>Each turn starts a private OpenCode server on your own machine with a generated password, and stops it when the turn ends.</p>
               </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Permission modes and rules</h2>
+              <p>With OpenCode 2, every edit, command, web fetch and MCP call is checked as it happens.</p>
+            </header>
+            <ul class="cards cards-plain">
               <li class="card">
-                <h3>Your old sessions</h3>
-                <p>Sessions are imported from OpenCode&#x27;s own database.</p>
+                <h3>Supervised</h3>
+                <p>Asks before edits, commands and work outside the project folder.</p>
               </li>
               <li class="card">
-                <h3>Rules for commands</h3>
-                <p>Allow, ask or deny rules decide each shell command, edit and web fetch as it happens.</p>
+                <h3>Auto-accept edits</h3>
+                <p>Edits go through. Commands and work outside the folder still ask.</p>
+              </li>
+              <li class="card">
+                <h3>Auto</h3>
+                <p>Asks only about work outside the project folder.</p>
+              </li>
+              <li class="card">
+                <h3>Full access</h3>
+                <p>Never asks. Your deny rules still apply.</p>
+              </li>
+              <li class="card">
+                <h3>Rules and hooks</h3>
+                <p>Allow, ask and deny rules decide each call, and your PreToolUse hooks run before it. OpenCode has no hooks of its own; Patchwork runs them.</p>
+              </li>
+              <li class="card">
+                <h3>OpenCode 1</h3>
+                <p>OpenCode 1 works too, with its rules fixed when the turn starts. It can't ask mid-turn, so an ask rule refuses the call.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Sessions, commands and extensions</h2>
+            </header>
+            <ul class="cards cards-plain">
+              <li class="card">
+                <h3>Your old sessions</h3>
+                <p>Sessions are imported from OpenCode's own database, with your prompts and its replies. The first message you send carries the old conversation as context.</p>
+              </li>
+              <li class="card">
+                <h3>Slash commands</h3>
+                <p>With OpenCode 2, its own commands fill the / menu, and /compact compacts the session.</p>
+              </li>
+              <li class="card">
+                <h3>Task list</h3>
+                <p>OpenCode's to-do list shows above the chat box as it works.</p>
+              </li>
+              <li class="card">
+                <h3>Subagents</h3>
+                <p>The custom agents you make in Patchwork are given to OpenCode as subagents, each with its own model.</p>
+              </li>
+              <li class="card">
+                <h3>Skills and MCP</h3>
+                <p>OpenCode 2 gets Patchwork's skills folder, and keeps reading <code>~/.claude/skills</code> and <code>~/.agents/skills</code>. Patchwork adds its own MCP server; yours stay in OpenCode's config.</p>
+              </li>
+              <li class="card">
+                <h3>Usage</h3>
+                <p>Tokens and cost show for each step. There are no plan limits to show, since OpenCode bills through the providers it is signed in to.</p>
               </li>
             </ul>
           </div>
@@ -190,17 +267,47 @@
             <ol class="steps" aria-label="Steps">
               <li>
                 <span class="step-dot" aria-hidden="true">1</span>
-                <span><b>Install OpenCode.</b> Install the opencode CLI. Add providers with opencode auth login, or use its free models.</span>
+                <span><b>Get OpenCode.</b> Patchwork finds the opencode CLI on its own, or installs it from Settings → Providers. It updates it later too.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">2</span>
-                <span><b>Open Patchwork.</b> It finds the CLI on its own.</span>
+                <span><b>Add providers.</b> Run <code>opencode auth login</code> for the providers you want to use.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">3</span>
+                <span><b>Import your sessions.</b> Bring in your OpenCode history from its database.</span>
+              </li>
+              <li>
+                <span class="step-dot" aria-hidden="true">4</span>
                 <span><b>Start a task.</b> Pick OpenCode and a model, and say what you want done.</span>
               </li>
             </ol>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Troubleshooting</h2>
+            </header>
+            <div class="faq">
+              <details class="faq-item">
+                <summary><h3>Patchwork says OpenCode is not installed</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Patchwork looks on your PATH and in common folders such as <code>~/.local/bin</code>, <code>~/.bun/bin</code>, <code>~/.opencode/bin</code> and npm's. If yours is somewhere else, open the OpenCode row in Settings → Providers and choose Locate…</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>OpenCode's server did not start</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Patchwork waits 30 seconds for the local server each turn starts. Check that <code>opencode serve</code> runs in a terminal, then send the message again.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>OpenCode 1 cannot open the database OpenCode 2 made</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Set <code>OPENCODE_DB=opencode-v1.db</code> to give OpenCode 1 a database of its own, or update to OpenCode 2: run <code>npm rm -g opencode-ai</code>, then <code>npm i -g @opencode/cli</code>.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Patchwork finds another copy first</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>OpenCode was installed, but an older copy comes first on your PATH. Remove the old one, or choose the new one with Locate…</p>
+              </details>
+            </div>
           </div>
         </section>
 
@@ -216,15 +323,19 @@
               </details>
               <details class="faq-item">
                 <summary><h3>Do I need an account?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>No. OpenCode&#x27;s free models need none, and Patchwork has no account of its own.</p>
+                <p>Not for Patchwork, which has no account of its own. OpenCode uses the providers you add with <code>opencode auth login</code>.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Which OpenCode versions work?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Both 1.x and 2.x. Approvals, questions and steering in the chat need 2.x.</p>
+                <p>Both 1.x and 2.x. Approvals, questions, steering and OpenCode's slash commands in the chat need 2.x.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Does /goal work with OpenCode?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>No. OpenCode has no slash commands in Patchwork, /goal included.</p>
+                <p>Yes. Set a goal with /goal and OpenCode keeps working until a review finds it met.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Can I use local models?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Yes. The menu lists whatever OpenCode offers, and chats with OpenCode aren't blocked when you are offline.</p>
               </details>
             </div>
           </div>
