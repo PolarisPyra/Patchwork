@@ -16,17 +16,27 @@ use crate::core::system::Locked;
 /// Arguments that append the checklist and shell instructions to Claude's system prompt, and load
 /// Patchwork's skills and the user's hooks from the `claude` folder as a plugin. Claude records
 /// a conversation's system prompt on its first request and resumes with that record, so each
-/// turn's process reuses the prompt cache instead of sending the whole conversation again. A
-/// prompt edited in Settings reaches a chat already started once it next compacts.
+/// turn's process reuses the prompt cache instead of sending the whole conversation again. When
+/// the user has given Claude a system prompt of their own the record is off, so an edit to it
+/// reaches chats already started on their next message; the cache still holds the prompt while it
+/// stays the same.
 /// `instructions` is what is appended: Patchwork's instructions for Claude.
 #[must_use]
 pub fn launch_args(settings: &Settings, hooks: &[AgentHook], instructions: String) -> Vec<String> {
-    let mut args = vec![
+    let mut args = Vec::new();
+    if settings
+        .system_prompts
+        .get(&AgentKind::Claude)
+        .is_some_and(|text| !text.trim().is_empty())
+    {
+        args.extend(["--system-prompt-snapshot".to_string(), "off".to_string()]);
+    }
+    args.extend([
         "--append-system-prompt".to_string(),
         instructions,
         "--disallowedTools".to_string(),
         "Artifact".to_string(),
-    ];
+    ]);
     if let Some(plugin) = crate::core::extensions::skills::sync(settings, "claude") {
         write_hooks(&plugin.join("hooks").join("hooks.json"), hooks);
         args.extend([

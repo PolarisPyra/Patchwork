@@ -15,9 +15,14 @@ pub(super) fn system_prompt(
     let today =
         crate::platform::time::format_rfc3339_ms(crate::platform::now_ms()).unwrap_or_default();
     let today = today.get(..10).unwrap_or(&today);
+    let custom = request.system_prompt.trim();
     if request.dispatcher {
         let instructions = request.instructions.as_deref().unwrap_or_default();
-        return format!("{instructions}\n\nToday is {today}.");
+        let mut prompt = format!("{instructions}\n\nToday is {today}.");
+        if !custom.is_empty() {
+            let _ = write!(prompt, "\n\n{custom}");
+        }
+        return prompt;
     }
     let mut prompt = format!(
         "You are a coding agent working in Patchwork, a desktop workspace, on the user's own machine.\n\
@@ -55,7 +60,6 @@ pub(super) fn system_prompt(
     }
     // The user's own prompt comes last, as it does for the CLIs, so a project's file does not
     // override it.
-    let custom = request.system_prompt.trim();
     if !custom.is_empty() {
         let _ = write!(prompt, "\n\n{custom}");
     }
