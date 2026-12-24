@@ -28,11 +28,13 @@ impl Core {
     ///
     /// Returns an error when the project is unknown.
     pub fn source_root(&self, project_id: &str, chat_id: Option<&str>) -> Result<String, Error> {
-        let task = chat_id
-            .and_then(|id| self.store.chat(id))
-            .filter(|t| t.project_id.as_deref() == Some(project_id));
+        let task = chat_id.filter(|id| {
+            self.store
+                .with_chat_as_held(id, |t| t.project_id.as_deref() == Some(project_id))
+                .unwrap_or(false)
+        });
         match task {
-            Some(task) => self.chat_root(&task.id),
+            Some(task) => self.chat_root(task),
             None => self.project_root(project_id),
         }
     }

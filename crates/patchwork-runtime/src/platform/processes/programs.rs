@@ -111,6 +111,7 @@ pub fn path_var() -> Option<std::ffi::OsString> {
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
     hide_console(&mut cmd);
+    crate::platform::machine::graphics::unset_for(&mut cmd);
     cmd
 }
 

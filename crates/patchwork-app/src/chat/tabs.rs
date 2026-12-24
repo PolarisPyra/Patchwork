@@ -199,6 +199,34 @@ type Pressed = Rc<RefCell<Option<String>>>;
 /// Where a strip lay at the last move of a drag over it.
 type StripBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 
+/// In a single open chat the strip can sit beside the cached chat view. GPUI
+/// refreshes all nested views when a cached ancestor redraws, even on a text delta.
+pub(crate) fn separate_strip(w: &Workspace) -> bool {
+    w.chat.is_some()
+        && w.layouts
+            .get(&None)
+            .is_none_or(|layout| layout.panes.len() == 1)
+}
+
+pub(crate) fn panel_strip(
+    w: &mut Workspace,
+    _: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let pane = w.shown_layout(cx).focused;
+    let scheme = super::backdrop::chat_scheme(w, cx);
+    let _scope = scheme.map(patchwork_ui::InScheme::enter);
+    let t = *patchwork_ui::theme(cx);
+    let strip = div()
+        .w_full()
+        .min_w_0()
+        .children(tab_strip(w, pane, &t, cx));
+    match scheme {
+        Some(scheme) => patchwork_ui::in_scheme(scheme, strip).into_any_element(),
+        None => strip.into_any_element(),
+    }
+}
+
 /// The strip of pane `pane`'s tabs: Quilt's tab bar, with the button that adds one before them.
 ///
 /// A pane alone shows it while a chat is open or it has tabs; one of several always does. The
@@ -479,21 +507,22 @@ fn tab(
         .child(mark);
     // Where a dragged tab lands: a line at the edge of the tab it would go beside.
     // It is thin, shorter than the tab, and sits in the gap between tabs, clear of both.
-    let drop_line =
+    // Only built while a tab is dragged over this one; at rest it would draw nothing.
+    let drop_line = drop_here.map(|after| {
         div()
             .absolute()
             .top_1p5()
             .bottom_1p5()
             .w_px()
-            .when_some(drop_here, |l, after| {
-                l.bg(accent).map(|l| {
-                    if after {
-                        l.right(gpui::rems(-0.25))
-                    } else {
-                        l.left(gpui::rems(-0.25))
-                    }
-                })
-            });
+            .bg(accent)
+            .map(|l| {
+                if after {
+                    l.right(gpui::rems(-0.25))
+                } else {
+                    l.left(gpui::rems(-0.25))
+                }
+            })
+    });
     let middle_close_id = chat.id.clone();
     let suffix = if pinned {
         patchwork_ui::button(SharedString::from(format!("chat-tab-unpin-{}", chat.id)))
@@ -534,7 +563,7 @@ fn tab(
         .child(lead)
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .child(suffix)
-        .child(drop_line)
+        .children(drop_line)
         .group("chat-tab")
         .on_mouse_down(
             MouseButton::Middle,

@@ -24,9 +24,13 @@ impl Core {
     pub(super) fn mark_owner(&self, top: &str) -> Option<String> {
         self.sharers(top)
             .into_iter()
-            .filter_map(|id| self.store.chat(&id))
-            .min_by_key(|t| (t.archived_at.is_some(), t.created_at))
-            .map(|t| t.id)
+            .filter_map(|id| {
+                self.store.with_chat_as_held(&id, |t| {
+                    ((t.archived_at.is_some(), t.created_at), t.id.clone())
+                })
+            })
+            .min_by_key(|(key, _)| *key)
+            .map(|(_, id)| id)
     }
 
     /// Gives fork `to` the worktree of task `from`, so it works in the same folder, on the same
@@ -127,6 +131,6 @@ impl Core {
     pub(super) fn shared_with_others(&self, top: &str, chat_id: &str) -> bool {
         self.sharers(top)
             .iter()
-            .any(|id| id != chat_id && self.store.chat(id).is_some())
+            .any(|id| id != chat_id && self.store.has_chat(id))
     }
 }

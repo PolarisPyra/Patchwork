@@ -75,6 +75,18 @@ pub struct WorktreeStrip {
     /// Where the task stands in the merge queue, None when it isn't in it.
     queued: Option<MergeStage>,
     open: bool,
+    read: Read,
+}
+
+/// Where reading a task's worktree is: reads run one at a time, so a change while one is under
+/// way waits for it and reads once more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Read {
+    #[default]
+    Done,
+    Reading,
+    /// The task changed while a read was under way.
+    Again,
 }
 
 /// The key a task's worktree is read again on: its id, how many messages it has, and whether

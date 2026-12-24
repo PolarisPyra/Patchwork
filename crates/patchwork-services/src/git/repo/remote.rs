@@ -50,7 +50,21 @@ fn default_branch(root: &str, remote: Option<&str>) -> Option<String> {
 /// fetched, else the local one. None when there is no telling which it is.
 #[must_use]
 pub fn base_ref(root: &str) -> Option<String> {
+    base_ref_of(root, push_remote(root))
+}
+
+/// [`fetch_remote`] then [`base_ref`], reading the repository's remotes once for both.
+#[must_use]
+pub fn fetch_base_ref(root: &str) -> Option<String> {
     let remote = push_remote(root);
+    if let Some(remote) = remote.as_deref() {
+        fetch_from(root, remote);
+    }
+    base_ref_of(root, remote)
+}
+
+/// [`base_ref`] with `remote`, the one pushed to, already known.
+fn base_ref_of(root: &str, remote: Option<String>) -> Option<String> {
     let base = default_branch(root, remote.as_deref())?;
     Some(
         remote
@@ -94,9 +108,13 @@ pub fn unattended_ssh(root: &str) -> Vec<&'static str> {
 /// fetch waits longer each time before the next try. Callers that arrive while a fetch runs read
 /// the refs as they are.
 pub fn fetch_remote(root: &str) {
-    let Some(remote) = push_remote(root) else {
-        return;
-    };
+    if let Some(remote) = push_remote(root) {
+        fetch_from(root, &remote);
+    }
+}
+
+/// [`fetch_remote`] from `remote`.
+fn fetch_from(root: &str, remote: &str) {
     let Ok(common) = git(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -131,12 +149,12 @@ pub fn fetch_remote(root: &str) {
         "--no-auto-gc",
         "--no-write-fetch-head",
         "--",
-        &remote,
+        remote,
     ]);
     let result = git(root, &args);
     let (wait, failures) = match result {
         Ok(_) => {
-            remember_default_branch(root, &remote);
+            remember_default_branch(root, remote);
             (FETCH_EVERY, 0)
         }
         Err(e) => {

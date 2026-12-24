@@ -87,10 +87,6 @@ impl Composer {
         let picks = self.picks(cx);
         let footer_access = picks.access;
         let folder_missing = host.folder_missing(cx);
-        let provider_commands = host
-            .chat(cx)
-            .map(|t| t.slash_commands.clone())
-            .unwrap_or_default();
         let chat = host.chat(cx);
         let has_messages = chat.is_some_and(|chat| !chat.messages.is_empty());
         let goal_pending = chat
@@ -264,7 +260,7 @@ impl Composer {
         }
         let row = self.workspace_row(row, &footer.picks, &t, window, cx);
         let footer = self.footer(&footer, tasks, &t, window, cx);
-        let sigil_menu = self.sigil_menu(agent, &provider_commands, &t, window, cx);
+        let sigil_menu = self.sigil_menu(agent, &t, window, cx);
         let now = Instant::now();
         if attachments.is_empty() {
             let mut eased = self.motion.attachments_grow.get();

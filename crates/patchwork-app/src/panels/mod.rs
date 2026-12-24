@@ -4,7 +4,7 @@
 //! bar, the error notification and the dialogs over them all.
 
 mod chat;
-pub(crate) use chat::ChatPanel;
+pub(crate) use chat::{ChatLayers, ChatPanel, ComposerLayer};
 pub(crate) use dock::ChatDock;
 mod details;
 pub(crate) mod dock;
@@ -103,7 +103,14 @@ impl Workspace {
             .text_size(px(fs_md()))
             .line_height(relative(1.5))
             .text_color(t.text)
-            .child(self.toolbar(window, cx))
+            .child(
+                self.toolbar_region.clone().cached(
+                    StyleRefinement::default()
+                        .flex_none()
+                        .w_full()
+                        .h(px(patchwork_ui::TOOLBAR_H)),
+                ),
+            )
             .child(
                 div()
                     .flex()
@@ -111,7 +118,14 @@ impl Workspace {
                     .min_w_0()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(self.activity_bar(cx))
+                    .child(
+                        self.activity_region.clone().cached(
+                            StyleRefinement::default()
+                                .flex_none()
+                                .w(px(patchwork_ui::ACTIVITY_BAR_W))
+                                .h_full(),
+                        ),
+                    )
                     .child(div().flex_1().min_w_0().min_h_0().overflow_hidden().child(
                         crate::sidebar::sidebar_split(
                             &self.sidebar_split,

@@ -52,6 +52,7 @@ events!(
     Run,
     FontStart,
     Fonts,
+    FontsWarm,
     Kit,
     OpenWindow,
     Renderer,

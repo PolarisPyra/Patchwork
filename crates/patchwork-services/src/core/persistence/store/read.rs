@@ -59,6 +59,11 @@ impl Store {
         inner.chats.iter().find(|t| t.id == id).map(|t| f(&t.chat))
     }
 
+    /// Whether the chat `id` is there. Never reads the database.
+    pub fn has_chat(&self, id: &str) -> bool {
+        self.lock().chats.iter().any(|t| t.id == id)
+    }
+
     /// A copy of the chat `id` as it is held, and whether it is whole.
     ///
     /// Never reads the database, so it is quick enough for the UI thread; a chat not in use

@@ -5,7 +5,7 @@ use quilt::button::ButtonVariants as _;
 use quilt::{Marker, MarkerAlignment, MarkerContent, MarkerVariant};
 use quilt::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use patchwork_client::AppState;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -133,41 +133,6 @@ fn arrival_is_recent(
         .is_some_and(|at| now.saturating_duration_since(*at) < duration)
 }
 
-fn track_transcript_arrivals(
-    seen: &mut HashSet<String>,
-    entered: &mut HashMap<String, Instant>,
-    primed: &mut bool,
-    messages: &[Arc<Message>],
-    same_chat: bool,
-    expect_new: bool,
-    now: Instant,
-) {
-    if !same_chat {
-        seen.clear();
-        entered.clear();
-        *primed = expect_new;
-    }
-    entered.retain(|_, at| now.saturating_duration_since(*at) < BUBBLE_ENTER);
-    let visible = messages.iter().filter(|m| !m.queued);
-    if !*primed {
-        let mut any = false;
-        for m in visible {
-            seen.insert(m.id.clone());
-            any = true;
-        }
-        if any {
-            *primed = true;
-        }
-        return;
-    }
-    for m in visible {
-        if !seen.contains(&m.id) {
-            seen.insert(m.id.clone());
-            entered.insert(m.id.clone(), now);
-        }
-    }
-}
-
 /// Keeps the transcript's list in step with the open chat.
 ///
 /// Another chat starts over at its end, items that arrive or go are spliced in, and the last item
@@ -212,20 +177,23 @@ fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
         // The last chat's pictures go with it; a chat taken back decodes the ones it shows again.
         w.transcript.images = gpui::RetainAllImageCache::new(cx);
     }
-    track_transcript_arrivals(
-        &mut w.transcript.seen_messages,
-        &mut w.transcript.entered_messages,
-        &mut w.transcript.primed,
-        &chat.messages,
-        same_chat,
-        expect_new,
-        Instant::now(),
-    );
+    let now = Instant::now();
+    if !same_chat {
+        w.transcript.seen_messages.clear();
+        w.transcript.entered_messages.clear();
+        w.transcript.primed = expect_new;
+    }
+    w.transcript
+        .entered_messages
+        .retain(|_, at| now.saturating_duration_since(*at) < BUBBLE_ENTER);
     let mut cut = std::mem::take(&mut w.transcript.pieces);
     if !same_chat && !resumed {
         cut.clear();
     }
     let mut changed = false;
+    // The unchanged-row path always remeasures the final row. Only collect live
+    // messages before it, so a single streaming tail needs no allocation or extra splice.
+    let last_message = w.transcript.rows.1.last().map(|row| row.message);
     let mut streaming = Vec::new();
     let mut shown = 0;
     w.transcript.shown.clear();
@@ -239,7 +207,7 @@ fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
         shown = i + 1;
         w.transcript.shown.push(at);
         let live = m.is_streaming();
-        if live {
+        if live && last_message.is_some_and(|last| i < last) {
             streaming.push(i);
         }
         let open = m.role != MessageRole::User && is_open(w, m, compact);
@@ -257,6 +225,14 @@ fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
                     }
                 }
         });
+        // A reused piece in this chat already went through arrival tracking. On resume
+        // the pieces survive but the seen set starts over, so seed it even for reused rows.
+        if (!same_chat || !kept) && !w.transcript.seen_messages.contains(&m.id) {
+            w.transcript.seen_messages.insert(m.id.clone());
+            if w.transcript.primed {
+                w.transcript.entered_messages.insert(m.id.clone(), now);
+            }
+        }
         if kept {
             continue;
         }
@@ -292,6 +268,7 @@ fn sync_rows(w: &mut Workspace, cx: &mut gpui::App) {
             None => cut.push(next),
         }
     }
+    w.transcript.primed |= shown != 0;
     changed |= cut.len() != shown;
     cut.truncate(shown);
     let list = w.transcript.list.clone();
@@ -579,6 +556,10 @@ pub fn transcript(
         px(0.)
     };
     let view = cx.entity_id();
+    // After the frame that follows its first, which lays the chat out again at its full size.
+    if w.transcript.drawn.get() && !w.transcript.rows.1.is_empty() {
+        crate::prewarm_fonts_after(window);
+    }
     if !w.transcript.drawn.get() {
         let drawn = Rc::clone(&w.transcript.drawn);
         window.on_next_frame(move |_, cx| {
@@ -594,9 +575,9 @@ pub fn transcript(
         },
         &list,
         gpui::list(list.clone(), render).size_full().min_h_0(),
-    )
-    // The button to catch up shows and hides as the transcript scrolls.
-    .on_scroll(move |_, cx| cx.notify(view));
+    );
+    // ScrollWheel notifies the view containing the list, which also draws the jump
+    // button. Notifying the workspace here would invalidate all the other panels.
     // A pane out of focus has no rail, and no button to catch up with its chat.
     let jump = pane
         .is_none()

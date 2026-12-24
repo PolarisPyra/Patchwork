@@ -182,7 +182,7 @@ impl Core {
         chat_id: &str,
         stored: &Worktree,
     ) -> Result<Option<String>, Error> {
-        if self.store.chat(chat_id).is_none() {
+        if !self.store.has_chat(chat_id) {
             return Ok(None);
         }
         let Ok(_step) = self.hold_worktree(chat_id) else {

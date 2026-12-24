@@ -11,8 +11,8 @@ use gpui::{
 use patchwork_domain::themes::{CellSize, Color, Dust, Motion, SavedScene, Scene, Sprite};
 
 use super::field::{
-    FLY, FRAMES_PER_SECOND, Grid, Ink, PREVIEW_PAGE, SKY, cell_width, depth_in_pill, in_sight,
-    draw_layer, next_frame, no_pill, now, scale_of, scatter,
+    FLY, Grid, Ink, PREVIEW_PAGE, SKY, cell_width, depth_in_pill, draw_again_at, draw_layer,
+    in_sight, no_pill, scale_of, scatter, step_now, time_of,
 };
 use super::picture::{Picture, paint_kept};
 use super::sky;
@@ -61,6 +61,119 @@ fn moves(scene: &Scene) -> bool {
         .iter()
         .any(|s| !matches!(s.motion, Motion::Still));
     dust || sprites || scene.shooting_stars.is_some()
+}
+
+/// The most steps ahead a scene looks for its next change.
+const LOOK_AHEAD: u64 = 20;
+
+/// Where everything that moves in a scene is at one moment, as finely as it is drawn. A scene
+/// draws the same picture at two moments with the same pose.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Pose {
+    /// The twinkle the dust is at, and the cells it has moved.
+    dust: (i32, [i32; 2]),
+    /// The step, while a shooting star crosses.
+    star: Option<u64>,
+    /// The cell of each sprite written in characters, and the pixel of each filled or glowing.
+    sprites: Vec<[Option<(i32, i32)>; 2]>,
+}
+
+/// The page a scene is drawn on: its size, how much smaller than life it is drawn, and the
+/// widths of a large and a small character.
+#[derive(Clone, Copy)]
+struct Page {
+    size: (f32, f32),
+    scale: f32,
+    widths: (f32, f32),
+}
+
+impl Page {
+    fn new(bounds: Bounds<Pixels>, scale: f32, window: &Window) -> Self {
+        Self {
+            size: (
+                f32::from(bounds.size.width) / scale,
+                f32::from(bounds.size.height) / scale,
+            ),
+            scale,
+            widths: (cell_width(SKY.0, window), cell_width(FLY.0, window)),
+        }
+    }
+
+    /// The width and height of a sprite's cell.
+    fn cell(&self, sprite: &Sprite) -> (f32, f32) {
+        match (sprite.filled, sprite.size == CellSize::Small) {
+            (true, false) => (TILE.0, TILE.0),
+            (true, true) => (TILE.1, TILE.1),
+            (false, false) => (self.widths.0, SKY.1),
+            (false, true) => (self.widths.1, FLY.1),
+        }
+    }
+
+    /// Where a sprite with its top left corner at this point is drawn, in whole pixels.
+    fn pixel(&self, corner: (f32, f32)) -> (f32, f32) {
+        (
+            (corner.0 * self.scale).round(),
+            (corner.1 * self.scale).round(),
+        )
+    }
+
+    /// Whether anything can be drawn on it.
+    fn has_room(&self) -> bool {
+        self.widths.0 >= 1. && self.widths.1 >= 1. && self.size.0 >= 1. && self.size.1 >= 1.
+    }
+}
+
+/// How many cells the dust has moved at `time`. The specks move a whole cell at a time.
+fn drifted(dust: &Dust, time: f32, cell: (f32, f32)) -> [i32; 2] {
+    [
+        (dust.drift[0] * time / cell.0).floor() as i32,
+        (dust.drift[1] * time / cell.1).floor() as i32,
+    ]
+}
+
+/// The cell a sprite written in characters starts in when its corner is at this point.
+fn first_cell(corner: (f32, f32), cell: (f32, f32)) -> (i32, i32) {
+    (
+        ((corner.0 + cell.0 / 2.) / cell.0).floor() as i32,
+        ((corner.1 + cell.1 / 2.) / cell.1).floor() as i32,
+    )
+}
+
+impl Pose {
+    /// The pose of `scene` at `step`.
+    fn at(scene: &Scene, step: u64, page: &Page) -> Self {
+        let time = time_of(step);
+        let dust = scene.dust.as_ref().map_or_else(Default::default, |dust| {
+            let beat = if dust.twinkle {
+                (time * TWINKLES_PER_SECOND).floor() as i32
+            } else {
+                0
+            };
+            (beat, drifted(dust, time, (page.widths.0, SKY.1)))
+        });
+        let star = scene.shooting_stars.and_then(|_| sky::crossing(time));
+        let sprites = scene.sprites.iter().map(|sprite| {
+            let cell = page.cell(sprite);
+            let corner = corner(sprite, time, page.size, extent(sprite, cell));
+            let pixel = page.pixel(corner);
+            [
+                (!sprite.filled).then(|| first_cell(corner, cell)),
+                (sprite.filled || sprite.glow).then_some((pixel.0 as i32, pixel.1 as i32)),
+            ]
+        });
+        Self {
+            dust,
+            star: star.map(|_| step),
+            sprites: sprites.collect(),
+        }
+    }
+
+    /// The first step after `step` at which `scene` leaves this pose, looking a second ahead.
+    fn until(&self, scene: &Scene, step: u64, page: &Page) -> u64 {
+        (step + 1..step + LOOK_AHEAD)
+            .find(|next| Self::at(scene, *next, page) != *self)
+            .unwrap_or(step + LOOK_AHEAD)
+    }
 }
 
 /// A sprite's size in pixels when a cell of it is `cell` wide and high.
@@ -159,7 +272,7 @@ fn tiles(
 
 /// Writes a sprite's characters into the layer, its corner at this point in pixels.
 fn write(sprite: &Sprite, grid: &mut Grid, corner: (f32, f32), fallback: Fallback) {
-    let (col, row) = grid.cell(corner.0 + grid.cell_w / 2., corner.1 + grid.cell_h / 2.);
+    let (col, row) = first_cell(corner, (grid.cell_w, grid.cell_h));
     for (down, line) in sprite.art.iter().enumerate() {
         for (across, glyph) in line.chars().enumerate() {
             if glyph != ' ' {
@@ -177,9 +290,8 @@ fn dust(dust: &Dust, grid: &mut Grid, time: f32) {
         return;
     }
     let share = (dust.density.clamp(0., MAX_DENSITY) * 10_000.) as u32;
-    // The specks move a whole cell at a time, and one leaving a side comes in at the other.
-    let moved_cols = (dust.drift[0] * time / grid.cell_w).floor() as i32;
-    let moved_rows = (dust.drift[1] * time / grid.cell_h).floor() as i32;
+    // A speck leaving a side comes in at the other.
+    let [moved_cols, moved_rows] = drifted(dust, time, (grid.cell_w, grid.cell_h));
     let beat = (time * TWINKLES_PER_SECOND).floor() / TWINKLES_PER_SECOND;
     for row in 0..grid.rows {
         for col in 0..grid.cols {
@@ -220,7 +332,6 @@ fn sky(scene: &Scene, bounds: Bounds<Pixels>, fallback: Fallback, picture: &mut 
 }
 
 /// Draws the scene at `time` over `bounds`, with what is behind `frost` drawn as glows.
-/// `scale` is how much smaller than the page it is drawn.
 #[expect(clippy::too_many_arguments, reason = "one call, from the field")]
 fn draw(
     picture: &mut Picture,
@@ -229,23 +340,17 @@ fn draw(
     frost: Bounds<Pixels>,
     fallback: Fallback,
     time: f32,
-    scale: f32,
+    page: &Page,
     window: &mut Window,
 ) {
     sky(scene, bounds, fallback, picture);
-    if scale <= 0. {
+    if !page.has_room() {
         return;
     }
-    let page = (
-        f32::from(bounds.size.width) / scale,
-        f32::from(bounds.size.height) / scale,
-    );
-    let (large_w, small_w) = (cell_width(SKY.0, window), cell_width(FLY.0, window));
-    if large_w < 1. || small_w < 1. || page.0 < 1. || page.1 < 1. {
-        return;
-    }
-    let mut large = picture.grid(page.0, page.1, large_w, SKY.1);
-    let mut small = picture.grid(page.0, page.1, small_w, FLY.1);
+    let scale = page.scale;
+    let (width, height) = page.size;
+    let mut large = picture.grid(width, height, page.widths.0, SKY.1);
+    let mut small = picture.grid(width, height, page.widths.1, FLY.1);
     if let Some(specks) = &scene.dust {
         dust(specks, &mut large, time);
     }
@@ -257,18 +362,11 @@ fn draw(
     picture.layer();
     for sprite in &scene.sprites {
         let is_small = sprite.size == CellSize::Small;
-        let cell = match (sprite.filled, is_small) {
-            (true, false) => (TILE.0, TILE.0),
-            (true, true) => (TILE.1, TILE.1),
-            (false, false) => (large_w, SKY.1),
-            (false, true) => (small_w, FLY.1),
-        };
+        let cell = page.cell(sprite);
         let extent = extent(sprite, cell);
-        let corner = corner(sprite, time, page, extent);
-        let origin = point(
-            bounds.left() + px((corner.0 * scale).round()),
-            bounds.top() + px((corner.1 * scale).round()),
-        );
+        let corner = corner(sprite, time, page.size, extent);
+        let (left, top) = page.pixel(corner);
+        let origin = point(bounds.left() + px(left), bounds.top() + px(top));
         if sprite.glow {
             let place = Bounds::new(origin, size(px(extent.0 * scale), px(extent.1 * scale)));
             glow(sprite, place, fallback, scale, picture);
@@ -308,22 +406,24 @@ pub fn scene_field<T: 'static>(
                 return;
             };
             let still = still || !moves(scene);
-            if !still {
-                next_frame(window, cx);
-            }
-            let time = if still {
-                0.
-            } else {
-                (now() * FRAMES_PER_SECOND).floor() / FRAMES_PER_SECOND
-            };
             let scale = scale_of(bounds, tall);
+            if scale <= 0. {
+                return;
+            }
+            let page = Page::new(bounds, scale, window);
+            let step = if still { 0 } else { step_now() };
+            let pose = Pose::at(scene, step, &page);
+            if !still {
+                draw_again_at(pose.until(scene, step, &page), window, cx);
+            }
             let frost = frost(bounds);
             // The scene is copied only for a moment the kept picture does not show.
-            let rest = (fallback, time, bounds, frost, scale, font_mono());
+            let rest = (fallback, pose, bounds, frost, scale, font_mono());
             let moment = || (scene.clone(), rest.clone());
             let shows = |kept: &(Scene, _)| kept.0 == *scene && kept.1 == rest;
+            let time = time_of(step);
             paint_kept(moment, shows, window, cx, |picture, window, _| {
-                draw(picture, scene, bounds, frost, fallback, time, scale, window);
+                draw(picture, scene, bounds, frost, fallback, time, &page, window);
             });
         },
     )

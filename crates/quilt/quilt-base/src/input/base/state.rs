@@ -534,6 +534,9 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) selecting: bool,
     /// Anchor point of an in-progress columnar (block) selection.
     pub(super) column_select_start: Option<ColumnarPoint>,
+    /// Whether Alt was held when the input last rendered, which picks its
+    /// cursor: a crosshair for a columnar selection, else the text cursor.
+    alt_cursor: bool,
     /// The selection a long press made, with its handles and edit menu.
     pub(super) touch_selection: super::touch::TouchSelection,
     pub(crate) disabled: bool,
@@ -1130,6 +1133,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             last_selected_range: None,
             last_input_edits: Vec::new(),
             column_select_start: None,
+            alt_cursor: false,
             last_cursor: None,
             ime_anchor: None,
             scroll_handle: ScrollHandle::new(),
@@ -3130,7 +3134,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.notify();
+        // Only Alt changes what the input draws (its cursor), unless it is a
+        // code editor, whose go-to-definition link follows the modifiers too.
+        // Redrawing for every Shift or Ctrl press would redraw the whole view
+        // the input sits in.
+        if self.is_code_editor() || event.modifiers.alt != self.alt_cursor {
+            cx.notify();
+        }
         if !self.is_code_editor() || event.modifiers.alt || !event.modifiers.secondary(cx) {
             return;
         }
@@ -6344,7 +6354,8 @@ impl<M: InputModeKind> InputBaseState<M> {
                 this.on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             })
             .when(!self.disabled, |this| {
-                if self.is_multi_line() && window.modifiers().alt {
+                self.alt_cursor = window.modifiers().alt;
+                if self.is_multi_line() && self.alt_cursor {
                     this.cursor_crosshair()
                 } else {
                     this.cursor_text()

@@ -65,8 +65,7 @@ impl Core {
             return Ok(None);
         }
         let _merging = merge_lock(&repo, || {})?;
-        source_control::fetch_remote(&repo);
-        let Some(base) = source_control::base_ref(&repo) else {
+        let Some(base) = source_control::fetch_base_ref(&repo) else {
             return Ok(None);
         };
         let branch = format!("refs/heads/{}", worktree.branch);

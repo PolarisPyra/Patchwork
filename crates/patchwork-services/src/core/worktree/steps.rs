@@ -113,8 +113,11 @@ impl Core {
         chat_id: &str,
         while_running: &str,
     ) -> Result<Option<Step<'_>>, Error> {
-        let chat = self.store.chat(chat_id).ok_or(NOT_FOUND)?;
-        let owner = chat.parent.as_ref().map_or(chat_id, |p| p.chat_id.as_str());
+        let parent = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.parent.as_ref().map(|p| p.chat_id.clone()))
+            .ok_or(NOT_FOUND)?;
+        let owner = parent.as_deref().unwrap_or(chat_id);
         if self.chat_worktree(owner).is_none() {
             return Ok(None);
         }
@@ -152,11 +155,11 @@ impl Core {
         while_running: &str,
     ) -> Result<SourceHold<'_>, Error> {
         let in_worktree = chat_id.is_some_and(|id| {
-            let chat = self.store.chat(id);
-            let owner = chat
-                .as_ref()
-                .and_then(|t| t.parent.as_ref())
-                .map_or(id, |p| p.chat_id.as_str());
+            let parent = self
+                .store
+                .with_chat_as_held(id, |c| c.parent.as_ref().map(|p| p.chat_id.clone()))
+                .flatten();
+            let owner = parent.as_deref().unwrap_or(id);
             self.chat_worktree(owner).is_some_and(|w| w.root == root)
         });
         if let Some(id) = chat_id.filter(|_| in_worktree) {

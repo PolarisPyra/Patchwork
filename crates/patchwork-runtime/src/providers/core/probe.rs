@@ -3,11 +3,11 @@
 use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::platform::Locked;
 use crate::platform::processes::running::{SIGKILL, signal_process_group};
@@ -107,6 +107,46 @@ fn read_pipe(mut pipe: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, Join
 fn text(buf: &Mutex<Vec<u8>>) -> String {
     let bytes = buf.locked();
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// When a binary was last written and how big it is, which an update changes.
+type Stamp = (Option<SystemTime>, u64);
+
+/// The last `--version` output of each binary, with the stamp it was read at.
+type VersionSlot = Arc<Mutex<Option<(Stamp, String)>>>;
+
+static VERSIONS: Mutex<Vec<(PathBuf, VersionSlot)>> = Mutex::new(Vec::new());
+
+/// What the CLI at `bin` prints for `--version`, from `run`, asked again only once the binary
+/// changes.
+///
+/// Settings, usage, model lists and turn logs all ask for versions, often at the same moment at
+/// startup. Callers asking at once wait for one run, and later ones reuse its output until an
+/// install or update rewrites the binary. A failed run is not kept, so the next call tries again.
+pub fn version_output(bin: &Path, run: impl FnOnce() -> Option<Probe>) -> Option<String> {
+    let key = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
+    let stamp = std::fs::metadata(&key)
+        .ok()
+        .map(|m| (m.modified().ok(), m.len()));
+    let slot = {
+        let mut all = VERSIONS.locked();
+        if let Some((_, slot)) = all.iter().find(|(path, _)| *path == key) {
+            Arc::clone(slot)
+        } else {
+            let slot = VersionSlot::default();
+            all.push((key, Arc::clone(&slot)));
+            slot
+        }
+    };
+    let mut known = slot.locked();
+    if let Some((at, output)) = known.as_ref()
+        && stamp.as_ref() == Some(at)
+    {
+        return Some(output.clone());
+    }
+    let output = run().filter(|p| p.success)?.stdout;
+    *known = stamp.map(|stamp| (stamp, output.clone()));
+    Some(output)
 }
 
 /// Extracts the first numeric version word from `--version` output.

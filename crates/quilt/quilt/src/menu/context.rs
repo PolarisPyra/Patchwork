@@ -49,9 +49,10 @@ pub trait ContextMenuExt: InteractiveElement + ParentElement + Styled {
         });
         // The id must stay the same from frame to frame, or the open menu is lost.
         let caller = std::panic::Location::caller();
+        // Named under the element's own id, with no string formatted for each one every frame.
         let id = self.interactivity().element_id.clone().map_or_else(
             || ElementId::CodeLocation(*caller),
-            |id| ElementId::Name(format!("context-menu-{id:?}").into()),
+            |id| ElementId::NamedChild(std::sync::Arc::new(id), "context-menu".into()),
         );
         ContextMenu {
             id,

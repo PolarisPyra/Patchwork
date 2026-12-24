@@ -2,15 +2,17 @@
 //! version, sign-in, and models.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::core::accounts::ClaudeAccount;
-use super::{AgentKind, AgentStatus, ModelOption, ProviderKind, agent_command, located};
+use crate::platform::Locked;
+use super::{AgentKind, AgentStatus, ModelOption, ProviderKind, agent_binary, agent_command, located};
 
 #[doc(inline)]
 pub use crate::providers::core::Probe;
 pub(super) use crate::providers::core::PROBE_TIMEOUT;
-use crate::providers::core::{probe_command, version_in};
+use crate::providers::core::{probe_command, version_in, version_output};
 
 /// Runs the agent CLI with `args`. Returns None if it cannot start or exceeds
 /// `PROBE_TIMEOUT` (the process group is killed in that case).
@@ -69,7 +71,7 @@ pub fn detect_agent(kind: AgentKind) -> AgentStatus {
         kind.provider().sign_in(&mut status);
         return status;
     }
-    let Some(version) = probe(kind, &["--version"]).filter(|p| p.success) else {
+    let Some(version) = version_text(kind) else {
         if let Some(path) = located(kind) {
             status.detail = if path.is_file() {
                 format!("Could not run {}", path.display())
@@ -80,7 +82,7 @@ pub fn detect_agent(kind: AgentKind) -> AgentStatus {
         return status;
     };
     status.installed = true;
-    status.version = version_in(&version.stdout);
+    status.version = version_in(&version);
     kind.provider().sign_in(&mut status);
     status
 }
@@ -88,14 +90,48 @@ pub fn detect_agent(kind: AgentKind) -> AgentStatus {
 /// The CLI's version, as `--version` prints it.
 #[must_use]
 pub fn cli_version(kind: AgentKind) -> Option<String> {
-    probe(kind, &["--version"])
-        .filter(|p| p.success)
-        .and_then(|p| version_in(&p.stdout))
+    version_in(&version_text(kind)?)
 }
 
+/// What `kind`'s CLI prints for `--version`, shared with every other caller until it changes.
+fn version_text(kind: AgentKind) -> Option<String> {
+    let bin = agent_binary(kind).ok()?;
+    version_output(&bin, || probe(kind, &["--version"]))
+}
+
+/// A model listing under way, which callers asking for the same agent meanwhile wait for.
+type Listing = Arc<Mutex<Option<Vec<ModelOption>>>>;
+
+static LISTING: Mutex<Vec<(AgentKind, Listing)>> = Mutex::new(Vec::new());
+
 /// Models offered for `kind`, starting with the CLI default.
+///
+/// Callers asking for the same agent while a listing runs (the composer, Settings and the startup
+/// refresh often do) share that run instead of each starting the CLI.
 #[must_use]
 pub fn list_models(kind: AgentKind) -> Vec<ModelOption> {
+    let mut all = LISTING.locked();
+    if let Some((_, running)) = all.iter().find(|(k, _)| *k == kind) {
+        let running = Arc::clone(running);
+        drop(all);
+        if let Some(models) = running.locked().as_ref() {
+            return models.clone();
+        }
+        return read_models(kind);
+    }
+    let running = Listing::default();
+    let mut result = running.locked();
+    all.push((kind, Arc::clone(&running)));
+    drop(all);
+    let models = read_models(kind);
+    *result = Some(models.clone());
+    LISTING
+        .locked()
+        .retain(|(_, listing)| !Arc::ptr_eq(listing, &running));
+    models
+}
+
+fn read_models(kind: AgentKind) -> Vec<ModelOption> {
     let (default_model, models) = kind.provider().models();
     let default_model = default_model.filter(|m| !m.trim().is_empty());
     // The default holds what the model it names holds, when that model is listed.

@@ -159,10 +159,16 @@ fn drain<R: std::io::Read + Send + 'static>(mut pipe: R) -> std::thread::JoinHan
 /// The version line the CLI at `binary` prints, e.g. `2.1.310 (Claude Code)`, or `unknown`.
 #[must_use]
 pub fn version(binary: &Path) -> String {
-    run(binary, &["--version"]).map_or_else(
-        |_| "unknown".into(),
-        |text| text.lines().next().unwrap_or_default().trim().to_string(),
-    )
+    let shared = crate::providers::core::version_output(binary, || {
+        crate::providers::core::probe_at(binary, &["--version"])
+    })
+    .filter(|text| !text.trim().is_empty());
+    shared
+        .map_or_else(|| run(binary, &["--version"]), Ok)
+        .map_or_else(
+            |_| "unknown".into(),
+            |text| text.lines().next().unwrap_or_default().trim().to_string(),
+        )
 }
 
 /// Runs one of the read-only diagnostics commands on the CLI at `binary`.

@@ -4,6 +4,7 @@
 //! icon in its launcher.
 
 pub mod device;
+pub mod graphics;
 #[cfg(feature = "launcher-icon")]
 pub mod launcher;
 pub mod memory;
