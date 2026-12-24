@@ -413,7 +413,7 @@ impl Workspace {
                 .flex()
                 .justify_center()
                 .child(button)
-                .when(shown > 0, |cell| cell.child(activity_count(shown, &t)))
+                .when(shown > 0, |cell| cell.child(activity_count(shown, &t, cx)))
         };
         // Lit while its page shows.
         let on_page = self.page == Page::Orchestrator;
