@@ -1,8 +1,5 @@
 //! The orchestrator page's backdrop, drawn in text characters on two layers: a sky of dust and
 //! stars in the size of code, and over it a butterfly in characters small enough to shade it.
-//!
-//! GPUI cannot blur what is behind an element, so the frosted look of the pill is painted here:
-//! a character behind the pill is drawn as a soft glow of its color in place of its glyph.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -218,13 +215,12 @@ pub(super) struct Scratch {
     glyphs: HashMap<char, ShapedLine>,
 }
 
-/// Draws a layer over `bounds` in characters of `font_size`, with a glow for each character
-/// behind `frost` and, when `halo` is set, a halo under each run of its brightest characters.
+/// Draws a layer over `bounds` in characters of `font_size`, with, when `halo` is set, a halo
+/// under each run of its brightest characters.
 pub(super) fn draw_layer(
     picture: &mut Picture,
     grid: &Grid,
     bounds: Bounds<Pixels>,
-    frost: Bounds<Pixels>,
     font_size: f32,
     halo: bool,
     window: &mut Window,
@@ -263,21 +259,7 @@ pub(super) fn draw_layer(
         // The run of bright characters being gathered under one halo: where it starts.
         let mut bright: Option<(usize, Ink)> = None;
         for (col, cell) in grid.row(row).iter().enumerate() {
-            let sharp = cell.filter(|(_, ink)| {
-                let center = place(col, 1).center();
-                let depth = depth_in_pill(frost, center);
-                if depth > 0. {
-                    // A glow is as wide as its depth in the pill allows, so it fades out before
-                    // the pill's edge and nothing has to cut it off there.
-                    let radius = (depth * 0.3).min(grid.cell_h / 2.);
-                    glows.push(Glow {
-                        place: Bounds::centered_at(center, size(px(radius * 2.), px(radius * 2.))),
-                        color: ink.color().opacity(0.5 * (depth / 16.).min(1.)),
-                        blur: (depth * 0.45).min(12.),
-                    });
-                }
-                depth <= 0.
-            });
+            let sharp = *cell;
             let lit = sharp.filter(|(_, ink)| halo && ink.glows());
             match (bright, lit) {
                 (None, Some((_, ink))) => bright = Some((col, ink)),
@@ -332,15 +314,6 @@ pub(super) fn draw_layer(
         }
     }
     picture.scratch = scratch;
-}
-
-/// How far inside the pill filling `frost` a point is, in pixels. Zero or less is outside it.
-pub(super) fn depth_in_pill(frost: Bounds<Pixels>, at: Point<Pixels>) -> f32 {
-    let radius = f32::from(frost.size.height) / 2.;
-    let center = frost.center();
-    let reach = (f32::from(frost.size.width) / 2. - radius).max(0.);
-    let across = (f32::from(at.x - center.x).abs() - reach).max(0.);
-    radius - across.hypot(f32::from(at.y - center.y))
 }
 
 /// The width of one character of the page's code font at this size.
@@ -445,14 +418,11 @@ pub(super) fn scale_of(bounds: Bounds<Pixels>, tall: Option<f32>) -> f32 {
     tall.map_or(1., |tall| f32::from(bounds.size.height) / tall)
 }
 
-/// Paints the picture at `time` over `bounds`, with a glow for each character behind `frost`.
-/// A `still` picture is the one drawn when the system asks for less motion, and `scale` is how
+/// Paints the picture at `time` over `bounds`. A `still` picture is the one drawn when the system asks for less motion, and `scale` is how
 /// much smaller than the page it is drawn.
-#[expect(clippy::too_many_arguments, reason = "one call, from the field")]
 fn draw(
     picture: &mut Picture,
     bounds: Bounds<Pixels>,
-    frost: Bounds<Pixels>,
     flight: &mut Flight,
     time: f32,
     still: bool,
@@ -475,24 +445,22 @@ fn draw(
     sky::draw(&mut stars, time, still);
     flight.wake(&mut stars, time);
     stars.shrink(scale);
-    draw_layer(picture, &stars, bounds, frost, SKY.0 * scale, false, window);
+    draw_layer(picture, &stars, bounds, SKY.0 * scale, false, window);
 
     let mut wings = picture.grid(width, height, fly_w, FLY.1);
     butterfly::draw(&mut wings, flight);
     wings.shrink(scale);
-    draw_layer(picture, &wings, bounds, frost, FLY.0 * scale, true, window);
+    draw_layer(picture, &wings, bounds, FLY.0 * scale, true, window);
     picture.recycle(wings);
     picture.recycle(stars);
 }
 
 /// The animated backdrop, filling its parent.
 ///
-/// `frost` gives the part of it, such as the pill's bounds, where characters are drawn as glows. It
-/// reads nothing from the page: `still` holds it still when the system asks for less motion, and
+/// It reads nothing from the page: `still` holds it still when the system asks for less motion, and
 /// `flight` keeps the butterfly's place. With `tall`, it is a page that many pixels high, drawn
 /// small enough to fit.
 pub fn butterfly_field(
-    frost: fn(Bounds<Pixels>) -> Bounds<Pixels>,
     still: bool,
     flight: Rc<RefCell<Flight>>,
     tall: Option<f32>,
@@ -510,8 +478,7 @@ pub fn butterfly_field(
             }
             let time = time_of(step);
             let scale = scale_of(bounds, tall);
-            let frost = frost(bounds);
-            let moment = (time, still, bounds, frost, scale, font_mono());
+            let moment = (time, still, bounds, scale, font_mono());
             paint_kept(
                 || moment.clone(),
                 |kept| *kept == moment,
@@ -519,16 +486,7 @@ pub fn butterfly_field(
                 cx,
                 |picture, window, _| {
                     let mut flight = flight.borrow_mut();
-                    draw(
-                        picture,
-                        bounds,
-                        frost,
-                        &mut flight,
-                        time,
-                        still,
-                        scale,
-                        window,
-                    );
+                    draw(picture, bounds, &mut flight, time, still, scale, window);
                 },
             );
         },
@@ -539,21 +497,18 @@ pub fn butterfly_field(
 /// The height of the page a small picture of a backdrop shows, in pixels.
 pub(super) const PREVIEW_PAGE: f32 = 240.;
 
-/// The part of a small picture that is behind a pill: none of it.
-pub(super) fn no_pill(_: Bounds<Pixels>) -> Bounds<Pixels> {
-    Bounds::default()
-}
-
 /// The butterfly of a small picture of its backdrop, kept from one frame to the next.
 #[derive(Debug, Clone, Default)]
 pub struct PreviewFlight(Rc<RefCell<Flight>>);
 
 /// A small picture of the butterfly's backdrop, filling its parent: the page, drawn smaller.
+#[must_use]
 pub fn butterfly_preview(flight: &PreviewFlight, still: bool) -> impl IntoElement + use<> {
-    butterfly_field(no_pill, still, Rc::clone(&flight.0), Some(PREVIEW_PAGE))
+    butterfly_field(still, Rc::clone(&flight.0), Some(PREVIEW_PAGE))
 }
 
 /// The butterfly's backdrop at its full size, filling its parent, as a chat shows it.
+#[must_use]
 pub fn butterfly_backdrop(flight: &PreviewFlight, still: bool) -> impl IntoElement + use<> {
-    butterfly_field(no_pill, still, Rc::clone(&flight.0), None)
+    butterfly_field(still, Rc::clone(&flight.0), None)
 }
