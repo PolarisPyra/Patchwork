@@ -3,6 +3,35 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top.
 
+## [26.12.79] - 2026-12-24
+
+<!-- Release notes generated using configuration in .github/release.yml at cc63605d362d70031596ff2630e61211ef817fdf -->
+
+## What's Changed
+### Other Changes
+* feat(chat, providers): improve Antigravity, local LLM, copy, diff, and composer reliability by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/832
+* ci(release): keep the Nightly release updated and aligned with Stable and Preview by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/833
+* fix(chat): fix queued message order, support queued attachments, and raise upload limit to 50 MB by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/834
+* fix(ui): fix staggered text, restore crisp subpixel rendering, and align inline code baselines by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/835
+* ci(release): add macOS clippy, manual Stable promotion, and signed checksums by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/836
+* feat(voice): opt-in local voice setup with Pocket TTS, Kokoro v1.0, and Kroko STT by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/837
+* fix(runtime): fix macOS clippy lint in process listing by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/838
+* ci: run clippy-macos on weekly schedule and manual dispatch only by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/839
+* perf: keep the app responsive while agents run by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/840
+* fix(runtime): fix Windows clippy lint in agent process setup by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/841
+* perf: faster startup and less work while idle or streaming by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/842
+* feat: reorder API providers in Settings by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/845
+* fix: stop defaulting to an API provider after it is removed by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/844
+* feat: group API models by provider in the model picker by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/846
+* fix: open the system folder picker to add a project by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/843
+* fix: stop diffs drifting sideways when scrolling down by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/848
+* fix: apply custom system prompts again by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/847
+* ci: ship releases on a weekly preview train by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/849
+* fix: make dialog titles and headings readable by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/850
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.77...26.12.79
+
 ## [26.12.77] - 2026-12-21
 
 ## What's Changed
