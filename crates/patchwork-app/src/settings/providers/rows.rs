@@ -14,7 +14,7 @@ use quilt::Tag;
 use quilt::Disableable as _;
 use quilt::Sizable as _;
 use gpui::{Anchor, AnyElement, Div, FontWeight, Role, SharedString, Window, div, prelude::*, px};
-use patchwork_client::local::core::provider::{AgentKind, UpdateMethod};
+use patchwork_client::local::core::provider::{AgentKind, UpdateMethod, api};
 use patchwork_ui::icons::{IconName, Spinner};
 use patchwork_ui::{Theme, fs, fs_sm, theme};
 use patchwork_domain::provider::api::{ApiProvider, ProviderView};
@@ -419,6 +419,31 @@ impl SettingsDialog {
         rows
     }
 
+    /// Whether the provider can move up and down among the providers listed with it.
+    pub(super) fn movable(&self, p: &ApiProvider) -> (bool, bool) {
+        let mut group = self
+            .providers
+            .providers
+            .iter()
+            .filter(|v| v.provider.local == p.local);
+        let first = group.next().is_some_and(|v| v.provider.id == p.id);
+        let last = group.next_back().is_none_or(|v| v.provider.id == p.id);
+        (!first, !last)
+    }
+
+    /// Moves a provider one place up or down, then reloads the list.
+    fn move_provider(&mut self, id: String, up: bool, cx: &mut Context<Self>) {
+        self.providers.error = None;
+        self.run(
+            move || api::move_provider(&id, up),
+            |d, moved, cx| match moved {
+                Ok(()) => d.reload_providers(cx),
+                Err(e) => d.providers.error = Some(e.to_string()),
+            },
+            cx,
+        );
+    }
+
     /// A saved cloud provider: its name, a menu to edit it or its system prompt, the switch to use it
     /// (`ApiProviderRow`).
     pub(super) fn api_row(
@@ -443,7 +468,14 @@ impl SettingsDialog {
             .py_2p5()
             .child(provider_logo(&p.preset, p.logo.as_deref(), 20.))
             .child(provider_title(view))
-            .children(provider_actions(view, "", prompting, &t, cx));
+            .children(provider_actions(
+                view,
+                "",
+                prompting,
+                self.movable(p),
+                &t,
+                cx,
+            ));
         let mut rows = vec![row.into_any_element()];
         if prompting {
             rows.push(self.prompt_editor(window, cx).into_any_element());
@@ -463,11 +495,13 @@ pub(super) fn provider_title(view: &ProviderView) -> Div {
         .child(view.provider.name.clone())
 }
 
-/// A saved provider's "More" menu (Edit, and its system prompt) and the switch to use it.
+/// A saved provider's "More" menu (Edit, its system prompt, and moving it up or down when it can,
+/// as `movable` says) and the switch to use it.
 pub(super) fn provider_actions(
     view: &ProviderView,
     ids: &str,
     prompting: bool,
+    movable: (bool, bool),
     t: &Theme,
     cx: &mut Context<SettingsDialog>,
 ) -> [AnyElement; 2] {
@@ -475,7 +509,7 @@ pub(super) fn provider_actions(
     let id = &p.id;
     let (edit, prompt_id, toggle) = (view.clone(), id.clone(), p.clone());
     let saved_prompt = p.system_prompt.clone();
-    let entries = vec![
+    let mut entries = vec![
         MenuEntry::new("Edit", move |d, window, cx| {
             d.open_form(edit.provider.clone(), edit.has_key, window, cx);
         }),
@@ -488,6 +522,17 @@ pub(super) fn provider_actions(
             );
         }),
     ];
+    for (label, up, can) in [
+        ("Move up", true, movable.0),
+        ("Move down", false, movable.1),
+    ] {
+        if can {
+            let id = id.clone();
+            entries.push(MenuEntry::new(label, move |d, _, cx| {
+                d.move_provider(id.clone(), up, cx);
+            }));
+        }
+    }
     [
         more_menu(format!("more-{ids}{id}"), &p.name, entries, cx),
         switch(

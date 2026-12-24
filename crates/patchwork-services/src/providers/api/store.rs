@@ -207,6 +207,38 @@ pub fn move_to(id: &str, base_url: &str) -> Result<(), Error> {
     write_config(&config)
 }
 
+/// Moves the saved API provider `id` one place up or down among its cloud or local group.
+///
+/// Their order is the order of the model lists, and the first model is the one a task with no
+/// model uses.
+///
+/// # Errors
+///
+/// Returns an error when the provider is no longer saved or the config file cannot be written.
+pub fn move_provider(id: &str, up: bool) -> Result<(), Error> {
+    let _guard = WRITE.locked();
+    let mut config = read_config();
+    let list = &mut config.providers;
+    let at = list
+        .iter()
+        .position(|p| p.id == id)
+        .ok_or("That provider is no longer saved")?;
+    let local = list[at].local;
+    let next = if up {
+        list[..at].iter().rposition(|p| p.local == local)
+    } else {
+        list[at + 1..]
+            .iter()
+            .position(|p| p.local == local)
+            .map(|i| at + 1 + i)
+    };
+    let Some(next) = next else {
+        return Ok(());
+    };
+    list.swap(at, next);
+    write_config(&config)
+}
+
 /// Removes the saved API provider `id`.
 ///
 /// # Errors
