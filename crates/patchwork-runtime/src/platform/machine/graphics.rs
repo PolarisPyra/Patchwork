@@ -11,6 +11,7 @@ const SET: [&str; 2] = [
 ];
 
 /// Variables through which the user already chose drivers; with any of them set, nothing changes.
+#[cfg(target_os = "linux")]
 const CHOSEN: [&str; 9] = [
     "VK_LOADER_DRIVERS_DISABLE",
     "VK_LOADER_DRIVERS_SELECT",
