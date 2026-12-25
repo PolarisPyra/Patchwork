@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Agent Orchestrator for Claude Code, Codex, OpenCode | Patchwork</title>
-    <meta name="description" content="Patchwork&#x27;s Orchestrator sends each request to the right project and coding agent: Claude Code, Codex, Antigravity or OpenCode. Run tasks side by side and watch them all from one page." />
+    <meta name="description" content="Patchwork&#x27;s Board is an agent orchestrator for Claude Code, Codex, Antigravity and OpenCode. Plan tasks, run them side by side in their own worktrees and see which ones need you." />
     <meta name="robots" content="index, follow, max-image-preview:none" />
     <meta name="theme-color" content="#080808" />
     <link rel="canonical" href="https://patchworkeditor.com/agent-orchestrator/" />
@@ -12,7 +12,7 @@
     <meta property="og:site_name" content="Patchwork" />
     <meta property="og:locale" content="en_US" />
     <meta property="og:title" content="Agent Orchestrator for Claude Code, Codex, OpenCode | Patchwork" />
-    <meta property="og:description" content="Patchwork&#x27;s Orchestrator sends each request to the right project and coding agent: Claude Code, Codex, Antigravity or OpenCode. Run tasks side by side and watch them all from one page." />
+    <meta property="og:description" content="Patchwork&#x27;s Board is an agent orchestrator for Claude Code, Codex, Antigravity and OpenCode. Plan tasks, run them side by side in their own worktrees and see which ones need you." />
     <meta property="og:url" content="https://patchworkeditor.com/agent-orchestrator/" />
     <meta property="og:image" content="https://patchworkeditor.com/img/og-a9629d09.png" />
     <meta property="og:image:width" content="1200" />
@@ -22,7 +22,7 @@
     <meta name="twitter:image" content="https://patchworkeditor.com/img/og-a9629d09.png" />
     <meta name="twitter:image:alt" content="Patchwork, a desktop app for coding agents" />
     <meta name="twitter:title" content="Agent Orchestrator for Claude Code, Codex, OpenCode | Patchwork" />
-    <meta name="twitter:description" content="Patchwork&#x27;s Orchestrator sends each request to the right project and coding agent: Claude Code, Codex, Antigravity or OpenCode. Run tasks side by side and watch them all from one page." />
+    <meta name="twitter:description" content="Patchwork&#x27;s Board is an agent orchestrator for Claude Code, Codex, Antigravity and OpenCode. Plan tasks, run them side by side in their own worktrees and see which ones need you." />
     <!-- Keep the FAQ entries here in step with the visible FAQ below. -->
     <script type="application/ld+json">
 {
@@ -33,7 +33,7 @@
       "@id": "https://patchworkeditor.com/agent-orchestrator/",
       "url": "https://patchworkeditor.com/agent-orchestrator/",
       "name": "Agent Orchestrator for Claude Code, Codex, OpenCode | Patchwork",
-      "description": "Patchwork's Orchestrator sends each request to the right project and coding agent: Claude Code, Codex, Antigravity or OpenCode. Run tasks side by side and watch them all from one page.",
+      "description": "Patchwork's Board is an agent orchestrator for Claude Code, Codex, Antigravity and OpenCode. Plan tasks, run them side by side in their own worktrees and see which ones need you.",
       "inLanguage": "en",
       "isPartOf": {
         "@id": "https://patchworkeditor.com/#website"
@@ -67,7 +67,7 @@
           "name": "What is an agent orchestrator?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "A tool that hands work to several coding agents and tracks it in one place. In Patchwork that is the Orchestrator page: you write requests, it starts the tasks, and each one reports on a card."
+            "text": "A tool that hands work to several coding agents and keeps track of them. In Patchwork that is the Board: tasks in columns, each run by its own agent, side by side."
           }
         },
         {
@@ -75,7 +75,7 @@
           "name": "Can it run Claude Code and Codex at the same time?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. Each task has its own agent, so a Claude Code task and a Codex task can run side by side, in the same project or in different ones."
+            "text": "Yes. Each task picks its own agent, so Claude Code, Codex, Antigravity and OpenCode tasks can run at once on the same board."
           }
         },
         {
@@ -83,7 +83,15 @@
           "name": "How do parallel tasks avoid each other's changes?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Start a task in a git worktree. It gets its own branch and folder, so two tasks in one repository never touch the same files on disk."
+            "text": "Turn on worktrees for the project and each task works in its own git worktree and branch."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can tasks run on a schedule?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Scheduled tasks run hourly, daily, on weekdays or weekly, and can also start when a pull request opens or a GitHub Actions run fails."
           }
         },
         {
@@ -91,7 +99,7 @@
           "name": "Is it free?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. Patchwork is free and MIT licensed. You pay only for the agent plans or API usage you already have."
+            "text": "Yes. Patchwork is free and open source under the MIT License. You pay only for the agent subscriptions or API usage you already have."
           }
         }
       ]
@@ -101,7 +109,7 @@
     </script>
     <link rel="preload" href="../fonts/AlloLatin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../styles.css?v=40" />
-    <script src="../site.js?v=15"></script>
+    <script defer src="../site.js?v=16"></script>
     <script defer src="../particles.js?v=10"></script>
   </head>
   <body id="top">
@@ -140,7 +148,7 @@
             <div class="hero-copy">
               <h1>Run tasks<br /><em>side by side</em></h1>
               <div class="intro">
-                <p class="lede">Pick a project and an agent for each job. The Orchestrator shows the latest reply from every task on one screen.</p>
+                <p class="lede">Plan work as tasks on the Board, hand each one to a coding agent and follow them all from one page.</p>
                 <div class="hero-actions">
                   <a class="btn btn-primary" href="../index.html#download">Download Patchwork</a>
                 </div>
@@ -153,32 +161,81 @@
         <section class="section">
           <div class="wrap">
             <header class="section-head">
-              <h2>One page for every running task</h2>
+              <h2>The Board</h2>
+              <p>One board for each project, with Drafts, Ready, In progress and Done columns.</p>
             </header>
             <ul class="cards cards-plain">
               <li class="card">
-                <h3>Say where it goes</h3>
-                <p>A request starts a new task in the project you picked, or goes to the project or chat you pin with @.</p>
-              </li>
-              <li class="card">
-                <h3>Several projects at once</h3>
-                <p>One request can be split across several projects, and each gets its own task.</p>
+                <h3>A card per task</h3>
+                <p>Each card shows its agent and effort, its worktree branch, its chats and comments, and whether it is working, needs input, failed or is blocked.</p>
               </li>
               <li class="card">
                 <h3>Any agent, any model</h3>
-                <p>Pick the agent, model and effort under the request box: Claude Code, Codex, Antigravity, OpenCode or an API model.</p>
+                <p>Each task picks its own agent, model and effort, and the board has a default for new tasks.</p>
               </li>
               <li class="card">
-                <h3>A card per task</h3>
-                <p>Each task shows as a card with its status. Click one to read its chat, and reply from the request box.</p>
+                <h3>Run one or run them all</h3>
+                <p>Run opens a chat for the task with its prompt ready to send. Run all starts every ready task in the background.</p>
               </li>
               <li class="card">
-                <h3>Tasks that do not collide</h3>
-                <p>Start a task in a git worktree and it works on its own branch, beside the others.</p>
+                <h3>Tasks that wait their turn</h3>
+                <p>A task can depend on others. It starts only once it is Ready and everything it waits for is done.</p>
               </li>
+              <li class="card">
+                <h3>Groups</h3>
+                <p>Gather tasks into groups, drag them around, and run a whole group at once.</p>
+              </li>
+              <li class="card">
+                <h3>Agents use the board too</h3>
+                <p>Agents can split work into tasks, claim one, comment and mark it done. A task one chat has claimed can't be taken by another.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Tasks that do not collide</h2>
+            </header>
+            <ul class="cards cards-plain">
+              <li class="card">
+                <h3>A worktree per task</h3>
+                <p>Switch a project to New tasks work in: Worktree, and each task gets its own git worktree and branch.</p>
+              </li>
+              <li class="card">
+                <h3>Cleanup on your terms</h3>
+                <p>Settings → Worktrees picks whether worktrees go with their tasks, and keeps any with uncommitted, tracked or other local changes. Preview cleanup shows what would go.</p>
+              </li>
+              <li class="card">
+                <h3>A timeline</h3>
+                <p>The Timeline view lists what happened on the board, task by task.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Tasks that start without you</h2>
+            </header>
+            <ul class="cards cards-plain">
               <li class="card">
                 <h3>On a schedule</h3>
-                <p>A scheduled task starts in any project at the time you set.</p>
+                <p>Run a prompt hourly, daily, on weekdays or weekly, in a project or a scratch folder, with its own agent, model and mode. A run missed by less than a day catches up.</p>
+              </li>
+              <li class="card">
+                <h3>On an event</h3>
+                <p>Start a task when a pull request opens, when a GitHub Actions run fails, or when a local webhook is called.</p>
+              </li>
+              <li class="card">
+                <h3>From a chat app</h3>
+                <p>Send a request from Telegram, Discord, Slack, Matrix, Mattermost, Signal or QQ. Patchwork picks the project, and you answer approvals with allow, always or deny.</p>
+              </li>
+              <li class="card">
+                <h3>One inbox</h3>
+                <p>Ctrl+Shift+I (Cmd+Shift+I on macOS) opens every approval, question, failure and unread chat in one place.</p>
               </li>
             </ul>
           </div>
@@ -190,17 +247,39 @@
             <ol class="steps" aria-label="Steps">
               <li>
                 <span class="step-dot" aria-hidden="true">1</span>
-                <span><b>Open the Orchestrator.</b> It is the first page Patchwork shows, and Ctrl+1 brings it up from anywhere.</span>
+                <span><b>Open the Board.</b> It is the page Patchwork opens on. Ctrl+1 (Cmd+1 on macOS) brings it back.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">2</span>
-                <span><b>Write a request.</b> Name the project, or pin one with @. Attach files or pictures if it needs them.</span>
+                <span><b>Add tasks.</b> Select New task, describe the work and pick an agent, or let an agent split a bigger job into tasks.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">3</span>
-                <span><b>Watch the cards.</b> Each task reports on its card, and asks there when it needs you.</span>
+                <span><b>Mark them Ready.</b> Move tasks to Ready and set what each one waits for.</span>
+              </li>
+              <li>
+                <span class="step-dot" aria-hidden="true">4</span>
+                <span><b>Run them.</b> Run one task, a group, or Run all, and watch the cards as they work.</span>
               </li>
             </ol>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Troubleshooting</h2>
+            </header>
+            <div class="faq">
+              <details class="faq-item">
+                <summary><h3>A task won't start</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Move the task to Ready and finish the tasks it depends on first. Drafts never run, and a task whose chat is still working waits for it.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Only a git repository can have worktrees</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Worktrees need a git repository on your computer. Projects over SSH edit their folder directly.</p>
+              </details>
+            </div>
           </div>
         </section>
 
@@ -212,19 +291,23 @@
             <div class="faq">
               <details class="faq-item">
                 <summary><h3>What is an agent orchestrator?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>A tool that hands work to several coding agents and tracks it in one place. In Patchwork that is the Orchestrator page: you write requests, it starts the tasks, and each one reports on a card.</p>
+                <p>A tool that hands work to several coding agents and keeps track of them. In Patchwork that is the Board: tasks in columns, each run by its own agent, side by side.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Can it run Claude Code and Codex at the same time?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Yes. Each task has its own agent, so a Claude Code task and a Codex task can run side by side, in the same project or in different ones.</p>
+                <p>Yes. Each task picks its own agent, so Claude Code, Codex, Antigravity and OpenCode tasks can run at once on the same board.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>How do parallel tasks avoid each other&#x27;s changes?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Start a task in a git worktree. It gets its own branch and folder, so two tasks in one repository never touch the same files on disk.</p>
+                <summary><h3>How do parallel tasks avoid each other's changes?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Turn on worktrees for the project and each task works in its own git worktree and branch.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Can tasks run on a schedule?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Yes. Scheduled tasks run hourly, daily, on weekdays or weekly, and can also start when a pull request opens or a GitHub Actions run fails.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Is it free?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Yes. Patchwork is free and MIT licensed. You pay only for the agent plans or API usage you already have.</p>
+                <p>Yes. Patchwork is free and open source under the MIT License. You pay only for the agent subscriptions or API usage you already have.</p>
               </details>
             </div>
           </div>

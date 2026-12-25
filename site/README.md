@@ -14,9 +14,11 @@ site/
   Phosphor-LICENSE.txt    license for inline icons from assets/icons/
   _headers                Cloudflare Pages headers (CSP, cache lifetimes)
   robots.txt
-  sitemap.xml             every page, for search engines
+  sitemap.xml             every page, for search engines; the deploy adds each page's <lastmod>
   img/og-<hash>.png       link preview card (1200x630), a capture of the home page hero
   fonts/                  Allo Latin variable webfont (weights 400 to 700) and its SIL Open Font License, self hosted
+                          (its ROND axis is cut to 15 to 85, the range styles.css uses, to save 55 KB; the full
+                          font is in the Git history if a page needs more)
 ```
 
 ## Landing pages

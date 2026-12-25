@@ -33,7 +33,7 @@
       content="Run coding agents side by side, approve commands and review their changes in one free, open-source desktop app."
     />
     <!-- Search engines read this data block; it never runs, so the CSP's script-src does not apply.
-         Keep the FAQ and HowTo entries in step with the visible FAQ and setup steps. -->
+         Keep the FAQ entries in step with the visible FAQ. -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -55,7 +55,7 @@
               "Claude Code, Codex, Antigravity and OpenCode in one window",
               "API support for any OpenAI-compatible endpoint",
               "Per-task permission modes, from supervised to full access",
-              "Orchestrator page that sends each request to the right project and agent",
+              "A Board that runs tasks side by side, each with its own agent and worktree",
               "Gateways that reach your chats from Telegram, Discord, Slack, Signal and 6 other chat apps",
               "Parallel tasks in git worktrees",
               "Goals with /goal and mid-turn steering",
@@ -87,17 +87,6 @@
             "inLanguage": "en",
             "publisher": { "@id": "https://patchworkeditor.com/#organization" },
             "about": { "@id": "https://patchworkeditor.com/#app" }
-          },
-          {
-            "@type": "HowTo",
-            "name": "Set up Patchwork",
-            "totalTime": "PT1M",
-            "step": [
-              { "@type": "HowToStep", "position": 1, "name": "Agents", "text": "Patchwork finds the agent CLIs you're signed in to." },
-              { "@type": "HowToStep", "position": 2, "name": "Imports", "text": "Bring your old conversations along." },
-              { "@type": "HowToStep", "position": 3, "name": "Projects", "text": "Point it at your code." },
-              { "@type": "HowToStep", "position": 4, "name": "Ready", "text": "Start your first task." }
-            ]
           },
           {
             "@type": "FAQPage",
@@ -151,7 +140,7 @@
          either changes, or a visitor gets the new page with the old styles. -->
     <link rel="preload" href="fonts/AlloLatin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="styles.css?v=40" />
-    <script src="site.js?v=15"></script>
+    <script defer src="site.js?v=16"></script>
     <script defer src="particles.js?v=11"></script>
   </head>
   <body id="top">
@@ -191,7 +180,7 @@
             <div class="hero-copy">
               <h1>Patchwork.<br /><span><em>Agents</em> in concert.</span></h1>
               <div class="intro">
-                <p class="lede">Run coding agents side by side, approve commands and review their changes in one free, open-source desktop app.</p>
+                <p class="lede">The free, open-source desktop app for Claude Code, Codex and other coding agents. Run them side by side, approve commands and review their changes in one window.</p>
                 <div class="hero-actions">
                   <a
                       class="btn btn-primary"
@@ -214,8 +203,8 @@
                 <article>
                   <svg class="ph ph-list-checks" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z"/></svg>
                   <h3>Follow parallel tasks</h3>
-                  <p>See the latest reply from each agent. When one needs your input, answer right in the Orchestrator.</p>
-                  <a href="agent-orchestrator/index.html">Explore the Orchestrator</a>
+                  <p>Plan tasks on the Board and run them side by side. See at a glance which ones are working, need your input or failed.</p>
+                  <a href="agent-orchestrator/index.html">Explore the Board</a>
                 </article>
                 <article>
                   <svg class="ph ph-shield-check" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z"/></svg>
