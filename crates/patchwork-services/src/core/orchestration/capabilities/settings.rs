@@ -15,7 +15,7 @@ use crate::core::themes::THEME_FORMAT;
 use patchwork_domain::themes::ThemeFile;
 
 /// The settings that are never shown: they may hold keys and passwords.
-const HIDDEN: &[&str] = &["terminal.env", "gateway.platforms"];
+const HIDDEN: &[&str] = &["terminal.env", "gateway.platforms", "agentEnv"];
 
 /// The settings a chat app cannot change, each with what to do instead.
 const LOCKED: &[(&str, &str)] = &[
@@ -33,12 +33,36 @@ const LOCKED: &[(&str, &str)] = &[
         "which programs run as agents is changed in Settings on the computer",
     ),
     (
+        "agentEnv",
+        "environment variables for agents are changed in Settings on the computer",
+    ),
+    (
         "skillsDir",
         "where skills are loaded from is changed in Settings on the computer",
     ),
     (
+        "disabledSkills",
+        "which skills are enabled is changed in Settings on the computer",
+    ),
+    (
         "hooksDir",
         "where hooks are loaded from is changed in Settings on the computer",
+    ),
+    (
+        "disabledHooks",
+        "which hooks are enabled is changed in Settings on the computer",
+    ),
+    (
+        "checks",
+        "automated check commands are changed in Settings on the computer",
+    ),
+    (
+        "devicesOnNetwork",
+        "network server access is changed in Settings on the computer",
+    ),
+    (
+        "shareWithClis",
+        "CLI MCP sharing is changed in Settings on the computer",
     ),
     (
         "terminal",

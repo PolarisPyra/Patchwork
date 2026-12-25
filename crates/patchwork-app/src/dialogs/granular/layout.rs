@@ -162,10 +162,22 @@ impl GranularDialog {
         .icon(IconName::ArrowCounterClockwise)
         .accessibility_label(format!("Reset {}", main.name().to_lowercase()))
         .on_click(cx.listener(move |this, _, _, cx| this.reset(main, cx)));
+        let project_simple =
+            matches!(dialog.scope, GranularScope::Project(_)) && !dialog.settings.granular_chats;
+        let heading = if main == Slot::Main && project_simple {
+            "Default model"
+        } else {
+            main.name()
+        };
+        let description = if main == Slot::Main && project_simple {
+            "Used for new tasks in this project instead of your global default."
+        } else {
+            main.description()
+        };
         div()
             .id(SharedString::from(format!("granular-{}", main.name())))
             .role(Role::Group)
-            .aria_label(main.name())
+            .aria_label(heading)
             .flex_1()
             .min_w_0()
             .flex()
@@ -184,14 +196,14 @@ impl GranularDialog {
                     .h_5()
                     .text_size(px(fs_md()))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(main.name())
+                    .child(heading)
                     .child(reset),
             )
             .child(
                 div()
                     .text_size(px(fs_sm()))
                     .text_color(t.text_muted)
-                    .child(main.description()),
+                    .child(description),
             )
             .child(
                 div()
@@ -210,6 +222,8 @@ impl Render for GranularDialog {
         let dialog = &*self;
         let t = *theme(cx);
         let viewport = quilt::window_inner_size(window);
+        let project = matches!(dialog.scope, GranularScope::Project(_));
+        let show_executor = dialog.settings.granular_chats || !project;
         // Stacked, the card can outgrow the window, so its panels scroll under the title.
         let panels = div()
             .id("granular-panels")
@@ -219,11 +233,12 @@ impl Render for GranularDialog {
             .max_h((viewport.height - px(180.)).max(px(120.)))
             .overflow_y_scrollbar()
             .child(dialog.panel(Slot::Main, &t, cx))
-            .child(dialog.panel(Slot::Executor, &t, cx));
-        let project = matches!(dialog.scope, GranularScope::Project(_));
+            .when(show_executor, |d| {
+                d.child(dialog.panel(Slot::Executor, &t, cx))
+            });
         let save = if dialog.first.is_some() {
             "Send"
-        } else if project {
+        } else if project && dialog.settings.granular_chats {
             "Apply to all chats"
         } else {
             "Save"
@@ -232,24 +247,32 @@ impl Render for GranularDialog {
         // project's new chats alone.
         // Lit while the card shows what the project's new chats start with.
         let is_default = dialog.default.as_ref() == Some(&dialog.value);
-        let make_default = dialog.default_for.is_some().then(|| {
-            let shown = if is_default {
-                "Default"
-            } else {
-                "Make default"
-            };
-            patchwork_ui::action_button("granular-default")
-                .accessibility_label("Default for new chats")
-                .toggled(is_default)
-                .when(is_default, |b| {
-                    b.border_color(t.accent)
-                        .bg(t.bg_accent_soft)
-                        .text_color(t.accent_text)
-                        .child(icon(IconName::Check, 16.))
-                })
-                .child(shown)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_default(cx)))
-        });
+        let make_default = if project && !dialog.settings.granular_chats {
+            dialog.default.is_some().then(|| {
+                patchwork_ui::action_button("granular-clear-default")
+                    .label("Reset to global")
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_project_default(cx)))
+            })
+        } else {
+            dialog.default_for.is_some().then(|| {
+                let shown = if is_default {
+                    "Default"
+                } else {
+                    "Make default"
+                };
+                patchwork_ui::action_button("granular-default")
+                    .accessibility_label("Default for new chats")
+                    .toggled(is_default)
+                    .when(is_default, |b| {
+                        b.border_color(t.accent)
+                            .bg(t.bg_accent_soft)
+                            .text_color(t.accent_text)
+                            .child(icon(IconName::Check, 16.))
+                    })
+                    .child(shown)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_default(cx)))
+            })
+        };
         let buttons = div()
             .flex()
             .flex_wrap()

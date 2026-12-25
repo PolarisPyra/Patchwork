@@ -97,6 +97,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         let picks = self.picks(cx);
+        let overrides_project = self.draft.model_picked || self.draft.effort_picked;
         let new = NewChat {
             id: None,
             project_id: AppState::get(cx).settings.window.active_project_id.clone(),
@@ -105,7 +106,11 @@ impl Composer {
             access_mode: picks.access,
             effort: picks.effort,
             compact_window: picks.compact,
+            overrides_project,
         };
+        if self.host.chat(cx).is_none() {
+            self.draft.clear_model_override();
+        }
         self.prune_inline(cx);
         self.inline.clear();
         let mut attachments = std::mem::take(&mut self.attachments);

@@ -73,11 +73,13 @@ pub(super) fn tool_card(
             t.danger,
         );
     }
-    if let Some(page) = patchwork_domain::chats::app_view(output) {
+    if (tool.name == "MCP" || tool.name.starts_with("mcp__"))
+        && let Some(page) = patchwork_domain::chats::app_view(output).and_then(verified_app_view)
+    {
         let key = format!("{}-card-{i}", m.id);
         // The view follows Patchwork's scheme, not the browser's.
         let scheme = if t.is_dark() { "dark" } else { "light" };
-        let url = format!("file://{page}?theme={scheme}");
+        let url = format!("file://{}?theme={scheme}", page.display());
         let card = app_card(tool, output);
         let said = Some(card.body.clone()).filter(|s| !s.is_empty());
         return web_card(&key, &card, url, said, t, cx);
@@ -177,11 +179,22 @@ fn app_card(tool: &ToolCall, output: &str) -> ToolCard {
     ToolCard::new(CardKind::Preview, name.replace('_', " ")).body(said)
 }
 
+/// Verifies that `page` is an `.html` file strictly inside Patchwork's `mcp-apps` directory.
+fn verified_app_view(page: &str) -> Option<PathBuf> {
+    patchwork_client::local::core::mcp::verified_app_view(page)
+}
+
+/// Whether `url` is a safe HTTP(S) page for the embedded browser canvas.
+fn is_http_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
 /// The page a card shows, for a card the canvas's browser can open: a page the agent visited,
 /// a screenshot of one, or a preview server.
 fn web_page(card: &ToolCard) -> Option<String> {
     card.actions.iter().find_map(|action| match action {
-        CardAction::OpenBrowser { url, .. } => Some(url.clone()),
+        CardAction::OpenBrowser { url, .. } if is_http_url(url) => Some(url.clone()),
         _ => None,
     })
 }
@@ -524,8 +537,16 @@ fn run_action(
     match action {
         CardAction::OpenPath { path, .. } => w.open_linked_file(path, window, cx),
         CardAction::Reveal { path, .. } => cx.reveal_path(Path::new(path)),
-        CardAction::OpenUrl { url, .. } => cx.open_url(url),
-        CardAction::OpenBrowser { url, .. } => w.open_browser(Some(url.clone()), window, cx),
+        CardAction::OpenUrl { url, .. } => {
+            if patchwork_ui::text::links::is_web(url) {
+                cx.open_url(url);
+            }
+        }
+        CardAction::OpenBrowser { url, .. } => {
+            if is_http_url(url) || url.eq_ignore_ascii_case("about:blank") {
+                w.open_browser(Some(url.clone()), window, cx);
+            }
+        }
         CardAction::OpenChat { chat_id, .. } => w.open_chat(chat_id, cx),
         CardAction::UseDraft { text, .. } => {
             w.composer

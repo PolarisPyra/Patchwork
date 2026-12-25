@@ -175,6 +175,11 @@ pub(super) const PAGES: &[Page] = &[
         label: "Models",
         icon: Glyph::Pool(IconName::Cube),
         words: &[
+            "Defaults for new chats and tasks",
+            "Default provider",
+            "Default model",
+            "Default effort",
+            "Models per provider",
             "Models for new tasks",
             "Titles",
             "Generate chat and task titles",

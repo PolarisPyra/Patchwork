@@ -67,9 +67,22 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Error> {
     }
 }
 
+/// Validates a git ref or remote name so it cannot be parsed as a CLI flag.
+fn validate_git_ref(value: &str, label: &str) -> Result<(), Error> {
+    if value.is_empty()
+        || value.starts_with('-')
+        || value.contains("..")
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!("Invalid git {label}: {value}").into());
+    }
+    Ok(())
+}
+
 /// The branch to sync with: the one asked for, or the remote's default branch.
 fn base_branch(dir: &Path, asked: &str) -> Result<String, Error> {
     if !asked.is_empty() {
+        validate_git_ref(asked, "branch")?;
         return Ok(asked.to_string());
     }
     if let Ok(head) = git(
@@ -124,9 +137,11 @@ fn sync(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         ),
     )?;
     if let Some((remote, name)) = base.split_once('/')
-        && git(&dir, &["remote", "get-url", remote]).is_ok()
+        && validate_git_ref(remote, "remote").is_ok()
+        && validate_git_ref(name, "branch").is_ok()
+        && git(&dir, &["remote", "get-url", "--", remote]).is_ok()
     {
-        git(&dir, &["fetch", remote, name])?;
+        git(&dir, &["fetch", "--", remote, name])?;
     }
     let range = format!("HEAD..{base}");
     let log = git(&dir, &["log", "--format=%h%x09%s", &range])?;

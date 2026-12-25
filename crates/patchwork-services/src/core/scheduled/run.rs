@@ -54,6 +54,7 @@ impl Core {
                 access_mode: task.access_mode,
                 effort: None,
                 compact_window: None,
+                overrides_project: true,
             },
             task.prompt.clone(),
             Vec::new(),

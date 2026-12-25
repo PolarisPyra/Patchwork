@@ -285,8 +285,7 @@ impl Composer {
         let core = std::sync::Arc::clone(AppState::get(cx).core());
         let saved = core.update_settings(|s| {
             if make {
-                s.agents.retain(|k| *k != agent);
-                s.agents.insert(0, agent);
+                s.set_default_agent(agent);
             }
             match model {
                 Some(model) => {

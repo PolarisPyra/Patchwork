@@ -120,6 +120,66 @@ impl SettingsDialog {
         .w(px(200.))
         .into_any_element()
     }
+
+    /// Official effort levels for `kind`'s selected `model`, or `None` when the model offers none.
+    pub(in crate::settings) fn default_effort(
+        &mut self,
+        kind: AgentKind,
+        model: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.load_models(kind, cx);
+        let list = self.tokens.models.get(&kind).map(Vec::as_slice);
+        let runs_on = model.map(str::to_string).or_else(|| {
+            list.and_then(|models| {
+                models
+                    .iter()
+                    .find(|m| m.id.is_none())
+                    .and_then(|m| m.default_model.clone())
+            })
+        })?;
+        let levels = kind.model_efforts(model, list);
+        if levels.is_empty() {
+            return None;
+        }
+        let value = self
+            .settings
+            .tokens
+            .default_effort(kind, Some(runs_on.as_str()))
+            .filter(|level| levels.iter().any(|l| l == level))
+            .map(str::to_string);
+        let current = match value.as_deref() {
+            None => "Auto".to_string(),
+            Some(level) => patchwork_ui::text::effort_label(level),
+        };
+        let options = std::iter::once((None, SharedString::new_static("Auto")))
+            .chain(levels.into_iter().map(|level| {
+                (
+                    Some(level.clone()),
+                    patchwork_ui::text::effort_label(&level).into(),
+                )
+            }))
+            .collect();
+        let target_model = runs_on;
+        Some(
+            self.select(
+                format!("effort-{kind:?}"),
+                "Default effort",
+                current,
+                options,
+                &value,
+                move |d, pick, cx| {
+                    let target = target_model.clone();
+                    d.update(|s| s.tokens.set_default_effort(kind, &target, pick), cx);
+                },
+                window,
+                cx,
+            )
+            .w(px(200.))
+            .into_any_element(),
+        )
+    }
 }
 
 pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {

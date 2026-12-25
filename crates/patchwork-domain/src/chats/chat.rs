@@ -23,6 +23,17 @@ pub enum AccessMode {
 }
 
 impl AccessMode {
+    /// Privilege ordering from most restricted (`Supervised`) to widest (`FullAccess`).
+    #[must_use]
+    pub const fn rank(self) -> u8 {
+        match self {
+            Self::Supervised => 0,
+            Self::AutoAcceptEdits => 1,
+            Self::Auto => 2,
+            Self::FullAccess => 3,
+        }
+    }
+
     /// The name clients call the mode by, such as `autoAcceptEdits`.
     #[must_use]
     pub fn client_name(self) -> &'static str {

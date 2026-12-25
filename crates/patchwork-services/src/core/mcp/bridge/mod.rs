@@ -8,6 +8,8 @@ pub(crate) mod proxy;
 mod signin;
 
 #[doc(inline)]
+pub use apps::verified_app_view;
+#[doc(inline)]
 pub use export::register;
 #[doc(inline)]
 pub use launch::{HEADERS_ARG, LAUNCH_ARG, run_headers, run_launch};

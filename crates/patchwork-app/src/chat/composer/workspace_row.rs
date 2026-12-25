@@ -22,6 +22,8 @@ pub(super) struct WorkspaceState {
     pub goal_seconds: Option<u64>,
     /// The tasks button, while the turn has a plan.
     pub plan: Option<AnyElement>,
+    /// Inline granular settings trigger shown when granular chats are enabled.
+    pub granular: Option<(String, String)>,
     pub tight: bool,
     pub compact_layout: bool,
 }
@@ -97,6 +99,29 @@ impl Composer {
                 .child(icon(IconName::Target, 13.).flex_none())
                 .child(div().whitespace_nowrap().child(elapsed))
         });
+        let granular = s.granular.map(|(label, tip)| {
+            patchwork_ui::button("granular-inline")
+                .custom(ButtonCustomVariant::new(cx).foreground(fg))
+                .accessibility_label(tip.clone())
+                .tooltip(tip)
+                .h(px(if compact { 26. } else { TRIGGER_H }))
+                .px_1p5()
+                .rounded(px(patchwork_ui::radius()))
+                .line_height(px(16.))
+                .text_color(t.text_muted)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(fs_xs()))
+                        .child(icon(IconName::Gauge, 13.).flex_none())
+                        .when(!tight, |d| d.child(div().whitespace_nowrap().child(label))),
+                )
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(crate::chat::host::ChatEvent::OpenGranular);
+                }))
+        });
         let small = |child: AnyElement| {
             div()
                 .min_w_0()
@@ -143,6 +168,7 @@ impl Composer {
                     .gap_2()
                     .children(s.plan)
                     .children(goal)
+                    .children(granular)
                     .child(machine),
             )
     }

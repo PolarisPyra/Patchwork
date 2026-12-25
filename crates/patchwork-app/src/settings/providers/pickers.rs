@@ -162,14 +162,15 @@ impl SettingsDialog {
                 || !matches!(self.providers.status.get(&kind), Some(Some(s)) if !s.signed_in))
     }
 
-    /// Which connected agent a new task starts with: the first of `agents`.
+    /// Which connected agent a new chat or task starts with.
     pub(in crate::settings) fn default_picker(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let connected = self.settings.agents.clone();
-        let current = connected.first().map_or("", |k| agent_label(*k));
+        let selected = (!connected.is_empty()).then(|| self.settings.default_agent());
+        let current = selected.map_or("", agent_label);
         let options = AGENT_KINDS
             .into_iter()
             .filter(|k| connected.contains(k))
@@ -177,20 +178,14 @@ impl SettingsDialog {
             .collect();
         let set = |d: &mut Self, kind: Option<AgentKind>, cx: &mut Context<Self>| {
             let Some(kind) = kind else { return };
-            d.update(
-                |s| {
-                    s.agents.retain(|k| *k != kind);
-                    s.agents.insert(0, kind);
-                },
-                cx,
-            );
+            d.update(|s| s.set_default_agent(kind), cx);
         };
         self.select(
             "default-agent",
-            "Default agent",
+            "Default provider",
             current,
             options,
-            &connected.first().copied(),
+            &selected,
             set,
             window,
             cx,

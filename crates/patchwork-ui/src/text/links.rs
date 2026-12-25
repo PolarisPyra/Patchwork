@@ -63,7 +63,9 @@ pub fn system_path(url: &str) -> Option<String> {
             i += 1;
         }
     }
-    String::from_utf8(bytes).ok().filter(|p| !p.is_empty())
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|p| !p.is_empty() && !p.starts_with(r"\\") && !p.starts_with("//"))
 }
 
 /// Sets what opens a file a link in the chat's text names, given its path without a line.
@@ -125,24 +127,37 @@ fn strip_line(path: &str) -> &str {
     path
 }
 
-/// Whether a click on `url` can open something: a web or mail address, a file or a chat.
+/// Whether a click on `url` can open something in standard Markdown (web/mail, file, or chat).
+/// System-open links (`patchwork-open:`) are excluded unless `allow_system` is explicitly true.
 #[must_use]
 pub fn clickable(url: &str) -> bool {
+    clickable_with_system(url, false)
+}
+
+/// Whether a click on `url` can open something, optionally permitting [`SYSTEM_SCHEME`] links
+/// for trusted internal user-attachment chips.
+#[must_use]
+pub fn clickable_with_system(url: &str, allow_system: bool) -> bool {
     is_web(url)
         || file_link(url).is_some()
         || chat_link(url).is_some()
-        || system_path(url).is_some()
+        || (allow_system && system_path(url).is_some())
+}
+
+/// Opens `url` in what shows that kind of address, disallowing [`SYSTEM_SCHEME`] links.
+pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
+    open_link_with_system(url, false, window, cx);
 }
 
 /// Opens `url` in what shows that kind of address.
 ///
 /// A web or mail address goes to the browser or mail client, a file to the window's file panel,
-/// a [`system_link`] to the system's own app and a chat to the window. Any other address does
-/// nothing.
-pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
+/// a [`system_link`] to the system's own app (only when `allow_system` is true) and a chat to
+/// the window. Any other address does nothing.
+pub fn open_link_with_system(url: &str, allow_system: bool, window: &mut Window, cx: &mut App) {
     if is_web(url) {
         cx.open_url(url);
-    } else if let Some(path) = system_path(url) {
+    } else if allow_system && let Some(path) = system_path(url) {
         cx.open_with_system(std::path::Path::new(&path));
     } else if let Some(id) = chat_link(url)
         && let Some(open) = cx.try_global::<ChatOpener>().map(|o| Rc::clone(&o.0))

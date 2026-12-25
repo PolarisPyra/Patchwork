@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 
 use crate::core::chats::{AccessMode, Chat};
 use crate::core::mcp::builtin::registry::{BuiltinToolSet, ToolContext};
+use crate::core::permissions::{self, PermissionKind, Target, Unasked};
 use crate::core::{Core, Error};
 
 /// What a tool call runs with: the core, the chat that called and how to tell it was stopped.
@@ -90,6 +91,94 @@ impl Cx<'_> {
             .confirm(self.core, &self.chat.id, title, detail)
     }
 
+    /// Checks command permission rules (enforcing Deny rules even in full access) and asks
+    /// the person for confirmation when required.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a permission rule refuses the command or the person declines.
+    pub(crate) fn authorize_commands(
+        &self,
+        commands: &[&str],
+        title: &str,
+        detail: &str,
+    ) -> Result<(), Error> {
+        let settings = self.core.store.settings();
+        let root = self.workdir();
+        let target = Target::new(PermissionKind::Command, commands.iter().copied());
+        match permissions::unasked(
+            &settings.permissions,
+            self.chat.project_id.as_deref(),
+            &root,
+            &target,
+            &[],
+            self.chat.access_mode != AccessMode::FullAccess,
+        ) {
+            Unasked::Refuse(_) => Err("Blocked by permission rules".into()),
+            Unasked::Ask => self
+                .core
+                .runner
+                .confirm(self.core, &self.chat.id, title, detail),
+            Unasked::Run => self.confirm(title, detail),
+        }
+    }
+
+    /// Checks permission rules for a single shell command and asks when required.
+    pub(crate) fn authorize_command(
+        &self,
+        command: &str,
+        title: &str,
+        detail: &str,
+    ) -> Result<(), Error> {
+        self.authorize_commands(&[command], title, detail)
+    }
+
+    /// Rejects UNC/network paths, checks permission rules for `paths`, and asks when required.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when any path is a UNC path, refused by permission rules, or declined.
+    pub(crate) fn authorize_paths(
+        &self,
+        kind: PermissionKind,
+        paths: &[PathBuf],
+        title: &str,
+        detail: &str,
+    ) -> Result<(), Error> {
+        if paths.iter().any(|p| is_unc_path(p)) {
+            return Err("Network/UNC paths are not allowed".into());
+        }
+        let settings = self.core.store.settings();
+        let root = self.workdir();
+        let target = Target::new(kind, paths.iter().map(|p| p.to_string_lossy().into_owned()));
+        match permissions::unasked(
+            &settings.permissions,
+            self.chat.project_id.as_deref(),
+            &root,
+            &target,
+            &[],
+            self.chat.access_mode != AccessMode::FullAccess,
+        ) {
+            Unasked::Refuse(_) => Err("Blocked by permission rules".into()),
+            Unasked::Ask => self
+                .core
+                .runner
+                .confirm(self.core, &self.chat.id, title, detail),
+            Unasked::Run => self.confirm(title, detail),
+        }
+    }
+
+    /// Rejects UNC/network paths, checks permission rules for `path`, and asks when required.
+    pub(crate) fn authorize_path(
+        &self,
+        kind: PermissionKind,
+        path: &Path,
+        title: &str,
+        detail: &str,
+    ) -> Result<(), Error> {
+        self.authorize_paths(kind, &[path.to_path_buf()], title, detail)
+    }
+
     /// The `app_state` key of something this chat keeps, such as its drafts.
     pub(crate) fn key(&self, what: &str) -> String {
         format!("agent-tools:{what}:{}", self.chat.id)
@@ -114,6 +203,12 @@ impl Cx<'_> {
             .store
             .set_state(&self.key(what), &Value::from(items.to_vec()).to_string())
     }
+}
+
+/// Whether `path` uses a UNC or network share prefix (`\\server\share` or `//server/share`).
+pub(crate) fn is_unc_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    raw.starts_with(r"\\") || raw.starts_with("//")
 }
 
 /// The home folder, or the current one when there is none.
@@ -479,21 +574,38 @@ fn dispatch(cx: &Cx<'_>, tool: &str, args: &Value) -> Result<String, Error> {
         .unwrap_or_else(|| Err(format!("Patchwork has no tool {tool}").into()))
 }
 
+/// The explicit allowlist of agent tools that card action buttons may invoke directly.
+const CARD_BUTTON_TOOLS: &[&str] = &[
+    "stop_terminal_tab",
+    "read_terminal",
+    "dismiss_task",
+    "preview_screenshot",
+    "preview_stop",
+    "request_plugin_install",
+    "load_workspace_dependencies",
+    "request_keep_awake",
+    "screenshot_artifact",
+    "archive_chat",
+    "run_scheduled_task",
+    "create_scheduled_task",
+];
+
 impl Core {
     /// Runs the agent tool `tool` for the chat `chat_id` because the person clicked a card's
     /// button, so it asks nothing first.
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown, the tool is not one of these, or it fails.
+    /// Returns an error when the chat is unknown, the tool is not allowed for card buttons,
+    /// or it fails.
     pub fn run_card_tool(
         self: &Arc<Self>,
         chat_id: &str,
         tool: &str,
         args: &Value,
     ) -> Result<String, Error> {
-        if !is_tool(tool) {
-            return Err(format!("Patchwork has no tool {tool}").into());
+        if !is_tool(tool) || !CARD_BUTTON_TOOLS.contains(&tool) {
+            return Err(format!("Tool {tool} cannot be invoked from a card button").into());
         }
         let chat = self.store.chat(chat_id).ok_or("The chat is gone")?;
         let cx = Cx {

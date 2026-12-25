@@ -26,6 +26,19 @@ pub(crate) fn init(data: &Path) {
     let _ = DIR.set(data.join("mcp-apps"));
 }
 
+/// Verifies that `page` is an `.html` file strictly inside Patchwork's `mcp-apps` directory.
+#[must_use]
+pub fn verified_app_view(page: &str) -> Option<PathBuf> {
+    let dir = DIR.get()?;
+    let apps_dir = std::fs::canonicalize(dir).ok()?;
+    let canonical = std::fs::canonicalize(Path::new(page)).ok()?;
+    let is_html = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("html"));
+    (is_html && canonical.is_file() && canonical.starts_with(&apps_dir)).then_some(canonical)
+}
+
 /// The template a tool's or a result's \`_meta\` names, in any of the ways apps name it.
 pub(crate) fn template_uri(meta: &Value) -> Option<&str> {
     meta["ui"]["resourceUri"]
