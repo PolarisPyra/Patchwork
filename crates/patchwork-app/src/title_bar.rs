@@ -120,17 +120,15 @@ fn window_controls(
             WindowButton::Close => true,
         })
         .collect();
+    if shown.is_empty() {
+        return None;
+    }
     let radii = window_corner_radii(window);
     let corner = |radius: Pixels| (radius - FRAME_BORDER).max(px(0.));
     let outer = match side {
         Side::Left => 0,
         Side::Right => shown.len().saturating_sub(1),
     };
-    #[cfg(target_os = "windows")]
-    let win_visual = crate::win32_chrome::visual_state(window);
-    #[cfg(target_os = "windows")]
-    let maximized = win_visual.maximized;
-    #[cfg(not(target_os = "windows"))]
     let maximized = window.is_maximized();
     let theme = patchwork_ui::theme(cx);
     let row = div()
@@ -143,13 +141,12 @@ fn window_controls(
         .items_center()
         .flex_shrink_0()
         .h_full()
-        .occlude()
         .children(shown.into_iter().enumerate().map(|(i, button)| {
             let close = button == WindowButton::Close;
             let (hover_fill, press_fill, hover_text) = if close {
                 (
                     theme.danger,
-                    theme.danger.opacity(0.85),
+                    theme.danger.opacity(0.8),
                     theme.text_on_accent,
                 )
             } else {
@@ -186,6 +183,7 @@ fn window_controls(
                 .role(Role::Button)
                 .aria_label(label)
                 .flex()
+                .occlude()
                 .w(TITLE_BAR_HEIGHT)
                 .h_full()
                 .flex_shrink_0()
@@ -199,31 +197,26 @@ fn window_controls(
                 });
             #[cfg(target_os = "windows")]
             {
-                let caption_button = match button {
-                    WindowButton::Minimize => crate::win32_chrome::CaptionButton::Minimize,
-                    WindowButton::Maximize => crate::win32_chrome::CaptionButton::Maximize,
-                    WindowButton::Close => crate::win32_chrome::CaptionButton::Close,
+                let enabled = match button {
+                    WindowButton::Minimize => window.is_minimizable(),
+                    WindowButton::Maximize => window.is_resizable(),
+                    WindowButton::Close => true,
                 };
-                let is_pressed =
-                    win_visual.pressed == Some(caption_button) && win_visual.pressed_inside;
-                let is_hovered =
-                    win_visual.pressed.is_none() && win_visual.hovered == Some(caption_button);
-                let rest_text = if win_visual.active {
+                let rest_text = if !enabled {
+                    theme.text_subtle
+                } else if window.is_window_active() {
                     theme.text
                 } else {
                     theme.text_muted
                 };
-                let control = control
-                    .text_color(if is_pressed || is_hovered {
-                        hover_text
-                    } else {
-                        rest_text
+                control
+                    .text_color(rest_text)
+                    .when(enabled, |b| {
+                        b.hover(|style| style.bg(hover_fill).text_color(hover_text))
+                            .active(|style| style.bg(press_fill).text_color(hover_text))
                     })
-                    .when(is_pressed, |b| b.bg(press_fill))
-                    .when(!is_pressed && is_hovered, |b| b.bg(hover_fill))
                     .window_control_area(area)
-                    .child(Icon::new(icon, None).small());
-                crate::win32_chrome::track_caption_button(caption_button, control)
+                    .child(Icon::new(icon, None).small())
             }
             #[cfg(not(target_os = "windows"))]
             {
@@ -254,7 +247,6 @@ fn window_controls(
                         })
                     })
                     .child(Icon::new(icon, None).small())
-                    .into_any_element()
             }
         }));
     Some(row.into_any_element())
@@ -282,10 +274,7 @@ impl RenderOnce for TitleBar {
             .min_w_0()
             .overflow_hidden()
             .flex_1()
-            .when(!cfg!(target_family = "wasm"), |bar| {
-                bar.window_control_area(WindowControlArea::Drag)
-                    .when(window.is_fullscreen(), |bar| bar.pl(rems(0.75)))
-            });
+            .when(window.is_fullscreen(), |bar| bar.pl(rems(0.75)));
         #[cfg(not(target_os = "windows"))]
         let drag_bar = drag_bar.when(linux && client, |bar| {
             bar.child(div().absolute().top_0().left_0().size_full().on_mouse_down(
@@ -296,11 +285,12 @@ impl RenderOnce for TitleBar {
             ))
         });
         let drag_bar = drag_bar.children(self.children);
-        #[cfg(target_os = "windows")]
-        let drag_bar = crate::win32_chrome::track_drag_area(drag_bar);
 
         let bar = div()
             .id("title-bar")
+            .when(!cfg!(target_family = "wasm"), |bar| {
+                bar.window_control_area(WindowControlArea::Drag)
+            })
             .flex()
             .flex_row()
             .items_center()
@@ -313,6 +303,8 @@ impl RenderOnce for TitleBar {
             .border_color(patchwork_ui::theme(cx).border)
             .bg(patchwork_ui::theme(cx).bg_panel)
             .refine_style(&self.style);
+        // On Windows, dragging, double-clicking, snapping, and right-click system menu
+        // are handled natively by GPUI's Win32 backend via `WindowControlArea`.
         #[cfg(not(target_os = "windows"))]
         let bar = bar
             .when(linux, |bar| {
@@ -352,14 +344,6 @@ impl RenderOnce for TitleBar {
                     }
                 },
             ));
-        let bar = bar.children(start).child(drag_bar).children(end);
-        #[cfg(target_os = "windows")]
-        {
-            crate::win32_chrome::track_title_bar(bar)
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            bar.into_any_element()
-        }
+        bar.children(start).child(drag_bar).children(end)
     }
 }

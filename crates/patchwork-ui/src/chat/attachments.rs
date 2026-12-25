@@ -24,9 +24,13 @@ fn kind_name(kind: AttachmentKind) -> IconName {
 /// Whether the file at `path` is a picture the app can draw, though agents may not take it as one,
 /// such as an SVG, so its chip still shows a thumbnail.
 fn drawable(path: &str) -> bool {
+    use gpui::ImageDecoder as _;
     path.rsplit_once('.').is_some_and(|(_, ext)| {
-        let ext = ext.to_ascii_lowercase();
-        gpui::Img::extensions().contains(&ext.as_str())
+        ext.eq_ignore_ascii_case("svg")
+            || gpui::DefaultImageDecoder
+                .extensions()
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
     })
 }
 
@@ -541,7 +545,7 @@ fn clipboard_png(image: &gpui::RenderImage) -> Option<gpui::Image> {
             image::ExtendedColorType::Rgba8,
         )
         .ok()?;
-    Some(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes))
+    Some(gpui::Image::from_bytes(gpui::ImageFormat::PNG, bytes))
 }
 
 fn copy_image(

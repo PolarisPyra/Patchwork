@@ -32,8 +32,6 @@ mod tray;
 mod source_control;
 mod updates;
 mod usage;
-#[cfg(target_os = "windows")]
-mod win32_chrome;
 mod window;
 mod window_frame;
 mod screens;
@@ -664,8 +662,6 @@ pub fn run() -> i32 {
             },
             move |window, cx| {
                 mark(Event::Window);
-                #[cfg(target_os = "windows")]
-                win32_chrome::attach(window);
                 // Browsers the agent starts from here on can be shown in the window.
                 share_window(window);
                 // Poll once. If startup is still pending, keep the same task alive

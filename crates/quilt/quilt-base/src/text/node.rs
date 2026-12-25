@@ -4234,7 +4234,7 @@ impl BlockNode {
                                 .when(checked, |this| {
                                     this.bg(style.link()).border_color(style.link()).child(
                                         img(Arc::new(Image::from_bytes(
-                                            ImageFormat::Svg,
+                                            ImageFormat::SVG,
                                             check_svg.to_vec(),
                                         )))
                                         .size(rems(0.75)),
