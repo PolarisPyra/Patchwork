@@ -21,8 +21,9 @@ use patchwork_ui::{Theme, fs_sm, radius_sm, tabular_figures, theme};
 use crate::sidebar::{Row, Sidebar};
 
 /// The scrollbar's gutter at the tree's right edge, which its thumb sits in.
-pub(crate) const TREE_GUTTER: f32 = 10.;
-pub(crate) const TREE_ROW_H: f32 = 28.;
+pub(crate) const TREE_GUTTER: f32 = 6.;
+pub(crate) const TREE_ROW_H: f32 = 32.;
+pub(crate) const TREE_SECTION_H: f32 = 28.;
 
 /// The line from a project's or folder's chevron down through its rows, shown while the tree is
 /// hovered.
@@ -265,9 +266,9 @@ fn built_chat_row(
     let status = RowStatus::of(th, picked);
     let title = display_title(&th.title);
     let pl = match depth {
-        0 => 10.,
-        1 => 34.,
-        _ => 50.,
+        0 => 8.,
+        1 => 22.,
+        _ => 34.,
     };
     let group = SharedString::from(format!("row:{}", th.id));
     let id = th.id.clone();
@@ -309,7 +310,7 @@ fn built_chat_row(
         .min_w_5()
         .flex()
         .items_center()
-        .justify_center()
+        .justify_end()
         .text_size(px(fs_sm()))
         .line_height(px(fs_sm()))
         .text_color(if hovered {
@@ -491,7 +492,6 @@ fn built_chat_row(
         .child(
             div()
                 .relative()
-                .min_w_12()
                 .h_5()
                 .flex_none()
                 .flex()
@@ -514,23 +514,15 @@ fn built_chat_row(
                     if !show_actions {
                         return s.child(archive);
                     }
-                    s.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .justify_end()
-                            .child(w.menu_button(
-                                &th.id,
-                                target.clone(),
-                                format!("Actions for {title}"),
-                                &t,
-                                cx,
-                            ))
-                            .child(archive),
-                    )
+                    s.gap_0p5()
+                        .child(w.menu_button(
+                            &th.id,
+                            target.clone(),
+                            format!("Actions for {title}"),
+                            &t,
+                            cx,
+                        ))
+                        .child(archive)
                 }),
         )
         // Dragged onto a pane, the task opens there as a tab, or in a new pane at its edge.

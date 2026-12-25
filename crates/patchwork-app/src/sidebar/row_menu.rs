@@ -102,9 +102,9 @@ impl Sidebar {
         let (owner, menu_chat) = (cx.weak_entity(), id.to_string());
         patchwork_ui::button(SharedString::from(format!("actions:{id}")))
             .text()
-            .child(patchwork_ui::icons::icon(IconName::DotsThreeBold, 18.))
+            .child(patchwork_ui::icons::icon(IconName::DotsThreeBold, 16.))
             .accessibility_label(label)
-            .size_6()
+            .size_5()
             .p_0()
             .tab_stop(true)
             .rounded(px(radius_sm()))
