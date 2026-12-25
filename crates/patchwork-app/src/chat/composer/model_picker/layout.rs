@@ -225,19 +225,15 @@ impl Composer {
             let is_starred = self.favorites.contains(&key);
             let composer = cx.entity().downgrade();
             let star = Choice::new(
-                if is_starred {
-                    "Remove from favorites"
-                } else {
-                    "Add to favorites"
-                },
+                if is_starred { "Unpin" } else { "Pin to top" },
                 move |_, cx| {
                     let _ = composer.update(cx, |c, cx| c.toggle_favorite(&key, cx));
                 },
             )
             .icon(if is_starred {
-                IconName::StarFill
+                IconName::PushPinSlash
             } else {
-                IconName::Star
+                IconName::PushPin
             });
             let star = if has_effort { star } else { star.separated() };
             items.push(star);
@@ -252,7 +248,7 @@ impl Composer {
                         c.save_default(agent, None, false, runs_on.clone().map(|m| (m, None)), cx);
                     });
                 })
-                .icon(IconName::PushPinSlash)
+                .icon(IconName::MinusCircle)
             })
         } else {
             let composer = cx.entity().downgrade();
@@ -267,7 +263,7 @@ impl Composer {
                         c.save_default(agent, model.clone(), true, kept.clone(), cx);
                     });
                 })
-                .icon(IconName::PushPin),
+                .icon(IconName::SealCheck),
             )
         };
         if let Some(row) = default_row {
