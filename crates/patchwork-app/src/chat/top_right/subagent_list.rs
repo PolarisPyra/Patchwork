@@ -520,7 +520,7 @@ pub fn lineage_card(
                 });
             })
             .icon(IconName::Plugs)
-            .disabled(!working),
+            .disabled(!working || chat.is_compacting()),
             Choice::new("Close lineage", move |_, cx| {
                 let _ = this.update(cx, |w, cx| {
                     w.lineage.closed_at.insert(chat_id.clone(), newest.clone());

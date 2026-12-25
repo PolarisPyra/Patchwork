@@ -42,6 +42,7 @@ pub(super) struct FooterState {
     pub compact: String,
     pub access: (&'static str, IconName),
     pub working: bool,
+    pub compacting: bool,
     pub answering: bool,
     pub busy: bool,
     pub goal_open: bool,
@@ -220,16 +221,27 @@ impl Composer {
         }
         self.motion.was_busy = stoppable;
         let stop = stoppable.then(|| {
-            let (bg, hover) = (t.bg_selected_muted, t.bg_hover);
-            let label = if s.working {
+            let compacting = s.compacting;
+            let (bg, hover) = (
+                t.bg_selected_muted,
+                if compacting {
+                    t.bg_selected_muted
+                } else {
+                    t.bg_hover
+                },
+            );
+            let label = if compacting {
+                "Compacting context. Wait for it to finish"
+            } else if s.working {
                 "Stop the reply"
             } else if s.goal_open {
                 "Stop the goal"
             } else {
                 "Stop background commands"
             };
+            let fg = if compacting { t.text_subtle } else { t.text };
             let look = ButtonCustomVariant::new(cx)
-                .foreground(t.text)
+                .foreground(fg)
                 .hover(hover)
                 .active(hover);
             div()
@@ -238,16 +250,19 @@ impl Composer {
                 .child(
                     patchwork_ui::button("stop")
                         .custom(look)
+                        .disabled(compacting)
                         .accessibility_label(label)
                         .size(px(DISC))
                         .tooltip(label)
                         .p_0()
                         .rounded_full()
                         .bg(bg)
-                        .text_color(t.text)
+                        .text_color(fg)
                         .child(icon(IconName::Stop, 16.))
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(crate::chat::host::ChatEvent::Stop);
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            if !compacting {
+                                cx.emit(crate::chat::host::ChatEvent::Stop);
+                            }
                         })),
                 )
                 .with_animation(

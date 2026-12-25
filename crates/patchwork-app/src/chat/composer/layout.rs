@@ -151,7 +151,7 @@ impl Composer {
             })
             .unwrap_or_default();
         let compacting =
-            chat.is_some_and(patchwork_client::local::core::chats::Chat::is_compacting);
+            chat.is_some_and(|c| c.is_compacting() || AppState::get(cx).core().compacting(&c.id));
         let turn_plan = chat.and_then(TurnPlan::of);
         let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
         let (task_button, checklist) = self.plan_parts(turn_plan, &t, cx);
@@ -279,6 +279,7 @@ impl Composer {
             compact: compact_label(effective),
             access,
             working,
+            compacting,
             answering,
             busy,
             goal_open: goal_pending,
@@ -530,12 +531,13 @@ impl Composer {
                         cx.notify();
                         return cx.stop_propagation();
                     }
-                    // Escape twice in the draft stops a running reply; the first press only says so,
-                    // since Escape also dismisses so much else.
-                    let running = this
-                        .host
-                        .chat(cx)
-                        .is_some_and(patchwork_client::local::core::chats::Chat::is_replying);
+                    // Escape twice in the draft stops a running reply (unless it is compacting);
+                    // the first press only says so, since Escape also dismisses so much else.
+                    let running = this.host.chat(cx).is_some_and(|chat| {
+                        chat.is_replying()
+                            && !chat.is_compacting()
+                            && !AppState::get(cx).core().compacting(&chat.id)
+                    });
                     if running && this.editor.focus_handle(cx).is_focused(window) {
                         let armed = this
                             .stop_armed

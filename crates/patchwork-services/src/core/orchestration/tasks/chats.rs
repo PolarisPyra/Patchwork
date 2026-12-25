@@ -117,6 +117,11 @@ impl Runner {
                 if !busy(self, &target.id) {
                     return Err("That chat is not replying".into());
                 }
+                if core.compacting(&target.id) {
+                    return Err(
+                        "That chat is compacting; wait for it to finish before stopping it".into(),
+                    );
+                }
                 core.chats().stop(&target.id);
                 Ok("Stopped.".into())
             }
