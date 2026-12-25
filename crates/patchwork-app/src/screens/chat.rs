@@ -135,6 +135,16 @@ impl Workspace {
             }
             ChatEvent::Reload => self.reload(cx),
             ChatEvent::OpenSettings(page) => self.open_settings(Some(page), window, cx),
+            ChatEvent::OpenGranular => {
+                if let Some(chat) = &self.chat {
+                    let scope = crate::dialogs::granular::GranularScope::Chat(chat.id.clone());
+                    self.open_granular_dialog(scope, None, window, cx);
+                } else if let Some(project) = self.project(cx) {
+                    let scope =
+                        crate::dialogs::granular::GranularScope::Project(project.id.clone());
+                    self.open_granular_dialog(scope, None, window, cx);
+                }
+            }
             ChatEvent::StopTask(task_id) => self.stop_background_task(task_id.clone(), cx),
             ChatEvent::RunAgain(tool_id) => self.run_cut_off_again_by_id(tool_id, cx),
             ChatEvent::DismissStopped => self.dismiss_all_cut_off(cx),

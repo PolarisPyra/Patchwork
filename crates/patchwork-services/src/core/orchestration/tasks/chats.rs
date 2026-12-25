@@ -84,6 +84,14 @@ impl Runner {
             START => start_chat(core, &caller, args),
             SEND => {
                 let target = target(core, &caller, args)?;
+                if !core.is_dispatcher(&caller.id)
+                    && target.access_mode.rank() > caller.access_mode.rank()
+                {
+                    return Err(
+                        "This chat cannot send prompts to a chat with wider access than its own"
+                            .into(),
+                    );
+                }
                 if busy(self, &target.id) {
                     return Err("That chat is still replying; wait for it first".into());
                 }
@@ -494,6 +502,10 @@ fn start_chat(core: &Arc<Core>, caller: &Chat, args: &Value) -> Result<String, E
     } else {
         (caller.project_id.clone(), given("model"))
     };
+    let overrides_project = !dispatcher
+        || !text(args, "agent").is_empty()
+        || given("model").is_some()
+        || given("effort").is_some();
     let new = NewChat {
         id: None,
         project_id,
@@ -502,6 +514,7 @@ fn start_chat(core: &Arc<Core>, caller: &Chat, args: &Value) -> Result<String, E
         access_mode: caller.access_mode,
         effort: given("effort"),
         compact_window: None,
+        overrides_project,
     };
     let chat = core.chats().start(new, prompt, Vec::new(), |chat| {
         // Work a chat hands on stays on its account.

@@ -530,23 +530,47 @@ pub(crate) fn fill(tab: &mut Tab, args: &Value) -> Result<String, Error> {
 /// Sets the files of the file input `args` targets.
 fn upload(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let target = required(args, "target")?;
-    let paths: Vec<PathBuf> = args["paths"]
+    let raw_paths: Vec<&str> = args["paths"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|p| cx.resolve(p.trim()))
+        .map(str::trim)
         .collect();
-    if paths.is_empty() {
+    if raw_paths.is_empty() {
         return Err("Give paths".into());
     }
+    if raw_paths
+        .iter()
+        .any(|p| p.starts_with(r"\\") || p.starts_with("//"))
+    {
+        return Err("Network/UNC paths are not allowed".into());
+    }
+    let paths: Vec<PathBuf> = raw_paths.into_iter().map(|p| cx.resolve(p)).collect();
     if let Some(gone) = paths.iter().find(|p| !p.is_file()) {
         return Err(format!("{} is not a file", gone.display()).into());
     }
-    let files: Vec<String> = paths
+    let canonical: Vec<PathBuf> = paths
+        .iter()
+        .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        .collect();
+    let files: Vec<String> = canonical
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
+    let page_url = with_session(cx, |s| Ok(s.current()?.where_now().unwrap_or_default().1))
+        .unwrap_or_default();
+    let detail = if page_url.is_empty() {
+        files.join("\n")
+    } else {
+        format!("Upload to {page_url}:\n{}", files.join("\n"))
+    };
+    cx.authorize_paths(
+        crate::core::permissions::PermissionKind::Folder,
+        &canonical,
+        "Upload files to webpage?",
+        &detail,
+    )?;
     with_session(cx, |s| {
         let tab = s.current()?;
         let script = on_element(
@@ -744,6 +768,24 @@ pub(crate) fn with_scheme(url: &str) -> String {
     } else {
         format!("https://{url}")
     }
+}
+
+/// Normalizes and validates an agent-requested browser URL: allows only `http://`, `https://`,
+/// or `about:blank` so agents cannot browse local `file://`, `chrome://`, or `devtools://` URLs.
+fn validate_agent_url(raw: &str) -> Result<String, Error> {
+    let normalized = with_scheme(raw.trim());
+    if normalized.eq_ignore_ascii_case("about:blank") {
+        return Ok("about:blank".to_string());
+    }
+    let parsed = url::Url::parse(&normalized).map_err(|e| format!("Invalid URL {raw}: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "Browser navigation only allows http://, https://, or about:blank (blocked {}://)",
+            parsed.scheme()
+        )
+        .into());
+    }
+    Ok(parsed.into())
 }
 
 /// The browser's bookmarks files, for each Chromium-family browser that has one.
@@ -993,7 +1035,7 @@ pub(super) fn call(cx: &Cx<'_>, tool: &str, args: &Value) -> Option<Result<Strin
             )?;
             Ok(format!("The page is {w} by {h} now"))
         }),
-        BOOKMARKS => Ok(bookmarks(args)),
+        BOOKMARKS => bookmarks(cx, args),
         CLOSE => Ok(if end_session(&cx.chat.id) {
             "Closed the browser.".into()
         } else {
@@ -1019,7 +1061,10 @@ fn navigate(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
                 tab.settle()?;
                 tab.where_now()?
             }
-            _ => tab.navigate(&with_scheme(url))?,
+            _ => {
+                let target_url = validate_agent_url(url)?;
+                tab.navigate(&target_url)?
+            }
         };
         Ok(ToolCard::new(CardKind::Preview, if title.is_empty() { at.clone() } else { title })
             .row(CardRowUrl::of(&at))
@@ -1051,9 +1096,14 @@ fn tabs(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
                 let name = format!("tab{}", s.made);
                 s.current.clone_from(&name);
                 let url = text(args, "url");
+                let target_url = if url.is_empty() {
+                    None
+                } else {
+                    Some(validate_agent_url(url)?)
+                };
                 let tab = s.tab(&name)?;
-                if !url.is_empty() {
-                    tab.navigate(&with_scheme(url))?;
+                if let Some(target_url) = target_url {
+                    tab.navigate(&target_url)?;
                 }
             }
             "select" => {
@@ -1152,8 +1202,12 @@ fn scroll(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     })
 }
 
-fn bookmarks(args: &Value) -> String {
-    bookmarks_in(&bookmark_files(), args)
+fn bookmarks(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
+    cx.confirm(
+        "Read browser bookmarks?",
+        "The agent wants to search your local browser bookmarks.",
+    )?;
+    Ok(bookmarks_in(&bookmark_files(), args))
 }
 
 /// The bookmarks in the browsers' bookmark `files` that match the call's words, as a card.

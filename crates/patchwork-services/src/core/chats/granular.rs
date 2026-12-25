@@ -232,6 +232,20 @@ impl Core {
         }
     }
 
+    /// Resolves the default provider, model, and effort for a new chat or task following
+    /// `Global default -> Project override`.
+    #[must_use]
+    pub fn resolve_default_pick(
+        &self,
+        project_id: Option<&str>,
+        fallback_model: Option<&str>,
+    ) -> AgentPick {
+        if let Some(project) = project_id.and_then(|id| self.project_granular(id)) {
+            return project.main;
+        }
+        self.store.settings().global_default_pick(fallback_model)
+    }
+
     /// Whether a new chat in `project_id` is asked what it runs with: granular chats are on, and
     /// its project has no settings to give it.
     #[must_use]
@@ -240,11 +254,11 @@ impl Core {
             && project_id.is_none_or(|id| self.project_granular(id).is_none())
     }
 
-    /// Gives a chat just made in a project the project's granular settings.
-    pub(super) fn give_project_granular(&self, chat: &mut Chat) {
-        if !self.store.settings().granular_chats {
-            return;
-        }
+    /// Applies a project's saved override to a newly created chat.
+    ///
+    /// Project provider/model/effort overrides always apply (unless the caller passed an explicit
+    /// per-chat override). Executor reserves apply whenever granular chats are enabled.
+    pub(super) fn give_project_granular(&self, chat: &mut Chat, overrides_project: bool) {
         let Some(granular) = chat
             .project_id
             .as_deref()
@@ -252,11 +266,16 @@ impl Core {
         else {
             return;
         };
-        if let Err(e) = save(&self.store, &chat.id, &granular.reserves) {
+        if self.store.settings().granular_chats
+            && granular.reserves != Reserves::default()
+            && let Err(e) = save(&self.store, &chat.id, &granular.reserves)
+        {
             log::warn!(error:% = e; "could not save a new chat's granular settings: {{error}}");
         }
-        chat.agent = granular.main.agent;
-        chat.model = granular.main.model;
-        chat.effort = granular.main.effort;
+        if !overrides_project {
+            chat.agent = granular.main.agent;
+            chat.model = granular.main.model;
+            chat.effort = granular.main.effort;
+        }
     }
 }

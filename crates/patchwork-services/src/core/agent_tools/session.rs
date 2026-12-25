@@ -372,6 +372,7 @@ pub(super) fn start_chat(cx: &Cx<'_>, prompt: String) -> Result<String, Error> {
         access_mode: cx.chat.access_mode,
         effort: cx.chat.effort.clone(),
         compact_window: None,
+        overrides_project: true,
     };
     let core: &Arc<Core> = cx.core;
     let caller = cx.chat.id.clone();
@@ -420,7 +421,15 @@ fn try_drafts(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
 }
 
 fn auto_merge(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
-    let pr = required(args, "pr")?.to_string();
+    let pr = required(args, "pr")?.trim_start_matches('#').to_string();
+    let valid_pr = !pr.is_empty()
+        && !pr.starts_with('-')
+        && !pr.chars().any(|c| c.is_whitespace() || c.is_control())
+        && (pr.bytes().all(|b| b.is_ascii_digit())
+            || url::Url::parse(&pr).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some()));
+    if !valid_pr {
+        return Err(format!("Pull request must be a number or https:// URL, not {pr}").into());
+    }
     let on = args["enabled"].as_bool().unwrap_or(true);
     let method = match text(args, "method") {
         "merge" => "--merge",

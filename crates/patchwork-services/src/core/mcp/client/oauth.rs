@@ -195,8 +195,7 @@ pub fn sign_in(name: &str) -> Result<(), Error> {
     let (client_id, client_secret, basic_auth) = registered?;
     let verifier = format!("{}{}", random(), random());
     let state = random();
-    let mut authorize = url::Url::parse(&endpoints.authorize)
-        .map_err(|e| format!("The server's sign-in page is not a URL: {e}"))?;
+    let mut authorize = validate_browser_url(&endpoints.authorize, "sign-in page")?;
     {
         let mut query = authorize.query_pairs_mut();
         query
@@ -264,10 +263,121 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// Whether `url` points at the local loopback interface.
+fn is_loopback_host(url: &url::Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if bare.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    bare.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether `ip` is a loopback, private, link-local, or otherwise non-public address that an
+/// untrusted remote MCP server must not redirect Patchwork's OAuth client to.
+fn is_blocked_ssrf_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                // Shared address space / CGNAT (100.64.0.0/10)
+                || (a == 100 && (64..=127).contains(&b))
+                // "This network" (0.0.0.0/8)
+                || a == 0
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_ssrf_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique local (fc00::/7) and link-local (fe80::/10)
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Validates a URL opened in the user's browser: only `https://`, or `http://` for loopback.
+fn validate_browser_url(raw: &str, label: &str) -> Result<url::Url, Error> {
+    let parsed =
+        url::Url::parse(raw).map_err(|e| format!("The server's {label} is not a URL: {e}"))?;
+    let allowed =
+        parsed.scheme() == "https" || (parsed.scheme() == "http" && is_loopback_host(&parsed));
+    if !allowed || parsed.host_str().is_none() {
+        return Err(format!(
+            "Refused to open {label} with unsupported scheme or host: {}",
+            parsed.scheme()
+        )
+        .into());
+    }
+    Ok(parsed)
+}
+
+/// Validates a server-to-server OAuth discovery/token/registration URL against scheme abuse and SSRF.
+fn validate_endpoint_url(raw: &str, allow_local: bool, label: &str) -> Result<url::Url, Error> {
+    let parsed =
+        url::Url::parse(raw).map_err(|e| format!("The server's {label} is not a URL: {e}"))?;
+    let is_loopback = is_loopback_host(&parsed);
+    let scheme_ok =
+        parsed.scheme() == "https" || (parsed.scheme() == "http" && allow_local && is_loopback);
+    if !scheme_ok {
+        return Err(format!(
+            "Refused {label} with unsupported scheme {}",
+            parsed.scheme()
+        )
+        .into());
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err(format!("The server's {label} has no host").into());
+    };
+    if !allow_local {
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        let lower = bare.to_ascii_lowercase();
+        if lower == "localhost"
+            || lower
+                .rsplit_once('.')
+                .is_some_and(|(_, tld)| matches!(tld, "localhost" | "local"))
+        {
+            return Err(format!("Refused local {label} host {host}").into());
+        }
+        if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+            if is_blocked_ssrf_ip(ip) {
+                return Err(format!("Refused private or loopback {label} address {ip}").into());
+            }
+        } else if let Some(port) = parsed.port_or_known_default()
+            && let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(bare, port))
+        {
+            for addr in addrs {
+                if is_blocked_ssrf_ip(addr.ip()) {
+                    return Err(format!(
+                        "Refused {label} host {host} resolving to non-public address {}",
+                        addr.ip()
+                    )
+                    .into());
+                }
+            }
+        }
+    }
+    Ok(parsed)
+}
+
 /// Finds where to sign in to the server at `url`: from the protected resource metadata its 401
 /// names, or at the well-known places, then the authorization server's metadata.
 fn discover(http: &ureq::Agent, url: &str) -> Result<Endpoints, Error> {
     let parsed = url::Url::parse(url).map_err(|e| format!("The server's URL is not valid: {e}"))?;
+    let allow_local = is_loopback_host(&parsed);
     let origin = parsed.origin().ascii_serialization();
     let init = json!({
         "jsonrpc": "2.0", "id": 0, "method": "initialize",
@@ -286,7 +396,8 @@ fn discover(http: &ureq::Agent, url: &str) -> Result<Endpoints, Error> {
                 .map(String::from)
         })
         .unwrap_or_default();
-    let named = auth_param(&challenge, "resource_metadata");
+    let named = auth_param(&challenge, "resource_metadata")
+        .filter(|at| validate_endpoint_url(at, allow_local, "resource metadata").is_ok());
     let path = parsed.path().trim_end_matches('/');
     let metadata = named
         .into_iter()
@@ -313,11 +424,13 @@ fn discover(http: &ureq::Agent, url: &str) -> Result<Endpoints, Error> {
         // A server from before protected resource metadata is its own authorization server.
         None => (origin.clone(), url.to_string(), None),
     };
+    validate_endpoint_url(&issuer, allow_local, "authorization server")?;
     let scope = auth_param(&challenge, "scope")
         .or(supported)
         .filter(|s| !s.is_empty());
     let server = metadata_urls(&issuer)
         .iter()
+        .filter(|at| validate_endpoint_url(at, allow_local, "authorization metadata").is_ok())
         .find_map(|at| get_json(http, at).filter(|m| m["authorization_endpoint"].is_string()));
     let endpoints = match server {
         Some(m) => Endpoints {
@@ -342,6 +455,11 @@ fn discover(http: &ureq::Agent, url: &str) -> Result<Endpoints, Error> {
         },
         None => return Err("The server does not say where to sign in".into()),
     };
+    validate_browser_url(&endpoints.authorize, "authorization endpoint")?;
+    validate_endpoint_url(&endpoints.token, allow_local, "token endpoint")?;
+    if let Some(reg) = &endpoints.register {
+        validate_endpoint_url(reg, allow_local, "registration endpoint")?;
+    }
     Ok(endpoints)
 }
 
@@ -585,6 +703,7 @@ fn escape(text: &str) -> String {
 }
 
 fn open_browser(url: &str) -> Result<(), Error> {
+    let validated = validate_browser_url(url, "sign-in page")?;
     let mut cmd = if cfg!(target_os = "macos") {
         crate::platform::host_command("open")
     } else if cfg!(windows) {
@@ -594,7 +713,7 @@ fn open_browser(url: &str) -> Result<(), Error> {
     } else {
         crate::platform::host_command("xdg-open")
     };
-    cmd.arg(url)
+    cmd.arg(validated.as_str())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

@@ -163,16 +163,54 @@ impl Composer {
         } else {
             ComposerWidth::from_window(inner_w)
         };
-        let (composer_wide, composer_compact) = {
+        let (composer_wide, composer_compact, granular_on) = {
             let settings = &AppState::get(cx).settings;
-            (settings.composer_wide, settings.composer_compact)
+            (
+                settings.composer_wide,
+                settings.composer_compact,
+                settings.granular_chats,
+            )
         };
+        let granular = granular_on
+            .then(|| {
+                let state = AppState::get(cx);
+                let core = state.core();
+                let chat_id = host.chat(cx).map(|c| c.id.as_str());
+                let project_id = host.project(cx).map(|p| p.id.as_str());
+                let project_default = project_id.and_then(|id| core.project_granular(id));
+                let active = chat_id
+                    .and_then(|id| core.chat_granular(id).ok())
+                    .or_else(|| project_default.clone());
+                if chat_id.is_none() && project_id.is_none() {
+                    return None;
+                }
+                let exec = active.as_ref().and_then(|g| g.reserves.executor.as_ref());
+                let label = match exec {
+                    Some(pick) => format!("Exec: {}", patchwork_ui::logos::agent_label(pick.agent)),
+                    None => "Granular".to_string(),
+                };
+                let tip = match (exec, project_default.is_some()) {
+                    (Some(pick), true) => format!(
+                        "Granular settings (project default, executor: {})",
+                        patchwork_ui::logos::agent_label(pick.agent)
+                    ),
+                    (Some(pick), false) => format!(
+                        "Granular settings (executor: {})",
+                        patchwork_ui::logos::agent_label(pick.agent)
+                    ),
+                    (None, true) => "Granular settings (using project default)".to_string(),
+                    (None, false) => "Granular settings".to_string(),
+                };
+                Some((label, tip))
+            })
+            .flatten();
         let row = WorkspaceState {
             project,
             worktree_pick,
             worktree,
             goal_seconds,
             plan: task_button,
+            granular,
             tight: width.is_tight(),
             compact_layout: composer_compact,
         };

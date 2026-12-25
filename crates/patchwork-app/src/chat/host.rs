@@ -136,6 +136,8 @@ pub enum ChatEvent {
     Reload,
     /// Open Settings at a page.
     OpenSettings(&'static str),
+    /// Open granular settings for the open chat or active project.
+    OpenGranular,
     /// Stop the background task the agent gave this id.
     StopTask(String),
     /// Start again the background task, by its tool call's id, that Patchwork closing ended.

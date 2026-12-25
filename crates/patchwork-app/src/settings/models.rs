@@ -42,30 +42,74 @@ pub fn render(
         )
     };
 
-    let mut new_tasks: Vec<AnyElement> = Vec::new();
-    for &kind in &connected {
-        let name = agent_label(kind);
-        let picker = d.default_model(
-            kind,
-            &format!("{name} model for new tasks"),
+    let mut global_defaults: Vec<AnyElement> = Vec::new();
+    let mut per_provider: Vec<AnyElement> = Vec::new();
+    if !connected.is_empty() {
+        let default_agent = d.settings.default_agent();
+        let default_model_id = tokens.default_models.get(&default_agent).cloned();
+        let provider_picker = d.default_picker(window, cx);
+        global_defaults.push(
+            token_row("Default provider", &t)
+                .child(provider_picker)
+                .into_any_element(),
+        );
+        let default_model_picker = d.default_model(
+            default_agent,
+            "Default model",
             "Default",
-            tokens.default_models.get(&kind).map(String::as_str),
+            default_model_id.as_deref(),
             move |s, id| match id {
                 Some(id) => {
-                    s.tokens.default_models.insert(kind, id);
+                    s.tokens.default_models.insert(default_agent, id);
                 }
                 None => {
-                    s.tokens.default_models.remove(&kind);
+                    s.tokens.default_models.remove(&default_agent);
                 }
             },
             window,
             cx,
         );
-        new_tasks.push(
-            token_row(format!("{name} model"), &t)
-                .child(picker)
+        global_defaults.push(
+            token_row("Default model", &t)
+                .child(default_model_picker)
                 .into_any_element(),
         );
+        if let Some(effort_picker) =
+            d.default_effort(default_agent, default_model_id.as_deref(), window, cx)
+        {
+            global_defaults.push(
+                token_row("Default effort", &t)
+                    .child(effort_picker)
+                    .into_any_element(),
+            );
+        }
+        for &kind in &connected {
+            if kind == default_agent {
+                continue;
+            }
+            let name = agent_label(kind);
+            let picker = d.default_model(
+                kind,
+                &format!("{name} default model"),
+                "Default",
+                tokens.default_models.get(&kind).map(String::as_str),
+                move |s, id| match id {
+                    Some(id) => {
+                        s.tokens.default_models.insert(kind, id);
+                    }
+                    None => {
+                        s.tokens.default_models.remove(&kind);
+                    }
+                },
+                window,
+                cx,
+            );
+            per_provider.push(
+                token_row(format!("{name} model"), &t)
+                    .child(picker)
+                    .into_any_element(),
+            );
+        }
     }
 
     let mut titles: Vec<AnyElement> = vec![
@@ -149,8 +193,11 @@ pub fn render(
     div()
         .flex()
         .flex_col()
-        .when(!new_tasks.is_empty(), |d| {
-            d.child(Section::new("Models for new tasks").children(new_tasks))
+        .when(!global_defaults.is_empty(), |d| {
+            d.child(Section::new("Defaults for new chats and tasks").children(global_defaults))
+        })
+        .when(!per_provider.is_empty(), |d| {
+            d.child(Section::new("Models per provider").children(per_provider))
         })
         .child(Section::new("Titles").children(titles))
         .child(Section::new("Handoffs").children(handoffs))

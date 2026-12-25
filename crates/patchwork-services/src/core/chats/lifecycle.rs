@@ -37,6 +37,10 @@ pub struct NewChat {
     /// None follows Settings → Tokens.
     #[serde(default)]
     pub compact_window: Option<u64>,
+    /// True when the caller explicitly picked a provider/model/effort for this chat/task,
+    /// overriding any saved project default.
+    #[serde(default)]
+    pub overrides_project: bool,
 }
 
 impl NewChat {
@@ -58,6 +62,7 @@ impl NewChat {
         if pick.effort.is_some() {
             self.effort.clone_from(&pick.effort);
         }
+        self.overrides_project = true;
         self
     }
 }
@@ -87,6 +92,7 @@ impl Core {
             access_mode,
             effort,
             compact_window,
+            overrides_project,
         } = new;
         if let Some(id) = &project_id {
             self.project_root(id)?;
@@ -107,7 +113,7 @@ impl Core {
             position: -(created_at as i64),
             ..Chat::new(title.into(), agent, access_mode)
         };
-        self.give_project_granular(&mut chat);
+        self.give_project_granular(&mut chat, overrides_project);
         self.store.insert_chats(vec![chat.clone()])?;
         self.give_default_account(&chat.id)?;
         note(

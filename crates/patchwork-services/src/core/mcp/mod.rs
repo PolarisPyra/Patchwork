@@ -6,7 +6,7 @@ pub mod naming;
 #[doc(inline)]
 pub use bridge::{
     HEADERS_ARG, LAUNCH_ARG, OWN_SERVER, PROXY_ARG, cancel_sign_in, clis, overrides, register,
-    run_headers, run_launch, run_proxy, sign_in, sign_out,
+    run_headers, run_launch, run_proxy, sign_in, sign_out, verified_app_view,
 };
 #[doc(inline)]
 pub use client::{

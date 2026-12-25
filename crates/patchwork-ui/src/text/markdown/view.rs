@@ -20,7 +20,9 @@ use super::file_links;
 use super::store::state_for;
 use super::tree::{self, TreeBlock};
 use crate::icons::{IconName, icon};
-use crate::text::links::{chat_link, clickable, open_link, system_path};
+use crate::text::links::{
+    chat_link, clickable_with_system, open_link, open_link_with_system, system_path,
+};
 use crate::text::selection::{Owner, claim};
 
 /// Whether copying from Markdown views writes plain text instead of Markdown.
@@ -152,8 +154,16 @@ impl RenderOnce for Markdown {
                         let key = self.key.clone();
                         move |block, _, cx| code_actions(&key, block, self.reply.as_ref(), cx)
                     })
-                    .on_link_click(|url, _, window, cx| open_link(url, window, cx))
-                    .link(|link, _| kept_link(link))
+                    .on_link_click({
+                        let allow_system = self.chips;
+                        move |url, _, window, cx| {
+                            open_link_with_system(url, allow_system, window, cx);
+                        }
+                    })
+                    .link({
+                        let allow_system = self.chips;
+                        move |link, _| kept_link(link, allow_system)
+                    })
                     .markdown_extensions(extensions),
             )
     }
@@ -161,8 +171,8 @@ impl RenderOnce for Markdown {
 
 /// The link drawn for `link`: itself when a click can open it, else none, so its text reads
 /// as plain text.
-fn kept_link(link: &Link) -> Option<Link> {
-    clickable(&link.url).then(|| link.clone())
+fn kept_link(link: &Link, allow_system: bool) -> Option<Link> {
+    clickable_with_system(&link.url, allow_system).then(|| link.clone())
 }
 
 /// quilt-base's text style in Patchwork's look, its text in `color`.
@@ -366,7 +376,7 @@ impl MarkdownPlugin for Chips {
                 .cursor_pointer()
                 .hover(gpui::Styled::underline)
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, window, cx| open_link(&url, window, cx))
+                .on_click(move |_, window, cx| open_link_with_system(&url, true, window, cx))
                 .child(
                     icon(
                         if folder {
@@ -395,7 +405,7 @@ impl MarkdownPlugin for Chips {
             .child(chip.text.clone())
             .when_some(chip.link.clone(), |el, url| {
                 el.cursor_pointer()
-                    .on_click(move |_, window, cx| open_link(&url, window, cx))
+                    .on_click(move |_, window, cx| open_link_with_system(&url, true, window, cx))
             });
         Some(InlineElement::new(element))
     }

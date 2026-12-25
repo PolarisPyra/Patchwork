@@ -394,7 +394,8 @@ fn dependencies(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     }
     if args["install"].as_bool().unwrap_or(false) {
         let commands: Vec<&str> = files.iter().filter_map(|(.., c)| *c).collect();
-        cx.confirm(
+        cx.authorize_commands(
+            &commands,
             "Install the workspace's dependencies?",
             &commands.join("\n"),
         )?;

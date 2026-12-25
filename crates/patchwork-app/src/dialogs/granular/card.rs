@@ -147,13 +147,22 @@ pub(super) fn set_agent(value: &mut Granular, slot: Slot, pick: Option<AgentPick
     }
 }
 
-/// The agent new chats start on, with its model from Settings.
+/// The agent new chats start on, with its model and effort from Settings.
 fn default_pick(settings: &Settings, agent: Option<AgentKind>) -> AgentPick {
-    let agent = agent.unwrap_or_else(|| settings.default_agent());
-    AgentPick {
-        agent,
-        model: settings.tokens.default_models.get(&agent).cloned(),
-        effort: None,
+    match agent {
+        None => settings.global_default_pick(None),
+        Some(agent) => {
+            let model = settings.tokens.default_models.get(&agent).cloned();
+            let effort = settings
+                .tokens
+                .default_effort(agent, model.as_deref())
+                .map(String::from);
+            AgentPick {
+                agent,
+                model,
+                effort,
+            }
+        }
     }
 }
 
@@ -269,15 +278,19 @@ impl GranularDialog {
             return;
         }
         self.saving = true;
-        let (core, scope, value) = (
+        let (core, scope, value, granular_chats) = (
             Arc::clone(&self.core),
             self.scope.clone(),
             self.value.clone(),
+            self.settings.granular_chats,
         );
         let task = cx.background_spawn(async move {
             match &scope {
                 GranularScope::Chat(id) => core.set_chat_granular(id, value),
-                GranularScope::Project(id) => core.set_project_granular(id, value),
+                GranularScope::Project(id) if granular_chats => {
+                    core.set_project_granular(id, value)
+                }
+                GranularScope::Project(id) => core.set_project_granular_default(id, value),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -320,6 +333,24 @@ impl GranularDialog {
             Err(e) => self.error = Some(e.to_string().into()),
         }
         cx.notify();
+    }
+
+    /// Clears a saved project override so the project inherits global defaults again, then closes.
+    pub(super) fn clear_project_default(&mut self, cx: &mut Context<Self>) {
+        let GranularScope::Project(id) = &self.scope else {
+            return;
+        };
+        match self.core.clear_project_granular_default(id) {
+            Ok(()) => {
+                self.default = None;
+                self.error = None;
+                self.close(true, cx);
+            }
+            Err(e) => {
+                self.error = Some(e.to_string().into());
+                cx.notify();
+            }
+        }
     }
 
     /// Closes the card, handing the window the first message to send when the settings were

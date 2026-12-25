@@ -310,8 +310,7 @@ impl Core {
                 let kind = agent_kind(&p.agent)?;
                 core.update_settings(|s| {
                     if s.agents.contains(&kind) {
-                        s.agents.retain(|k| *k != kind);
-                        s.agents.insert(0, kind);
+                        s.set_default_agent(kind);
                     }
                     match p.model {
                         Some(model) => {
@@ -420,6 +419,7 @@ fn projects(core: &Core) -> Vec<ProjectInfo> {
 /// `chats.create`: a chat in the project, on the agent and model given or the settings' defaults.
 fn create_chat(core: &Arc<Core>, new: NewChatParams) -> Result<client::Chat, Error> {
     let settings = core.store().settings();
+    let overrides_project = new.agent.is_some() || new.model.is_some() || new.effort.is_some();
     let agent = match new.agent {
         Some(id) => agent_kind(&id)?,
         None => settings.default_agent(),
@@ -464,6 +464,7 @@ fn create_chat(core: &Arc<Core>, new: NewChatParams) -> Result<client::Chat, Err
         access_mode,
         effort,
         compact_window: None,
+        overrides_project,
     })?;
     if let Some(fid) = folder_id {
         let ids: Vec<String> = std::iter::once(chat.id.clone())

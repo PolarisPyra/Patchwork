@@ -92,9 +92,12 @@ impl Workspace {
                     });
                 }
                 let mut settings = Vec::new();
-                if state.settings.granular_chats {
-                    settings.push(item("Granular settings…", IconName::Gauge, Act::Granular));
-                }
+                let defaults_label = if state.settings.granular_chats {
+                    "Granular settings…"
+                } else {
+                    "Project defaults…"
+                };
+                settings.push(item(defaults_label, IconName::Gauge, Act::Granular));
                 settings.push(item("Change folder…", IconName::Folder, Act::ChangeFolder));
                 if !remote {
                     settings.push(item("Open folder", IconName::FolderOpen, Act::OpenFolder));

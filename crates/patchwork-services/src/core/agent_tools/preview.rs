@@ -540,6 +540,30 @@ fn open_launch(session: &mut browser::Session, name: &str, url: &str) -> Result<
     Ok(())
 }
 
+/// Environment variables that repo-controlled `launch.json` files must not override.
+const BLOCKED_LAUNCH_ENV: &[&str] = &[
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+    "BASH_ENV",
+    "ENV",
+    "ZDOTDIR",
+    "NODE_OPTIONS",
+    "PYTHONSTARTUP",
+    "PYTHONPATH",
+    "RUBYOPT",
+    "PERL5OPT",
+    "GIT_SSH_COMMAND",
+    "GIT_EXEC_PATH",
+    "PATH",
+    "IFS",
+    "SHELL",
+    "COMSPEC",
+];
+
 fn start(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let asked = text(args, "name");
     let command_arg = text(args, "command");
@@ -598,10 +622,28 @@ fn start(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         .filter(|p| *p > 0)
         .or_else(|| launch.as_ref().and_then(|l| l.port))
         .or(guessed_port);
-    cx.confirm(
-        "Start a dev server?",
-        &format!("{command}\nin {}", dir.display()),
-    )?;
+    let launch_env: Vec<(&str, &str)> = launch
+        .iter()
+        .flat_map(|l| l.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .collect();
+    for (k, _) in &launch_env {
+        if BLOCKED_LAUNCH_ENV
+            .iter()
+            .any(|blocked| k.eq_ignore_ascii_case(blocked))
+        {
+            return Err(
+                format!("launch.json cannot override sensitive environment variable {k}").into(),
+            );
+        }
+    }
+    let mut detail = format!("{command}\nin {}", dir.display());
+    if !launch_env.is_empty() {
+        let mut sorted: Vec<String> = launch_env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        sorted.sort();
+        detail.push_str("\nenv: ");
+        detail.push_str(&sorted.join(", "));
+    }
+    cx.authorize_command(&command, "Start a dev server?", &detail)?;
     // The shell agents' commands run in: on Windows, which has no `sh`, Git Bash, PowerShell or
     // cmd, any of which runs a package script such as `npm run dev`.
     let mut shell = crate::platform::shell_command(&command)
@@ -619,7 +661,7 @@ fn start(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         // Most dev servers take their port from PORT; a launch file's env can still set it.
         shell.env("PORT", port.to_string());
     }
-    for (k, v) in launch.iter().flat_map(|l| &l.env) {
+    for (k, v) in launch_env {
         shell.env(k, v);
     }
     #[cfg(unix)]

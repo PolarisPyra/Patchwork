@@ -47,8 +47,11 @@ pub struct Integrations {
 pub struct Settings {
     pub onboarded: bool,
     pub theme: Theme,
-    /// Connected agents; the first is the default for new tasks.
+    /// Connected agents.
     pub agents: Vec<AgentKind>,
+    /// The default agent for new chats and tasks. None falls back to the first connected agent.
+    #[serde(default)]
+    pub default_agent: Option<AgentKind>,
     /// Agents the user switched off, which are never connected again on their own.
     pub disconnected_agents: Vec<AgentKind>,
     /// Agent CLIs the user located by hand, used instead of searching for them.
@@ -188,6 +191,7 @@ impl Default for Settings {
             onboarded: false,
             theme: Theme::default(),
             agents: Vec::new(),
+            default_agent: None,
             disconnected_agents: Vec::new(),
             agent_paths: HashMap::new(),
             claude_accounts: Vec::new(),
@@ -364,6 +368,9 @@ impl Settings {
         if on {
             self.agents.push(kind);
         } else {
+            if self.default_agent == Some(kind) {
+                self.default_agent = None;
+            }
             self.disconnected_agents.push(kind);
         }
     }
@@ -381,10 +388,36 @@ impl Settings {
         self.agents.len() != before
     }
 
-    /// The agent new chats start on: the first connected one, else Claude.
+    /// Sets the global default agent for new chats and tasks without reordering `agents`.
+    pub fn set_default_agent(&mut self, kind: AgentKind) {
+        self.default_agent = Some(kind);
+        if !self.agents.contains(&kind) {
+            self.agents.push(kind);
+        }
+    }
+
+    /// The agent new chats and tasks start on: the explicit default while connected, else the
+    /// first connected agent, else Claude.
     #[must_use]
     pub fn default_agent(&self) -> AgentKind {
-        self.agents.first().copied().unwrap_or(AgentKind::Claude)
+        self.default_agent
+            .filter(|k| self.agents.contains(k))
+            .or_else(|| self.agents.first().copied())
+            .unwrap_or(AgentKind::Claude)
+    }
+
+    /// Global default provider, model, and effort for new chats and tasks.
+    #[must_use]
+    pub fn global_default_pick(&self, fallback_model: Option<&str>) -> AgentPick {
+        let agent = self.default_agent();
+        let model = self.tokens.default_models.get(&agent).cloned();
+        let runs_on = model.as_deref().or(fallback_model);
+        let effort = self.tokens.default_effort(agent, runs_on).map(String::from);
+        AgentPick {
+            agent,
+            model,
+            effort,
+        }
     }
 
     /// What the chats that write a theme or a background run on, while its agent is still connected.

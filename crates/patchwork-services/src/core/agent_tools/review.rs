@@ -160,12 +160,11 @@ fn monitor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         "" => cx.workdir(),
         d => cx.resolve(d),
     };
-    if cx.chat.access_mode == crate::core::chats::AccessMode::Supervised {
-        cx.confirm(
-            "Run and watch a command?",
-            &format!("{command}\nin {}", dir.display()),
-        )?;
-    }
+    cx.authorize_command(
+        command,
+        "Run and watch a command?",
+        &format!("{command}\nin {}", dir.display()),
+    )?;
     let limit = Duration::from_secs(number(args, "timeout_seconds", 120).clamp(1, 600));
     // The model wrote the command, so it runs in the shell the bash tool uses, which the agent is
     // told about; Windows has no `sh`.

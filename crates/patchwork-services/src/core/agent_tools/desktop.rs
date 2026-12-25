@@ -516,22 +516,32 @@ fn split_exec(exec: &str) -> Vec<String> {
 
 fn open_app(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let asked = required(args, "app")?;
-    let files: Vec<String> = args["files"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|f| {
-                    if f.contains("://") {
-                        f.to_string()
-                    } else {
-                        cx.resolve(f).to_string_lossy().into_owned()
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut files = Vec::new();
+    if let Some(items) = args["files"].as_array() {
+        for raw in items.iter().filter_map(Value::as_str) {
+            if raw.starts_with(r"\\") || raw.starts_with("//") {
+                return Err("Network/UNC paths are not allowed".into());
+            }
+            if raw.contains("://") {
+                let parsed =
+                    url::Url::parse(raw).map_err(|e| format!("Invalid address {raw}: {e}"))?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return Err(format!(
+                        "Only http:// and https:// URLs can be passed to applications, not {}",
+                        parsed.scheme()
+                    )
+                    .into());
+                }
+                files.push(raw.to_string());
+            } else {
+                let resolved = cx.resolve(raw);
+                if super::is_unc_path(&resolved) {
+                    return Err("Network/UNC paths are not allowed".into());
+                }
+                files.push(resolved.to_string_lossy().into_owned());
+            }
+        }
+    }
     if cfg!(windows) {
         return Err("Opening applications is not supported on Windows yet".into());
     }
@@ -552,7 +562,7 @@ fn open_app(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
             files.join(", ")
         )
     };
-    cx.confirm(&format!("Open {}", app.name), &detail)?;
+    cx.authorize_command(&app.name, &format!("Open {}", app.name), &detail)?;
     let mut command = if cfg!(target_os = "macos") {
         let mut command = crate::platform::command("open");
         command.args(["-a", &app.name]).args(&files);

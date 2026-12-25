@@ -223,6 +223,15 @@ fn create(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         task.project_id = None;
     }
     task.enabled = args["enabled"].as_bool().unwrap_or(true);
+    cx.confirm(
+        "Create a scheduled task?",
+        &format!(
+            "{}\n{}\n{}",
+            task.name,
+            describe(&task.schedule),
+            task.prompt
+        ),
+    )?;
     let task = cx.core.save_scheduled_task(task)?;
     Ok(task_card("Scheduled", &task).to_json())
 }
@@ -238,6 +247,11 @@ fn find(core: &Core, args: &Value) -> Result<Task, Error> {
 
 fn update(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let mut task = find(cx.core, args)?;
+    if task.access_mode.rank() > cx.chat.access_mode.rank() {
+        return Err(
+            "This chat cannot modify a scheduled task with wider access than its own".into(),
+        );
+    }
     if !text(args, "name").is_empty() {
         task.name = text(args, "name").to_string();
     }
@@ -255,6 +269,15 @@ fn update(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         Some(true) => task.project_id.clone_from(&cx.chat.project_id),
         None => {}
     }
+    cx.confirm(
+        "Update a scheduled task?",
+        &format!(
+            "{}\n{}\n{}",
+            task.name,
+            describe(&task.schedule),
+            task.prompt
+        ),
+    )?;
     let task = cx.core.save_scheduled_task(task)?;
     Ok(task_card("Scheduled task changed", &task).to_json())
 }
@@ -342,6 +365,13 @@ fn delete(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
 
 fn run(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let task = find(cx.core, args)?;
+    if !cx.clicked && task.access_mode.rank() > cx.chat.access_mode.rank() {
+        return Err("This chat cannot run a scheduled task with wider access than its own".into());
+    }
+    cx.confirm(
+        "Run a scheduled task now?",
+        &format!("{}\n{}", task.name, task.prompt),
+    )?;
     let chat = cx.core.run_scheduled_task(&task.id)?;
     Ok(
         ToolCard::new(CardKind::Schedule, format!("Started {}", task.name))
@@ -457,6 +487,10 @@ fn cron(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         "" => crate::core::chats::title::title_from(prompt),
         name => name.to_string(),
     };
+    cx.confirm(
+        "Create a cron schedule?",
+        &format!("{name} ({line})\n{prompt}"),
+    )?;
     let task =
         cx.core
             .save_scheduled_task(new_task(cx, &name, prompt, schedule, Trigger::Schedule))?;
@@ -475,6 +509,10 @@ fn trigger(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
             token: String::new(),
         },
     );
+    cx.confirm(
+        "Create a webhook trigger?",
+        &format!("{}\n{}", task.name, task.prompt),
+    )?;
     let task = cx.core.save_scheduled_task(task)?;
     let Trigger::Webhook { token } = &task.trigger else {
         return Err("The trigger was not saved as a webhook".into());
@@ -500,6 +538,10 @@ fn trigger(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
 fn wakeup(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let delay = number(args, "delay_seconds", 0).clamp(10, MOST_WAIT_SECS);
     let prompt = required(args, "prompt")?.to_string();
+    cx.confirm(
+        "Schedule a chat wakeup?",
+        &format!("In {delay}s:\n{prompt}"),
+    )?;
     let core: Arc<Core> = Arc::clone(cx.core);
     let chat_id = cx.chat.id.clone();
     std::thread::Builder::new()
