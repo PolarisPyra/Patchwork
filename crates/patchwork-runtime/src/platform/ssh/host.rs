@@ -200,21 +200,40 @@ fn ask_kind(host: &str) -> Result<Kind, Error> {
     })
 }
 
+/// Marks the Unix host-probe line so MOTD, login banners, or `.bashrc` output never confuse it.
+const UNIX_MARKER: &str = "__PATCHWORK_HOST__\t";
+
 fn ask(host: &str) -> Result<Host, Error> {
-    // Each shell reads this line: a POSIX shell or fish answers, and cmd or PowerShell report
-    // that `uname` is unknown and print nothing useful.
-    let said = say(host, "uname -sm; echo \"$HOME\"")?;
-    if let Some(found) = unix(&said) {
+    // Run via `sh -c` with a sentinel prefix so non-POSIX login shells (fish, csh, tcsh) and
+    // noisy MOTD/profile scripts cannot corrupt the output. On Windows without sh, this fails
+    // cleanly; with Git Bash sh, `uname -sm` reports MINGW/MSYS rather than Linux/Darwin.
+    let unix_said = say(
+        host,
+        "sh -c 'printf \"__PATCHWORK_HOST__\\t%s\\t%s\\n\" \"$(uname -sm)\" \"$HOME\"'",
+    )?;
+    if let Some(found) = unix(&unix_said) {
         return Ok(found);
     }
+    let unix_reported = unix_said
+        .lines()
+        .find_map(|line| line.strip_prefix(UNIX_MARKER))
+        .and_then(|rest| rest.split('\t').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
     let line = "echo %OS% %PROCESSOR_ARCHITECTURE% %USERPROFILE%";
     let mut said = say(host, line)?;
     // PowerShell prints the line as it is; cmd expands it.
-    if said.trim_start().starts_with("%OS%") {
+    if said.lines().any(|row| row.trim_start().starts_with("%OS%")) {
         said = say(host, &format!("cmd /d /c {line}"))?;
     }
     windows(&said).ok_or_else(|| {
-        let what = said.lines().next().unwrap_or_default().trim();
+        let what = unix_reported.unwrap_or_else(|| {
+            said.lines()
+                .map(str::trim)
+                .find(|row| !row.is_empty())
+                .unwrap_or_default()
+        });
         if what.is_empty() {
             format!("{host} did not say what system it runs").into()
         } else {
@@ -240,39 +259,60 @@ fn say(host: &str, line: &str) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// A Linux or macOS host from `uname -sm` and `$HOME`.
+/// A Linux or macOS host from the `__PATCHWORK_HOST__\t<uname -sm>\t<$HOME>` sentinel line.
 fn unix(said: &str) -> Option<Host> {
-    let mut lines = said.lines();
-    let mut words = lines.next()?.split_whitespace();
-    let (system, machine) = (words.next()?, words.next()?);
-    let os = match system {
-        "Linux" => Os::Linux,
-        "Darwin" => Os::Mac,
-        _ => return None,
-    };
-    let home = lines.next()?.trim().to_string();
-    home.starts_with('/').then_some(Host {
-        os,
-        arch: arch(machine)?,
-        home,
-    })
+    for line in said.lines() {
+        let Some(rest) = line.strip_prefix(UNIX_MARKER) else {
+            continue;
+        };
+        let Some((uname, home)) = rest.split_once('\t') else {
+            continue;
+        };
+        let mut words = uname.split_whitespace();
+        let (Some(system), Some(machine)) = (words.next(), words.next()) else {
+            continue;
+        };
+        let os = match system {
+            "Linux" => Os::Linux,
+            "Darwin" => Os::Mac,
+            _ => continue,
+        };
+        let Some(arch) = arch(machine) else {
+            continue;
+        };
+        let home = home.trim().to_string();
+        if home.starts_with('/') {
+            return Some(Host { os, arch, home });
+        }
+    }
+    None
 }
 
 /// A Windows host from `%OS% %PROCESSOR_ARCHITECTURE% %USERPROFILE%`.
 fn windows(said: &str) -> Option<Host> {
-    let line = said.lines().next()?.trim().trim_end_matches('"').trim();
-    let mut words = line.splitn(3, ' ');
-    if words.next()? != "Windows_NT" {
-        return None;
+    for raw in said.lines() {
+        let line = raw.trim().trim_end_matches('"').trim();
+        let mut words = line.splitn(3, ' ');
+        if words.next() != Some("Windows_NT") {
+            continue;
+        }
+        // Windows on ARM runs the x86_64 helper through its emulation.
+        if words.next().and_then(arch).is_none() {
+            continue;
+        }
+        let Some(home) = words.next() else {
+            continue;
+        };
+        let home = home.trim().replace('\\', "/");
+        if super::location::has_drive(&home) {
+            return Some(Host {
+                os: Os::Windows,
+                arch: "x86_64",
+                home,
+            });
+        }
     }
-    // Windows on ARM runs the x86_64 helper through its emulation.
-    words.next().and_then(arch)?;
-    let home = words.next()?.trim().replace('\\', "/");
-    super::location::has_drive(&home).then_some(Host {
-        os: Os::Windows,
-        arch: "x86_64",
-        home,
-    })
+    None
 }
 
 fn arch(machine: &str) -> Option<&'static str> {

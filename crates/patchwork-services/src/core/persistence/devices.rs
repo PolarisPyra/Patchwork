@@ -101,6 +101,21 @@ impl Store {
         devices::set_device_capabilities(&self.writer(), id, caps).map_err(|e| err(e).into())
     }
 
+    /// Saves the network name and base URL that device `id` paired over.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database write fails.
+    pub fn set_device_network(
+        &self,
+        id: &str,
+        network: Option<&str>,
+        network_url: Option<&str>,
+    ) -> Result<(), Error> {
+        devices::set_device_network(&self.writer(), id, network, network_url)
+            .map_err(|e| err(e).into())
+    }
+
     /// Saves a pairing code, dropping the ones that have expired by `now_ms`.
     ///
     /// # Errors
@@ -111,6 +126,7 @@ impl Store {
         code: &str,
         scopes: &[String],
         name: Option<&str>,
+        network: Option<(&str, &str)>,
         expires_at_ms: i64,
         now_ms: i64,
     ) -> Result<(), Error> {
@@ -119,10 +135,26 @@ impl Store {
             code,
             scopes,
             name,
+            network,
             expires_at_ms,
             now_ms,
         )
         .map_err(|e| err(e).into())
+    }
+
+    /// Updates the network name and base URL recorded on an active pairing code.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database write fails.
+    pub fn set_pair_code_network(
+        &self,
+        code: &str,
+        network: Option<&str>,
+        network_url: Option<&str>,
+    ) -> Result<(), Error> {
+        devices::set_pair_code_network(&self.writer(), code, network, network_url)
+            .map_err(|e| err(e).into())
     }
 
     /// Uses up a pairing code: the scopes and name it was made with, when it exists and has not

@@ -172,9 +172,10 @@ pub fn add_host(name: &str, hostname: &str, user: &str) -> Result<(), Error> {
 
 /// Checks that key-only SSH login works for a config alias `name`.
 ///
-/// Logs in to `name` and runs `true`, with keys only (`BatchMode`), so a host that would ask for a
-/// password or to trust a new key fails instead of waiting. Only an alias from the config is
-/// accepted, so the name can never be read as an ssh option.
+/// Logs in to `name` without a TTY and runs `exit 0` (accepted by POSIX shells, fish, csh, cmd,
+/// and PowerShell), with keys only (`BatchMode`), so a host that would ask for a password or to
+/// trust a new key fails instead of waiting. Only an alias from the config is accepted, so the
+/// name can never be read as an ssh option.
 ///
 /// # Errors
 ///
@@ -187,13 +188,14 @@ pub fn test(name: &str) -> Result<Test, Error> {
     let started = Instant::now();
     let mut child = crate::platform::host_command("ssh")
         .args([
+            "-T",
             "-o",
             "BatchMode=yes",
             "-o",
             "ConnectTimeout=5",
             "--",
             name,
-            "true",
+            "exit 0",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

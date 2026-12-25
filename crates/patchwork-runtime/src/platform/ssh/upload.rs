@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
 
@@ -22,6 +22,14 @@ const HELPER: &str = "patchwork-remote";
 
 /// The helper on each host it was copied to.
 static HELPERS: LazyLock<Mutex<HashMap<String, Installed>>> = LazyLock::new(Mutex::default);
+
+/// One lock per host while its helper is resolved and uploaded, so concurrent startup requests
+/// do not race to probe, download, or copy the helper simultaneously.
+static INSTALLING: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = LazyLock::new(Mutex::default);
+
+/// One lock per helper file name while it is downloaded and cached locally.
+static DOWNLOADING: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
 
 /// Where a helper this copy of Patchwork does not ship comes from, by its file name.
 type HelperSource = fn(&str) -> Result<Vec<u8>, Error>;
@@ -112,16 +120,20 @@ fn local_helper(host: &Host) -> Option<PathBuf> {
         ),
     };
     let built = dir.parent().map(|target| target.join(&triple));
+    let built_remote = dir
+        .parent()
+        .map(|target| target.join("remote").join(&triple));
     // A development build for the machine Patchwork runs on puts the helper beside it.
     let native = (host.os == this_os() && host.arch == std::env::consts::ARCH)
         .then(|| dir.join(&file))
         .filter(|_| host.os != Os::Linux);
     [Some(dir.join(&name)), Some(cached)]
         .into_iter()
+        .chain(["release", "debug"].map(|p| built_remote.as_ref().map(|t| t.join(p).join(&file))))
         .chain(["release", "debug"].map(|p| built.as_ref().map(|t| t.join(p).join(&file))))
         .chain([native])
         .flatten()
-        .find(|p| p.is_file())
+        .find(|p| p.is_file() && p.metadata().is_ok_and(|m| m.len() > 0))
 }
 
 fn this_os() -> Os {
@@ -141,6 +153,12 @@ fn helper_bytes(host: &Host) -> Result<Vec<u8>, Error> {
             .map_err(|e| format!("Cannot read {}: {e}", local.display()).into());
     }
     let name = helper_name(host);
+    let lock = Arc::clone(DOWNLOADING.locked().entry(name.clone()).or_default());
+    let _downloading = lock.locked();
+    if let Some(local) = local_helper(host) {
+        return std::fs::read(&local)
+            .map_err(|e| format!("Cannot read {}: {e}", local.display()).into());
+    }
     log::info!(name:% = name; "downloading the SSH helper {{name}}");
     let source = HELPER_SOURCE
         .get()
@@ -150,9 +168,13 @@ fn helper_bytes(host: &Host) -> Result<Vec<u8>, Error> {
         .cache
         .join("remote-helpers")
         .join(crate::platform::VERSION);
-    if let Err(e) =
-        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(&name), &bytes))
-    {
+    let part = dir.join(format!("{name}.part.{}", crate::platform::new_id()));
+    let dest = dir.join(&name);
+    let saved = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&part, &bytes))
+        .and_then(|()| std::fs::rename(&part, &dest));
+    if let Err(e) = saved {
+        let _ = std::fs::remove_file(&part);
         log::warn!(error:% = e; "could not keep the SSH helper: {{error}}");
     }
     Ok(bytes)
@@ -172,6 +194,11 @@ fn short_hash(bytes: &[u8]) -> String {
 /// Returns an error when the host runs a system Patchwork has no helper for, or the helper
 /// cannot be copied.
 pub(super) fn helper(host: &str) -> Result<Installed, Error> {
+    if let Some(known) = HELPERS.locked().get(host) {
+        return Ok(known.clone());
+    }
+    let lock = Arc::clone(INSTALLING.locked().entry(host.to_string()).or_default());
+    let _installing = lock.locked();
     if let Some(known) = HELPERS.locked().get(host) {
         return Ok(known.clone());
     }
@@ -222,14 +249,14 @@ pub fn forget(host: &str) {
 /// go only to a host that lacks it.
 fn copy_unix(host: &str, installed: &Installed, bytes: &[u8]) -> Result<(), Error> {
     let q = quote(&installed.path);
-    if send(host, &posix(&format!("test -x {q}")), None)?
+    if send(host, &posix(&format!("test -s {q} && test -x {q}")), None)?
         .status
         .success()
     {
         return Ok(());
     }
     let line = format!(
-        "umask 077 && mkdir -p \"$(dirname {q})\" && cat > {q}.part && chmod 700 {q}.part && mv -f {q}.part {q}"
+        "umask 077 && mkdir -p \"$(dirname {q})\" && part={q}.part.$$ && trap 'rm -f \"$part\"' 0 && cat > \"$part\" && chmod 700 \"$part\" && mv -f \"$part\" {q} && trap - 0"
     );
     let out = send(host, &posix(&line), Some(bytes))?;
     if out.status.success() {
@@ -253,21 +280,24 @@ fn copy_windows(host: &str, installed: &Installed, bytes: &[u8]) -> Result<(), E
     // SFTP reads files from this machine, so the bytes go through a file of Patchwork's own.
     let dir = crate::platform::dirs().cache.join("remote-helpers");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-    let local = dir.join(format!("upload-{}", crate::platform::new_id()));
+    let id = crate::platform::new_id();
+    let local = dir.join(format!("upload-{id}"));
     std::fs::write(&local, bytes).map_err(|e| format!("Cannot write {}: {e}", local.display()))?;
     let local_name = local.to_string_lossy().replace('\\', "/");
     let bin = ".cache/patchwork-remote/bin";
     let target = format!("{bin}/{}", installed.name);
+    let part = format!("{target}.part.{id}");
     // A `-` before a command lets the batch go on when it fails, as making a folder that is
     // there already does.
     let batch = format!(
         "-mkdir .cache\n-mkdir .cache/patchwork-remote\n-mkdir {bin}\n\
-         put \"{local_name}\" \"{target}.part\"\n-rm \"{target}\"\nrename \"{target}.part\" \"{target}\"\n"
+         put \"{local_name}\" \"{part}\"\n-rm \"{target}\"\nrename \"{part}\" \"{target}\"\n"
     );
     let result = sftp(host, &batch);
     let _ = std::fs::remove_file(&local);
     let out = result?;
     if !out.status.success() {
+        let _ = sftp(host, &format!("-rm \"{part}\"\n"));
         let said = String::from_utf8_lossy(&out.stderr);
         let reason = super::connection::failure_reason(&said).unwrap_or("sftp failed");
         return Err(format!("Could not copy Patchwork's helper to {host}: {reason}").into());

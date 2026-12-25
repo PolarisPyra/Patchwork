@@ -58,6 +58,12 @@ vt100 = { workspace = true, default-features = true }
 [target.'cfg(windows)'.dependencies]
 winreg = { workspace = true, default-features = true }
 junction = { workspace = true }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { workspace = true, default-features = true }

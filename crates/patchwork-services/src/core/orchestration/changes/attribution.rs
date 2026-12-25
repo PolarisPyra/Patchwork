@@ -28,7 +28,7 @@ use crate::core::projects::watch::Change;
 const GRACE: Duration = Duration::from_secs(1);
 
 /// Calls that only read, as each agent's parser names them.
-const READ_ONLY: [&str; 9] = [
+const READ_ONLY: [&str; 10] = [
     "Read",
     "NotebookRead",
     "Grep",
@@ -37,6 +37,7 @@ const READ_ONLY: [&str; 9] = [
     "WebFetch",
     "WebSearch",
     "TodoWrite",
+    "update_steps",
     "BashOutput",
 ];
 /// Calls that write only the files their summary names, comma-separated as Codex lists them.

@@ -84,13 +84,17 @@ pub(crate) fn start(core: Arc<Core>, window: WindowHandle<Root>, cx: &mut App) {
 /// The tray icon with its menu, forwarding clicks to `actions`.
 fn build(icon: Icon, actions: mpsc::UnboundedSender<TrayAction>) -> tray_icon::Result<TrayIcon> {
     let menu = Menu::new();
-    menu.append_items(&[
-        &MenuItem::with_id(SHOW_ID, format!("Open {}", app_title()), true, None),
-        &MenuItem::with_id(UPDATES_ID, "Check for updates", true, None),
-        &PredefinedMenuItem::separator(),
-        &MenuItem::with_id(QUIT_ID, format!("Quit {}", app_title()), true, None),
-    ])
-    .map_err(|e| tray_icon::Error::OsError(std::io::Error::other(e)))?;
+    let show = MenuItem::with_id(SHOW_ID, format!("Open {}", app_title()), true, None);
+    let updates = MenuItem::with_id(UPDATES_ID, "Check for updates", true, None);
+    let sep = PredefinedMenuItem::separator();
+    let quit = MenuItem::with_id(QUIT_ID, format!("Quit {}", app_title()), true, None);
+    let items: Vec<&dyn tray_icon::menu::IsMenuItem> = if cfg!(debug_assertions) {
+        vec![&show, &sep, &quit]
+    } else {
+        vec![&show, &updates, &sep, &quit]
+    };
+    menu.append_items(&items)
+        .map_err(|e| tray_icon::Error::OsError(std::io::Error::other(e)))?;
 
     let from_menu = actions.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
@@ -130,6 +134,9 @@ fn act(action: TrayAction, core: &Arc<Core>, window: WindowHandle<Root>, cx: &mu
     match action {
         TrayAction::Show => raise(window, cx),
         TrayAction::CheckForUpdates => {
+            if cfg!(debug_assertions) {
+                return;
+            }
             raise(window, cx);
             // Settings opens on Updates, so the check's progress and result show there.
             let _ = crate::with_workspace(window, cx, |workspace, window, cx| {

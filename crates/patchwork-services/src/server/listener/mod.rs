@@ -3,7 +3,7 @@
 //! open socket.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, TcpListener, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -20,13 +20,15 @@ use super::sends::Sends;
 use crate::core::Core;
 use crate::core::persistence::Store;
 use super::rpc::Touched;
-use super::ServerInfo;
+use super::{ServerInfo, pair_link_for};
 
 mod answers;
+mod interfaces;
 mod pushes;
 mod requests;
 mod socket;
 
+use interfaces::network_addresses;
 use pushes::{downgrade_expired, push_changes, push_frame};
 use requests::accept;
 
@@ -209,27 +211,134 @@ impl std::fmt::Debug for Live {
 impl Live {
     /// The addresses other devices reach the server at.
     pub fn urls(&self) -> Vec<String> {
-        urls(self.network, self.port)
+        network_addresses(self.network, self.port)
+            .into_iter()
+            .map(|iface| iface.url)
+            .collect()
+    }
+
+    /// Resolves the network `(display_name, base_url)` an incoming HTTP/WebSocket request arrived
+    /// over by matching `X-Forwarded-Host` / `Host` against saved custom URLs and active network
+    /// interfaces, falling back to `local_ip`. Returns `None` for pure loopback requests so
+    /// pairing claims behind a localhost reverse proxy can fall back to the code's saved network.
+    pub fn resolve_request_network(
+        &self,
+        backend: &Core,
+        local_ip: Option<IpAddr>,
+        request: &super::http::Request,
+    ) -> Option<(String, String)> {
+        let forwarded_host = request
+            .header("x-forwarded-host")
+            .and_then(|v| v.split(',').next())
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let host = request
+            .header("host")
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let forwarded_proto = request
+            .header("x-forwarded-proto")
+            .and_then(|v| v.split(',').next())
+            .map(str::trim)
+            .filter(|p| matches!(*p, "http" | "https"));
+
+        let custom_urls = backend.load_pair_custom_urls();
+        for candidate in [forwarded_host, host].into_iter().flatten() {
+            if let Some(url) = custom_urls.iter().find(|u| host_matches_url(candidate, u)) {
+                return Some(("Custom".into(), url.clone()));
+            }
+        }
+
+        let interfaces = network_addresses(self.network, self.port);
+        for candidate in [forwarded_host, host].into_iter().flatten() {
+            if let Some(iface) = interfaces
+                .iter()
+                .find(|iface| host_matches_url(candidate, &iface.url))
+            {
+                return Some((iface.name.clone(), iface.url.clone()));
+            }
+        }
+
+        let local_ipv4 = local_ip.and_then(|ip| match ip.to_canonical() {
+            IpAddr::V4(v4) => Some(v4),
+            IpAddr::V6(_) => None,
+        });
+        if let Some(v4) = local_ipv4
+            && !v4.is_loopback()
+            && let Some(iface) = interfaces
+                .iter()
+                .find(|iface| url_ipv4(&iface.url) == Some(v4))
+        {
+            return Some((iface.name.clone(), iface.url.clone()));
+        }
+
+        for candidate in [forwarded_host, host].into_iter().flatten() {
+            if !is_loopback_host(candidate) {
+                let scheme = forwarded_proto.unwrap_or("http");
+                return Some(("Custom".into(), format!("{scheme}://{candidate}")));
+            }
+        }
+
+        if let Some(v4) = local_ipv4
+            && !v4.is_loopback()
+            && !v4.is_unspecified()
+        {
+            return Some(("Network".into(), format!("http://{v4}:{}", self.port)));
+        }
+
+        None
     }
 }
 
-/// The address this computer has on its network, as other devices see it. A UDP socket
-/// "connected" to an outside address sends nothing; it only makes the system pick the interface
-/// it would route through.
-fn lan_ip() -> Option<IpAddr> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect((Ipv4Addr::new(8, 8, 8, 8), 80)).ok()?;
-    let ip = socket.local_addr().ok()?.ip();
-    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+fn split_host_port(raw: &str) -> (&str, Option<u16>) {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((host, after)) = rest.split_once(']') {
+            let port = after.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+            return (host, port);
+        }
+        return (trimmed, None);
+    }
+    if let Some((host, port_str)) = trimmed.rsplit_once(':')
+        && !host.contains(':')
+        && let Ok(port) = port_str.parse::<u16>()
+    {
+        return (host, Some(port));
+    }
+    (trimmed, None)
 }
 
-fn urls(network: bool, port: u16) -> Vec<String> {
-    if !network {
-        return Vec::new();
+fn host_matches_url(raw_host: &str, url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let Some(url_host) = parsed.host_str() else {
+        return false;
+    };
+    let url_host = url_host.trim_matches(['[', ']']);
+    let (req_host, req_port) = split_host_port(raw_host);
+    if !req_host.eq_ignore_ascii_case(url_host) {
+        return false;
     }
-    lan_ip()
-        .map(|ip| vec![format!("http://{ip}:{port}")])
-        .unwrap_or_default()
+    match (req_port, parsed.port()) {
+        (Some(rp), Some(up)) => rp == up,
+        (Some(rp), None) => Some(rp) == parsed.port_or_known_default(),
+        (None, Some(up)) => Some(up) == parsed.port_or_known_default(),
+        (None, None) => true,
+    }
+}
+
+fn url_ipv4(url: &str) -> Option<Ipv4Addr> {
+    let parsed = url::Url::parse(url).ok()?;
+    parsed.host_str()?.parse::<Ipv4Addr>().ok()
+}
+
+fn is_loopback_host(raw_host: &str) -> bool {
+    let (host, _) = split_host_port(raw_host);
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 impl Server {
@@ -340,9 +449,14 @@ impl Server {
                 ..ServerInfo::default()
             };
         };
+        let interfaces = network_addresses(bound.network, bound.port);
+        let urls = interfaces.iter().map(|iface| iface.url.clone()).collect();
         ServerInfo {
             address: format!("http://127.0.0.1:{}", bound.port),
-            urls: urls(bound.network, bound.port),
+            urls,
+            interfaces,
+            preferred_interface: None,
+            custom_urls: Vec::new(),
             token: bound.token,
             network: saved_network,
             restart_needed: saved_network != bound.network,
@@ -350,18 +464,21 @@ impl Server {
         }
     }
 
-    /// The link that pairs a device with `code` in one step: on the network address when there
-    /// is one, since that is the one a phone can open.
+    /// The link that pairs a device with `code` in one step: on `base_url` when chosen, else the
+    /// first reachable network address, else loopback.
     #[must_use]
-    pub fn pair_link(&self, code: &str) -> String {
+    pub fn pair_link(&self, code: &str, base_url: Option<&str>) -> String {
+        if let Some(base) = base_url.map(str::trim).filter(|s| !s.is_empty()) {
+            return pair_link_for(base, code);
+        }
         let Some(bound) = self.shared.bound.locked().clone() else {
             return String::new();
         };
-        let base = urls(bound.network, bound.port)
+        let base = network_addresses(bound.network, bound.port)
             .into_iter()
             .next()
-            .unwrap_or_else(|| format!("http://127.0.0.1:{}", bound.port));
-        format!("{base}/pair?code={code}")
+            .map_or_else(|| format!("http://127.0.0.1:{}", bound.port), |i| i.url);
+        pair_link_for(&base, code)
     }
 
     /// Forgets the device with `id` and closes its sockets.

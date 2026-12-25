@@ -148,18 +148,28 @@ fn ask(host: &str, installed: &super::upload::Installed, body: &[u8]) -> Result<
     }
     let out = super::command::send(host, &installed.line(&[OP_ARG]), Some(body))
         .map_err(Unanswered::Host)?;
-    serde_json::from_slice(&out.stdout).map_err(|_unreadable| {
-        let said = String::from_utf8_lossy(&out.stderr);
-        let reason = super::connection::failure_reason(&said)
-            .unwrap_or("no answer")
-            .to_string();
-        // 255 is ssh's own failure, which looking at the helper again would not mend.
-        if out.status.code() == Some(255) {
-            Unanswered::Host(format!("Could not connect to {host}: {reason}").into())
-        } else {
-            Unanswered::Helper(reason)
-        }
-    })
+    serde_json::from_slice(&out.stdout)
+        .or_else(|_| {
+            // Skip any leading banner lines printed by a noisy remote login profile before exec.
+            let last = out
+                .stdout
+                .rsplit(|&b| b == b'\n')
+                .find(|line| !line.iter().all(u8::is_ascii_whitespace))
+                .unwrap_or(&[]);
+            serde_json::from_slice(last)
+        })
+        .map_err(|_unreadable| {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let reason = super::connection::failure_reason(&said)
+                .unwrap_or("no answer")
+                .to_string();
+            // 255 is ssh's own failure, which looking at the helper again would not mend.
+            if out.status.code() == Some(255) {
+                Unanswered::Host(format!("Could not connect to {host}: {reason}").into())
+            } else {
+                Unanswered::Helper(reason)
+            }
+        })
 }
 
 /// [`Request::Poll`] for `dir` on `host`.

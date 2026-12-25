@@ -305,6 +305,9 @@ impl Updates {
     /// Downloads and installs the newest release on its own thread, as a check the user asked for
     /// does, and remembers to restart into it once it is installed.
     pub fn spawn_download(self: &Arc<Self>) {
+        if cfg!(debug_assertions) {
+            return;
+        }
         self.lock().restart_when_ready = true;
         self.spawn_check(true);
     }
@@ -340,6 +343,9 @@ impl Updates {
 
     /// Runs an update check on its own thread; a `manual` one downloads and installs what it finds.
     fn spawn_check(self: &Arc<Self>, manual: bool) {
+        if cfg!(debug_assertions) {
+            return;
+        }
         let updates = Arc::clone(self);
         let started = std::thread::Builder::new()
             .name("update-check".into())

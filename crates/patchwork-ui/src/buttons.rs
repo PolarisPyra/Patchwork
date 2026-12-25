@@ -5,13 +5,54 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{App, ElementId, SharedString, Window, prelude::*};
+use quilt::button::ButtonCustomVariant;
 use quilt::{Button, ButtonVariants as _, Sizable, Size};
 
-use crate::icons::IconName;
+use crate::icons::{IconName, icon};
+use crate::{radius, theme};
+
+/// The side of a standard square icon button, matching the title bar's buttons.
+pub const ICON_BUTTON_SIZE: f32 = 28.;
+
+/// The side of a standard icon button's glyph, matching the title bar's buttons so every glyph
+/// sits with consistent room around it.
+pub const ICON_BUTTON_ICON: f32 = 18.;
 
 /// A button with the pointing-hand cursor. Its tooltip sits below it.
 pub fn button(id: impl Into<ElementId>) -> Button {
     Button::new(id).cursor_pointer()
+}
+
+/// Hover and active colors shared by standard icon and chrome buttons: muted at rest (or bright
+/// while `active`), on `bg_hover` with full text contrast under the pointer.
+pub fn chrome_button_look(active: bool, cx: &App) -> ButtonCustomVariant {
+    let t = *theme(cx);
+    let rest = if active { t.text } else { t.text_muted };
+    ButtonCustomVariant::new(cx)
+        .foreground(rest)
+        .hover(t.bg_hover)
+        .hover_foreground(t.text)
+        .active(t.bg_hover)
+}
+
+/// A standard square icon button (`28x28`, `18px` Phosphor icon, `radius()` corners, `bg_hover`
+/// fill on hover and press), used everywhere outside the sidebar activity bar and window caption
+/// buttons.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    label: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> Button {
+    button(id)
+        .custom(chrome_button_look(active, cx))
+        .w(gpui::px(ICON_BUTTON_SIZE))
+        .h(gpui::px(ICON_BUTTON_SIZE))
+        .p_0()
+        .rounded(gpui::px(radius()))
+        .accessibility_label(label)
+        .child(icon(glyph, ICON_BUTTON_ICON))
 }
 
 pub const ACTION_MIN_W: f32 = 88.;

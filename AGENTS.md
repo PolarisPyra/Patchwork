@@ -78,9 +78,9 @@ Match what the app already draws. Reuse these before writing anything new, and c
 - **Fonts:** `font_ui()` for interface text and `font_mono()` only for code, paths and terminals.
 - **Corners:** `radius()` for buttons and fields, `radius_sm()` for small things, `radius_lg()` for cards and dialogs, `radius_xl()` for large surfaces. They follow the scheme's corner setting, so never hardcode a radius.
 - **Spacing:** gpui's scale only (`gap_1`, `gap_1p5`, `gap_2`, `gap_3`, `px_2`, `px_3`, `py_1p5`, `py_2`...). Rows usually use `gap_1p5` or `gap_2`, sections `gap_3` or `gap_4`.
-- **Icons:** `patchwork_ui::icons::icon(IconName::..., size)` from `assets/icons/` (Phosphor). 12 to 14 inline with text, 16 in toolbar buttons, 20 in the activity bar. They take the text color around them; don't color them separately.
+- **Icons:** `patchwork_ui::icons::icon(IconName::..., size)` from `assets/icons/` (Phosphor). 12 to 14 inline with text, 18 in standard icon/title bar buttons (`ICON_BUTTON_ICON`), 20 in the activity bar. They take the text color around them; don't color them separately.
 - **Components:**
-  - Buttons: `patchwork_ui::button`, or `action_button` for dialog actions.
+  - Buttons: `patchwork_ui::button`, `action_button` for dialog actions, and `icon_button` (`28x28`, `18px` icon, `radius()` corners, `chrome_button_look`) for all standalone icon buttons outside the sidebar activity bar and window caption buttons.
   - Sidebar icons: `activity_button`.
   - Fields and controls: `select_box`, `switch`, and `segmented` for two to five choices.
   - Overlays and feedback: `popover_card` / `place_popover` for popovers, `modal_sheet` and `scrim` for sheets, `push_toast` / `undo_toast` for feedback, `text_tooltip` for tooltips. Tooltips sit below the control they describe, never above it; `patchwork_ui::button` places them there, so don't override it.
@@ -90,7 +90,8 @@ Match what the app already draws. Reuse these before writing anything new, and c
 
 ### Interaction states
 
-- **Hover changes text, not surfaces.** Buttons, dropdowns, segmented switches and sidebar icons keep their resting background on hover and press; only the text or icon goes to full white (`ink(1.)` / `t.text`). No darkening, and no accent or blue fill when clicked or selected.
+- **Consistent icon and chrome buttons.** Every icon button outside the sidebar activity bar (`activity_button`) and window caption buttons (minimize, maximize/restore, close) must use `patchwork_ui::icon_button` (and text-and-icon bar buttons must share `chrome_button_look`): `28x28` square size (`ICON_BUTTON_SIZE`), `18px` Phosphor icon (`ICON_BUTTON_ICON`), `radius()` corners, `gap_1` spacing between adjacent buttons, `t.text_muted` at rest, and `t.bg_hover` fill with `t.text` foreground on hover and press.
+- **Controls without chrome fills.** Sidebar navigation icons, dropdowns, and segmented switches keep their resting background on hover and press; only the text or icon goes to full contrast (`ink(1.)` / `t.text`). No accent or blue fill when clicked or selected.
 - **Selected is shown by text color alone.** Active items use full text color; inactive ones use muted text. No selected fill on top.
 - **Rounded rectangles, not pills,** for dropdown triggers and buttons, matching the button radius.
 - **Cards and list rows may tint on hover** (`glass(0.85)` to `glass(1.)`); controls may not.

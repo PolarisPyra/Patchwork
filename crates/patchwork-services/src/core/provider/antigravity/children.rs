@@ -16,6 +16,7 @@ use crate::core::events::ChatEvent;
 use crate::core::provider::{Parsed, ToolStart, say_at_start, text_delta, tool_finished, tool_started};
 
 use super::cli::home;
+use super::session_updates::steps_plan;
 use super::tool_fields::tool_summary;
 
 /// The most sub agents one call is followed for.
@@ -189,6 +190,7 @@ impl Transcript {
                     let mut started = tool_started(message_id, ToolStart::new(&id, name, summary));
                     say_at_start(&mut started, &args);
                     parsed.push(started);
+                    parsed.extend(steps_plan(name, &args, message_id));
                     self.open.push_back(id);
                 }
                 self.answered = calls.is_empty();

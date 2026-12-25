@@ -31,6 +31,12 @@ pub struct Device {
     /// Its last advertised wire capabilities and feature bitmask; None if never reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Capabilities>,
+    /// Display name of the network this device paired over, such as `Tailscale` or `Ethernet`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    /// Normalized base URL this device paired over, such as `http://100.127.127.68:7703`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_url: Option<String>,
 }
 
 /// The params of `auth.devices.revoke`: the device to unpair.

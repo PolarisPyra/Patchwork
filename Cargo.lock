@@ -5265,6 +5265,7 @@ dependencies = [
  "url",
  "uuid",
  "vt100",
+ "windows",
  "winreg 0.56.0",
  "zbus 5.19.0",
  "zeroize",

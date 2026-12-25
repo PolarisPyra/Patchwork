@@ -20,6 +20,8 @@ const MOST: u64 = 256 * 1024 * 1024;
 
 /// A hash of what each file copied to a host held, by host and local path, so unchanged files
 /// are not sent again.
+type SentEntry = ((String, String), u64);
+
 static SENT: LazyLock<Mutex<HashMap<(String, String), u64>>> = LazyLock::new(Mutex::default);
 
 /// Forgets the files sent to `host`, so they are sent again.
@@ -216,29 +218,46 @@ impl Mirror {
         Ok(())
     }
 
-    /// Sends the gathered files that changed since they were last sent to the host.
-    pub(super) fn send(self) -> Result<(), Error> {
+    /// Frames the gathered files that changed since they were last sent to the host.
+    fn pending_stream(&self) -> (Vec<u8>, Vec<SentEntry>) {
         let mut stream = Vec::new();
         let mut sent = Vec::new();
-        {
-            let guard = SENT.locked();
-            for (path, bytes, kind) in &self.files {
-                let mut hasher = DefaultHasher::new();
-                (bytes, *kind as u8).hash(&mut hasher);
-                let hash = hasher.finish();
-                let key = (self.host.clone(), path.clone());
-                if guard.get(&key) == Some(&hash) {
-                    continue;
-                }
-                frame(&mut stream, path, bytes, *kind);
-                sent.push((key, hash));
+        let guard = SENT.locked();
+        for (path, bytes, kind) in &self.files {
+            let mut hasher = DefaultHasher::new();
+            (bytes, *kind as u8).hash(&mut hasher);
+            let hash = hasher.finish();
+            let key = (self.host.clone(), path.clone());
+            if guard.get(&key) == Some(&hash) {
+                continue;
             }
+            frame(&mut stream, path, bytes, *kind);
+            sent.push((key, hash));
         }
+        (stream, sent)
+    }
+
+    /// Sends the gathered files that changed since they were last sent to the host.
+    pub(super) fn send(mut self) -> Result<(), Error> {
+        let (stream, mut sent) = self.pending_stream();
         if sent.is_empty() {
             return Ok(());
         }
         let line = self.installed.line(&[UNPACK_ARG]);
-        let out = send(&self.host, &line, Some(&stream))?;
+        let mut out = send(&self.host, &line, Some(&stream))?;
+        // A remembered helper may be gone if the host wiped its cache folder: re-install once
+        // and send every gathered file (forgetting also clears SENT for this host).
+        if !out.status.success() && out.status.code() != Some(255) && self.installed.remembered {
+            super::upload::forget(&self.host);
+            self.installed = helper(&self.host)?;
+            let (full_stream, full_sent) = self.pending_stream();
+            sent = full_sent;
+            out = send(
+                &self.host,
+                &self.installed.line(&[UNPACK_ARG]),
+                Some(&full_stream),
+            )?;
+        }
         if !out.status.success() {
             return Err(format!(
                 "Could not copy Patchwork's files to {}: {}",

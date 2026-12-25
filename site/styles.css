@@ -192,6 +192,8 @@ details p { padding-bottom: var(--m); }
 .downloads { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dl { grid-template-rows: auto auto 1fr; gap: var(--unit); }
 .dl .btn { justify-self: start; align-self: end; margin-top: var(--m); }
+.dl-actions { display: flex; flex-wrap: wrap; gap: var(--s); align-self: end; margin-top: var(--m); }
+.dl-actions .btn { margin-top: 0; }
 .footer { background: var(--wash); color: var(--ink); padding-block: var(--l); font-size: var(--small); }
 .footer-inner {
   display: grid;

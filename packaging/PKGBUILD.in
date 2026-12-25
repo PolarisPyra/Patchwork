@@ -2,13 +2,15 @@ pkgname=patchwork-ade-bin
 pkgver=@VERSION@
 pkgrel=1
 pkgdesc="Patchwork agentic development environment"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://patchworkeditor.com"
 license=('MIT')
 depends=('alsa-lib' 'libxkbcommon-x11' 'fontconfig' 'dbus' 'wayland' 'libxcb')
 options=('!strip')
-source=("patchwork-$pkgver.tar.xz::https://github.com/PolarisPyra/Patchwork/releases/download/$pkgver/Patchwork_amd64.tar.xz")
-sha256sums=('@SHA256@')
+source_x86_64=("patchwork-$pkgver-x86_64.tar.xz::https://github.com/PolarisPyra/Patchwork/releases/download/$pkgver/Patchwork_amd64.tar.xz")
+source_aarch64=("patchwork-$pkgver-aarch64.tar.xz::https://github.com/PolarisPyra/Patchwork/releases/download/$pkgver/Patchwork_aarch64.tar.xz")
+sha256sums_x86_64=('@SHA256_X86_64@')
+sha256sums_aarch64=('@SHA256_AARCH64@')
 
 package() {
     install -Dm755 bin/patchwork* -t "$pkgdir/usr/bin"

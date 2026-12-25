@@ -2,7 +2,7 @@ use patchwork_domain::capability::{Capabilities, CapabilityVersion, Features};
 use patchwork_domain::device::{CodeGrant, Device, DeviceAbout, PairedDevice};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-const COLUMNS: &str = "id, name, platform, scopes, created_at, last_seen_at, token_hint, model, os, app_version, cap_current, cap_min, cap_features";
+const COLUMNS: &str = "id, name, platform, scopes, created_at, last_seen_at, token_hint, model, os, app_version, cap_current, cap_min, cap_features, network, network_url";
 const SEEN_EVERY_MS: i64 = 60_000;
 
 #[expect(
@@ -18,7 +18,7 @@ pub fn add_device(
     let cap_current = d.capabilities.map(|c| i64::from(c.current.number()));
     let cap_min = d.capabilities.map(|c| i64::from(c.min.number()));
     let cap_features = d.capabilities.map(|c| c.features.bits().cast_signed());
-    conn.execute("INSERT INTO devices (id, name, platform, scopes, token_hash, token_hint, created_at, last_seen_at, model, os, app_version, cap_current, cap_min, cap_features) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)", params![d.id, d.name, d.platform, serde_json::to_string(&d.scopes).unwrap_or_else(|_| "[]".into()), token_hash, paired.token_hint, d.created_at_ms, d.last_seen_ms, d.about.model, d.about.os, d.about.app_version, cap_current, cap_min, cap_features])?;
+    conn.execute("INSERT INTO devices (id, name, platform, scopes, token_hash, token_hint, created_at, last_seen_at, model, os, app_version, cap_current, cap_min, cap_features, network, network_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)", params![d.id, d.name, d.platform, serde_json::to_string(&d.scopes).unwrap_or_else(|_| "[]".into()), token_hash, paired.token_hint, d.created_at_ms, d.last_seen_ms, d.about.model, d.about.os, d.about.app_version, cap_current, cap_min, cap_features, d.network, d.network_url])?;
     Ok(())
 }
 
@@ -101,18 +101,54 @@ pub fn set_device_capabilities(
     clippy::missing_errors_doc,
     reason = "project rules prohibit new code comments"
 )]
+pub fn set_device_network(
+    conn: &Connection,
+    id: &str,
+    network: Option<&str>,
+    network_url: Option<&str>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE devices SET network = COALESCE(?2, network), network_url = COALESCE(?3, network_url) WHERE id = ?1",
+        params![id, network, network_url],
+    )?;
+    Ok(())
+}
+
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "project rules prohibit new code comments"
+)]
 pub fn add_pair_code(
     conn: &mut Connection,
     code: &str,
     scopes: &[String],
     name: Option<&str>,
+    network: Option<(&str, &str)>,
     expires_at_ms: i64,
     now_ms: i64,
 ) -> rusqlite::Result<()> {
+    let (net_name, net_url) = network.unzip();
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM pair_codes WHERE expires_at <= ?1", [now_ms])?;
-    tx.execute("INSERT INTO pair_codes (code, scopes, name, expires_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (code) DO UPDATE SET scopes = excluded.scopes, name = excluded.name, expires_at = excluded.expires_at", params![code, serde_json::to_string(scopes).unwrap_or_else(|_| "[]".into()), name, expires_at_ms])?;
+    tx.execute("INSERT INTO pair_codes (code, scopes, name, network, network_url, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (code) DO UPDATE SET scopes = excluded.scopes, name = excluded.name, network = excluded.network, network_url = excluded.network_url, expires_at = excluded.expires_at", params![code, serde_json::to_string(scopes).unwrap_or_else(|_| "[]".into()), name, net_name, net_url, expires_at_ms])?;
     tx.commit()
+}
+
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "project rules prohibit new code comments"
+)]
+pub fn set_pair_code_network(
+    conn: &Connection,
+    code: &str,
+    network: Option<&str>,
+    network_url: Option<&str>,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE pair_codes SET network = ?2, network_url = ?3 WHERE code = ?1",
+        params![code, network, network_url],
+    )?;
+    Ok(())
 }
 
 #[expect(
@@ -125,18 +161,29 @@ pub fn take_pair_code(
     now_ms: i64,
 ) -> rusqlite::Result<Option<CodeGrant>> {
     let tx = conn.transaction()?;
-    let found: Option<(String, Option<String>, i64)> = tx
+    let found: Option<(CodeGrant, i64)> = tx
         .query_row(
-            "SELECT scopes, name, expires_at FROM pair_codes WHERE code = ?1",
+            "SELECT scopes, name, network, network_url, expires_at FROM pair_codes WHERE code = ?1",
             [code],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| {
+                let scopes: String = r.get(0)?;
+                Ok((
+                    CodeGrant {
+                        scopes: serde_json::from_str(&scopes).unwrap_or_default(),
+                        name: r.get(1)?,
+                        network: r.get(2)?,
+                        network_url: r.get(3)?,
+                    },
+                    r.get(4)?,
+                ))
+            },
         )
         .optional()?;
     tx.execute("DELETE FROM pair_codes WHERE code = ?1", [code])?;
     tx.commit()?;
     Ok(found
-        .filter(|(_, _, expires_at)| *expires_at > now_ms)
-        .map(|(scopes, name, _)| (serde_json::from_str(&scopes).unwrap_or_default(), name)))
+        .filter(|(_, expires_at)| *expires_at > now_ms)
+        .map(|(grant, _)| grant))
 }
 
 #[expect(
@@ -215,6 +262,8 @@ pub fn device(row: &Row<'_>) -> rusqlite::Result<PairedDevice> {
                 app_version: row.get(9)?,
             },
             capabilities,
+            network: row.get(13)?,
+            network_url: row.get(14)?,
         },
         token_hint: row.get(6)?,
     })

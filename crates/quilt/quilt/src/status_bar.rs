@@ -80,7 +80,12 @@ impl Styled for StatusBar {
 
 /// One of the bar's three regions.
 fn region() -> Div {
-    h_flex().min_w_0().overflow_hidden().items_center().gap_2()
+    h_flex()
+        .h_full()
+        .min_w_0()
+        .overflow_hidden()
+        .items_center()
+        .gap_2()
 }
 
 impl RenderOnce for StatusBar {

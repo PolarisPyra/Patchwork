@@ -12,7 +12,6 @@ use super::answers::{failure, params_of};
 use super::socket::websocket;
 use super::{Live, MAX_CONNECTIONS, REQUEST_TIMEOUT, WRITE_TIMEOUT};
 use crate::core::Core;
-use crate::core::persistence::Store;
 use crate::server::http::{self, Bad, Refused};
 use crate::server::now_ms;
 use crate::server::pairing;
@@ -98,7 +97,7 @@ fn serve(live: &Arc<Live>, mut stream: TcpStream) {
             &http::PAGE_HEADERS,
             http::pair_form(request.param("code"), None).as_bytes(),
         ),
-        ("POST", "/pair") => pair_over_form(live, backend.store(), &mut stream, &request),
+        ("POST", "/pair") => pair_over_form(live, &backend, &mut stream, &request),
         ("GET" | "HEAD", _) => web_file(live, &mut stream, &request),
         _ => http::respond(&mut stream, 405, "Method Not Allowed", &[], b""),
     }
@@ -118,7 +117,17 @@ fn rpc_over_http(
     };
     let method = frame["method"].as_str().unwrap_or_default();
     let peer = request.capabilities();
-    let caller = match rpc::caller(live, backend.store(), request.token(), peer) {
+    let local_ip = stream.local_addr().ok().map(|addr| addr.ip());
+    let resolved_network = live.resolve_request_network(backend, local_ip, request);
+    let caller = match rpc::caller(
+        live,
+        backend.store(),
+        request.token(),
+        peer,
+        resolved_network
+            .as_ref()
+            .map(|(n, u)| (n.as_str(), u.as_str())),
+    ) {
         Ok(caller) => caller,
         Err(e) => {
             http::respond_json(stream, 503, &failure(Value::Null, &e.to_string()));
@@ -137,10 +146,16 @@ fn rpc_over_http(
     }
     let params = params_of(&frame);
     let answer = if method == CLAIM {
-        stream
-            .peer_addr()
-            .map_err(Into::into)
-            .and_then(|addr| rpc::claim(live, backend.store(), addr.ip(), peer, &params))
+        stream.peer_addr().map_err(Into::into).and_then(|addr| {
+            rpc::claim(
+                live,
+                backend.store(),
+                addr.ip(),
+                peer,
+                resolved_network,
+                &params,
+            )
+        })
     } else {
         rpc::dispatch(live, backend, caller.as_ref(), peer, method, &params)
     };
@@ -154,14 +169,16 @@ fn rpc_over_http(
 }
 /// The form on the pairing page, sent: pairs this browser and, when the web app is served, opens
 /// it signed in.
-fn pair_over_form(live: &Live, store: &Store, stream: &mut TcpStream, request: &http::Request) {
+fn pair_over_form(live: &Live, backend: &Core, stream: &mut TcpStream, request: &http::Request) {
     let form: HashMap<String, String> = url::form_urlencoded::parse(&request.body)
         .into_owned()
         .collect();
     let field = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
+    let local_ip = stream.local_addr().ok().map(|addr| addr.ip());
+    let resolved_network = live.resolve_request_network(backend, local_ip, request);
     let claimed = stream.peer_addr().map_err(Into::into).and_then(|addr| {
         pairing::claim(
-            store,
+            backend.store(),
             &live.shared.guesses,
             addr.ip(),
             field("code"),
@@ -170,6 +187,7 @@ fn pair_over_form(live: &Live, store: &Store, stream: &mut TcpStream, request: &
                 platform: "web",
                 about: DeviceAbout::default(),
                 capabilities: request.capabilities(),
+                network: resolved_network,
             },
             now_ms(),
         )
