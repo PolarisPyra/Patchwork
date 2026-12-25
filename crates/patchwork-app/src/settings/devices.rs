@@ -4,22 +4,36 @@
 //! Every call to the server's API may touch disk, so each runs off the UI thread through
 //! [`SettingsDialog::run`], and the page draws what came back.
 
-use quilt::button::ButtonVariant;
-use patchwork_ui::switch;
-use quilt::button::ButtonVariants as _;
-use quilt::Disableable as _;
-use quilt::Alert;
-use quilt::Sizable as _;
-use patchwork_ui::Clipboard;
-use quilt::Skeleton;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, img, prelude::*, px};
-use patchwork_client::local::server::{Device, PairCode, ServerInfo, qr_logo_space, qr_modules};
+
+use gpui::{
+    AnyElement, Bounds, BoxShadow, Corners, Div, Entity, Focusable as _, FontWeight, Hsla,
+    KeyDownEvent, Pixels, Role, SharedString, Window, canvas, div, img, point, prelude::*, px,
+    size,
+};
+use patchwork_client::local::server::{
+    Device, PairCode, ServerInfo, custom_interface_id, normalize_custom_url, pair_link_for,
+    qr_logo_space, qr_modules,
+};
 use patchwork_domain::capability::{Capabilities, Compatibility};
+use patchwork_ui::editor::{Input, InputEvent, TextArea};
+use patchwork_ui::icons::{IconName, icon};
+use patchwork_ui::{
+    Clipboard, Theme, Toast, font_mono, fs_sm, fs_xl, fs_xs, push_toast, radius, switch,
+    tabular_figures, text_tooltip, theme,
+};
+use quilt::Alert;
+use quilt::Disableable as _;
+use quilt::Sizable as _;
+use quilt::Skeleton;
+use quilt::button::{ButtonVariant, ButtonVariants as _};
+use quilt::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+
 use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, alert, described_token_row, empty_described, token_row};
-use patchwork_ui::{Theme, font_mono, fs_sm, fs_xl, fs_xs, radius, tabular_figures, theme};
+use crate::settings::controls::{
+    RadioItem, RadioSet, Section, alert, described_token_row, empty_described, radio, token_row,
+};
 
 /// A device row while the devices are read: a bar for the name and one for the Revoke button.
 fn device_skeleton(at: usize) -> AnyElement {
@@ -41,30 +55,108 @@ fn device_skeleton(at: usize) -> AnyElement {
 
 /// The line under a paired device's name: what it said it is, such as `Samsung SM-S926U ·
 /// Android 16 · Patchwork 26.12.0`, or else the system it runs, for one that never said more,
-/// followed by its persisted capability/compatibility status when reported.
+/// followed by the network it paired over and its capability/compatibility status when reported.
 fn described(device: &Device) -> String {
-    let base = device
-        .about
-        .summary()
-        .unwrap_or_else(|| platform_name(&device.platform));
-    let Some(caps) = device.capabilities else {
-        return base;
-    };
-    let status = match Capabilities::current().check(caps) {
-        Compatibility::Compatible => {
-            let features = caps.effective_features().count();
-            if features > 0 {
-                format!("v{} · {features} features", caps.current)
-            } else {
-                format!("v{}", caps.current)
+    let mut parts = vec![
+        device
+            .about
+            .summary()
+            .unwrap_or_else(|| platform_name(&device.platform)),
+    ];
+    if let Some(network) = device
+        .network
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    {
+        parts.push(network.to_string());
+    }
+    if let Some(caps) = device.capabilities {
+        let status = match Capabilities::current().check(caps) {
+            Compatibility::Compatible => {
+                let features = caps.effective_features().count();
+                if features > 0 {
+                    format!("v{} · {features} features", caps.current)
+                } else {
+                    format!("v{}", caps.current)
+                }
             }
+            Compatibility::PeerTooOld { .. } => {
+                format!("Outdated (v{}) · update app", caps.current)
+            }
+            Compatibility::LocalTooOld { .. } => {
+                format!("Newer app (v{}) · update Patchwork", caps.current)
+            }
+        };
+        parts.push(status);
+    }
+    parts.join(" · ")
+}
+
+/// The Phosphor icon representing a paired device's platform.
+fn device_icon(platform: &str) -> IconName {
+    match platform {
+        "android" | "ios" => IconName::DeviceMobile,
+        "web" => IconName::Globe,
+        "linux" | "macos" | "darwin" | "windows" | "win32" => IconName::Laptop,
+        _ => IconName::Devices,
+    }
+}
+
+/// Paired devices whose recorded pairing URL matches `url`.
+fn linked_devices<'a>(devices: &'a [Device], url: &str) -> Vec<&'a Device> {
+    let target = url.trim().trim_end_matches('/');
+    devices
+        .iter()
+        .filter(|device| {
+            device
+                .network_url
+                .as_deref()
+                .map(|u| u.trim().trim_end_matches('/'))
+                .is_some_and(|u| u.eq_ignore_ascii_case(target))
+        })
+        .collect()
+}
+
+/// Compact muted line tucked beneath a network row showing the paired devices linked to it.
+fn linked_devices_line(linked: &[&Device], t: &Theme) -> Option<Div> {
+    if linked.is_empty() {
+        return None;
+    }
+    let shown = linked.len().min(2);
+    let extra = linked.len().saturating_sub(shown);
+    let mut row = div()
+        .pl(px(22.))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .text_size(px(fs_xs()))
+        .text_color(t.text_subtle);
+    for (idx, device) in linked.iter().take(shown).enumerate() {
+        if idx > 0 {
+            row = row.child(div().flex_none().child("·"));
         }
-        Compatibility::PeerTooOld { .. } => format!("Outdated (v{}) · update app", caps.current),
-        Compatibility::LocalTooOld { .. } => {
-            format!("Newer app (v{}) · update Patchwork", caps.current)
-        }
-    };
-    format!("{base} · {status}")
+        row = row.child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .flex_none()
+                        .child(icon(device_icon(&device.platform), 12.)),
+                )
+                .child(div().min_w_0().truncate().child(device.name.clone())),
+        );
+    }
+    if extra > 0 {
+        row = row
+            .child(div().flex_none().child("·"))
+            .child(div().flex_none().child(format!("+{extra} more")));
+    }
+    Some(row)
 }
 
 /// `platform` as people write it, such as `Android` for `android`.
@@ -93,12 +185,31 @@ const QR_QUIET: usize = 4;
 /// Every how many seconds the devices are read again while a pairing code is shown.
 const RELOAD_EVERY: u32 = 3;
 
+/// How long the admin token stays unblurred after clicking it to copy.
+const TOKEN_REVEAL_MS: u64 = 2500;
+
 /// What the Devices page knows of the server and its devices.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent UI state flags for the Devices settings page"
+)]
 pub struct DevicesState {
     /// Whether the first read has been asked for.
     started: bool,
+    /// Whether saved interface preferences have been hydrated from the first `ServerInfo`.
+    prefs_loaded: bool,
     info: Option<ServerInfo>,
+    /// Selected interface identifier (`NetworkAddress.id`) or [`custom_interface_id`].
+    selected_id: Option<String>,
+    /// Saved custom pairing base URLs (for `MagicDNS`, reverse proxies, or port forwarding).
+    custom_urls: Vec<String>,
+    /// Active inline editor when adding a new custom address; `None` while collapsed.
+    custom_editor: Option<Entity<TextArea>>,
+    /// Whether the admin token is temporarily unblurred after clicking to copy.
+    token_revealed: bool,
+    /// Generation counter so a newer click supersedes an earlier re-blur timer.
+    token_reveal_gen: u64,
     /// The paired devices; None until read.
     devices: Option<Vec<Device>>,
     /// The pairing code made last, while it lasts.
@@ -127,7 +238,244 @@ fn time_left(expires_at_ms: i64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
+impl DevicesState {
+    /// The pairing base URL currently selected, or `None` when no network interface or custom
+    /// address is available.
+    fn effective_url(&self, info: &ServerInfo) -> Option<String> {
+        if let Some(id) = self.selected_id.as_deref() {
+            if let Some(url) = self
+                .custom_urls
+                .iter()
+                .find(|url| custom_interface_id(url) == id)
+            {
+                return Some(url.clone());
+            }
+            if let Some(iface) = info.interfaces.iter().find(|iface| iface.id == id) {
+                return Some(iface.url.clone());
+            }
+        }
+        info.interfaces
+            .first()
+            .map(|iface| iface.url.clone())
+            .or_else(|| self.custom_urls.first().cloned())
+    }
+}
+
 impl SettingsDialog {
+    /// Hydrates saved network preferences on the first load, keeps the chosen interface valid
+    /// across refreshes, and updates any active pairing code link and QR code if its base URL
+    /// changed.
+    fn sync_selected_interface(&mut self, info: &ServerInfo) {
+        if !self.devices.prefs_loaded {
+            self.devices.prefs_loaded = true;
+            self.devices.custom_urls.clone_from(&info.custom_urls);
+            self.devices
+                .selected_id
+                .clone_from(&info.preferred_interface);
+        }
+        let matched_custom = self.devices.selected_id.as_deref().is_some_and(|id| {
+            self.devices
+                .custom_urls
+                .iter()
+                .any(|url| custom_interface_id(url) == id)
+        });
+        if !matched_custom {
+            let matched = self
+                .devices
+                .selected_id
+                .as_deref()
+                .is_some_and(|id| info.interfaces.iter().any(|iface| iface.id == id));
+            if !matched {
+                self.devices.selected_id = info
+                    .interfaces
+                    .first()
+                    .map(|iface| iface.id.clone())
+                    .or_else(|| {
+                        self.devices
+                            .custom_urls
+                            .first()
+                            .map(|url| custom_interface_id(url))
+                    });
+            }
+        }
+        self.refresh_active_code(info);
+    }
+
+    /// Rebuilds the active pairing code's link and QR code to match the selected network URL,
+    /// returning `(code, base_url)` when updated so the stored fallback network can be synced.
+    fn refresh_active_code(&mut self, info: &ServerInfo) -> Option<(String, String)> {
+        let base = self.devices.effective_url(info)?;
+        if let Some(code) = &mut self.devices.code {
+            let expected = pair_link_for(&base, &code.code);
+            if code.link != expected {
+                code.link = expected;
+                self.devices.qr = qr_modules(&code.link);
+                return Some((code.code.clone(), base));
+            }
+        }
+        None
+    }
+
+    /// Switches the network interface (or saved custom address) used for pairing, persists the
+    /// choice, and immediately updates any active pairing code's link and QR code.
+    fn select_interface(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.devices.selected_id.as_deref() == Some(id) {
+            return;
+        }
+        self.devices.selected_id = Some(id.to_string());
+        let updated_code = self
+            .devices
+            .info
+            .clone()
+            .and_then(|info| self.refresh_active_code(&info));
+        let core = Arc::clone(&self.core);
+        let save_id = id.to_string();
+        cx.background_spawn(async move {
+            let _ = core.set_pair_interface(&save_id);
+            if let Some((code, base_url)) = updated_code {
+                let _ = core.set_pair_code_network(&code, &base_url);
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Turns the `Custom address` row into a focused inline text field.
+    fn start_custom_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(existing) = &self.devices.custom_editor {
+            let focus = existing.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+            return;
+        }
+        let field = cx.new(|cx| TextArea::input(cx).placeholder("https://my-pc.tailnet.ts.net"));
+        cx.subscribe_in(
+            &field,
+            window,
+            |d, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => d.add_custom_address(window, cx),
+                InputEvent::Change => cx.notify(),
+            },
+        )
+        .detach();
+        let focus = field.read(cx).focus_handle(cx);
+        let check = field.clone();
+        cx.on_blur(&focus, window, move |d, _, cx| {
+            // Collapse only when the draft is empty so clicking "Add address" never drops it.
+            if check.read(cx).value().trim().is_empty() {
+                d.devices.custom_editor = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        window.focus(&focus, cx);
+        self.devices.custom_editor = Some(field);
+        cx.notify();
+    }
+
+    /// Collapses the inline custom address field without adding anything.
+    fn cancel_custom_address(&mut self, cx: &mut Context<Self>) {
+        if self.devices.custom_editor.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Adds the valid URL in the inline custom address field to the saved list, selects it, and
+    /// collapses the field.
+    fn add_custom_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.devices.custom_editor.as_ref() else {
+            return;
+        };
+        let Some(url) = normalize_custom_url(field.read(cx).value()) else {
+            return;
+        };
+        let added = !self.devices.custom_urls.contains(&url);
+        if added {
+            self.devices.custom_urls.push(url.clone());
+            let core = Arc::clone(&self.core);
+            let save_urls = self.devices.custom_urls.clone();
+            cx.background_spawn(async move {
+                let _ = core.set_pair_custom_urls(&save_urls);
+            })
+            .detach();
+        }
+        self.devices.custom_editor = None;
+        let id = custom_interface_id(&url);
+        self.select_interface(&id, cx);
+        if added {
+            push_toast(Toast::new("Address added"), window, cx);
+        }
+    }
+
+    /// Removes a saved custom pairing address, falling back to the default interface if it was
+    /// selected.
+    fn remove_custom_address(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.devices.custom_urls.len();
+        self.devices.custom_urls.retain(|u| u != url);
+        if self.devices.custom_urls.len() == before {
+            return;
+        }
+        let core = Arc::clone(&self.core);
+        let save_urls = self.devices.custom_urls.clone();
+        cx.background_spawn(async move {
+            let _ = core.set_pair_custom_urls(&save_urls);
+        })
+        .detach();
+        let removed_id = custom_interface_id(url);
+        if self.devices.selected_id.as_deref() == Some(removed_id.as_str()) {
+            let fallback = self
+                .devices
+                .info
+                .as_ref()
+                .and_then(|info| info.interfaces.first().map(|iface| iface.id.clone()))
+                .or_else(|| {
+                    self.devices
+                        .custom_urls
+                        .first()
+                        .map(|u| custom_interface_id(u))
+                });
+            if let Some(next_id) = fallback {
+                self.select_interface(&next_id, cx);
+            } else {
+                self.devices.selected_id = None;
+                let core = Arc::clone(&self.core);
+                cx.background_spawn(async move {
+                    let _ = core.set_pair_interface("");
+                })
+                .detach();
+            }
+        }
+        push_toast(Toast::new("Address removed"), window, cx);
+        cx.notify();
+    }
+
+    /// Copies the admin token, briefly clears its Gaussian blur, and restores the blur after
+    /// [`TOKEN_REVEAL_MS`].
+    fn reveal_and_copy_token(
+        &mut self,
+        token: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        patchwork_clipboard::write_text(token, cx);
+        push_toast(Toast::new("Token copied"), window, cx);
+        self.devices.token_revealed = true;
+        self.devices.token_reveal_gen = self.devices.token_reveal_gen.wrapping_add(1);
+        let generation = self.devices.token_reveal_gen;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(TOKEN_REVEAL_MS))
+                .await;
+            let _ = this.update(cx, |d, cx| {
+                if d.devices.token_reveal_gen == generation {
+                    d.devices.token_revealed = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Reads the server's addresses and the paired devices again.
     fn load_devices(&mut self, cx: &mut Context<Self>) {
         self.devices.started = true;
@@ -135,6 +483,7 @@ impl SettingsDialog {
         self.run(
             move || (core.server_info(), core.devices()),
             |d, (info, devices), _| {
+                d.sync_selected_interface(&info);
                 d.devices.info = Some(info);
                 match devices {
                     Ok(list) => {
@@ -154,12 +503,18 @@ impl SettingsDialog {
 
     /// Makes a pairing code, draws its link as a QR code, and counts down until it lapses.
     fn make_code(&mut self, cx: &mut Context<Self>) {
+        let Some(info) = self.devices.info.as_ref() else {
+            return;
+        };
+        let Some(selected) = self.devices.effective_url(info) else {
+            return;
+        };
         self.devices.pairing = true;
         self.devices.error = None;
         let core = Arc::clone(&self.core);
         self.run(
             move || {
-                core.pair_start(None).map(|code| {
+                core.pair_start_for(None, Some(&selected)).map(|code| {
                     let qr = qr_modules(&code.link);
                     (code, qr)
                 })
@@ -214,11 +569,18 @@ impl SettingsDialog {
     /// Turns network access on or off; the server listens anew after a restart.
     fn set_network(&mut self, on: bool, cx: &mut Context<Self>) {
         self.devices.error = None;
+        if !on {
+            self.devices.code = None;
+            self.devices.qr = None;
+        }
         let core = Arc::clone(&self.core);
         self.run(
             move || core.set_server_network(on).map(|()| core.server_info()),
             |d, out, _| match out {
-                Ok(info) => d.devices.info = Some(info),
+                Ok(info) => {
+                    d.sync_selected_interface(&info);
+                    d.devices.info = Some(info);
+                }
                 Err(e) => d.devices.error = Some(e.to_string()),
             },
             cx,
@@ -340,7 +702,96 @@ fn qr_placeholder(text: &'static str, t: &Theme) -> Div {
         )
 }
 
-pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
+/// Paints a GPU Gaussian-blurred silhouette matching the exact width and character rhythm of
+/// `token`, so the obscured value has soft feathered edges and causes no layout shift on reveal.
+fn blurred_token_overlay(token: String, ink: Hsla) -> AnyElement {
+    let mut color = ink;
+    color.a *= 0.65;
+    canvas(
+        |_, _, _| (),
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let width = f32::from(bounds.size.width);
+            let height = f32::from(bounds.size.height);
+            if width <= 1. || height <= 1. {
+                return;
+            }
+            let chars: Vec<char> = token.chars().collect();
+            let approx_cell = (height * 0.56).max(5.5);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "visible character columns across a positive pixel width"
+            )]
+            let max_cols = ((width / approx_cell).floor() as usize).max(1);
+            let cols = chars.len().clamp(1, max_cols);
+            #[expect(clippy::cast_precision_loss, reason = "token column count is small")]
+            let col_w = width / cols as f32;
+            let stroke_w = (col_w * 0.72).max(2.5);
+            let inset_x = (col_w - stroke_w) / 2.;
+            let origin_x = f32::from(bounds.origin.x);
+            let origin_y = f32::from(bounds.origin.y);
+
+            for i in 0..cols {
+                let ch = chars.get(i).copied().unwrap_or('a');
+                let (h_frac, center_frac) = if ch.is_ascii_uppercase()
+                    || ch.is_ascii_digit()
+                    || matches!(ch, 'b' | 'd' | 'f' | 'h' | 'k' | 'l' | 't')
+                {
+                    (0.56, 0.46)
+                } else if matches!(ch, 'g' | 'j' | 'p' | 'q' | 'y') {
+                    (0.50, 0.56)
+                } else if matches!(ch, '-' | '_' | '.') {
+                    (0.24, 0.56)
+                } else {
+                    (0.42, 0.52)
+                };
+                let stroke_h = (height * h_frac).max(3.);
+                #[expect(clippy::cast_precision_loss, reason = "character index is small")]
+                let x = origin_x + i as f32 * col_w + inset_x;
+                let y = origin_y + height * center_frac - stroke_h / 2.;
+                let place = Bounds::new(point(px(x), px(y)), size(px(stroke_w), px(stroke_h)));
+                let shadow = BoxShadow {
+                    color,
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(4.0),
+                    spread_radius: px(0.5),
+                    inset: false,
+                };
+                window.paint_drop_shadows(
+                    place,
+                    Corners::all(place.size.height / 2.),
+                    std::slice::from_ref(&shadow),
+                );
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// Builds a right-click context menu that copies `url` to the clipboard with a confirmation toast.
+fn copy_url_menu(
+    url: String,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, _, _| {
+        let url = url.clone();
+        menu.item(
+            PopupMenuItem::new("Copy")
+                .icon(IconName::Copy)
+                .on_click(move |_, window, cx| {
+                    patchwork_clipboard::write_text(url.clone(), cx);
+                    push_toast(Toast::new("Address copied"), window, cx);
+                }),
+        )
+    }
+}
+
+pub fn render(
+    d: &mut SettingsDialog,
+    window: &mut Window,
+    cx: &mut Context<SettingsDialog>,
+) -> AnyElement {
     let t = *theme(cx);
     if !d.devices.started {
         d.load_devices(cx);
@@ -350,25 +801,78 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let network = info.network;
 
     // This computer.
-    let address = if info.address.is_empty() {
-        if reading { "…" } else { "Not running" }.to_string()
+    let address_value = if info.address.is_empty() {
+        code_text(if reading { "…" } else { "Not running" }, &t).into_any_element()
     } else {
-        info.address.clone()
+        let addr = info.address.clone();
+        div()
+            .id("devices-address")
+            .role(Role::Button)
+            .aria_label("Copy address")
+            .min_w_0()
+            .max_w(px(260.))
+            .cursor_pointer()
+            .text_color(t.text_muted)
+            .hover(move |s| s.text_color(t.text))
+            .tooltip(text_tooltip("Click to copy"))
+            .on_click(move |_, window, cx| {
+                patchwork_clipboard::write_text(addr.clone(), cx);
+                push_toast(Toast::new("Address copied"), window, cx);
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(font_mono())
+                    .text_size(px(fs_xs()))
+                    .child(info.address.clone()),
+            )
+            .into_any_element()
     };
-    let address_row = token_row("Address", &t).child(code_text(address, &t));
-    let token_row_el = token_row("Token", &t)
-        .child(code_text(
-            if info.token.is_empty() {
-                // Once read, an empty token means the server isn't running, as the address says.
-                if reading { "…" } else { "Not running" }.to_string()
-            } else {
-                info.token.clone()
-            },
-            &t,
-        ))
-        .when(!info.token.is_empty(), |r| {
-            r.child(copy_button("token", "Copy", info.token.clone()))
-        });
+    let address_row = token_row("Address", &t).child(address_value);
+
+    // Token fits tightly to its own width on the right, covered by a Gaussian blur until clicked;
+    // clicking copies it, briefly clears the blur, and then re-blurs automatically.
+    let token_revealed = d.devices.token_revealed;
+    let token_value = if info.token.is_empty() {
+        code_text(if reading { "…" } else { "Not running" }, &t).into_any_element()
+    } else {
+        let token = info.token.clone();
+        let tip = if token_revealed {
+            "Click to copy"
+        } else {
+            "Click to reveal and copy"
+        };
+        let blur_overlay =
+            (!token_revealed).then(|| blurred_token_overlay(token.clone(), t.text_muted));
+        div()
+            .id("devices-token")
+            .role(Role::Button)
+            .aria_label("Copy token")
+            .relative()
+            .min_w_0()
+            .max_w(px(340.))
+            .cursor_pointer()
+            .text_color(t.text_muted)
+            .hover(move |s| s.text_color(t.text))
+            .tooltip(text_tooltip(tip))
+            .on_click(cx.listener(move |d, _, window, cx| {
+                d.reveal_and_copy_token(token.clone(), window, cx);
+            }))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(font_mono())
+                    .text_size(px(fs_xs()))
+                    .when(!token_revealed, |el| el.opacity(0.))
+                    .child(info.token.clone()),
+            )
+            .children(blur_overlay)
+            .into_any_element()
+    };
+    let token_row_el = token_row("Token", &t).child(token_value);
+
     let network_row = token_row("Let devices on my network connect", &t).child(
         switch(
             "devices-network",
@@ -411,6 +915,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
 
     // Pair a device.
     let code = d.devices.code.clone();
+    let effective_url = d.devices.effective_url(&info);
     let qr = match (&code, &d.devices.qr) {
         _ if !network => qr_placeholder("Turn on network access to pair a device.", &t),
         // The server still listens only on this computer, so a phone could not reach the code.
@@ -422,27 +927,352 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         (Some(_), None) => qr_placeholder("The link is too long to draw. Copy it instead.", &t),
         (None, _) => qr_placeholder("Make a pairing code to show its QR code.", &t),
     };
-    let addresses: Vec<_> = info
-        .urls
-        .iter()
-        .enumerate()
-        .map(|(i, url)| {
+
+    let selected_id = d.devices.selected_id.clone().or_else(|| {
+        info.interfaces
+            .first()
+            .map(|iface| iface.id.clone())
+            .or_else(|| {
+                d.devices
+                    .custom_urls
+                    .first()
+                    .map(|url| custom_interface_id(url))
+            })
+    });
+    let custom_urls = d.devices.custom_urls.clone();
+    let custom_editor = d.devices.custom_editor.clone();
+    let custom_draft_valid = custom_editor
+        .as_ref()
+        .and_then(|field| normalize_custom_url(field.read(cx).value()));
+
+    let network_picker = (network && !info.restart_needed).then(|| {
+        let header = div()
+            .text_size(px(fs_sm()))
+            .text_color(t.text_subtle)
+            .child("Network");
+
+        let paired_list = d.devices.devices.as_deref().unwrap_or(&[]);
+        let mut items: Vec<RadioItem> = info
+            .interfaces
+            .iter()
+            .enumerate()
+            .map(|(i, iface)| {
+                let checked = selected_id.as_deref() == Some(iface.id.as_str());
+                let pick_id = iface.id.clone();
+                let copy_url = iface.url.clone();
+                let name = iface.name.clone();
+                let url_label = iface.url.clone();
+                let linked = linked_devices(paired_list, &iface.url);
+                let linked_row = linked_devices_line(&linked, &t);
+                let aria = if linked.is_empty() {
+                    format!("{name} {url_label}")
+                } else {
+                    let names: Vec<&str> = linked.iter().map(|dev| dev.name.as_str()).collect();
+                    format!("{name} {url_label}, paired: {}", names.join(", "))
+                };
+                let choice = radio(
+                    SharedString::from(format!("devices-net-{i}")),
+                    aria,
+                    checked,
+                )
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .px_2()
+                .py_1p5()
+                .rounded(px(radius()))
+                .when(checked, |r| r.bg(t.bg_selected_muted))
+                .when(!checked, |r| r.hover(move |s| s.bg(t.bg_hover)))
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(14.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(t.text)
+                                .when(checked, |slot| slot.child(icon(IconName::Check, 13.))),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w(px(150.))
+                                .truncate()
+                                .text_size(px(fs_sm()))
+                                .text_color(if checked { t.text } else { t.text_muted })
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_right()
+                                .font_family(font_mono())
+                                .text_size(px(fs_xs()))
+                                .text_color(if checked { t.text_muted } else { t.text_subtle })
+                                .child(url_label),
+                        ),
+                )
+                .children(linked_row)
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    d.select_interface(&pick_id, cx);
+                }));
+                RadioItem::from(choice)
+                    .wrap(move |r| r.context_menu(copy_url_menu(copy_url)).into_any_element())
+            })
+            .collect();
+
+        let dialog_handle = cx.entity().downgrade();
+        for (i, url) in custom_urls.iter().enumerate() {
+            let pick_id = custom_interface_id(url);
+            let checked = selected_id.as_deref() == Some(pick_id.as_str());
+            let copy_url = url.clone();
+            let remove_url = url.clone();
+            let dialog = dialog_handle.clone();
+            let linked = linked_devices(paired_list, url);
+            let linked_row = linked_devices_line(&linked, &t);
+            let aria = if linked.is_empty() {
+                format!("Custom {url}")
+            } else {
+                let names: Vec<&str> = linked.iter().map(|dev| dev.name.as_str()).collect();
+                format!("Custom {url}, paired: {}", names.join(", "))
+            };
+            let choice = radio(
+                SharedString::from(format!("devices-custom-{i}")),
+                aria,
+                checked,
+            )
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .px_2()
+            .py_1p5()
+            .rounded(px(radius()))
+            .when(checked, |r| r.bg(t.bg_selected_muted))
+            .when(!checked, |r| r.hover(move |s| s.bg(t.bg_hover)))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(14.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(t.text)
+                            .when(checked, |slot| slot.child(icon(IconName::Check, 13.))),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(fs_sm()))
+                            .text_color(if checked { t.text } else { t.text_muted })
+                            .child("Custom"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_right()
+                            .font_family(font_mono())
+                            .text_size(px(fs_xs()))
+                            .text_color(if checked { t.text_muted } else { t.text_subtle })
+                            .child(url.clone()),
+                    ),
+            )
+            .children(linked_row)
+            .on_click(cx.listener(move |d, _, _, cx| {
+                d.select_interface(&pick_id, cx);
+            }));
+            items.push(RadioItem::from(choice).wrap(move |r| {
+                let copy_url = copy_url.clone();
+                let remove_url = remove_url.clone();
+                let dialog = dialog.clone();
+                r.context_menu(move |menu, _, _| {
+                    let copy_url = copy_url.clone();
+                    let remove_url = remove_url.clone();
+                    let dialog = dialog.clone();
+                    menu.item(PopupMenuItem::new("Copy").icon(IconName::Copy).on_click(
+                        move |_, window, cx| {
+                            patchwork_clipboard::write_text(copy_url.clone(), cx);
+                            push_toast(Toast::new("Address copied"), window, cx);
+                        },
+                    ))
+                    .item(
+                        PopupMenuItem::new("Remove").icon(IconName::Trash).on_click(
+                            move |_, window, cx| {
+                                let _ = dialog.update(cx, |d, cx| {
+                                    d.remove_custom_address(&remove_url, window, cx);
+                                });
+                            },
+                        ),
+                    )
+                })
+                .into_any_element()
+            }));
+        }
+
+        // Inline custom address trigger that morphs smoothly into a blended mono input on click.
+        let custom_row: AnyElement = if let Some(field) = custom_editor.as_ref() {
+            let focused = field.read(cx).focus_handle(cx).is_focused(window);
+            let icon_color = if custom_draft_valid.is_some() {
+                t.text
+            } else {
+                t.text_subtle
+            };
             div()
+                .id("devices-custom-input-row")
+                .w_full()
+                .min_w_0()
+                .min_h_7()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(code_text(url.clone(), &t)))
-                .child(copy_button(&format!("url-{i}"), "Copy", url.clone()))
-        })
-        .collect();
+                .px_2()
+                .py_0p5()
+                .rounded(px(radius()))
+                .bg(t.bg_input)
+                .border_1()
+                .border_color(if focused { t.border_strong } else { t.border })
+                .on_key_down(cx.listener(|d, e: &KeyDownEvent, _, cx| {
+                    if e.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        d.cancel_custom_address(cx);
+                    }
+                }))
+                .child(
+                    div()
+                        .w(px(14.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(icon_color)
+                        .child(icon(IconName::Plus, 13.)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(font_mono())
+                        .text_size(px(fs_xs()))
+                        .child(
+                            Input::new(field)
+                                .appearance(false)
+                                .small()
+                                .aria_label("Custom address"),
+                        ),
+                )
+                .child(
+                    patchwork_ui::button("devices-custom-cancel")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::X)
+                        .accessibility_label("Cancel")
+                        .tooltip("Cancel")
+                        .on_click(cx.listener(|d, _, _, cx| d.cancel_custom_address(cx))),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .id("devices-net-custom")
+                .role(Role::Button)
+                .aria_label("Custom address")
+                .cursor_pointer()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1p5()
+                .rounded(px(radius()))
+                .text_color(t.text_muted)
+                .hover(move |s| s.bg(t.bg_hover).text_color(t.text))
+                .child(
+                    div()
+                        .w(px(14.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(IconName::Plus, 13.)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(fs_sm()))
+                        .child("Custom address"),
+                )
+                .on_click(cx.listener(|d, _, window, cx| {
+                    d.start_custom_address(window, cx);
+                }))
+                .into_any_element()
+        };
+
+        let body = if reading && info.interfaces.is_empty() && custom_urls.is_empty() {
+            div()
+                .text_size(px(fs_sm()))
+                .text_color(t.text_muted)
+                .child("Checking networks…")
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .when(!items.is_empty(), |col| {
+                    col.child(
+                        RadioSet::new("devices-networks", "Network")
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .items(items),
+                    )
+                })
+                .child(custom_row)
+                .into_any_element()
+        };
+
+        div().flex().flex_col().gap_1p5().child(header).child(body)
+    });
+
     let pairing = d.devices.pairing;
+    let can_pair = !pairing && network && !info.restart_needed && effective_url.is_some();
+    let add_address =
+        (network && !info.restart_needed && custom_draft_valid.is_some()).then(|| {
+            patchwork_ui::action_button("devices-add-address")
+                .with_variant(ButtonVariant::Secondary)
+                .accessibility_label("Add address")
+                .flex_none()
+                .label("Add address")
+                .on_click(cx.listener(|d, _, window, cx| d.add_custom_address(window, cx)))
+        });
     let make = patchwork_ui::action_button("devices-make-code")
         .with_variant(if code.is_some() {
             ButtonVariant::Secondary
         } else {
             ButtonVariant::Primary
         })
-        .disabled(pairing)
+        .disabled(!can_pair)
         .accessibility_label("Make a pairing code")
         .flex_none()
         .loading(pairing)
@@ -451,7 +1281,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
         } else {
             "Make a pairing code"
         })
-        .when(!pairing, |b| {
+        .when(can_pair, |b| {
             b.on_click(cx.listener(|d, _, _, cx| d.make_code(cx)))
         });
     let shown_code = code.as_ref().map(|c| {
@@ -486,39 +1316,49 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let copy_link = code
         .as_ref()
         .map(|c| copy_button("link", "Copy link", c.link.clone()));
-    let pair = Section::new("Pair a device").child(
+    let refresh_networks = (network && !info.restart_needed).then(|| {
+        patchwork_ui::icon_button(
+            "devices-refresh-networks",
+            IconName::ArrowClockwise,
+            "Refresh networks",
+            false,
+            cx,
+        )
+        .tooltip("Refresh networks")
+        .on_click(cx.listener(|d, _, _, cx| d.load_devices(cx)))
+    });
+    let mut pair = Section::new("Pair a device");
+    if let Some(refresh) = refresh_networks {
+        pair = pair.action(refresh);
+    }
+    let pair = pair.child(
         div().flex().gap_4().p_4().child(qr).child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
+                .justify_between()
                 .gap_3()
-                .when(!addresses.is_empty(), |col| {
-                    col.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(fs_sm()))
-                                    .text_color(t.text_subtle)
-                                    .child("Addresses"),
-                            )
-                            .children(addresses),
-                    )
-                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .children(network_picker)
+                        .children(shown_code),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
+                        .justify_end()
                         .gap_2()
-                        .child(make)
-                        .children(copy_link),
-                )
-                .children(shown_code),
+                        .children(copy_link)
+                        .children(add_address)
+                        .child(make),
+                ),
         ),
     );
 

@@ -8,7 +8,9 @@ use quilt::Toolbar;
 use patchwork_ui::icons::Spinner;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
-use gpui::{AnimationExt as _, App, FontWeight, Role, WeakEntity, Window, div, prelude::*, px};
+use gpui::{
+    AnimationExt as _, App, FontWeight, Role, WeakEntity, Window, div, prelude::*, px, relative,
+};
 use patchwork_services::platform::machine::device::Kind;
 
 use crate::nav::{Page, View};
@@ -18,8 +20,8 @@ use quilt::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::IconName;
 use patchwork_services::core::updates::UpdateState;
 use patchwork_ui::{
-    ACTIVITY_BAR_W, activity_button, activity_count, fs_md, fs_sm, fs_xs, radius, STATUSBAR_H,
-    TOOLBAR_H, theme,
+    ACTIVITY_BAR_W, ICON_BUTTON_ICON, ICON_BUTTON_SIZE, STATUSBAR_H, TOOLBAR_H, activity_button,
+    chrome_button_look, fs_md, fs_sm, fs_xs, icon_button, radius, theme,
 };
 use patchwork_ui::icons::icon;
 
@@ -221,22 +223,30 @@ impl Workspace {
                     .gap_1()
                     .occlude()
                     .child(
-                        title_button(
+                        icon_button(
                             "title-bar-inbox",
+                            IconName::Bell,
                             "Inbox",
                             self.dialogs.read(cx).attention_inbox.is_some(),
                             cx,
                         )
-                        .child(icon(IconName::Bell, TITLE_ICON))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_attention_inbox(window, cx);
                         })),
                     )
                     .child(
-                        title_button("title-bar-help", "About", false, cx)
-                            .child(icon(IconName::Question, TITLE_ICON))
+                        icon_button("title-bar-help", IconName::Question, "About", false, cx)
                             .on_click(|_, window, cx| open_about(window, cx)),
                     )
+                    .children(patchwork_ui::actions::instance_label().map(|label| {
+                        div()
+                            .flex_none()
+                            .px_1()
+                            .text_size(px(fs_sm()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.warning)
+                            .child(label)
+                    }))
                     // The update button takes the last place only while an update is
                     // out; it keeps one size through download and restart, so the
                     // icons beside it hold still while it changes.
@@ -267,15 +277,6 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap_2()
-                    .children(patchwork_ui::actions::instance_label().map(|label| {
-                        div()
-                            .flex_none()
-                            .text_size(px(fs_sm()))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.warning)
-                            .child(label)
-                    }))
                     .child(
                         div()
                             .min_w_0()
@@ -322,6 +323,9 @@ impl Workspace {
     /// The title bar's update button, while a newer version is out to download, downloading, or
     /// ready to restart into. Updates download only when the user clicks it or asks in Settings.
     fn update_button(&self, cx: &mut Context<Self>) -> Option<quilt::button::Button> {
+        if cfg!(debug_assertions) {
+            return None;
+        }
         let status = self.core.update_status();
         let (label, step) = match status.state {
             UpdateState::Ready { .. } => ("Restart to update", Some(UpdateStep::Restart)),
@@ -389,14 +393,15 @@ impl Workspace {
                      cx: &mut Context<Self>| {
             let active = self.page == Page::Chats && self.sidebar_view() == Some(view);
             let count = GitModel::read(cx).changes.len();
-            let shown = if view == View::Changes { count } else { 0 };
-            let aria = if shown > 0 {
+            let has_changes = view == View::Changes && count > 0;
+            let aria = if has_changes {
                 format!("{label}, {count} changes")
             } else {
                 label.to_string()
             };
-            let button = activity_button(label, aria, &t, active, cx)
+            activity_button(label, aria, &t, active, cx)
                 .toggled(active)
+                .when(has_changes, |btn| btn.text_color(t.warning))
                 .child(self.bar_icon(motion, name, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.play_bar_motion(motion, name, cx);
@@ -409,17 +414,7 @@ impl Workspace {
                     this.page = Page::Chats;
                     this.peeking = false;
                     cx.notify();
-                }));
-            // The count sits in the bar's bottom-right corner, outside the button, which clips
-            // what it holds. It is pinned to the bar's edge and kept to four characters, so a
-            // count of any size stays inside the bar.
-            div()
-                .relative()
-                .w_full()
-                .flex()
-                .justify_center()
-                .child(button)
-                .when(shown > 0, |cell| cell.child(activity_count(shown, &t, cx)))
+                }))
         };
         // Lit while its page shows.
         let on_page = self.page == Page::Orchestrator;
@@ -486,7 +481,7 @@ impl Workspace {
             )
     }
 
-    /// The status bar: the project and its branch at the left, and uncommitted changes at the right.
+    /// The status bar: the project and its branch at the left, and the terminal toggle at the right.
     pub(crate) fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.render_status_bar(window, cx)
     }
@@ -503,53 +498,68 @@ impl Workspace {
                 .min_w_0()
                 .items_center()
                 .gap_1p5()
-                .child(div().flex_none().child(icon(mark, 12.)))
-                .child(div().min_w_0().max_w(px(280.)).truncate().child(text))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(mark, 12.)),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(280.))
+                        .truncate()
+                        .line_height(relative(1.25))
+                        .child(text),
+                )
         };
         let git = (self.page != Page::Orchestrator).then(|| GitModel::read(cx));
         let branch = git.as_ref().and_then(|model| model.branch.clone());
-        let changes = git.map_or(0, |model| model.changes.len());
-        let changes = (changes > 0).then(|| {
-            let label = if changes == 1 {
-                "1 change".to_string()
-            } else {
-                format!("{changes} changes")
-            };
-            patchwork_ui::button("status-changes")
-                .text()
-                .accessibility_label(label.clone())
-                .text_color(t.text_muted)
-                .child(
-                    segment(IconName::GitDiff, label)
-                        .text_size(px(fs_xs()))
-                        .line_height(px(16.)),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.view = Some(View::Changes);
+        let dock = self.dock.read(cx);
+        let terminal_open =
+            self.page == Page::Chats && dock.visible && dock.tab == crate::dock::DockTab::Terminal;
+        let terminal = status_button("status-terminal", terminal_open, cx)
+            .toggled(terminal_open)
+            .accessibility_label("Terminal")
+            .child(segment(IconName::Terminal, "Terminal".into()).text_size(px(fs_xs())))
+            .on_click(cx.listener(|this, _, window, cx| {
+                let panel = this.dock.read(cx);
+                let open = this.page == Page::Chats
+                    && panel.visible
+                    && panel.tab == crate::dock::DockTab::Terminal;
+                if open {
+                    this.close_panel(window, cx);
+                } else {
                     this.page = Page::Chats;
-                    this.peeking = false;
-                    cx.notify();
-                }))
-        });
+                    this.open_panel(crate::dock::DockTab::Terminal, cx);
+                    this.dock.update(cx, |p, cx| p.focus_terminal(window, cx));
+                }
+            }));
         // Quilt's status bar, in the window's own colours and height, inside the landmark that
         // names it for screen readers.
         let bar = StatusBar::new()
             .size_full()
-            .py_0()
+            .pt_0()
+            .pb_0p5()
+            .pl_3()
+            .pr_1p5()
             .gap_3()
             .border_color(t.border)
             .bg(t.bg_app)
             .rounded_bl(radii.bottom_left)
             .rounded_br(radii.bottom_right)
             .text_size(px(fs_xs()))
-            .line_height(px(16.))
+            .line_height(relative(1.25))
             .text_color(t.text_muted)
             .left(
                 div()
                     .flex()
+                    .h_full()
                     .min_w_0()
                     .items_center()
-                    .gap_1()
+                    .gap_3()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .child(
@@ -563,11 +573,12 @@ impl Workspace {
             .right(
                 div()
                     .flex()
+                    .h_full()
                     .min_w_0()
                     .items_center()
                     .gap_2p5()
                     .whitespace_nowrap()
-                    .children(changes),
+                    .child(terminal),
             );
         div()
             .id("status-bar")
@@ -653,10 +664,9 @@ enum UpdateStep {
 }
 
 /// The side of a square title bar button, in pixels.
-const TITLE_BUTTON: f32 = 28.;
-/// The side of a title bar button's icon, in pixels: smaller than quilt's three quarters of the
-/// button, so the glyph sits in room around it.
-const TITLE_ICON: f32 = 18.;
+const TITLE_BUTTON: f32 = ICON_BUTTON_SIZE;
+/// The side of a title bar button's icon, in pixels.
+const TITLE_ICON: f32 = ICON_BUTTON_ICON;
 
 /// The update button's green: brighter than the theme's success green on a dark shell, where
 /// that one reads as muddy at icon size.
@@ -675,21 +685,25 @@ fn title_button(
     open: bool,
     cx: &App,
 ) -> quilt::button::Button {
-    let t = *theme(cx);
-    let rest = if open { t.text } else { t.text_muted };
-    let look = ButtonCustomVariant::new(cx)
-        .foreground(rest)
-        .hover(t.bg_hover)
-        .hover_foreground(t.text)
-        .active(t.bg_hover);
     patchwork_ui::button(id)
-        .custom(look)
+        .custom(chrome_button_look(open, cx))
         .cursor_pointer()
         .w(px(TITLE_BUTTON))
         .h(px(TITLE_BUTTON))
         .p_0()
         .rounded(px(radius()))
         .accessibility_label(label)
+}
+
+/// A text-and-icon button in the status bar, matching [`title_button`]'s hover surface and radius.
+fn status_button(id: &'static str, open: bool, cx: &App) -> quilt::button::Button {
+    patchwork_ui::button(id)
+        .custom(chrome_button_look(open, cx))
+        .cursor_pointer()
+        .h(px(20.))
+        .px_1p5()
+        .py_0()
+        .rounded(px(radius()))
 }
 
 /// A machine's row in the machine menu, this computer named as such.

@@ -164,13 +164,16 @@ pub enum Parsed {
 pub use crate::providers::core::{clip, one_line};
 pub(super) use crate::providers::core::{relative, summarize};
 
-/// A plan step's status, however the agent spells it: `in_progress` (Claude, OpenCode),
-/// `inProgress` (Codex), `running` and `done` (Patchwork's own agent).
+/// A plan step's status, however the agent spells it.
+///
+/// Maps `in_progress` / `inProgress` / `running`, `completed` / `done` / `skipped`, and
+/// `failed` / `error` across Claude, Codex, OpenCode, Antigravity, and Patchwork's own agent.
 #[must_use]
 pub fn step_status(status: Option<&str>) -> StepStatus {
     match status {
         Some("in_progress" | "inProgress" | "running") => StepStatus::Running,
-        Some("completed" | "done") => StepStatus::Done,
+        Some("completed" | "done" | "skipped") => StepStatus::Done,
+        Some("failed" | "error") => StepStatus::Error,
         _ => StepStatus::Pending,
     }
 }

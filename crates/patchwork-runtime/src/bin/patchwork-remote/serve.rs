@@ -384,7 +384,9 @@ pub fn make_dir(path: &Path) -> Result<(), String> {
 
 /// Writes `bytes` to `path` through a file beside it, so a command never reads half a file.
 fn write(path: &Path, bytes: &[u8], program: bool) -> Result<(), String> {
-    let part = path.with_extension("patchwork-part");
+    let mut part = path.as_os_str().to_os_string();
+    part.push(format!(".patchwork-part.{}", std::process::id()));
+    let part = PathBuf::from(part);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -394,10 +396,13 @@ fn write(path: &Path, bytes: &[u8], program: bool) -> Result<(), String> {
     };
     #[cfg(not(unix))]
     let _ = program;
-    let mut file = options
+    let write_res = options
         .open(&part)
-        .map_err(|e| format!("Cannot write {}: {e}", part.display()))?;
-    file.write_all(bytes)
-        .map_err(|e| format!("Cannot write {}: {e}", part.display()))?;
-    std::fs::rename(&part, path).map_err(|e| format!("Cannot write {}: {e}", path.display()))
+        .and_then(|mut file| file.write_all(bytes))
+        .and_then(|()| std::fs::rename(&part, path));
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("Cannot write {}: {e}", path.display()));
+    }
+    Ok(())
 }

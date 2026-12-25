@@ -2,7 +2,7 @@ name: Release
 
 # Triggering a release (via `gh workflow run release.yml` or pushing a tag YY.M.N) runs:
 #
-#   notes  →  linux-app + linux-helpers → linux, windows, macos, android  →  publish
+#   notes  →  linux-app + linux-app-arm64 + linux-helpers → linux, linux-arm64, windows, macos, android  →  publish
 #
 # notes picks the next YY.M.N version when started by hand, writes the release notes and updates
 # the version for the builds. The platform builds run side by side. publish waits for all four,
@@ -468,6 +468,78 @@ jobs:
             Cargo.toml
           if-no-files-found: error
 
+  linux-app-arm64:
+    needs: notes
+    # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
+    if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
+    # The oldest Ubuntu ARM64 runner, so the binary links against glibc 2.35 and runs on newer
+    # distributions too.
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.notes.outputs.sha || github.sha }}
+
+      # The release's version and notes, from the notes job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.notes.outputs.version != ''
+        with:
+          name: notes
+
+      - name: Install the Linux packages
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: >-
+            clang libasound2-dev libdbus-1-dev libfontconfig-dev
+            libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: mold@3.0.0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-app-arm64
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Reset incomplete sherpa-onnx prebuilt cache
+        run: |
+          found=false
+          for lib in target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api.*; do
+            [ -f "$lib" ] && found=true && break
+          done
+          if [ "$found" = false ]; then
+            rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
+          fi
+
+      - name: Set the prerelease build version
+        if: needs.notes.outputs.prerelease != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.notes.outputs.prerelease }}
+        run: .github/scripts/set-version.sh "$VERSION"
+
+      - name: Build the Linux aarch64 app
+        run: cargo build --release -p patchwork
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-app-arm64
+          compression-level: 0
+          path: |
+            target/release/patchwork
+            Cargo.toml
+          if-no-files-found: error
+
   linux-helpers:
     needs: notes
     if: ${{ !failure() && !cancelled() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' }}
@@ -573,9 +645,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            target/appimagetool
+            target/appimagetool-x86_64
             target/runtime-x86_64
-          key: appimagetool-1.9.1-20251108
+          key: appimagetool-1.9.1-20251108-x86_64
 
       - name: Package Linux distributions
         run: |
@@ -596,7 +668,6 @@ jobs:
             target/release/Patchwork_amd64.deb
             target/release/Patchwork_x86_64.rpm
             target/release/Patchwork_x86_64.flatpak
-            target/release/PKGBUILD
             target/release/Patchwork.AppDir/usr/bin/patchwork-remote-*
           if-no-files-found: error
 
@@ -610,13 +681,81 @@ jobs:
             target/release/Patchwork.AppDir/usr/bin/patchwork-remote-*
           if-no-files-found: error
 
+  linux-arm64:
+    needs: [notes, linux-app-arm64, linux-helpers]
+    if: ${{ always() && needs.notes.outputs.skip != 'true' && inputs.mode != 'withdraw' && needs.linux-app-arm64.result == 'success' && needs.linux-helpers.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      # appimagetool is itself an AppImage; this lets it run without FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: 1
+      CHANNEL: ${{ needs.notes.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.notes.outputs.sha || github.sha }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-app-arm64
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-helpers
+          path: target/remote
+
+      - name: Install Linux packaging tools
+        if: needs.notes.outputs.channel == ''
+        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: rpm flatpak
+
+      - name: Cache AppImage tooling
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/appimagetool-aarch64
+            target/runtime-aarch64
+          key: appimagetool-1.9.1-20251108-aarch64
+
+      - name: Package Linux aarch64 distributions
+        run: |
+          .github/scripts/build.sh --package-only
+          if [ -n "$CHANNEL" ]; then
+            .github/scripts/package-linux.sh --archive-only
+          else
+            .github/scripts/package-linux.sh
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.notes.outputs.channel == ''
+        with:
+          name: release-linux-arm64
+          path: |
+            target/release/Patchwork_aarch64.AppImage
+            target/release/Patchwork_aarch64.tar.xz
+            target/release/Patchwork_arm64.deb
+            target/release/Patchwork_aarch64.rpm
+            target/release/Patchwork_aarch64.flatpak
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.notes.outputs.channel != ''
+        with:
+          name: release-linux-arm64
+          path: |
+            target/release/Patchwork_aarch64.AppImage
+            target/release/Patchwork_aarch64.tar.xz
+          if-no-files-found: error
+
   # A preview or nightly: signs the desktop builds and publishes them with a signed latest.json the
   # app's update check reads. A preview is its own prerelease, tagged YY.M.N-pre.K, and the fixed
   # `preview` release holds the channel's latest.json; a nightly replaces the files on the
   # `nightly` prerelease. Either way the channel's tag moves to the commit it built.
   prerelease:
-    if: always() && needs.notes.outputs.channel != '' && needs.notes.outputs.skip != 'true' && needs.linux.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.android.result == 'success'
-    needs: [notes, linux, macos, windows, android]
+    if: always() && needs.notes.outputs.channel != '' && needs.notes.outputs.skip != 'true' && needs.linux.result == 'success' && needs.linux-arm64.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.android.result == 'success'
+    needs: [notes, linux, linux-arm64, macos, windows, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -680,7 +819,7 @@ jobs:
           [ "$(echo "$helpers" | wc -l)" = 5 ] \
             || { echo "::error::Expected 5 SSH host helpers, found: $helpers"; exit 1; }
           assets='[]'
-          for name in Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg; do
+          for name in Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_aarch64.tar.xz Patchwork_aarch64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg; do
             sign "$name"
             assets=$(jq -c --arg name "$name" --rawfile sig "$name.minisig" \
               --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$release/$name" \
@@ -743,7 +882,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd release
-          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg Patchwork_android.apk)
+          files=(Patchwork_amd64.tar.xz Patchwork_amd64.AppImage Patchwork_aarch64.tar.xz Patchwork_aarch64.AppImage Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg Patchwork_android.apk)
           # Every build keeps its SSH host helpers and a latest.json listing them for good, so any copy
           # can fetch the helpers it was built with (helper in
           # crates/patchwork-services/src/lifecycle/updates/release.rs). A preview keeps them in its
@@ -1196,7 +1335,7 @@ jobs:
           gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main || true
 
   publish:
-    needs: [notes, linux, windows, macos, android]
+    needs: [notes, linux, linux-arm64, windows, macos, android]
     # Only a release publishes here; a preview or nightly publishes in prerelease.
     if: needs.notes.outputs.channel == ''
     runs-on: ubuntu-24.04
@@ -1269,11 +1408,17 @@ jobs:
           cd release
           find . -mindepth 2 -type f -name "patchwork-remote-*" -exec mv {} . \;
           find . -mindepth 1 -type d -exec rm -rf {} +
+          package_version=${VERSION/-/\~}
+          sed \
+            -e "s/@VERSION@/$package_version/" \
+            -e "s/@SHA256_X86_64@/$(sha256sum < Patchwork_amd64.tar.xz | cut -d' ' -f1)/" \
+            -e "s/@SHA256_AARCH64@/$(sha256sum < Patchwork_aarch64.tar.xz | cut -d' ' -f1)/" \
+            ../packaging/PKGBUILD.in > PKGBUILD
           helpers=$(ls patchwork-remote-*)
           [ "$(echo "$helpers" | wc -l)" = 5 ] \
             || { echo "::error::Expected 5 SSH host helpers, found: $helpers"; exit 1; }
           assets='[]'
-          for name in Patchwork_amd64.AppImage Patchwork_amd64.tar.xz Patchwork_amd64.deb Patchwork_x86_64.rpm Patchwork_x86_64.flatpak PKGBUILD Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg Patchwork_android.apk; do
+          for name in Patchwork_amd64.AppImage Patchwork_amd64.tar.xz Patchwork_amd64.deb Patchwork_x86_64.rpm Patchwork_x86_64.flatpak Patchwork_aarch64.AppImage Patchwork_aarch64.tar.xz Patchwork_arm64.deb Patchwork_aarch64.rpm Patchwork_aarch64.flatpak PKGBUILD Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg Patchwork_android.apk; do
             sign "$name"
             code=null
             [ "$name" != Patchwork_android.apk ] || code=$ANDROID_VERSION_CODE
@@ -1300,7 +1445,9 @@ jobs:
           sign latest.json
           LC_ALL=C sha256sum \
             Patchwork_amd64.AppImage Patchwork_amd64.tar.xz Patchwork_amd64.deb \
-            Patchwork_x86_64.rpm Patchwork_x86_64.flatpak PKGBUILD \
+            Patchwork_x86_64.rpm Patchwork_x86_64.flatpak \
+            Patchwork_aarch64.AppImage Patchwork_aarch64.tar.xz Patchwork_arm64.deb \
+            Patchwork_aarch64.rpm Patchwork_aarch64.flatpak PKGBUILD \
             Patchwork_x64.exe Patchwork_x64.msi Patchwork_aarch64.dmg \
             Patchwork_android.apk patchwork-remote-* \
             > SHA256SUMS.txt
@@ -1451,6 +1598,11 @@ jobs:
             release/Patchwork_amd64.deb
             release/Patchwork_x86_64.rpm
             release/Patchwork_x86_64.flatpak
+            release/Patchwork_aarch64.AppImage
+            release/Patchwork_aarch64.tar.xz
+            release/Patchwork_arm64.deb
+            release/Patchwork_aarch64.rpm
+            release/Patchwork_aarch64.flatpak
             release/PKGBUILD
             release/Patchwork_x64.exe
             release/Patchwork_x64.msi
@@ -1511,7 +1663,7 @@ jobs:
           exit 1
 
   prune-caches:
-    needs: [linux-app, linux-helpers, windows, macos, android]
+    needs: [linux-app, linux-app-arm64, linux-helpers, windows, macos, android]
     if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'withdraw'
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -130,14 +130,15 @@ impl Workspace {
             .detach();
         cx.observe(&GitModel::entity(cx), |_, _, cx| cx.notify())
             .detach();
+        let dock = place::new_panel(Arc::clone(&core), &settings, window, cx);
         let status_region = cx.new(|cx| {
             Region::new(
                 &entity,
                 |w, window, cx| w.status_bar(window, cx).into_any_element(),
                 cx,
             )
+            .watching(&dock, cx)
         });
-        let dock = place::new_panel(Arc::clone(&core), &settings, window, cx);
         let themed_project = settings.window.active_project_id.clone();
         let credentials = cx.new(|_| crate::dialogs::credential::CredentialDialog::default());
         cx.subscribe_in(

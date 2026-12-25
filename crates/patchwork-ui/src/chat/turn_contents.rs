@@ -90,12 +90,13 @@ fn is_unsaid_message(call: &ToolCall) -> bool {
 }
 
 /// Calls that keep a plan the composer already shows, so the turn does not repeat it.
-const HIDDEN_TOOLS: [&str; 5] = [
+const HIDDEN_TOOLS: [&str; 6] = [
     "TodoWrite",
     "TaskCreate",
     "TaskUpdate",
     "TaskList",
     "TaskGet",
+    "update_steps",
 ];
 
 /// The most parts whose calls are each looked up from the end of the reply's list.

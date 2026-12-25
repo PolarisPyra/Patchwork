@@ -60,6 +60,10 @@ pub struct Device {
     pub about: DeviceAbout,
     /// Its last advertised wire capability version range and feature bitmask.
     pub capabilities: Option<Capabilities>,
+    /// Display name of the network this device paired over, such as `Tailscale` or `Ethernet`.
+    pub network: Option<String>,
+    /// Normalized base URL this device paired over, such as `http://100.127.127.68:7703`.
+    pub network_url: Option<String>,
 }
 
 /// A paired device as stored: with a short hint of its token so two devices with the same name
@@ -71,5 +75,12 @@ pub struct PairedDevice {
     pub token_hint: String,
 }
 
-/// What a pairing code grants: the scopes, and the name it was made with, when it was given one.
-pub type CodeGrant = (Vec<String>, Option<String>);
+/// What a pairing code grants: its scopes, the name it was made with, and the network it was
+/// created for, when known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeGrant {
+    pub scopes: Vec<String>,
+    pub name: Option<String>,
+    pub network: Option<String>,
+    pub network_url: Option<String>,
+}

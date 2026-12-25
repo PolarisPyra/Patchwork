@@ -31,13 +31,34 @@ use patchwork_protocol::pushes::Push;
 
 use listener::NEARBY_PORTS;
 pub use listener::{DEFAULT_PORT, Options};
-pub use rpc::{CodeGrant, Touched};
+pub use rpc::Touched;
 
-pub use crate::core::persistence::{Device, PairedDevice};
+pub use crate::core::persistence::{CodeGrant, Device, PairedDevice};
 use crate::core::Core;
 use crate::core::events::Signal;
 use crate::core::persistence::Store;
 use crate::platform::Error;
+
+/// Sentinel prefix for interface identifiers persisted when the user pairs via a custom base URL.
+pub const CUSTOM_PAIR_INTERFACE_ID: &str = "custom";
+
+/// Builds the stable interface identifier for a saved custom pairing base URL.
+#[must_use]
+pub fn custom_interface_id(url: &str) -> String {
+    format!("{CUSTOM_PAIR_INTERFACE_ID}:{url}")
+}
+
+/// One reachable network interface and the URL devices use to reach the server on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkAddress {
+    /// Stable interface identifier for remembering the user's pick (e.g. `tailscale0`, `en0`, or
+    /// the Windows adapter name).
+    pub id: String,
+    /// Human-readable display label, such as `Wi-Fi`, `Ethernet`, `Tailscale`, or `WireGuard`.
+    pub name: String,
+    /// The base URL on this interface, such as `http://100.127.127.68:7703`.
+    pub url: String,
+}
 
 /// Status and connection details for a running RPC server.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -46,6 +67,13 @@ pub struct ServerInfo {
     pub address: String,
     /// The addresses other devices on the network reach it at; empty while network access is off.
     pub urls: Vec<String>,
+    /// Named network interfaces matching [`Self::urls`], ordered with the default route first.
+    pub interfaces: Vec<NetworkAddress>,
+    /// The last interface identifier chosen for pairing, or a custom identifier from
+    /// [`custom_interface_id`].
+    pub preferred_interface: Option<String>,
+    /// Saved custom pairing base URLs (such as Tailscale `MagicDNS` or reverse-proxy URLs).
+    pub custom_urls: Vec<String>,
     /// The token every admin connection must carry.
     pub token: String,
     /// Whether devices on the network may connect (the saved setting).
@@ -54,6 +82,27 @@ pub struct ServerInfo {
     pub restart_needed: bool,
     /// Why the server is not running, when it is not.
     pub error: Option<String>,
+}
+
+/// Builds the one-step pairing URL for `code` on `base_url`.
+#[must_use]
+pub fn pair_link_for(base_url: &str, code: &str) -> String {
+    format!("{}/pair?code={code}", base_url.trim_end_matches('/'))
+}
+
+/// Validates and normalizes a user-supplied custom pairing base URL. Accepts `http://` or
+/// `https://` URLs with a host and strips any trailing slash.
+#[must_use]
+pub fn normalize_custom_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+        return None;
+    }
+    Some(trimmed.trim_end_matches('/').to_string())
 }
 
 /// A pairing code a new device types or scans.
@@ -114,6 +163,15 @@ const WEB_DIR_VAR: &str = "PATCHWORK_WEB_DIR";
 /// it could not be had.
 const FALLBACK_PORT_KEY: &str = "server-fallback-port";
 
+/// The last network interface identifier chosen in Settings → Devices for pairing.
+const PAIR_INTERFACE_KEY: &str = "server-pair-interface";
+
+/// Legacy single saved custom pairing base URL key, read as a fallback if the list key is absent.
+const PAIR_CUSTOM_URL_KEY: &str = "server-pair-custom-url";
+
+/// Saved list of custom pairing base URLs (JSON array of strings).
+const PAIR_CUSTOM_URLS_KEY: &str = "server-pair-custom-urls";
+
 /// What a local client is handed each push with: one that runs in this process, without a
 /// socket between it and the core.
 pub type PushSink = Box<dyn Fn(&Push) + Send + Sync>;
@@ -144,8 +202,8 @@ impl Server {
         self.listener.info(saved_network, owns_data)
     }
 
-    fn pair_link(&self, code: &str) -> String {
-        self.listener.pair_link(code)
+    fn pair_link(&self, code: &str, base_url: Option<&str>) -> String {
+        self.listener.pair_link(code, base_url)
     }
 
     fn revoke(&self, store: &Store, id: &str) -> Result<(), Error> {
@@ -247,27 +305,139 @@ impl Core {
     /// The running server's addresses and token.
     #[must_use]
     pub fn server_info(&self) -> ServerInfo {
-        SERVER.info(
+        let mut info = SERVER.info(
             self.store().settings().devices_on_network,
             self.store().owns_data(),
-        )
+        );
+        info.preferred_interface = self
+            .store()
+            .state(PAIR_INTERFACE_KEY)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        info.custom_urls = self.load_pair_custom_urls();
+        // Migrate the legacy single-custom sentinel if present.
+        if info.preferred_interface.as_deref() == Some(CUSTOM_PAIR_INTERFACE_ID)
+            && let Some(first) = info.custom_urls.first()
+        {
+            info.preferred_interface = Some(custom_interface_id(first));
+        }
+        info
     }
 
-    /// Makes a pairing code that lasts five minutes.
+    pub(crate) fn load_pair_custom_urls(&self) -> Vec<String> {
+        let mut urls = Vec::new();
+        let raw = self.store().state(PAIR_CUSTOM_URLS_KEY);
+        if let Some(json) = raw
+            && let Ok(parsed) = serde_json::from_str::<Vec<String>>(&json)
+        {
+            for entry in parsed {
+                if let Some(norm) = normalize_custom_url(&entry)
+                    && !urls.contains(&norm)
+                {
+                    urls.push(norm);
+                }
+            }
+            return urls;
+        }
+        if let Some(legacy) = self.store().state(PAIR_CUSTOM_URL_KEY)
+            && let Some(norm) = normalize_custom_url(&legacy)
+        {
+            urls.push(norm);
+        }
+        urls
+    }
+
+    /// Remembers the network interface identifier (or a [`custom_interface_id`]) picked for
+    /// pairing in Settings → Devices.
+    ///
+    /// # Errors
+    /// When the state cannot be written.
+    pub fn set_pair_interface(&self, id: &str) -> Result<(), Error> {
+        self.store().set_state(PAIR_INTERFACE_KEY, id.trim())
+    }
+
+    /// Saves the custom pairing base URLs entered in Settings → Devices.
+    ///
+    /// # Errors
+    /// When the state cannot be written.
+    pub fn set_pair_custom_urls(&self, urls: &[String]) -> Result<(), Error> {
+        let mut clean = Vec::new();
+        for entry in urls {
+            if let Some(norm) = normalize_custom_url(entry)
+                && !clean.contains(&norm)
+            {
+                clean.push(norm);
+            }
+        }
+        let encoded = serde_json::to_string(&clean).unwrap_or_else(|_| "[]".into());
+        self.store().set_state(PAIR_CUSTOM_URLS_KEY, &encoded)
+    }
+
+    /// Makes a pairing code that lasts five minutes, using the server's preferred network URL.
     ///
     /// # Errors
     /// When the code cannot be saved.
     pub fn pair_start(&self, name: Option<&str>) -> Result<PairCode, Error> {
+        self.pair_start_for(name, None)
+    }
+
+    /// Makes a pairing code that lasts five minutes, pointing its pairing link at `base_url` when
+    /// provided (for example, a VPN or Tailscale interface chosen by the user).
+    ///
+    /// # Errors
+    /// When the code cannot be saved.
+    pub fn pair_start_for(
+        &self,
+        name: Option<&str>,
+        base_url: Option<&str>,
+    ) -> Result<PairCode, Error> {
         // A device paired from the app can use it as the window does, but not pair others.
         let scopes = [scopes::READ, scopes::WRITE, scopes::TERMINAL]
             .map(String::from)
             .to_vec();
-        let made = pairing::start(self.store(), scopes, name, now_ms())?;
+        let resolved = base_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|url| self.resolve_network_for_url(url));
+        let made = pairing::start(
+            self.store(),
+            scopes,
+            name,
+            resolved.as_ref().map(|(n, u)| (n.as_str(), u.as_str())),
+            now_ms(),
+        )?;
         Ok(PairCode {
-            link: SERVER.pair_link(&made.code),
+            link: SERVER.pair_link(&made.code, base_url),
             code: made.code,
             expires_at_ms: made.expires_at_ms,
         })
+    }
+
+    /// Updates the fallback network name and URL recorded on an active pairing code when the user
+    /// switches networks in Settings → Devices while the code is still live.
+    ///
+    /// # Errors
+    /// When the database cannot be written.
+    pub fn set_pair_code_network(&self, code: &str, base_url: &str) -> Result<(), Error> {
+        let (net_name, net_url) = self.resolve_network_for_url(base_url);
+        self.store()
+            .set_pair_code_network(code, Some(&net_name), Some(&net_url))
+    }
+
+    fn resolve_network_for_url(&self, base_url: &str) -> (String, String) {
+        let clean = base_url.trim().trim_end_matches('/');
+        let info = SERVER.info(
+            self.store().settings().devices_on_network,
+            self.store().owns_data(),
+        );
+        if let Some(iface) = info
+            .interfaces
+            .iter()
+            .find(|iface| iface.url.trim_end_matches('/').eq_ignore_ascii_case(clean))
+        {
+            return (iface.name.clone(), iface.url.clone());
+        }
+        ("Custom".into(), clean.to_string())
     }
 
     /// The paired devices, newest first.

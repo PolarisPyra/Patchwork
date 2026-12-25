@@ -41,6 +41,12 @@ const MOST_UNANSWERED: u8 = 2;
 /// start each time, while one whose network came back gets them again.
 const RETRY: Duration = Duration::from_secs(60);
 
+/// How long a session waits for the initial `Ping` reply when starting up.
+const PING_LIMIT: Duration = Duration::from_secs(30);
+
+/// Maximum leading non-JSON lines skipped during session startup (for noisy shell profiles).
+const MAX_BANNER_LINES: usize = 64;
+
 /// How long a session may take over one [`super::op`] answer. A helper stuck on the host, on a
 /// folder that no longer answers for one, is ended then, and the request goes to a helper of
 /// its own.
@@ -118,15 +124,33 @@ impl Session {
             replies,
         };
         // A helper that cannot start, gone from the host or refused there, ends without a word.
-        // Found out now, the request that opened the session can still go elsewhere, as it was
-        // never sent.
+        // Drain any leading login-shell banner lines until the helper's valid Ping reply arrives,
+        // so subsequent requests stay in sync even on hosts with noisy shell startup scripts.
         let ping = serde_json::to_vec(&super::op::Request::Ping).map_err(|e| e.to_string())?;
-        match session.exchange(&ping, ANSWER_LIMIT) {
-            Asked::Reply(_) => Ok(session),
-            Asked::Unsent | Asked::Lost => {
-                Err(format!("Patchwork's helper on {host} did not answer").into())
+        let wrote = session
+            .stdin
+            .write_all(&ping)
+            .and_then(|()| session.stdin.write_all(b"\n"))
+            .and_then(|()| session.stdin.flush());
+        if wrote.is_err() {
+            return Err(format!("Patchwork's helper on {host} did not answer").into());
+        }
+        let deadline = Instant::now() + PING_LIMIT;
+        for _ in 0..=MAX_BANNER_LINES {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let Ok(line) = session.replies.recv_timeout(remaining) else {
+                break;
+            };
+            if matches!(
+                serde_json::from_slice::<super::op::Reply>(&line),
+                Ok(super::op::Reply::Done(_))
+            ) {
+                return Ok(session);
             }
         }
+        Err(format!("Patchwork's helper on {host} did not answer").into())
     }
 
     /// Whether the helper is still running.

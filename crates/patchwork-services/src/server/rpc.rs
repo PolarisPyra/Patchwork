@@ -20,8 +20,6 @@ use super::{PairedDevice, now_ms, pairing, scopes, sends};
 /// request without a token may call: a device has no token until it has called it.
 pub(crate) const CLAIM: &str = "auth.pair.claim";
 
-pub type CodeGrant = (Vec<String>, Option<String>);
-
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Touched {
     pub chat_id: String,
@@ -100,6 +98,7 @@ pub(crate) fn caller(
     store: &Store,
     token: Option<&str>,
     peer: Option<Capabilities>,
+    network: Option<(&str, &str)>,
 ) -> Result<Option<Caller>, Error> {
     let Some(token) = token else {
         return Ok(None);
@@ -124,6 +123,17 @@ pub(crate) fn caller(
     {
         log::warn!(error:% = e; "could not store device capabilities: {{error}}");
     }
+    if let Some((net_name, net_url)) = network {
+        let should_update = paired.device.network_url.is_none()
+            || (paired.device.network_url.as_deref() == Some(net_url)
+                && paired.device.network.as_deref() != Some(net_name));
+        if should_update
+            && let Err(e) =
+                store.set_device_network(&paired.device.id, Some(net_name), Some(net_url))
+        {
+            log::warn!(error:% = e; "could not store device network: {{error}}");
+        }
+    }
     Ok(Some(Caller::Device {
         id: paired.device.id,
         scopes: paired.device.scopes,
@@ -141,6 +151,7 @@ pub(crate) fn claim(
     store: &Store,
     from: IpAddr,
     peer: Option<Capabilities>,
+    network: Option<(String, String)>,
     params: &Value,
 ) -> Result<Value, Error> {
     let (token, paired) = pairing::claim(
@@ -153,6 +164,7 @@ pub(crate) fn claim(
             platform: params["platform"].as_str().unwrap_or_default(),
             about: about(params),
             capabilities: peer,
+            network,
         },
         now_ms(),
     )?;
@@ -217,7 +229,7 @@ pub(crate) fn dispatch(
                 Some(list) => serde_json::from_value(list.clone())
                     .map_err(|e| format!("Bad params for {method}: {e}"))?,
             };
-            let made = pairing::start(store, scopes, params["name"].as_str(), now_ms())?;
+            let made = pairing::start(store, scopes, params["name"].as_str(), None, now_ms())?;
             value(&PairingCode {
                 code: made.code,
                 expires_at: made.expires_at_ms,
@@ -398,6 +410,8 @@ fn device(paired: &PairedDevice) -> Device {
         token_hint: paired.token_hint.clone(),
         about: d.about.clone(),
         capabilities: d.capabilities,
+        network: d.network.clone(),
+        network_url: d.network_url.clone(),
     }
 }
 

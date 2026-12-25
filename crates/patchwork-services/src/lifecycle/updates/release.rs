@@ -110,9 +110,23 @@ const MAX_DOWNLOAD: u64 = 2 << 30;
 
 fn is_own_asset(name: &str) -> bool {
     let kind = super::install::asset_kind();
-    Path::new(name)
+    let path = Path::new(name);
+    if !path
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(kind))
+    {
+        return false;
+    }
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match std::env::consts::ARCH {
+        "x86_64" => stem.ends_with("_amd64") || stem.ends_with("_x86_64") || stem.ends_with("_x64"),
+        "aarch64" => stem.ends_with("_aarch64") || stem.ends_with("_arm64"),
+        _ => false,
+    }
 }
 
 /// `26.11.32`, `26.12.0-pre.2` or `26.12.0-nightly.20261218.560`, ordered the way semver orders
@@ -330,6 +344,44 @@ impl Download<'_> {
 
 /// The most bytes a helper download may have.
 const MAX_HELPER: u64 = 64 << 20;
+const HELPER_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const HELPER_BODY_TIMEOUT: Duration = Duration::from_secs(60);
+const HELPER_ATTEMPTS: u32 = 3;
+
+fn helper_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(HELPER_CONNECT_TIMEOUT))
+        .timeout_recv_body(Some(HELPER_BODY_TIMEOUT))
+        .timeout_global(Some(DOWNLOAD_TIMEOUT))
+        .user_agent(format!("Patchwork/{}", crate::platform::VERSION))
+        .build()
+        .into()
+}
+
+fn fetch_helper_bytes(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, ureq::Error> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let result = agent
+            .get(url)
+            .call()
+            .and_then(|mut response| response.body_mut().with_config().limit(limit).read_to_vec());
+        match result {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) if attempt < HELPER_ATTEMPTS && is_retryable(&err) => {
+                std::thread::sleep(Duration::from_secs(u64::from(attempt)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn is_retryable(err: &ureq::Error) -> bool {
+    match err {
+        ureq::Error::StatusCode(code) => *code == 429 || (500..=599).contains(code),
+        _ => true,
+    }
+}
 
 /// The helper `name` from this version's release, checked against the checksum and signature
 /// that release's signed latest.json gives for it. Blocks.
@@ -348,27 +400,36 @@ const MAX_HELPER: u64 = 64 << 20;
 /// signature does not match, or it holds another version's helpers.
 pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
     let version = crate::platform::VERSION.trim_start_matches('v');
-    let (release, prefix) = helper_files(version);
-    let release = format!("https://github.com/PolarisPyra/Patchwork/releases/download/{release}");
-    let agent = agent(DOWNLOAD_TIMEOUT);
-    let fetch = |url: &str, limit: u64| {
-        agent
-            .get(url)
-            .call()
-            .map_err(|e| format!("Could not download {name}: {e}"))?
-            .body_mut()
-            .with_config()
-            .limit(limit)
-            .read_to_vec()
-            .map_err(|e| format!("Could not download {name}: {e}"))
-    };
-    let manifest = fetch(&format!("{release}/{prefix}latest.json"), MAX_MANIFEST)?;
-    let signed = fetch(
-        &format!("{release}/{prefix}latest.json.minisig"),
+    let (release_tag, prefix) = helper_files(version);
+    let exact_base =
+        format!("https://github.com/PolarisPyra/Patchwork/releases/download/{release_tag}");
+    let agent = helper_agent();
+    let (base, prefix, strict_version, manifest) = match fetch_helper_bytes(
+        &agent,
+        &format!("{exact_base}/{prefix}latest.json"),
         MAX_MANIFEST,
-    )?;
+    ) {
+        Ok(manifest) => (exact_base, prefix, true, manifest),
+        // Dev builds may carry an unreleased version in Cargo.toml; fall back to the latest
+        // signed release so remote SSH connections still work out of the box.
+        Err(ureq::Error::StatusCode(404)) if cfg!(debug_assertions) => {
+            let latest_base =
+                "https://github.com/PolarisPyra/Patchwork/releases/latest/download".to_string();
+            let manifest =
+                fetch_helper_bytes(&agent, &format!("{latest_base}/latest.json"), MAX_MANIFEST)
+                    .map_err(|e| format!("Could not download {name}: {e}"))?;
+            (latest_base, String::new(), false, manifest)
+        }
+        Err(e) => return Err(format!("Could not download {name}: {e}").into()),
+    };
+    let signed = fetch_helper_bytes(
+        &agent,
+        &format!("{base}/{prefix}latest.json.minisig"),
+        MAX_MANIFEST,
+    )
+    .map_err(|e| format!("Could not download {name}: {e}"))?;
     let described = read_signed(&manifest, &String::from_utf8_lossy(&signed), SIGNING_KEY)?;
-    if described.version() != version {
+    if strict_version && described.version() != version {
         return Err(format!(
             "The release holds {name} for {}, not {version}. Update Patchwork to get it.",
             described.version()
@@ -386,7 +447,8 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
         .ok_or_else(|| format!("The release does not publish {name}'s signature"))?;
     let signature = Signature::decode(signature)
         .map_err(|e| format!("{name} has an unreadable signature: {e}"))?;
-    let bytes = fetch(&format!("{release}/{prefix}{name}"), MAX_HELPER)?;
+    let bytes = fetch_helper_bytes(&agent, &format!("{base}/{prefix}{name}"), MAX_HELPER)
+        .map_err(|e| format!("Could not download {name}: {e}"))?;
     if let Some(sha256) = asset
         .digest
         .as_deref()
