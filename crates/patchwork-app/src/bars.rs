@@ -14,6 +14,7 @@ use gpui::{
 use patchwork_services::platform::machine::device::Kind;
 
 use crate::nav::{Page, View};
+use crate::sidebar::RowStatus;
 
 use crate::window::Workspace;
 use quilt::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -384,24 +385,51 @@ impl Workspace {
         });
     }
 
+    /// Live chats or tasks on the picked machine that have an unread finished reply.
+    fn ready_chat_count(&self, cx: &App) -> usize {
+        let state = AppState::get(cx);
+        let host = self.machine_host(cx);
+        state
+            .chats
+            .iter()
+            .filter(|th| {
+                th.archived_at.is_none()
+                    && th.parent.is_none()
+                    && th.project_id.as_deref().map_or(host.is_none(), |id| {
+                        state
+                            .settings
+                            .projects
+                            .iter()
+                            .any(|p| p.id == id && p.host() == host.as_deref())
+                    })
+                    && RowStatus::of(th, self.is_chat_visible(&th.id)) == RowStatus::Unread
+            })
+            .count()
+    }
+
     pub(crate) fn activity_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
+        let changes_count = GitModel::read(cx).changes.len();
+        let ready_count = self.ready_chat_count(cx);
         let entry = |view: View,
                      label: &'static str,
                      name: IconName,
                      motion: &'static str,
                      cx: &mut Context<Self>| {
             let active = self.page == Page::Chats && self.sidebar_view() == Some(view);
-            let count = GitModel::read(cx).changes.len();
-            let has_changes = view == View::Changes && count > 0;
+            let has_changes = view == View::Changes && changes_count > 0;
+            let has_ready = view == View::Tasks && ready_count > 0;
             let aria = if has_changes {
-                format!("{label}, {count} changes")
+                format!("{label}, {changes_count} changes")
+            } else if has_ready {
+                format!("{label}, {ready_count} ready")
             } else {
                 label.to_string()
             };
             activity_button(label, aria, &t, active, cx)
                 .toggled(active)
                 .when(has_changes, |btn| btn.text_color(t.warning))
+                .when(has_ready, |btn| btn.text_color(t.success))
                 .child(self.bar_icon(motion, name, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.play_bar_motion(motion, name, cx);
@@ -411,7 +439,7 @@ impl Workspace {
                     } else {
                         Some(view)
                     };
-                    this.page = Page::Chats;
+                    this.show_chats_page(cx);
                     this.peeking = false;
                     cx.notify();
                 }))
@@ -532,7 +560,7 @@ impl Workspace {
                 if open {
                     this.close_panel(window, cx);
                 } else {
-                    this.page = Page::Chats;
+                    this.show_chats_page(cx);
                     this.open_panel(crate::dock::DockTab::Terminal, cx);
                     this.dock.update(cx, |p, cx| p.focus_terminal(window, cx));
                 }

@@ -136,6 +136,10 @@ impl PaneChat {
     pub fn chat_id(&self) -> Option<&str> {
         self.chat.as_ref().map(|c| c.id.as_str())
     }
+
+    pub(crate) fn chat_mut(&mut self) -> Option<&mut Chat> {
+        self.chat.as_mut()
+    }
 }
 
 impl Workspace {

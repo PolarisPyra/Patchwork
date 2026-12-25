@@ -388,7 +388,7 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::ShowTasks, _, cx| {
                 this.view = Some(View::Tasks);
-                this.page = Page::Chats;
+                this.show_chats_page(cx);
                 this.peeking = false;
                 cx.notify();
             }),
@@ -396,7 +396,7 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::ShowChanges, _, cx| {
                 this.view = Some(View::Changes);
-                this.page = Page::Chats;
+                this.show_chats_page(cx);
                 this.peeking = false;
                 cx.notify();
             }),
@@ -404,7 +404,7 @@ pub(super) fn window_keys(root: Stateful<Div>, cx: &mut Context<Workspace>) -> S
         .on_action(
             cx.listener(|this, _: &patchwork_ui::actions::ShowArchived, _, cx| {
                 this.view = Some(View::Archived);
-                this.page = Page::Chats;
+                this.show_chats_page(cx);
                 this.peeking = false;
                 cx.notify();
             }),
