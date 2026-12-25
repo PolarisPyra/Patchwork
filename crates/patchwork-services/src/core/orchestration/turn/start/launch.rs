@@ -331,7 +331,7 @@ impl Runner {
             Vec::new()
         };
         let vision_model = settings.vision.clone();
-        let unlimited_steps = settings.unlimited_steps;
+        let step_limit = settings.turn_step_limit;
         let token_limit = settings.turn_token_limit;
         let reply_idle_minutes = settings.reply_idle_minutes;
         let spec = TurnSpec {
@@ -349,7 +349,7 @@ impl Runner {
             mode,
             effort: effort.as_deref(),
             compact_window,
-            unlimited_steps,
+            step_limit,
             token_limit,
             reply_idle_minutes,
             attachments: &attachments,
@@ -604,7 +604,7 @@ impl Runner {
             effort,
             settings: Arc::clone(&settings),
             compact_window: Arc::clone(&compact_window),
-            unlimited_steps,
+            step_limit,
             token_limit,
             reply_idle_minutes,
             attachments,

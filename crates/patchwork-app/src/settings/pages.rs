@@ -45,7 +45,7 @@ pub(super) const PAGES: &[Page] = &[
             "Enter steers a running reply",
             "Granular chats",
             "Agents can start and message chats",
-            "Stop agent after 200 tool steps",
+            "Tool step limit",
             "Token limit per turn",
             "Reply idle timeout",
             "Resume interrupted replies at launch",

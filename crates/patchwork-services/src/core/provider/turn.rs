@@ -32,8 +32,8 @@ pub struct TurnSpec<'a> {
     pub effort: Option<&'a str>,
     /// The context size at which the agent compacts mid-task; 0 leaves it to the agent.
     pub compact_window: u64,
-    /// Patchwork's own agent runs without a limit on its steps of tool calls.
-    pub unlimited_steps: bool,
+    /// Steps of tool calls Patchwork's own agent may take on the turn; 0 sets no limit.
+    pub step_limit: u32,
     /// Tokens Patchwork's own agent may spend on the turn; 0 sets no limit.
     pub token_limit: u64,
     pub reply_idle_minutes: u32,
