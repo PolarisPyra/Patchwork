@@ -49,6 +49,7 @@ impl Composer {
         &mut self,
         queued: &[Queued],
         working: bool,
+        compacting: bool,
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -60,7 +61,8 @@ impl Composer {
             self.queue_edit = None;
         }
         (!queued.is_empty()).then(|| {
-            queued_body(queued, working, self.queue_edit.as_ref(), t, cx).into_any_element()
+            queued_body(queued, working, compacting, self.queue_edit.as_ref(), t, cx)
+                .into_any_element()
         })
     }
 
@@ -186,6 +188,7 @@ impl Composer {
 fn queued_body(
     queued: &[Queued],
     working: bool,
+    compacting: bool,
     editing: Option<&QueueEdit>,
     t: &Theme,
     cx: &mut Context<Composer>,
@@ -194,10 +197,11 @@ fn queued_body(
         .iter()
         .map(|m| match editing.filter(|edit| edit.id == m.id) {
             Some(edit) => editing_row(edit, t, cx),
-            None => queued_row(m, working, t, cx),
+            // Nothing steers the agent while it compacts.
+            None => queued_row(m, working && !compacting, t, cx),
         })
         .collect();
-    let send = (!working && editing.is_none()).then(|| {
+    let send = (!working && !compacting && editing.is_none()).then(|| {
         div().flex().justify_end().child(
             patchwork_ui::button("queue-send")
                 .ghost()

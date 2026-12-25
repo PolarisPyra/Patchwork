@@ -150,6 +150,8 @@ impl Composer {
                     .collect()
             })
             .unwrap_or_default();
+        let compacting =
+            chat.is_some_and(patchwork_client::local::core::chats::Chat::is_compacting);
         let turn_plan = chat.and_then(TurnPlan::of);
         let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
         let (task_button, checklist) = self.plan_parts(turn_plan, &t, cx);
@@ -174,7 +176,7 @@ impl Composer {
             tight: width.is_tight(),
             compact_layout: composer_compact,
         };
-        let queued = self.queued_list(&queued, working, &t, cx);
+        let queued = self.queued_list(&queued, working, compacting, &t, cx);
         let editor = self.editor.read(cx);
         let empty = editor.content.trim().is_empty() && self.attachments.is_empty();
         let draft_words = editor.content.split_whitespace().count();

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ApprovalStatus, Chat, Message, MessageStatus, Role, StepStatus};
+use super::{ApprovalStatus, Chat, Message, MessageStatus, Part, Role, StepStatus};
 
 /// Whether a chat is working, failed or waiting for the person, as clients show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +138,38 @@ impl Chat {
     #[must_use]
     pub fn is_busy(&self) -> bool {
         self.is_replying() || self.live_background() > 0
+    }
+
+    /// Whether the agent is compacting its context: a `/compact` waits on its reply or that
+    /// reply is still being written, or the running reply stopped to compact partway through.
+    /// Nothing more can be sent to the agent until it is done.
+    #[must_use]
+    pub fn is_compacting(&self) -> bool {
+        let compacts =
+            |m: &Message| m.role == Role::User && crate::provider::is_compact_command(&m.text);
+        let mut sent = self.messages.iter().map(Arc::as_ref).filter(|m| !m.queued);
+        let Some(last) = sent.next_back() else {
+            return false;
+        };
+        if compacts(last) {
+            return self.is_busy();
+        }
+        if !last.is_streaming() {
+            return false;
+        }
+        let compaction = last
+            .parts
+            .iter()
+            .rposition(|p| matches!(p, Part::Compaction { .. }));
+        match compaction {
+            // Compacting partway through the reply, with nothing after it yet.
+            Some(at) => {
+                at + 1 == last.parts.len()
+                    && matches!(last.parts[at], Part::Compaction { done: false, .. })
+            }
+            // The whole reply to a `/compact` is the compaction.
+            None => sent.next_back().is_some_and(compacts),
+        }
     }
 
     /// How many tasks the chat's replies started still run.
