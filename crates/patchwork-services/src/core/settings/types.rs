@@ -144,9 +144,13 @@ pub struct Settings {
     /// Phones and other computers on the network may connect to the server inside the app. Off,
     /// it listens on this computer alone. Read when the app starts, so a change waits for a restart.
     pub devices_on_network: bool,
-    /// Patchwork's own agent carries on calling tools for as long as it takes, instead of stopping
-    /// after a set number of steps for the user to carry it on.
-    pub unlimited_steps: bool,
+    /// Legacy flag from earlier versions (`false` meant a 200-step cap); migrated once into
+    /// [`Self::turn_step_limit`] by [`Self::upgrade`] and no longer written.
+    #[serde(skip_serializing)]
+    pub(crate) unlimited_steps: bool,
+    /// Steps of tool calls a turn of Patchwork's own agent may take before stopping for the user
+    /// to carry it on; 0 sets no limit.
+    pub turn_step_limit: u32,
     /// Tokens a turn of Patchwork's own agent may send and receive before it stops for the user to
     /// carry it on; 0 sets no limit.
     pub turn_token_limit: u64,
@@ -231,6 +235,7 @@ impl Default for Settings {
             allow_concurrent_agents: false,
             devices_on_network: false,
             unlimited_steps: true,
+            turn_step_limit: 0,
             turn_token_limit: 0,
             reply_idle_minutes: 0,
             resume_at_launch: ResumeAtLaunch::default(),
@@ -314,6 +319,14 @@ impl Settings {
             if !self.voice.enabled && existing_voice_packs_on_disk() {
                 self.voice.enabled = true;
             }
+        }
+        // Earlier versions stored a boolean `unlimitedSteps` (`false` meant a 200-step limit).
+        // Carry that opt-in cap into `turn_step_limit` (nearest preset) once, then forget it.
+        if !self.unlimited_steps {
+            if self.turn_step_limit == 0 {
+                self.turn_step_limit = 256;
+            }
+            self.unlimited_steps = true;
         }
     }
 

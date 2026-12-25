@@ -22,6 +22,15 @@ const TAB_CHOICES: [(bool, &str); 2] = [(false, "Current tab"), (true, "New tab"
 const COMPOSER_WIDTH_CHOICES: [(bool, &str); 2] = [(false, "Standard"), (true, "Wide")];
 const COMPOSER_DENSITY_CHOICES: [(bool, &str); 2] = [(false, "Comfortable"), (true, "Compact")];
 
+/// The tool step limits a turn of Patchwork's own agent can have, with 0 for unlimited.
+const STEP_LIMITS: [(u32, &str); 5] = [
+    (32, "32"),
+    (64, "64"),
+    (128, "128"),
+    (256, "256"),
+    (0, "Unlimited"),
+];
+
 /// The token limits a turn of Patchwork's own agent can have, with 0 for none.
 const TOKEN_LIMITS: [(u64, &str); 5] = [
     (0, "Off"),
@@ -38,7 +47,7 @@ type Flag = (
     fn(&Settings) -> bool,
     fn(&mut Settings, bool),
 );
-const FLAGS: [Flag; 10] = [
+const FLAGS: [Flag; 9] = [
     (
         "allow-concurrent-agents",
         "Allow concurrent agents in the same folder",
@@ -92,12 +101,6 @@ const FLAGS: [Flag; 10] = [
         "Agents can start and message chats",
         |s| !s.chat_tools_off,
         |s, on| s.chat_tools_off = !on,
-    ),
-    (
-        "step-limit",
-        "Stop agent after 200 tool steps",
-        |s| !s.unlimited_steps,
-        |s, on| s.unlimited_steps = !on,
     ),
 ];
 
@@ -199,6 +202,15 @@ pub fn sections(
     let agent = Section::new("Agents")
         .child(timeout)
         .children(agent)
+        .child(token_row("Tool step limit", &t).child(segmented(
+            "step-limit",
+            "Tool step limit",
+            s.turn_step_limit,
+            &STEP_LIMITS,
+            &t,
+            |d, limit, cx| d.update(|s| s.turn_step_limit = limit, cx),
+            cx,
+        )))
         .child(token_row("Token limit per turn", &t).child(segmented(
             "token-limit",
             "Token limit per turn",

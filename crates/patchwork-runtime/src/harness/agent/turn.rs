@@ -24,10 +24,6 @@ use patchwork_domain::chats::AccessMode;
 /// The argument that starts Patchwork's own binary as the API agent.
 pub const BRIDGE_ARG: &str = "--api-bridge";
 
-/// Steps of tool calls a turn takes when the opt-in step cap is enabled in Settings → Chat.
-/// Each steering message starts the count again.
-const MAX_STEPS: u32 = 200;
-
 /// Maximum external MCP tools (and total schema bytes) sent inline in `tools` before switching
 /// to static on-demand discovery (`search_mcp_tools` + `call_mcp_tool`) to protect context and
 /// KV prefix caches.
@@ -37,10 +33,6 @@ const DIRECT_EXTERNAL_MCP_MAX_BYTES: usize = 8 * 1024;
 pub(super) const SEARCH_MCP_TOOL: &str = "search_mcp_tools";
 pub(super) const CALL_MCP_TOOL: &str = "call_mcp_tool";
 
-fn default_true() -> bool {
-    true
-}
-
 /// The result of a call the turn ended before running.
 const NOT_RUN: &str = "The turn was stopped before this call ran.";
 
@@ -48,10 +40,6 @@ const CONTINUE: &str = "(Your reply reached the output limit and was cut off. Co
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate option of the turn"
-)]
 pub(super) struct Request {
     pub(super) base_url: String,
     pub(super) api_key: Option<String>,
@@ -83,10 +71,10 @@ pub(super) struct Request {
     /// leaves it until the provider refuses the conversation as too long.
     #[serde(default)]
     pub(super) compact_window: u64,
-    /// Carries on calling tools for as long as it takes, past `MAX_STEPS`. Defaults to `true`
-    /// so the step cap is opt-in.
-    #[serde(default = "default_true")]
-    pub(super) unlimited_steps: bool,
+    /// Steps of tool calls a turn may take before stopping and leaving the user to carry it on;
+    /// 0 sets no limit. Each steering message starts the count again.
+    #[serde(default)]
+    pub(super) step_limit: u32,
     /// Tokens a turn may send and receive, across all its requests, before it stops and leaves the
     /// user to carry it on; 0 sets no limit.
     #[serde(default)]
@@ -453,9 +441,11 @@ impl Agent {
                 }
                 return Ok(());
             }
-            if !self.request.unlimited_steps && steps >= MAX_STEPS {
+            let step_limit = self.request.step_limit;
+            if step_limit > 0 && steps >= step_limit {
+                let unit = if step_limit == 1 { "step" } else { "steps" };
                 emit(&json!({"type": "api.text", "delta": format!(
-                    "\n\n(Stopped after {MAX_STEPS} steps of tool calls. Send a message to continue.)"
+                    "\n\n(Stopped after {step_limit} {unit} of tool calls. Send a message to continue.)"
                 )}));
                 return Ok(());
             }
