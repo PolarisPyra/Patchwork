@@ -160,6 +160,8 @@ impl Workspace {
             )
             .watching(&dialogs, cx)
         });
+        #[cfg(target_os = "windows")]
+        crate::win32_chrome::watch(window, &toolbar_region, cx);
         let activity_region = cx.new(|cx| {
             Region::new(
                 &entity,

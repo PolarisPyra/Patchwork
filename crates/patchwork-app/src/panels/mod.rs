@@ -46,8 +46,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         if !AppState::get(cx).settings.onboarded {
+            #[cfg(target_os = "windows")]
+            crate::win32_chrome::clear_layout(window);
             return self.onboarding_view(window, cx);
         }
+        #[cfg(target_os = "windows")]
+        crate::win32_chrome::set_workspace_overlay_active(
+            window,
+            self.dialogs.read(cx).covered(cx) || self.context_menu.is_some(),
+        );
         self.follow_project_look(window, cx);
         self.sync_title(window);
         self.remember_place(cx);
@@ -103,13 +110,14 @@ impl Workspace {
             .text_size(px(fs_md()))
             .line_height(relative(1.5))
             .text_color(t.text)
+            // Keep the toolbar uncached: GPUI's cached paint reuse does not replay
+            // `window_control_hitboxes`, which wipes title bar hit testing on partial redraws.
             .child(
-                self.toolbar_region.clone().cached(
-                    StyleRefinement::default()
-                        .flex_none()
-                        .w_full()
-                        .h(px(patchwork_ui::TOOLBAR_H)),
-                ),
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(patchwork_ui::TOOLBAR_H))
+                    .child(self.toolbar_region.clone()),
             )
             .child(
                 div()
