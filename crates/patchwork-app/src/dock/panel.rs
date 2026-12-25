@@ -1,12 +1,11 @@
 //! The dock header and the active view. The workspace owns the surrounding split.
-use gpui::{prelude::*, Window, div};
-use quilt::{
-    tab::{TabBar, tab},
-    button::ButtonVariants as _,
-    Sizable as _,
-};
-use patchwork_ui::{button, icons::IconName, theme};
-use super::{Dock, DockEvent, tabs::VIEW_TABS};
+use gpui::{Window, div, prelude::*};
+use patchwork_ui::{icons::IconName, theme};
+use quilt::tab::{TabBar, tab};
+
+use super::tabs::{VIEW_TABS, dock_icon_button};
+use super::{Dock, DockEvent};
+
 impl Render for Dock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *theme(cx);
@@ -17,32 +16,32 @@ impl Render for Dock {
         let tools = quilt::h_flex()
             .min_w_0()
             .overflow_hidden()
+            .items_center()
+            .gap_1()
+            .pr_2()
             .children(self.header_tools(cx))
             .child(
-                button("zoom-dock")
-                    .small()
-                    .ghost()
-                    .accessibility_label(if self.zoomed {
+                dock_icon_button(
+                    "zoom-dock",
+                    if self.zoomed {
                         "Restore panel"
                     } else {
                         "Maximize panel"
-                    })
-                    .icon(if self.zoomed {
+                    },
+                    if self.zoomed {
                         IconName::ArrowsInSimple
                     } else {
                         IconName::ArrowsOutSimple
-                    })
-                    .on_click(cx.listener(|dock, _, _, cx| {
-                        dock.zoomed = !dock.zoomed;
-                        cx.notify();
-                    })),
+                    },
+                    cx,
+                )
+                .on_click(cx.listener(|dock, _, _, cx| {
+                    dock.zoomed = !dock.zoomed;
+                    cx.notify();
+                })),
             )
             .child(
-                button("close-dock")
-                    .small()
-                    .ghost()
-                    .accessibility_label("Close panel")
-                    .icon(IconName::X)
+                dock_icon_button("close-dock", "Close panel", IconName::X, cx)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DockEvent::Close))),
             );
         let tabs = TabBar::new("dock-views")
