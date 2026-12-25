@@ -93,72 +93,6 @@ fn described(device: &Device) -> String {
     parts.join(" · ")
 }
 
-/// The Phosphor icon representing a paired device's platform.
-fn device_icon(platform: &str) -> IconName {
-    match platform {
-        "android" | "ios" => IconName::DeviceMobile,
-        "web" => IconName::Globe,
-        "linux" | "macos" | "darwin" | "windows" | "win32" => IconName::Laptop,
-        _ => IconName::Devices,
-    }
-}
-
-/// Paired devices whose recorded pairing URL matches `url`.
-fn linked_devices<'a>(devices: &'a [Device], url: &str) -> Vec<&'a Device> {
-    let target = url.trim().trim_end_matches('/');
-    devices
-        .iter()
-        .filter(|device| {
-            device
-                .network_url
-                .as_deref()
-                .map(|u| u.trim().trim_end_matches('/'))
-                .is_some_and(|u| u.eq_ignore_ascii_case(target))
-        })
-        .collect()
-}
-
-/// Compact muted line tucked beneath a network row showing the paired devices linked to it.
-fn linked_devices_line(linked: &[&Device], t: &Theme) -> Option<Div> {
-    if linked.is_empty() {
-        return None;
-    }
-    let shown = linked.len().min(2);
-    let extra = linked.len().saturating_sub(shown);
-    let mut row = div()
-        .pl(px(22.))
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .text_size(px(fs_xs()))
-        .text_color(t.text_subtle);
-    for (idx, device) in linked.iter().take(shown).enumerate() {
-        if idx > 0 {
-            row = row.child(div().flex_none().child("·"));
-        }
-        row = row.child(
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .flex_none()
-                        .child(icon(device_icon(&device.platform), 12.)),
-                )
-                .child(div().min_w_0().truncate().child(device.name.clone())),
-        );
-    }
-    if extra > 0 {
-        row = row
-            .child(div().flex_none().child("·"))
-            .child(div().flex_none().child(format!("+{extra} more")));
-    }
-    Some(row)
-}
-
 /// `platform` as people write it, such as `Android` for `android`.
 fn platform_name(platform: &str) -> String {
     match platform {
@@ -951,7 +885,6 @@ pub fn render(
             .text_color(t.text_subtle)
             .child("Network");
 
-        let paired_list = d.devices.devices.as_deref().unwrap_or(&[]);
         let mut items: Vec<RadioItem> = info
             .interfaces
             .iter()
@@ -962,24 +895,16 @@ pub fn render(
                 let copy_url = iface.url.clone();
                 let name = iface.name.clone();
                 let url_label = iface.url.clone();
-                let linked = linked_devices(paired_list, &iface.url);
-                let linked_row = linked_devices_line(&linked, &t);
-                let aria = if linked.is_empty() {
-                    format!("{name} {url_label}")
-                } else {
-                    let names: Vec<&str> = linked.iter().map(|dev| dev.name.as_str()).collect();
-                    format!("{name} {url_label}, paired: {}", names.join(", "))
-                };
                 let choice = radio(
                     SharedString::from(format!("devices-net-{i}")),
-                    aria,
+                    format!("{name} {url_label}"),
                     checked,
                 )
                 .w_full()
                 .min_w_0()
                 .flex()
-                .flex_col()
-                .gap_0p5()
+                .items_center()
+                .gap_2()
                 .px_2()
                 .py_1p5()
                 .rounded(px(radius()))
@@ -987,43 +912,34 @@ pub fn render(
                 .when(!checked, |r| r.hover(move |s| s.bg(t.bg_hover)))
                 .child(
                     div()
-                        .w_full()
-                        .min_w_0()
+                        .w(px(14.))
+                        .flex_none()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .w(px(14.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_color(t.text)
-                                .when(checked, |slot| slot.child(icon(IconName::Check, 13.))),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .max_w(px(150.))
-                                .truncate()
-                                .text_size(px(fs_sm()))
-                                .text_color(if checked { t.text } else { t.text_muted })
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_right()
-                                .font_family(font_mono())
-                                .text_size(px(fs_xs()))
-                                .text_color(if checked { t.text_muted } else { t.text_subtle })
-                                .child(url_label),
-                        ),
+                        .justify_center()
+                        .text_color(t.text)
+                        .when(checked, |slot| slot.child(icon(IconName::Check, 13.))),
                 )
-                .children(linked_row)
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(150.))
+                        .truncate()
+                        .text_size(px(fs_sm()))
+                        .text_color(if checked { t.text } else { t.text_muted })
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_right()
+                        .font_family(font_mono())
+                        .text_size(px(fs_xs()))
+                        .text_color(if checked { t.text_muted } else { t.text_subtle })
+                        .child(url_label),
+                )
                 .on_click(cx.listener(move |d, _, _, cx| {
                     d.select_interface(&pick_id, cx);
                 }));
@@ -1039,24 +955,16 @@ pub fn render(
             let copy_url = url.clone();
             let remove_url = url.clone();
             let dialog = dialog_handle.clone();
-            let linked = linked_devices(paired_list, url);
-            let linked_row = linked_devices_line(&linked, &t);
-            let aria = if linked.is_empty() {
-                format!("Custom {url}")
-            } else {
-                let names: Vec<&str> = linked.iter().map(|dev| dev.name.as_str()).collect();
-                format!("Custom {url}, paired: {}", names.join(", "))
-            };
             let choice = radio(
                 SharedString::from(format!("devices-custom-{i}")),
-                aria,
+                format!("Custom {url}"),
                 checked,
             )
             .w_full()
             .min_w_0()
             .flex()
-            .flex_col()
-            .gap_0p5()
+            .items_center()
+            .gap_2()
             .px_2()
             .py_1p5()
             .rounded(px(radius()))
@@ -1064,41 +972,32 @@ pub fn render(
             .when(!checked, |r| r.hover(move |s| s.bg(t.bg_hover)))
             .child(
                 div()
-                    .w_full()
-                    .min_w_0()
+                    .w(px(14.))
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(14.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(t.text)
-                            .when(checked, |slot| slot.child(icon(IconName::Check, 13.))),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(fs_sm()))
-                            .text_color(if checked { t.text } else { t.text_muted })
-                            .child("Custom"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_right()
-                            .font_family(font_mono())
-                            .text_size(px(fs_xs()))
-                            .text_color(if checked { t.text_muted } else { t.text_subtle })
-                            .child(url.clone()),
-                    ),
+                    .justify_center()
+                    .text_color(t.text)
+                    .when(checked, |slot| slot.child(icon(IconName::Check, 13.))),
             )
-            .children(linked_row)
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(fs_sm()))
+                    .text_color(if checked { t.text } else { t.text_muted })
+                    .child("Custom"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_right()
+                    .font_family(font_mono())
+                    .text_size(px(fs_xs()))
+                    .text_color(if checked { t.text_muted } else { t.text_subtle })
+                    .child(url.clone()),
+            )
             .on_click(cx.listener(move |d, _, _, cx| {
                 d.select_interface(&pick_id, cx);
             }));
