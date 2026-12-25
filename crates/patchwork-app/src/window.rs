@@ -412,8 +412,14 @@ impl Workspace {
         &self.chat_view
     }
 
-    pub(crate) fn show_chats_page(&mut self) {
+    pub(crate) fn is_chat_visible(&self, id: &str) -> bool {
+        self.page == Page::Chats
+            && (self.chat.as_ref().is_some_and(|t| t.id == id) || self.pane_chat(id).is_some())
+    }
+
+    pub(crate) fn show_chats_page(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Chats;
+        self.mark_visible_chats_read(cx);
     }
 
     pub(crate) fn show_changes_view(&mut self) {
