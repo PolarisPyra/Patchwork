@@ -5146,6 +5146,7 @@ dependencies = [
  "pulldown-cmark",
  "quilt",
  "quilt-base",
+ "raw-window-handle",
  "rodio",
  "serde",
  "serde_json",
@@ -5158,6 +5159,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq 3.6.0",
  "vt100",
+ "windows 0.62.2",
  "zeroize",
 ]
 

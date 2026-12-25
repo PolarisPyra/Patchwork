@@ -149,8 +149,111 @@ impl Workspace {
                 .into_any_element(),
         };
         let menu_open = self.dialogs.read(cx).machine_menu_open;
+        #[cfg(target_os = "windows")]
+        let title_color = if crate::win32_chrome::visual_state(window).active {
+            t.text
+        } else {
+            t.text_muted
+        };
+        #[cfg(not(target_os = "windows"))]
+        let title_color = t.text;
+        #[cfg(target_os = "windows")]
+        crate::win32_chrome::set_workspace_overlay_active(
+            window,
+            self.dialogs.read(cx).covered(cx) || self.context_menu.is_some(),
+        );
         let items_of = cx.entity().downgrade();
         let open_of = items_of.clone();
+        // Keep presses and double-clicks off the draggable title bar.
+        let machine_control = div().flex().min_w_0().max_w_full().occlude().child(
+            bare_button("machine", menu_open, cx)
+                .accessibility_label(format!("Machine: {name}"))
+                .h(px(MACHINE_BUTTON))
+                .min_w_0()
+                .max_w_full()
+                .flex_shrink(1.)
+                .rounded(px(radius()))
+                .pl(px((MACHINE_BUTTON - 20.) / 2.))
+                .pr_1p5()
+                .aria_expanded(menu_open)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_size(px(fs_md()))
+                        .child(
+                            div()
+                                .size_5()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(mark),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w(px(180.))
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name),
+                        )
+                        .child(icon(IconName::CaretDown, 14.).flex_none()),
+                )
+                .dropdown_menu(move |menu, _, cx| {
+                    let items = items_of
+                        .upgrade()
+                        .map(|w| w.read(cx).machine_items(&items_of, cx))
+                        .unwrap_or_default();
+                    items
+                        .into_iter()
+                        .fold(menu.min_w(px(180.)), PopupMenu::item)
+                })
+                .on_open_change(move |open, _, cx| {
+                    let open = *open;
+                    let _ = open_of.update(cx, |w, cx| {
+                        w.dialogs_mut(cx, |d| d.machine_menu_open = open);
+                    });
+                }),
+        );
+        #[cfg(target_os = "windows")]
+        let machine_control = crate::win32_chrome::track_interactive(machine_control);
+        let actions_control = Toolbar::new("title-bar-actions")
+            .flex_none()
+            .p_0()
+            .gap_1()
+            .content(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .occlude()
+                    .child(
+                        title_button(
+                            "title-bar-inbox",
+                            "Inbox",
+                            self.dialogs.read(cx).attention_inbox.is_some(),
+                            cx,
+                        )
+                        .child(icon(IconName::Bell, TITLE_ICON))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_attention_inbox(window, cx);
+                        })),
+                    )
+                    .child(
+                        title_button("title-bar-help", "About", false, cx)
+                            .child(icon(IconName::Question, TITLE_ICON))
+                            .on_click(|_, window, cx| open_about(window, cx)),
+                    )
+                    // The update button takes the last place only while an update is
+                    // out; it keeps one size through download and restart, so the
+                    // icons beside it hold still while it changes.
+                    .children(self.update_button(cx)),
+            );
+        #[cfg(target_os = "windows")]
+        let actions_control = crate::win32_chrome::track_interactive(actions_control);
         // The banner holds Quilt's toolbar, whose arrow keys move between its controls.
         let controls = div()
             .size_full()
@@ -161,62 +264,12 @@ impl Workspace {
             .pr_2()
             .pl(px(TOOLBAR_PL))
             .child(
-                div().flex_1().flex_basis(px(0.)).min_w_0().flex().child(
-                    // Keep presses and double-clicks off the draggable title bar.
-                    div().flex().min_w_0().max_w_full().occlude().child(
-                        bare_button("machine", menu_open, cx)
-                            .accessibility_label(format!("Machine: {name}"))
-                            .h(px(MACHINE_BUTTON))
-                            .min_w_0()
-                            .max_w_full()
-                            .flex_shrink(1.)
-                            .rounded(px(radius()))
-                            .pl(px((MACHINE_BUTTON - 20.) / 2.))
-                            .pr_1p5()
-                            .aria_expanded(menu_open)
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .text_size(px(fs_md()))
-                                    .child(
-                                        div()
-                                            .size_5()
-                                            .flex_none()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(mark),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .max_w(px(180.))
-                                            .truncate()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(name),
-                                    )
-                                    .child(icon(IconName::CaretDown, 14.).flex_none()),
-                            )
-                            .dropdown_menu(move |menu, _, cx| {
-                                let items = items_of
-                                    .upgrade()
-                                    .map(|w| w.read(cx).machine_items(&items_of, cx))
-                                    .unwrap_or_default();
-                                items
-                                    .into_iter()
-                                    .fold(menu.min_w(px(180.)), PopupMenu::item)
-                            })
-                            .on_open_change(move |open, _, cx| {
-                                let open = *open;
-                                let _ = open_of.update(cx, |w, cx| {
-                                    w.dialogs_mut(cx, |d| d.machine_menu_open = open);
-                                });
-                            }),
-                    ),
-                ),
+                div()
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .min_w_0()
+                    .flex()
+                    .child(machine_control),
             )
             .child(
                 div()
@@ -240,7 +293,7 @@ impl Workspace {
                             .min_w_0()
                             .truncate()
                             .text_size(px(fs_md()))
-                            .text_color(t.text)
+                            .text_color(title_color)
                             .child(self.title_bar_label()),
                     ),
             )
@@ -253,42 +306,7 @@ impl Workspace {
                     .justify_end()
                     .items_center()
                     .gap_1()
-                    .child(
-                        Toolbar::new("title-bar-actions")
-                            .flex_none()
-                            .p_0()
-                            .gap_1()
-                            .content(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .occlude()
-                                    .child(
-                                        title_button(
-                                            "title-bar-inbox",
-                                            "Inbox",
-                                            self.dialogs.read(cx).attention_inbox.is_some(),
-                                            cx,
-                                        )
-                                        .child(icon(IconName::Bell, TITLE_ICON))
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| {
-                                                this.open_attention_inbox(window, cx);
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        title_button("title-bar-help", "About", false, cx)
-                                            .child(icon(IconName::Question, TITLE_ICON))
-                                            .on_click(|_, window, cx| open_about(window, cx)),
-                                    )
-                                    // The update button takes the last place only while an update is
-                                    // out; it keeps one size through download and restart, so the
-                                    // icons beside it hold still while it changes.
-                                    .children(self.update_button(cx)),
-                            ),
-                    )
+                    .child(actions_control)
                     .child(div().flex_none().w(px(1.)).h(px(20.)).ml_1().bg(t.border)),
             );
         div()
