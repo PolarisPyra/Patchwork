@@ -5,7 +5,7 @@
 use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Window, div, prelude::*, px};
 use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, fs_xs, radius_sm, tabular_figures, theme};
+use patchwork_ui::{fs_xs, radius_sm, tabular_figures, theme};
 use quilt::button::{Button, ButtonVariants as _};
 use quilt::Sizable as _;
 use patchwork_ui::icons::icon;
@@ -310,7 +310,7 @@ impl Dock {
                         "terminal-find-previous",
                         "Previous match (Shift+Enter)",
                         IconName::CaretUp,
-                        &t,
+                        cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.step_find(-1, cx))),
                 )
@@ -319,12 +319,12 @@ impl Dock {
                         "terminal-find-next",
                         "Next match (Enter)",
                         IconName::CaretDown,
-                        &t,
+                        cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.step_find(1, cx))),
                 )
                 .child(
-                    small_button("terminal-find-close", "Close find (Esc)", IconName::X, &t)
+                    small_button("terminal-find-close", "Close find (Esc)", IconName::X, cx)
                         .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
                 )
                 .into_any_element(),
@@ -332,14 +332,13 @@ impl Dock {
     }
 }
 
-/// A 20px icon button, as the web terminal's `icon-micro`.
-fn small_button(id: &'static str, label: &'static str, name: IconName, t: &Theme) -> Button {
+/// A 20px icon button, matching the dock header's hover look.
+fn small_button(id: &'static str, label: &'static str, name: IconName, cx: &gpui::App) -> Button {
     patchwork_ui::button(id)
-        .ghost()
+        .custom(super::super::tabs::dock_button_look(cx))
         .accessibility_label(label)
         .size_5()
         .p_0()
         .rounded(px(radius_sm()))
-        .text_color(t.text_muted)
         .child(icon(name, 12.))
 }
