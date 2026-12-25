@@ -32,3 +32,8 @@ from the titles and the start of each PR's description.
 
 Build with `cargo build -p patchwork`. Before you open a PR, run `just fmt-check` and
 `just clippy`.
+
+`Cargo.toml` temporarily pins `gpui`, `gpui_macros`, `gpui_platform`, and `sum-tree` to Zed's
+`zed-industries/gpui` commit (`ae35287678`) so Windows gets the upstream title bar fixes that
+landed after crates.io `0.3.0`. Once `gpui` publishes a newer release on crates.io, switch those
+entries back to crates.io versions and drop the temporary `allow-git` list in `deny.toml`.

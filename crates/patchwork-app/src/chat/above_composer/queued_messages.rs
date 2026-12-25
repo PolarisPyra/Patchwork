@@ -427,7 +427,12 @@ impl Workspace {
     }
 
     pub(crate) fn steer_queued(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat.as_ref().filter(|t| is_working(t)) else {
+        // Nothing reaches the agent while it compacts.
+        let Some(chat) = self
+            .chat
+            .as_ref()
+            .filter(|t| is_working(t) && !t.is_compacting())
+        else {
             return;
         };
         let (core, chat, id) = (Arc::clone(&self.core), chat.id.clone(), id.to_string());
@@ -453,7 +458,11 @@ impl Workspace {
 
     /// Sends the queue on once no turn runs.
     pub(crate) fn resume_queued(&mut self, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat.as_ref().filter(|t| !is_working(t)) else {
+        let Some(chat) = self
+            .chat
+            .as_ref()
+            .filter(|t| !is_working(t) && !t.is_compacting())
+        else {
             return;
         };
         let (core, chat) = (Arc::clone(&self.core), chat.id.clone());

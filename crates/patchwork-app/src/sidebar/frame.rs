@@ -8,6 +8,7 @@ use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_sm, theme};
 
 use crate::sidebar::archived_list::archived_view;
+use crate::sidebar::chat_row::TREE_ROW_H;
 use crate::sidebar::task_list::tasks_view;
 use crate::sidebar::{Sidebar, SidebarEvent, View};
 
@@ -121,7 +122,7 @@ pub(crate) fn render(
 /// It is the kit's [`Empty`] drawn as one muted line, left-aligned like the rows it stands in for.
 pub(crate) fn empty_row(text: &'static str, t: &Theme) -> Empty {
     Empty::new()
-        .min_h(px(patchwork_ui::roomy(28.)))
+        .min_h(px(patchwork_ui::roomy(TREE_ROW_H)))
         .min_w_0()
         .flex_none()
         .items_start()
@@ -186,8 +187,7 @@ pub(crate) fn group_icon(name: IconName, lit: bool, t: &Theme) -> impl IntoEleme
         .flex_none()
         .flex()
         .justify_center()
-        .ml(px(3.))
-        .mr(px(3.))
+        .mr_1()
         .text_color(if lit { t.text } else { t.text_muted })
         .child(icon(name, 16.))
 }

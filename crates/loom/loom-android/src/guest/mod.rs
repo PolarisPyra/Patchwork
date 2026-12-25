@@ -94,9 +94,11 @@ impl GuestPlatform {
             log::warn!("a second guest platform shares the first one's wake-ups");
         }
         let dispatcher = Arc::new(GuestDispatcher::new(main_sender));
+        let foreground_executor = ForegroundExecutor::new(dispatcher);
+        let background_executor = foreground_executor.background_executor();
         Self {
-            background_executor: BackgroundExecutor::new(Arc::clone(&dispatcher) as _),
-            foreground_executor: ForegroundExecutor::new(dispatcher),
+            background_executor,
+            foreground_executor,
             main_receiver,
             text_system: Arc::new(NoopTextSystem::new()),
             files,

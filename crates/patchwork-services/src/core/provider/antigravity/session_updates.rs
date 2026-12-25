@@ -127,6 +127,9 @@ pub(super) fn parse_session_update(
             out.extend(asked(update, name));
 
             let status = update["status"].as_str();
+            if update["_meta"]["is_mcp_tool_call"] != true && status != Some("failed") {
+                out.extend(steps_plan(name, args, message_id));
+            }
             if matches!(status, Some("completed" | "failed")) {
                 let failed = status == Some("failed")
                     || update["rawOutput"]["exit_code"]
@@ -188,6 +191,39 @@ pub(super) fn parse_session_update(
         }
         _ => {}
     }
+}
+
+/// Turns an `update_steps` tool call's arguments into a [`ChatEvent::PlanUpdated`], when its
+/// `steps` list has at least one titled entry.
+pub(super) fn steps_plan(name: &str, args: &Value, message_id: &str) -> Option<Parsed> {
+    if name != "update_steps" {
+        return None;
+    }
+    let steps: Vec<PlanStep> = args["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|step| {
+            let text = step["title"]
+                .as_str()
+                .or_else(|| step["content"].as_str())
+                .or_else(|| step["step"].as_str())?
+                .trim();
+            if text.is_empty() {
+                return None;
+            }
+            Some(PlanStep {
+                text: text.into(),
+                status: step_status(step["status"].as_str()),
+            })
+        })
+        .collect();
+    (!steps.is_empty()).then(|| {
+        Parsed::Event(ChatEvent::PlanUpdated {
+            message_id: message_id.into(),
+            steps,
+        })
+    })
 }
 
 /// Whether the call starts one of agy's sub agents. agy may name it only in its title, which an

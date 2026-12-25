@@ -166,6 +166,7 @@ pub fn start(
     store: &Store,
     scopes: Vec<String>,
     name: Option<&str>,
+    network: Option<(&str, &str)>,
     now_ms: i64,
 ) -> Result<Made, Error> {
     if !scopes::known(&scopes) {
@@ -179,7 +180,12 @@ pub fn start(
     let code = new_code();
     let expires_at_ms = now_ms + CODE_LIFETIME_MS;
     let name = name.map(str::trim).filter(|n| !n.is_empty());
-    store.add_pair_code(&code, &scopes, name, expires_at_ms, now_ms)?;
+    let network = network.and_then(|(n, u)| {
+        let n = n.trim();
+        let u = u.trim().trim_end_matches('/');
+        (!n.is_empty() && !u.is_empty()).then_some((n, u))
+    });
+    store.add_pair_code(&code, &scopes, name, network, expires_at_ms, now_ms)?;
     log::info!(
         expires_at_ms = expires_at_ms;
         "made a pairing code that expires at {{expires_at_ms}}"
@@ -197,6 +203,8 @@ pub(crate) struct ClaimingDevice<'a> {
     pub platform: &'a str,
     pub about: DeviceAbout,
     pub capabilities: Option<Capabilities>,
+    /// Resolved `(network_name, network_url)` of the incoming pairing request, when known.
+    pub network: Option<(String, String)>,
 }
 
 /// Trades a pairing code for a new device and its token. The code works once.
@@ -214,28 +222,35 @@ pub(crate) fn claim(
         log::warn!("refused a pairing claim: too many wrong codes in the last minute");
         return Err("Too many wrong codes were tried. Wait a minute and try again.".into());
     }
-    let Some((scopes, named)) = store.take_pair_code(&normalize_code(code), now_ms)? else {
+    let Some(grant) = store.take_pair_code(&normalize_code(code), now_ms)? else {
         guesses.note_wrong(from, now);
         log::warn!("refused a pairing claim: the code is wrong or has expired");
         return Err("That code is wrong or has expired".into());
     };
     let token = new_token(TOKEN_BYTES);
-    let name = named
+    let name = grant
+        .name
         .or_else(|| Some(claiming.name.trim().to_string()).filter(|n| !n.is_empty()))
         .unwrap_or_else(|| "Device".into());
     let platform = Some(claiming.platform.trim().to_string())
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "unknown".into());
+    let (network, network_url) = match claiming.network {
+        Some((net_name, net_url)) => (Some(net_name), Some(net_url)),
+        None => (grant.network, grant.network_url),
+    };
     let paired = PairedDevice {
         device: Device {
             id: crate::platform::new_id(),
             name,
             platform,
-            scopes,
+            scopes: grant.scopes,
             created_at_ms: now_ms,
             last_seen_ms: None,
             about: claiming.about,
             capabilities: claiming.capabilities,
+            network,
+            network_url,
         },
         token_hint: token.chars().take(HINT_CHARS).collect(),
     };

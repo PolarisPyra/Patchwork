@@ -75,8 +75,14 @@ dispatch2 = { version = "0.3", default-features = false }
 embed-resource = { version = "3", default-features = false }
 futures = { version = "0.3", default-features = false }
 globset = { version = "0.4", default-features = false }
-gpui = "=0.3.0"
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "runtime_shaders", "x11"] }
+# Pinned to Zed's `zed-industries/gpui` commit until a crates.io release after 0.3.0 ships the
+# upstream Windows title bar fixes (`gpui_platform_windows` #349, #481, #483, #601, #603, #607
+# and `reuse_paint` window_control_hitboxes). Switch back to crates.io once published and remove
+# the matching `allow-git` entries from `deny.toml`.
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e" }
+gpui_macros = { package = "gpui-macros", git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e", default-features = false, features = ["font-kit", "wayland", "runtime_shaders", "x11"] }
+sum-tree = { package = "gpui_sum_tree", git = "https://github.com/zed-industries/gpui", rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e" }
 ignore = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
 indexmap = "2.14"

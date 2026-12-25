@@ -225,19 +225,15 @@ impl Composer {
             let is_starred = self.favorites.contains(&key);
             let composer = cx.entity().downgrade();
             let star = Choice::new(
-                if is_starred {
-                    "Remove from favorites"
-                } else {
-                    "Add to favorites"
-                },
+                if is_starred { "Unpin" } else { "Pin to top" },
                 move |_, cx| {
                     let _ = composer.update(cx, |c, cx| c.toggle_favorite(&key, cx));
                 },
             )
             .icon(if is_starred {
-                IconName::StarFill
+                IconName::PushPinSlash
             } else {
-                IconName::Star
+                IconName::PushPin
             });
             let star = if has_effort { star } else { star.separated() };
             items.push(star);
@@ -252,7 +248,7 @@ impl Composer {
                         c.save_default(agent, None, false, runs_on.clone().map(|m| (m, None)), cx);
                     });
                 })
-                .icon(IconName::PushPinSlash)
+                .icon(IconName::MinusCircle)
             })
         } else {
             let composer = cx.entity().downgrade();
@@ -267,7 +263,7 @@ impl Composer {
                         c.save_default(agent, model.clone(), true, kept.clone(), cx);
                     });
                 })
-                .icon(IconName::PushPin),
+                .icon(IconName::SealCheck),
             )
         };
         if let Some(row) = default_row {
@@ -329,15 +325,19 @@ impl Composer {
 }
 
 /// API models in a submenu for each provider, in the order the providers are saved, or none when
-/// they all come from one provider and the plain list reads better.
+/// they all come from one provider and the plain list reads better. Rows with no provider, such
+/// as the agent's "Default", stay as plain rows above the submenus.
 fn by_provider(
     rows: &[&ModelRow],
     model_row: &impl Fn(&ModelRow, bool, bool) -> Choice,
 ) -> Option<Vec<Choice>> {
+    let mut plain: Vec<Choice> = Vec::new();
     let mut groups: Vec<(String, Vec<Choice>)> = Vec::new();
     for row in rows {
-        let id = row.item.id.as_deref().unwrap_or_default();
-        let provider = id.split_once('/').map_or(id, |(provider, _)| provider);
+        let Some((provider, _)) = row.item.id.as_deref().and_then(|id| id.split_once('/')) else {
+            plain.push(model_row(row, false, false));
+            continue;
+        };
         let item = model_row(row, false, true);
         match groups.iter_mut().find(|(p, _)| p == provider) {
             Some((_, items)) => items.push(item),
@@ -347,15 +347,22 @@ fn by_provider(
     if groups.len() < 2 {
         return None;
     }
-    Some(
+    let had_plain = !plain.is_empty();
+    plain.extend(
         groups
             .into_iter()
-            .map(|(provider, items)| {
+            .enumerate()
+            .map(|(i, (provider, items))| {
                 let name = api_provider_name(&format!("{provider}/")).unwrap_or(provider);
-                Choice::submenu(name, items)
-            })
-            .collect(),
-    )
+                let group = Choice::submenu(name, items);
+                if i == 0 && had_plain {
+                    group.separated()
+                } else {
+                    group
+                }
+            }),
+    );
+    Some(plain)
 }
 
 /// Which group of its agent's menu a model sits in.

@@ -76,9 +76,12 @@ const SCHEDULED_TICK: Duration = Duration::from_secs(30);
 
 /// Whether closing the window keeps this process running, minimized, so the next launch hands
 /// off to it instead of starting again. On unless `PATCHWORK_NO_RESIDENT` is set.
+#[cfg(not(target_os = "windows"))]
 struct Resident(bool);
+#[cfg(not(target_os = "windows"))]
 impl gpui::Global for Resident {}
 
+#[cfg(not(target_os = "windows"))]
 pub(crate) fn is_resident(cx: &App) -> bool {
     cx.try_global::<Resident>().is_some_and(|mode| mode.0)
 }
@@ -468,6 +471,7 @@ fn mount_workspace(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Entity<Workspace> {
+    #[cfg(not(target_os = "windows"))]
     cx.set_global(Resident(resident));
     crate::settings::bind_keys(&core, cx);
     cx.set_global(sigils::from_saved(core.state(sigils::STATE_KEY).as_deref()));

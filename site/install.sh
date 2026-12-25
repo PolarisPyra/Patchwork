@@ -7,6 +7,20 @@ desktop=$HOME/.local/share/applications/dev.patchwork.ade.standalone.desktop
 key='RWRXprrQ+eDX1VTXegp1CNjQ85EUGvB2gw6QQR/8pzPzVHjoIsayrxzc'
 repo=https://github.com/PolarisPyra/Patchwork/releases
 die() { echo "Patchwork: $*" >&2; exit 1; }
+host_arch() {
+    case "$(uname -sm)" in
+        "Linux x86_64") echo x86_64 ;;
+        "Linux aarch64") echo aarch64 ;;
+        *) die "Requires Linux x86_64 or aarch64" ;;
+    esac
+}
+asset_for_arch() {
+    case "$1" in
+        x86_64) echo Patchwork_amd64.tar.xz ;;
+        aarch64) echo Patchwork_aarch64.tar.xz ;;
+        *) die "Unsupported architecture: $1" ;;
+    esac
+}
 valid() { case "$1" in *[!0-9a-z.-]*) return 1 ;; esac; printf '%s\n' "$1" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+|-pre\.[0-9]+)?'; }
 # Whether version $1 is newer than $2, in semver order: 26.12.66, then 26.12.67-nightly.20261218.560,
 # 26.12.67-pre.1 and 26.12.67.
@@ -82,7 +96,8 @@ update() {
         [ ! -e "$root/pending" ] || die "Launch the pending version first"
         [ "$(cat "$root/blocked" 2>/dev/null || true)" != "$next" ] || die "Version rolled back"
     fi
-    jq -e '.assets[] | select(.name=="Patchwork_amd64.tar.xz")' "$tmp/json" > "$tmp/asset"
+    asset_name=$(asset_for_arch "$arch")
+    jq -e --arg name "$asset_name" '.assets[] | select(.name==$name)' "$tmp/json" > "$tmp/asset"
     digest=$(jq -er '.digest | capture("^sha256:(?<hash>[a-f0-9]{64})$").hash' "$tmp/asset")
     archive=$root/$digest.part
     [ "$(df -Pk "$root" | awk 'END {print $4}')" -gt 1048576 ] || die "Need 1 GiB free"
@@ -107,7 +122,7 @@ update() {
     fi
     rm -f "$archive"
     if [ "$installing" = yes ]; then
-        jq -n --arg channel "$channel" '{schema_version:1,install_type:"standalone",managed_by:"patchwork",architecture:"x86_64",channel:$channel}' > "$root/install.json"
+        jq -n --arg channel "$channel" --arg arch "$arch" '{schema_version:1,install_type:"standalone",managed_by:"patchwork",architecture:$arch,channel:$channel}' > "$root/install.json"
         switch_to current "$next"
         # Use a separate desktop ID so an existing AppImage entry survives uninstall.
         awk -v exe="$link" -v icon="$root/current/logo.png" '
@@ -130,7 +145,7 @@ main() {
     case "$0" in
         */launcher|*/patchwork|patchwork) ;;
         *)
-            [ "$(uname -sm)" = "Linux x86_64" ] || die "Requires Linux x86_64"
+            arch=$(host_arch)
             channel=${1:-stable}
             installing=yes
             for file in "$link" "$desktop" "$root"; do
@@ -153,7 +168,8 @@ main() {
         version) version current ;;
         update)
             lock
-            channel=$(jq -er 'select(.schema_version==1 and .managed_by=="patchwork" and .install_type=="standalone" and .architecture=="x86_64") | .channel' "$root/install.json")
+            arch=$(host_arch)
+            channel=$(jq -er --arg arch "$arch" 'select(.schema_version==1 and .managed_by=="patchwork" and .install_type=="standalone" and .architecture==$arch) | .channel' "$root/install.json")
             check=${2:-}
             expected=${3:-}
             if [ "$check" = --expect ] && [ -n "${4:-}" ]; then channel=$4; fi

@@ -84,7 +84,7 @@ impl SettingsDialog {
                 worktrees::render(self, window, cx),
             ]),
             "scheduled" => scheduled::render(self, window, cx),
-            "devices" => devices::render(self, cx),
+            "devices" => devices::render(self, window, cx),
             "ssh" => ssh::render(self, window, cx),
             "chat-apps" => gateway::render(self, window, cx),
             "usage" => stack(vec![

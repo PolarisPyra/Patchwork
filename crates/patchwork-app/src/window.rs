@@ -130,14 +130,15 @@ impl Workspace {
             .detach();
         cx.observe(&GitModel::entity(cx), |_, _, cx| cx.notify())
             .detach();
+        let dock = place::new_panel(Arc::clone(&core), &settings, window, cx);
         let status_region = cx.new(|cx| {
             Region::new(
                 &entity,
                 |w, window, cx| w.status_bar(window, cx).into_any_element(),
                 cx,
             )
+            .watching(&dock, cx)
         });
-        let dock = place::new_panel(Arc::clone(&core), &settings, window, cx);
         let themed_project = settings.window.active_project_id.clone();
         let credentials = cx.new(|_| crate::dialogs::credential::CredentialDialog::default());
         cx.subscribe_in(
@@ -411,8 +412,14 @@ impl Workspace {
         &self.chat_view
     }
 
-    pub(crate) fn show_chats_page(&mut self) {
+    pub(crate) fn is_chat_visible(&self, id: &str) -> bool {
+        self.page == Page::Chats
+            && (self.chat.as_ref().is_some_and(|t| t.id == id) || self.pane_chat(id).is_some())
+    }
+
+    pub(crate) fn show_chats_page(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Chats;
+        self.mark_visible_chats_read(cx);
     }
 
     pub(crate) fn show_changes_view(&mut self) {

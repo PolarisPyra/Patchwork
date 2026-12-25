@@ -321,10 +321,11 @@ pub(super) fn device_lines(device: &Device, now: u64) -> Vec<String> {
             .filter(|part| !part.is_empty())
             .map(str::to_string)
     };
-    let mut lines = Vec::with_capacity(5);
+    let mut lines = Vec::with_capacity(6);
     lines.extend(said(&device.about.model));
     lines.extend(said(&device.about.os));
     lines.extend(said(&device.about.app_version).map(|version| format!("Patchwork {version}")));
+    lines.extend(said(&device.network).map(|network| format!("Paired over {network}")));
     if let Some(caps) = device.capabilities {
         if caps.current.0 == 0 {
             lines.push("Legacy protocol".to_string());

@@ -84,7 +84,7 @@ pub fn bridge_request(spec: &TurnSpec) -> String {
         "mode": spec.mode,
         "effort": spec.effort,
         "compactWindow": spec.compact_window,
-        "unlimitedSteps": spec.unlimited_steps,
+        "stepLimit": spec.step_limit,
         "tokenLimit": spec.token_limit,
         "replyIdleMinutes": spec.reply_idle_minutes,
         "dispatcher": spec.dispatcher,

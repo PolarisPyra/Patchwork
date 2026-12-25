@@ -46,3 +46,10 @@ highlight = "all"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Temporary allowlist for the `zed-industries/gpui` git pin in `Cargo.toml` (and its transitive
+# `font-kit` and `xim-rs` git deps). Remove once `gpui` publishes a crates.io release after 0.3.0.
+allow-git = [
+  "https://github.com/zed-industries/gpui",
+  "https://github.com/zed-industries/font-kit",
+  "https://github.com/zed-industries/xim-rs.git",
+]

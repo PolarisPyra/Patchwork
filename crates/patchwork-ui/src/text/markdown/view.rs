@@ -467,7 +467,7 @@ fn parse_block(node: &markdown_ast::Node, cx: &MarkdownParseContext<'_>) -> Opti
         Some("svg") => {
             let drawing = Drawing {
                 image: Arc::new(Image::from_bytes(
-                    ImageFormat::Svg,
+                    ImageFormat::SVG,
                     code.value.as_bytes().to_vec(),
                 )),
                 source: code.value.clone().into(),

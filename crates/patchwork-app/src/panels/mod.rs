@@ -103,13 +103,14 @@ impl Workspace {
             .text_size(px(fs_md()))
             .line_height(relative(1.5))
             .text_color(t.text)
+            // Keep the toolbar uncached so window state changes (maximize, active focus)
+            // repaint the title bar immediately.
             .child(
-                self.toolbar_region.clone().cached(
-                    StyleRefinement::default()
-                        .flex_none()
-                        .w_full()
-                        .h(px(patchwork_ui::TOOLBAR_H)),
-                ),
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(patchwork_ui::TOOLBAR_H))
+                    .child(self.toolbar_region.clone()),
             )
             .child(
                 div()

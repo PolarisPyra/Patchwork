@@ -226,7 +226,7 @@ fn finish(key: &Key, decoded: Decoded, cx: &mut App) {
 /// Decodes the picture for `key`, shrunk to cover its box when it is larger.
 fn decode(key: &Key) -> Decoded {
     let io = |e: std::io::Error| ImageCacheError::Io(Arc::new(e));
-    let image_error = |e: image::ImageError| ImageCacheError::Image(Arc::new(e));
+    let image_error = |e: image::ImageError| ImageCacheError::Other(Arc::new(e.into()));
     // Opening a named pipe can block forever, so only a plain file is read.
     if !fs::metadata(&key.path).map_err(io)?.is_file() {
         return Err(ImageCacheError::Asset("not a file".into()));

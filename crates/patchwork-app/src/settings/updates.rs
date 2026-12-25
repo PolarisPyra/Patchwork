@@ -3,13 +3,11 @@
 //! the newest releases.
 
 use patchwork_ui::icons::{icon, IconName};
-use patchwork_ui::Clipboard;
 use quilt::DescriptionList;
 use quilt::button::{Button, ButtonVariants as _};
 use quilt::Disableable as _;
 use quilt::Sizable as _;
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -31,8 +29,6 @@ struct HealthReport {
     chats_running: usize,
     chats_interrupted: usize,
     vault_locked: bool,
-    agents_configured: usize,
-    agents_disconnected: usize,
 }
 
 #[derive(Default)]
@@ -57,8 +53,6 @@ fn format_bytes(bytes: u64) -> String {
 fn collect_health(
     core: &patchwork_client::local::core::Core,
     projects: &[patchwork_client::local::core::projects::Project],
-    agents_configured: usize,
-    agents_disconnected: usize,
 ) -> HealthReport {
     let db_bytes = core
         .backgrounds_dir()
@@ -91,47 +85,7 @@ fn collect_health(
         chats_running,
         chats_interrupted,
         vault_locked: core.secret_needs_password(),
-        agents_configured,
-        agents_disconnected,
     }
-}
-
-fn redacted_diagnostics(report: &HealthReport, status: &UpdateStatus) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "App: {}", version_copy_text());
-    let _ = writeln!(
-        out,
-        "Database: {}",
-        report
-            .db_bytes
-            .map_or_else(|| "unavailable".to_string(), format_bytes)
-    );
-    let _ = writeln!(
-        out,
-        "Projects: {} ({} missing local folders)",
-        report.projects_total, report.projects_missing
-    );
-    let _ = writeln!(
-        out,
-        "Chats: {} ({} running, {} interrupted)",
-        report.chats_total, report.chats_running, report.chats_interrupted
-    );
-    let _ = writeln!(
-        out,
-        "Vault: {}",
-        if report.vault_locked {
-            "locked"
-        } else {
-            "unlocked"
-        }
-    );
-    let _ = writeln!(
-        out,
-        "Agents: {} enabled ({} disconnected)",
-        report.agents_configured, report.agents_disconnected
-    );
-    let _ = writeln!(out, "Updates: {}", status_text(status));
-    out
 }
 
 impl SettingsDialog {
@@ -142,13 +96,9 @@ impl SettingsDialog {
         self.updates.health_loading = true;
         let core = Arc::clone(&self.core);
         let projects = self.settings.projects.clone();
-        let agents_configured = self.settings.agents.len();
-        let agents_disconnected = self.settings.disconnected_agents.len();
         cx.spawn(async move |this, cx| {
             let report = cx
-                .background_spawn(async move {
-                    collect_health(&core, &projects, agents_configured, agents_disconnected)
-                })
+                .background_spawn(async move { collect_health(&core, &projects) })
                 .await;
             let _ = this.update(cx, |d, cx| {
                 d.updates.health = Some(report);
@@ -168,20 +118,6 @@ fn about_label(name: &'static str) -> AnyElement {
     anchored(div().id(SharedString::new_static(name)), name)
         .child(name)
         .into_any_element()
-}
-
-/// The diagnostic version string the Version row's Copy button copies.
-fn version_copy_text() -> String {
-    let caps = patchwork_client::Capabilities::current();
-    format!(
-        "Patchwork {} ({} · {}, cap v{} min v{}, features {:#x})",
-        patchwork_services::platform::VERSION,
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        caps.current.0,
-        caps.min.0,
-        caps.effective_features().bits(),
-    )
 }
 
 /// Where updating stands, in one line.
@@ -312,6 +248,8 @@ pub fn render(
         .id("releases")
         .flex()
         .flex_col()
+        .px_4()
+        .py_1()
         .children(releases().iter().enumerate().map(|(i, r)| {
             let is_open = open.contains(&r.version);
             let version = r.version.clone();
@@ -357,6 +295,10 @@ pub fn render(
                 .when(is_open, |section| {
                     section.content(
                         div()
+                            .w_full()
+                            .min_w_0()
+                            .pl_5()
+                            .pb_3()
                             .flex()
                             .flex_col()
                             .items_start()
@@ -370,44 +312,51 @@ pub fn render(
                     )
                 })
         }));
+    let dev_build = cfg!(debug_assertions);
     let status = d.core.update_status();
-    let failed = matches!(status.state, UpdateState::Failed { .. });
-    let action = match &status.state {
-        UpdateState::Ready { .. } => patchwork_ui::action_button("update-action")
-            .label("Restart to update")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RestartToUpdate))),
-        UpdateState::Available { .. } if status.can_install => {
-            patchwork_ui::action_button("update-action")
+    let failed = !dev_build && matches!(status.state, UpdateState::Failed { .. });
+    let action = if dev_build {
+        patchwork_ui::action_button("update-action")
+            .disabled(true)
+            .label("Check for updates")
+    } else {
+        match &status.state {
+            UpdateState::Ready { .. } => patchwork_ui::action_button("update-action")
+                .label("Restart to update")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::RestartToUpdate))),
+            UpdateState::Available { .. } if status.can_install => {
+                patchwork_ui::action_button("update-action")
+                    .label("Download")
+                    .on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).download_update()))
+            }
+            UpdateState::Available { .. } => patchwork_ui::action_button("update-action")
                 .label("Download")
-                .on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).download_update()))
-        }
-        UpdateState::Available { .. } => patchwork_ui::action_button("update-action")
-            .label("Download")
-            .on_click(cx.listener(|d, _, _, cx| cx.open_url(d.core.update_download_url()))),
-        UpdateState::Idle
-        | UpdateState::Checking
-        | UpdateState::UpToDate
-        | UpdateState::Downloading { .. }
-        | UpdateState::Failed { .. } => {
-            let working = matches!(
-                status.state,
-                UpdateState::Checking | UpdateState::Downloading { .. }
-            );
-            // The label stays put while checking, so the button keeps its width; the spinner
-            // says it's working.
-            patchwork_ui::action_button("update-action")
-                .loading(status.state == UpdateState::Checking)
-                .disabled(working)
-                .label("Check for updates")
-                .when(!working, |b| {
-                    b.on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).download_update()))
-                })
+                .on_click(cx.listener(|d, _, _, cx| cx.open_url(d.core.update_download_url()))),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::UpToDate
+            | UpdateState::Downloading { .. }
+            | UpdateState::Failed { .. } => {
+                let working = matches!(
+                    status.state,
+                    UpdateState::Checking | UpdateState::Downloading { .. }
+                );
+                // The label stays put while checking, so the button keeps its width; the spinner
+                // says it's working.
+                patchwork_ui::action_button("update-action")
+                    .loading(status.state == UpdateState::Checking)
+                    .disabled(working)
+                    .label("Check for updates")
+                    .when(!working, |b| {
+                        b.on_click(cx.listener(|d, _, _, _| Arc::clone(&d.core).download_update()))
+                    })
+            }
         }
     };
     // The newer release's notes, which an up-to-date copy has no use for.
-    let notes = status
-        .notes
-        .as_ref()
+    let notes = (!dev_build)
+        .then_some(status.notes.as_ref())
+        .flatten()
         .filter(|_| status.state != UpdateState::UpToDate);
     let data = d
         .core
@@ -425,7 +374,7 @@ pub fn render(
             .text_color(t.text_muted)
             .child(text)
     };
-    let (copy_data, open_data) = (data.clone(), data.clone());
+    let open_data = data.clone();
     let about = Section::untitled().bare().child(
         DescriptionList::new()
             .columns(1)
@@ -433,24 +382,7 @@ pub fn render(
             .label_width(px(ABOUT_LABEL_W))
             .item(
                 about_label("Version"),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(mono(patchwork_services::platform::VERSION.to_string())),
-                    )
-                    .child(
-                        Clipboard::new("about-copy-version")
-                            .small()
-                            .label("Copy")
-                            .accessibility_label("Copy the version info")
-                            .value(version_copy_text()),
-                    )
-                    .into_any_element(),
+                mono(patchwork_services::platform::VERSION.to_string()).into_any_element(),
                 1,
             )
             .item(
@@ -477,41 +409,21 @@ pub fn render(
                             .child(mono(data))
                     })
                     .child(
-                        Clipboard::new("about-copy-data")
-                            .small()
-                            .label("Copy")
-                            .accessibility_label("Copy the data folder")
-                            .value(copy_data),
-                    )
-                    .child(
-                        patchwork_ui::action_button("about-open-data")
-                            .accessibility_label("Open the data folder")
-                            .child("Open")
-                            .on_click(move |_, _, cx| cx.open_with_system(open_data.as_ref())),
+                        patchwork_ui::icon_button(
+                            "about-open-data",
+                            IconName::FolderOpen,
+                            "Open the data folder",
+                            false,
+                            cx,
+                        )
+                        .tooltip("Open data folder")
+                        .on_click(move |_, _, cx| cx.open_with_system(open_data.as_ref())),
                     )
                     .into_any_element(),
                 1,
             ),
     );
     let health_section = {
-        let mut actions = div().flex().items_center().gap_2();
-        if let Some(report) = &d.updates.health {
-            actions = actions.child(
-                Clipboard::new("about-copy-diagnostics")
-                    .small()
-                    .label("Copy diagnostics")
-                    .accessibility_label("Copy redacted diagnostics")
-                    .value(redacted_diagnostics(report, &status)),
-            );
-        }
-        actions = actions.child(
-            patchwork_ui::action_button("about-refresh-health")
-                .loading(d.updates.health_loading)
-                .disabled(d.updates.health_loading)
-                .accessibility_label("Refresh application health")
-                .label("Refresh")
-                .on_click(cx.listener(|d, _, _, cx| d.refresh_health(cx))),
-        );
         let body = if let Some(report) = &d.updates.health {
             let project_summary = if report.projects_missing > 0 {
                 format!(
@@ -580,7 +492,7 @@ pub fn render(
         } else {
             patchwork_ui::loading_row("Checking application health…", &t).into_any_element()
         };
-        Section::new("Health").bare().action(actions).child(body)
+        Section::new("Health").bare().child(body)
     };
     div()
         .flex()
@@ -614,21 +526,30 @@ pub fn render(
                                         .text_color(if failed { t.danger } else { t.text_muted })
                                         // The download's percentage ticks in place.
                                         .font_features(tabular_figures())
-                                        .child(status_text(&status)),
+                                        .child(if dev_build {
+                                            "Updates are disabled in dev mode".into()
+                                        } else {
+                                            status_text(&status)
+                                        }),
                                 ),
                         )
                         .child(action),
                 )
-                .child(token_row("Update channel", &t).child(channel))
-                .child(
-                    token_row("Check for updates every", &t).child(minutes_stepper(
-                        "Check for updates every",
-                        d.settings.updates.check_every_minutes,
-                        &t,
-                        |d, minutes, cx| d.update(|s| s.updates.check_every_minutes = minutes, cx),
-                        cx,
-                    )),
-                )
+                .when(!dev_build, |section| {
+                    section
+                        .child(token_row("Update channel", &t).child(channel))
+                        .child(
+                            token_row("Check for updates every", &t).child(minutes_stepper(
+                                "Check for updates every",
+                                d.settings.updates.check_every_minutes,
+                                &t,
+                                |d, minutes, cx| {
+                                    d.update(|s| s.updates.check_every_minutes = minutes, cx);
+                                },
+                                cx,
+                            )),
+                        )
+                })
                 .children(notes.map(|notes| {
                     div()
                         .px_4()

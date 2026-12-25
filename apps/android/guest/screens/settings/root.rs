@@ -62,6 +62,15 @@ fn computer(cx: &App, t: &Theme) -> Vec<Element> {
         .into_iter()
         .chain(address)
         .collect();
+    let paired_network = session
+        .devices
+        .list
+        .iter()
+        .find(|device| session.connection.is_this_device(device))
+        .and_then(|device| device.network.as_deref())
+        .map(str::trim)
+        .filter(|network| !network.is_empty());
+    let network_line = paired_network.map(|network| format!("Paired over {network}"));
     let update = Update::now(cx);
     let (status, tone) = if session.connection.error.is_some() || server.is_none() {
         ("Reconnecting", Tone::Muted)
@@ -87,6 +96,14 @@ fn computer(cx: &App, t: &Theme) -> Vec<Element> {
             shell.toast("Refreshing connection", None, cx);
         },
     );
+    let summary_label = {
+        let mut parts: Vec<String> = vec![status.to_string()];
+        parts.extend(place.iter().map(|p| (*p).to_string()));
+        if let Some(line) = &network_line {
+            parts.push(line.clone());
+        }
+        parts.join(", ")
+    };
     let state = row()
         .min_h(56.0)
         .pad_left(14.0)
@@ -98,11 +115,7 @@ fn computer(cx: &App, t: &Theme) -> Vec<Element> {
             col()
                 .grow(1.0)
                 .gap(2.0)
-                .label(&if place.is_empty() {
-                    status.to_string()
-                } else {
-                    format!("{status}, {}", place.join(", "))
-                })
+                .label(&summary_label)
                 .with_child(
                     row()
                         .gap(8.0)
@@ -116,6 +129,9 @@ fn computer(cx: &App, t: &Theme) -> Vec<Element> {
                         .fg(t.text_muted)
                         .lines(1)
                 }))
+                .with_children(
+                    network_line.map(|line| text(line).size(fs_sm()).fg(t.text_muted).lines(1)),
+                )
                 .with_children(
                     devices
                         .error

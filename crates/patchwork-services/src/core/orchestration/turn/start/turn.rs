@@ -31,10 +31,6 @@ use crate::core::orchestration::output::stream::Unsaved;
 use crate::core::orchestration::tasks::subagents::Controls;
 
 /// Everything the stdout reader needs to persist and publish one turn's events.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate fact about the turn"
-)]
 pub(in crate::core::orchestration) struct Turn {
     pub(in crate::core::orchestration) core: Arc<Core>,
     pub(in crate::core::orchestration) chat_id: String,
@@ -94,8 +90,8 @@ pub(in crate::core::orchestration) struct Turn {
     pub(in crate::core::orchestration) compact_window: Arc<AtomicU64>,
     /// The model and effort for the next reply, which `model` and `effort` were at launch.
     pub(in crate::core::orchestration) settings: Settings,
-    /// What `spec` passes as `TurnSpec::unlimited_steps`.
-    pub(in crate::core::orchestration) unlimited_steps: bool,
+    /// What `spec` passes as `TurnSpec::step_limit`.
+    pub(in crate::core::orchestration) step_limit: u32,
     /// What `spec` passes as `TurnSpec::token_limit`.
     pub(in crate::core::orchestration) token_limit: u64,
     pub(in crate::core::orchestration) reply_idle_minutes: u32,
@@ -227,7 +223,7 @@ impl Turn {
             mode: *self.mode.locked(),
             effort: self.effort.as_deref(),
             compact_window: self.compact_window.load(Ordering::SeqCst),
-            unlimited_steps: self.unlimited_steps,
+            step_limit: self.step_limit,
             token_limit: self.token_limit,
             reply_idle_minutes: self.reply_idle_minutes,
             attachments: &self.attachments,

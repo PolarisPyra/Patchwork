@@ -119,7 +119,7 @@
               {
                 "@type": "Question",
                 "name": "Which systems does it run on?",
-                "acceptedAnswer": { "@type": "Answer", "text": "Linux (x86-64 AppImage), Windows (x64 exe, no installer) and macOS on Apple silicon (disk image). Settings → Updates says when a new version is out." }
+                "acceptedAnswer": { "@type": "Answer", "text": "Linux (x86-64 and ARM64 AppImage), Windows (x64 exe, no installer) and macOS on Apple silicon (disk image). Settings → Updates says when a new version is out." }
               },
               {
                 "@type": "Question",
@@ -139,7 +139,7 @@
     <!-- Browsers may keep these two for 4 hours (Cloudflare's browser cache), so bump ?v= whenever
          either changes, or a visitor gets the new page with the old styles. -->
     <link rel="preload" href="fonts/AlloLatin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="styles.css?v=39" />
+    <link rel="stylesheet" href="styles.css?v=40" />
     <script defer src="site.js?v=16"></script>
     <script defer src="particles.js?v=11"></script>
   </head>
@@ -535,7 +535,7 @@
               </details>
               <details class="faq-item">
                 <summary><h3>Which systems does it run on?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Linux (x86-64 AppImage), Windows (x64 exe, no installer) and macOS on Apple silicon (disk image). Settings → Updates says when a new version is out.</p>
+                <p>Linux (x86-64 and ARM64 AppImage), Windows (x64 exe, no installer) and macOS on Apple silicon (disk image). Settings → Updates says when a new version is out.</p>
               </details>
               <details class="faq-item">
                 <summary><h3>Is there a phone app?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
@@ -561,15 +561,22 @@
             <div class="downloads">
               <article class="dl">
                 <h3>Linux</h3>
-                <p class="dl-file">Patchwork_amd64.AppImage</p>
-                <p class="dl-note">x86-64. Make it executable, then run it.</p>
-                <pre><code>chmod +x Patchwork_amd64.AppImage</code></pre>
-                <a
-                  class="btn btn-secondary"
-                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage"
-                  data-download="linux"
-                  >Download the AppImage</a
-                >
+                <p class="dl-file">Patchwork_amd64.AppImage · Patchwork_aarch64.AppImage</p>
+                <p class="dl-note">x86-64 and ARM64. Make it executable, then run it.</p>
+                <pre><code>chmod +x Patchwork_*.AppImage</code></pre>
+                <div class="dl-actions">
+                  <a
+                    class="btn btn-secondary"
+                    href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage"
+                    data-download="linux"
+                    >Download x86-64</a
+                  >
+                  <a
+                    class="btn btn-secondary"
+                    href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_aarch64.AppImage"
+                    >Download ARM64</a
+                  >
+                </div>
               </article>
 
               <article class="dl">

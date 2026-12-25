@@ -49,7 +49,12 @@ impl Composer {
         let working = host
             .chat(cx)
             .is_some_and(patchwork_client::local::core::chats::Chat::is_replying);
-        if alternate && working && host.has_queued(cx) {
+        // While the agent compacts, nothing reaches it: a message waits in the queue instead.
+        let compacting = host
+            .chat(cx)
+            .is_some_and(patchwork_client::local::core::chats::Chat::is_compacting);
+        let working = working || compacting;
+        if alternate && working && !compacting && host.has_queued(cx) {
             cx.emit(ChatEvent::SteerFirstQueued);
             return;
         }
@@ -74,7 +79,7 @@ impl Composer {
             &text,
             !self.attachments.is_empty(),
             working,
-            alternate != queue_next,
+            compacting || alternate != queue_next,
         ) else {
             return;
         };

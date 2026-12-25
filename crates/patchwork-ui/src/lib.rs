@@ -28,7 +28,10 @@ mod toasts;
 
 pub use feedback::alert_with_actions;
 pub use assets::{Assets, asset, fonts};
-pub use buttons::{ACTION_MIN_W, Clipboard, action_button, button, dialog_title};
+pub use buttons::{
+    ACTION_MIN_W, Clipboard, ICON_BUTTON_ICON, ICON_BUTTON_SIZE, action_button, button,
+    chrome_button_look, dialog_title, icon_button,
+};
 pub use divider::divider;
 pub use menus::{Choice, fill as fill_menu, init as init_menus, shape as menu_shape};
 pub use tooltips::text_tooltip;

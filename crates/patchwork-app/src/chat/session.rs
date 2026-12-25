@@ -1,5 +1,6 @@
 //! Opening chats, starting them, sending to them, and applying their agents' events.
 
+use crate::nav::Page;
 use crate::window::Workspace;
 use patchwork_client::GitModel;
 use patchwork_client::AppState;
@@ -52,9 +53,9 @@ impl Workspace {
     /// Shows chat `id`, and whether it could be opened.
     pub(crate) fn show_chat(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         // The chat comes from memory; a long one's tool outputs are read in off the UI thread.
-        let opened = if let Some((chat, whole)) = self.core.chat_as_held(id) {
+        let opened = if let Some((mut chat, whole)) = self.core.chat_as_held(id) {
             // A chat opened from the orchestrator page is shown in place of the page.
-            self.show_chats_page();
+            self.page = Page::Chats;
             self.peeking = false;
             let changed_project =
                 self.chat.as_ref().map(|t| &t.project_id) != Some(&chat.project_id);
@@ -68,7 +69,8 @@ impl Workspace {
             if self.core.in_cli(id) {
                 self.in_cli.insert(id.to_owned());
             }
-            let unread = chat.unread;
+            let unread = chat.unread || AppState::get(cx).chat(id).is_some_and(|c| c.unread);
+            chat.unread = false;
             self.chat = Some(chat);
             if unread {
                 let seen = id.to_owned();
@@ -78,6 +80,7 @@ impl Workspace {
                     cx,
                 );
             }
+            self.mark_visible_chats_read(cx);
             let (core, last) = (Arc::clone(&self.core), id.to_string());
             cx.background_spawn(async move {
                 if let Err(e) = core.set_last_chat_id(&last) {
@@ -329,11 +332,11 @@ impl Workspace {
             // A finished reply adds to what Costs counts, and Source Control shows where its
             // files ended, whether or not the file watcher saw every change.
             ChatEvent::TurnCompleted { status, .. } => {
+                let visible = self.is_chat_visible(&envelope.chat_id);
                 if self.chat.as_ref().is_some_and(|t| t.id == envelope.chat_id) {
                     self.read_git(false, cx);
-                } else if matches!(status, MessageStatus::Complete | MessageStatus::Error)
-                    && self.pane_chat_mut(&envelope.chat_id).is_none()
-                {
+                }
+                if !visible && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
                     self.mark_unread(&envelope.chat_id, cx);
                 }
                 self.refresh_costs(cx);
@@ -424,6 +427,42 @@ impl Workspace {
         self.chat_view().update(cx, |_, cx| cx.notify());
     }
 
+    /// Clears `unread` on every chat currently visible in the Chats view (focused and split panes).
+    pub(crate) fn mark_visible_chats_read(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Chats {
+            return;
+        }
+        let mut to_clear = Vec::new();
+        if let Some(chat) = self.chat.as_mut()
+            && (chat.unread || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread))
+        {
+            chat.unread = false;
+            to_clear.push(chat.id.clone());
+        }
+        for layout in self.layouts.values_mut() {
+            for pane in &mut layout.panes {
+                if let Some(chat) = pane.view.as_mut().and_then(|v| v.chat_mut())
+                    && (chat.unread || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread))
+                {
+                    chat.unread = false;
+                    to_clear.push(chat.id.clone());
+                }
+            }
+        }
+        if !to_clear.is_empty() {
+            self.change(
+                "mark visible chats read",
+                move |core| {
+                    for id in to_clear {
+                        core.chats().set_unread(&id, false)?;
+                    }
+                    Ok(())
+                },
+                cx,
+            );
+        }
+    }
+
     /// Marks a chat a person started as having a reply not yet seen.
     pub(crate) fn mark_unread(&mut self, id: &str, cx: &mut Context<Self>) {
         let started = AppState::get(cx)
@@ -432,10 +471,26 @@ impl Workspace {
             .any(|t| t.id == id && t.parent.is_none() && !t.unread);
         if started {
             let id = id.to_owned();
-            self.change(
-                "mark the chat unread",
-                move |core| core.chats().set_unread(&id, true),
+            let check_id = id.clone();
+            let core = Arc::clone(&self.core);
+            patchwork_ui::tasks::off_thread(
                 cx,
+                move || core.chats().set_unread(&id, true),
+                move |this, done, cx| {
+                    if let Err(e) = done {
+                        log::warn!(error:% = e; "could not mark the chat unread: {{error}}");
+                    }
+                    if this.is_chat_visible(&check_id) {
+                        this.change(
+                            "mark the chat read",
+                            move |core| core.chats().set_unread(&check_id, false),
+                            cx,
+                        );
+                    } else {
+                        AppState::update(cx, AppState::reload_settings);
+                        this.reload(cx);
+                    }
+                },
             );
         }
     }

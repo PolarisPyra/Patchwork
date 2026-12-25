@@ -2,20 +2,60 @@
 
 use std::collections::HashMap;
 
+use gpui::{AnyElement, App, MouseButton, WeakEntity, div, prelude::*, px};
+use patchwork_ui::icons::{IconName, icon};
+use patchwork_ui::{fs_md, radius, theme};
 use quilt::Disableable as _;
 use quilt::Sizable as _;
-use quilt::button::ButtonVariants as _;
+use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use quilt::tab::{Tab, TabBar};
-use gpui::{AnyElement, MouseButton, WeakEntity, div, prelude::*, px};
-use patchwork_ui::icons::{IconName, icon};
-use patchwork_ui::{fs_md, radius_sm, theme};
 
 use super::menus::fill;
 use super::open_tabs::{Dock, DockTab};
 
-/// The size of the header's icon buttons, as the web panel's `icon-xs`.
-pub(crate) const TOOL: f32 = 24.;
+/// The side of a square icon button in the dock header, in pixels.
+pub(crate) const TOOL: f32 = 26.;
+/// The side of a dock header button's Phosphor icon, in pixels, leaving the same 5px room around
+/// the glyph as the title bar's action buttons.
+pub(crate) const TOOL_ICON: f32 = 16.;
+
+/// The title bar's hover/active look for dock header controls: muted at rest, brightening on the
+/// full hover surface under the pointer.
+pub(crate) fn dock_button_look(cx: &App) -> ButtonCustomVariant {
+    let t = *theme(cx);
+    ButtonCustomVariant::new(cx)
+        .foreground(t.text_muted)
+        .hover(t.bg_hover)
+        .hover_foreground(t.text)
+        .active(t.bg_hover)
+}
+
+/// A square Phosphor icon button in the dock header, matching the title bar's action buttons.
+pub(crate) fn dock_icon_button(
+    id: &'static str,
+    label: &'static str,
+    name: IconName,
+    cx: &App,
+) -> Button {
+    icon_button_with_look(id, label, name, dock_button_look(cx))
+}
+
+fn icon_button_with_look(
+    id: &'static str,
+    label: &'static str,
+    name: IconName,
+    look: ButtonCustomVariant,
+) -> Button {
+    patchwork_ui::button(id)
+        .custom(look)
+        .w(px(TOOL))
+        .h(px(TOOL))
+        .p_0()
+        .rounded(px(radius()))
+        .accessibility_label(label)
+        .child(icon(name, TOOL_ICON))
+}
 
 /// The views the dock offers, in the order their tabs are drawn.
 pub(crate) const VIEW_TABS: [(DockTab, &str); 2] =
@@ -24,15 +64,10 @@ pub(crate) const VIEW_TABS: [(DockTab, &str); 2] =
 impl Dock {
     /// The tools at the header's right for the view that shows.
     pub(crate) fn header_tools(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let t = *theme(cx);
         let this = cx.entity().downgrade();
+        let look = dock_button_look(cx);
         let tool = |id: &'static str, label: &'static str, name: IconName| {
-            patchwork_ui::button(id)
-                .ghost()
-                .small()
-                .icon(name)
-                .accessibility_label(label)
-                .size(px(TOOL))
+            icon_button_with_look(id, label, name, look)
         };
         match self.tab {
             DockTab::Terminal => {
@@ -60,14 +95,13 @@ impl Dock {
                 // The terminal chooser: which terminals there are, and which is in view.
                 tools.push(
                     patchwork_ui::button("terminal-chooser")
-                        .ghost()
+                        .custom(look)
                         .accessibility_label("Open terminals")
                         .min_w_0()
                         .flex_shrink(1.)
                         .h(px(TOOL))
-                        .px_1p5()
-                        .rounded(px(radius_sm()))
-                        .text_color(t.text_muted)
+                        .px_2()
+                        .rounded(px(radius()))
                         .child(
                             div()
                                 .flex()
@@ -75,9 +109,9 @@ impl Dock {
                                 .items_center()
                                 .gap_1p5()
                                 .text_size(px(fs_md()))
-                                .child(icon(IconName::TerminalWindow, 14.).flex_none())
+                                .child(icon(IconName::TerminalWindow, 15.).flex_none())
                                 .child(div().min_w_0().max_w(px(140.)).truncate().child(name))
-                                .child(icon(IconName::CaretDown, 11.).flex_none()),
+                                .child(icon(IconName::CaretDown, 12.).flex_none()),
                         )
                         .dropdown_menu_with_anchor(
                             gpui::Anchor::TopRight,
@@ -86,13 +120,8 @@ impl Dock {
                         .into_any_element(),
                 );
                 // New terminal, with its shell beside it, as VS Code's `+ ⌄` is.
-                let mut new = div().flex().items_center().child(
-                    patchwork_ui::button("terminal-new")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Plus)
-                        .accessibility_label("New terminal")
-                        .size(px(TOOL))
+                let mut new = div().flex().items_center().gap_0p5().child(
+                    tool("terminal-new", "New terminal", IconName::Plus)
                         .on_click(cx.listener(|this, _, _, cx| this.start(true, None, cx))),
                 );
                 // An SSH host starts the user's login shell there; the shells listed are this
@@ -101,14 +130,13 @@ impl Dock {
                     let find = this.clone();
                     new = new.child(
                         patchwork_ui::button("terminal-shells")
-                            .ghost()
+                            .custom(look)
                             .accessibility_label("Choose a shell")
                             .h(px(TOOL))
-                            .w_4()
+                            .w_5()
                             .p_0()
-                            .rounded(px(radius_sm()))
-                            .text_color(t.text_muted)
-                            .child(icon(IconName::CaretDown, 11.))
+                            .rounded(px(radius()))
+                            .child(icon(IconName::CaretDown, 12.))
                             .dropdown_menu_with_anchor(
                                 gpui::Anchor::TopRight,
                                 fill(this.clone(), Dock::shell_items),
@@ -147,15 +175,26 @@ impl Dock {
             DockTab::Output => {
                 let channel = self.output.channel().cloned();
                 let name = channel.as_ref().map(|c| c.name.clone());
+                let log_label = name.clone().unwrap_or_else(|| "No logs yet".into());
                 let mut tools = vec![
                     patchwork_ui::button("output-log")
-                        .ghost()
-                        .small()
+                        .custom(look)
                         .min_w_0()
                         .flex_shrink(1.)
+                        .h(px(TOOL))
+                        .px_2()
+                        .rounded(px(radius()))
                         .accessibility_label(format!("Log: {}", name.as_deref().unwrap_or("none")))
-                        .label(name.unwrap_or_else(|| "No logs yet".into()))
-                        .dropdown_caret(true)
+                        .child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1p5()
+                                .text_size(px(fs_md()))
+                                .child(div().min_w_0().truncate().child(log_label))
+                                .child(icon(IconName::CaretDown, 12.).flex_none()),
+                        )
                         .dropdown_menu_with_anchor(
                             gpui::Anchor::TopRight,
                             fill(this.clone(), Dock::log_items),
@@ -170,13 +209,23 @@ impl Dock {
                         .map_or("", |(_, label)| label);
                     tools.push(
                         patchwork_ui::button("output-level")
-                            .ghost()
-                            .small()
+                            .custom(look)
                             .min_w_0()
                             .flex_shrink(1.)
+                            .h(px(TOOL))
+                            .px_2()
+                            .rounded(px(radius()))
                             .accessibility_label(format!("{} log level: {current}", channel.name))
-                            .label(current)
-                            .dropdown_caret(true)
+                            .child(
+                                div()
+                                    .flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_size(px(fs_md()))
+                                    .child(div().min_w_0().truncate().child(current))
+                                    .child(icon(IconName::CaretDown, 12.).flex_none()),
+                            )
                             .dropdown_menu_with_anchor(
                                 gpui::Anchor::TopRight,
                                 fill(this, Dock::level_items),
