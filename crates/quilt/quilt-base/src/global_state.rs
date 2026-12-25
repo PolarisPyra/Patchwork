@@ -7,7 +7,7 @@ use std::{
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
-use gpui::{App, Bounds, Entity, Global, OwnedMenu, Pixels, Point};
+use gpui::{App, Bounds, Entity, Global, Menu, Pixels, Point};
 
 use crate::text::TextViewState;
 
@@ -20,7 +20,7 @@ pub struct DeferredPopover(#[expect(dead_code, reason = "held only for its liven
 
 /// Application-wide state shared by Base behaviors.
 pub struct GlobalState {
-    app_menus: Vec<OwnedMenu>,
+    app_menus: Vec<Menu>,
     deferred_popovers: Vec<Weak<()>>,
     suppress_text_selection: bool,
     /// The text views being prepainted or painted, innermost last. Kept
@@ -131,12 +131,12 @@ impl GlobalState {
     pub fn begin_selection_frame(&self) {}
 
     /// Returns the application menus.
-    pub fn app_menus(&self) -> &[OwnedMenu] {
+    pub fn app_menus(&self) -> &[Menu] {
         &self.app_menus
     }
 
     /// Replaces the application menus.
-    pub fn set_app_menus(&mut self, menus: Vec<OwnedMenu>) {
+    pub fn set_app_menus(&mut self, menus: Vec<Menu>) {
         self.app_menus = menus;
     }
 

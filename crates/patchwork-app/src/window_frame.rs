@@ -13,13 +13,6 @@ impl Render for WindowFrame {
 }
 
 impl RootPlugin for WindowFrame {
-    #[cfg(target_os = "windows")]
-    fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use quilt::overlay::DialogExt as _;
-        let active = window.has_active_dialog(cx) || window.has_active_prompt();
-        crate::win32_chrome::set_root_overlay_active(window, active);
-    }
-
     fn decorate(
         &self,
         surface: AnyElement,

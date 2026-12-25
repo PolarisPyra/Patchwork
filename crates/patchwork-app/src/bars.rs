@@ -149,19 +149,11 @@ impl Workspace {
                 .into_any_element(),
         };
         let menu_open = self.dialogs.read(cx).machine_menu_open;
-        #[cfg(target_os = "windows")]
-        let title_color = if crate::win32_chrome::visual_state(window).active {
-            t.text
-        } else {
+        let title_color = if cfg!(target_os = "windows") && !window.is_window_active() {
             t.text_muted
+        } else {
+            t.text
         };
-        #[cfg(not(target_os = "windows"))]
-        let title_color = t.text;
-        #[cfg(target_os = "windows")]
-        crate::win32_chrome::set_workspace_overlay_active(
-            window,
-            self.dialogs.read(cx).covered(cx) || self.context_menu.is_some(),
-        );
         let items_of = cx.entity().downgrade();
         let open_of = items_of.clone();
         // Keep presses and double-clicks off the draggable title bar.
@@ -218,8 +210,6 @@ impl Workspace {
                     });
                 }),
         );
-        #[cfg(target_os = "windows")]
-        let machine_control = crate::win32_chrome::track_interactive(machine_control);
         let actions_control = Toolbar::new("title-bar-actions")
             .flex_none()
             .p_0()
@@ -252,8 +242,6 @@ impl Workspace {
                     // icons beside it hold still while it changes.
                     .children(self.update_button(cx)),
             );
-        #[cfg(target_os = "windows")]
-        let actions_control = crate::win32_chrome::track_interactive(actions_control);
         // The banner holds Quilt's toolbar, whose arrow keys move between its controls.
         let controls = div()
             .size_full()

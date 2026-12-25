@@ -12,6 +12,7 @@ A desktop and phone app for running coding agents, written in Rust on GPUI.
 ## Build and verify
 
 - For now, never write, add, regenerate, or restore tests anywhere in this repository. Use build, lint, formatting, and manual checks until the user lifts this rule.
+- **GPUI git pin:** `gpui`, `gpui_macros`, `gpui_platform`, and `sum-tree` in `Cargo.toml` are temporarily pinned to Zed's `zed-industries/gpui` commit (`ae352876787d0f3ec39592b7ba8fc6186eb4700e`) to pick up post-`0.3.0` Windows title bar fixes (`gpui_platform_windows` #349, #481, #483, #601, #603, #607 and `reuse_paint` window control hitboxes). Once a crates.io release after `0.3.0` ships these fixes, switch back to crates.io versions in `Cargo.toml` and remove the temporary `allow-git` entries from `deny.toml`.
 - Standard checks (see `justfile`):
   - `just fmt-check` (`cargo fmt --all -- --check`)
   - `just clippy` (`cargo clippy --workspace --exclude patchwork-android --all-targets -- -D warnings`)
