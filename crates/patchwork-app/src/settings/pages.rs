@@ -36,6 +36,8 @@ pub(super) const PAGES: &[Page] = &[
         label: "General",
         icon: Glyph::Pool(IconName::GearSix),
         words: &[
+            "Window",
+            "Close to systray",
             "New chats",
             "Default agent",
             "Open tasks in",
@@ -425,6 +427,7 @@ pub(super) fn search_term(query: &str) -> &str {
         "approvals" | "sandbox" => "permissions",
         "reasoning" | "thinking" => "show thoughts",
         "recovery" | "auto resume" => "resume interrupted replies",
+        "systray" | "tray" | "system tray" | "minimize to tray" => "close to systray",
         _ => query,
     }
 }

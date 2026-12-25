@@ -149,8 +149,8 @@ impl Core {
     /// left running, its preview servers and its browsers; for quitting the app.
     pub fn stop_agents(&self) {
         self.empty_merge_queue();
-        crate::core::agent_tools::stop_all(self);
         std::thread::scope(|s| {
+            s.spawn(crate::core::agent_tools::stop_all);
             s.spawn(|| self.runner.jobs.stop_all(self));
             self.runner.stop_all();
         });

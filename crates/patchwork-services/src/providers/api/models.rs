@@ -41,11 +41,14 @@ pub fn models() -> Vec<ModelOption> {
         .into_iter()
         .filter(|p| p.enabled)
         .flat_map(|p| {
-            p.models.into_iter().map(move |m| {
-                ModelOption::listed(
-                    format!("{}/{}", p.id, m.id),
-                    m.name.clone().unwrap_or_else(|| m.id.clone()),
-                )
+            p.models.into_iter().map(move |m| ModelOption {
+                id: Some(format!("{}/{}", p.id, m.id)),
+                label: m.name.clone().unwrap_or_else(|| m.id.clone()),
+                default_model: None,
+                is_legacy: false,
+                efforts: m.efforts,
+                context_window: m.context_window,
+                needs_cli: None,
             })
         })
         .collect()
@@ -145,11 +148,85 @@ pub fn fetch_models(query: ModelsQuery) -> Result<Vec<ApiModel>, Error> {
         .iter()
         .filter_map(|m| {
             let id = m["id"].as_str().or_else(|| m["name"].as_str())?.to_string();
-            Some(ApiModel { id, name: None })
+            let name = m["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|n| !n.is_empty() && *n != id)
+                .map(String::from);
+            Some(ApiModel {
+                efforts: parse_api_efforts(m),
+                context_window: parse_api_context_window(m),
+                id,
+                name,
+            })
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(models)
+}
+
+fn parse_api_efforts(model: &Value) -> Option<Vec<String>> {
+    let raw = [
+        model.get("variants"),
+        model.get("reasoning_efforts"),
+        model.get("supported_reasoning_levels"),
+        model.get("supported_effort_levels"),
+        model.get("reasoning_effort_options"),
+        model.pointer("/thinking/effort_options"),
+    ]
+    .into_iter()
+    .flatten()
+    .next()?;
+    let mut out = Vec::new();
+    match raw {
+        Value::Array(items) => {
+            for item in items {
+                let level = item
+                    .as_str()
+                    .or_else(|| item["effort"].as_str())
+                    .or_else(|| item["id"].as_str())
+                    .or_else(|| item["value"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(level) = level
+                    && crate::providers::core::AgentKind::Api.allows_effort(level)
+                    && !out.iter().any(|seen| seen == level)
+                {
+                    out.push(level.to_string());
+                }
+            }
+            Some(out)
+        }
+        Value::Object(map) => {
+            for key in map.keys() {
+                let level = key.trim();
+                if !level.is_empty()
+                    && crate::providers::core::AgentKind::Api.allows_effort(level)
+                    && !out.iter().any(|seen| seen == level)
+                {
+                    out.push(level.to_string());
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+fn parse_api_context_window(model: &Value) -> Option<u64> {
+    [
+        model.get("context_length"),
+        model.get("context_window"),
+        model.get("max_model_len"),
+        model.get("n_ctx"),
+        model.get("max_context_length"),
+        model.pointer("/limit/context"),
+        model.pointer("/top_provider/context_length"),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(Value::as_u64)
+    .filter(|&n| n > 0)
 }
 
 /// The request line the API bridge reads first: everything a turn needs, key included, so

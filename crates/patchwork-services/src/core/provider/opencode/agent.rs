@@ -70,7 +70,7 @@ impl AgentProvider for OpenCode {
     }
 
     fn models(&self) -> (Option<String>, Vec<crate::core::provider::ModelOption>) {
-        (None, super::models())
+        super::catalog()
     }
 
     fn cli_page(&self) -> Option<CliPage> {

@@ -205,11 +205,22 @@ impl SettingsDialog {
     /// Loads the saved providers, then puts the API agent among the connected ones exactly when a
     /// provider can run a task (`syncAgents`).
     pub(super) fn reload_providers(&mut self, cx: &mut Context<Self>) {
+        self.reload_providers_inner(false, cx);
+    }
+
+    pub(super) fn reload_after_delete(&mut self, cx: &mut Context<Self>) {
+        self.reload_providers_inner(true, cx);
+    }
+
+    fn reload_providers_inner(&mut self, forget_empty: bool, cx: &mut Context<Self>) {
         self.run(
             api::list,
-            |d, list, cx| {
+            move |d, list, cx| {
                 patchwork_ui::logos::reload_api_providers();
                 AppState::update(cx, |s| s.api_providers += 1);
+                d.providers.models.remove(&AgentKind::Api);
+                d.tokens.models.remove(&AgentKind::Api);
+                d.tokens.asked.remove(&AgentKind::Api);
                 let usable = list
                     .iter()
                     .any(|p| p.provider.enabled && !p.provider.models.is_empty());
@@ -220,8 +231,9 @@ impl SettingsDialog {
                         .is_some_and(|m| !api_model_saved(m, &saved))
                 };
                 let tokens = &d.settings.tokens;
-                // An empty list may be a file that could not be read, so nothing is forgotten then.
-                let forgotten = !list.is_empty()
+                // A passive empty read may mean the file could not be read; an explicit delete
+                // should still forget models when the last saved provider was removed.
+                let forgotten = (!list.is_empty() || forget_empty)
                     && (stale(&tokens.default_models.get(&AgentKind::Api).cloned())
                         || stale(&tokens.title_model)
                         || stale(&tokens.handoff_model)
@@ -265,6 +277,38 @@ impl SettingsDialog {
             move || api::save(provider, KeyChange::Keep),
             |d, saved, cx| match saved {
                 Ok(_) => d.reload_providers(cx),
+                Err(e) => d.providers.error = Some(e.to_string()),
+            },
+            cx,
+        );
+    }
+
+    /// Removes a saved provider and its key directly from its row menu, then reloads.
+    pub(super) fn delete_provider(&mut self, id: String, cx: &mut Context<Self>) {
+        self.providers.error = None;
+        let removed_id = id.clone();
+        self.run(
+            move || api::remove(&id),
+            move |d, removed, cx| match removed {
+                Ok(()) => {
+                    if d.providers
+                        .prompt
+                        .as_ref()
+                        .is_some_and(|p| p.of == PromptOf::Api(removed_id.clone()))
+                    {
+                        d.providers.prompt = None;
+                        d.drop_fields(PROMPT_FIELD);
+                    }
+                    if d.providers
+                        .form
+                        .as_ref()
+                        .is_some_and(|f| f.draft.id == removed_id)
+                    {
+                        d.close_form(false, cx);
+                    }
+                    d.forget_local(&removed_id);
+                    d.reload_after_delete(cx);
+                }
                 Err(e) => d.providers.error = Some(e.to_string()),
             },
             cx,

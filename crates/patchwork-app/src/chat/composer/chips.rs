@@ -255,6 +255,7 @@ impl Composer {
                     }
                     AppState::update(cx, AppState::reload_settings);
                     self.draft.effort_picked = false;
+                    self.draft.compact = None;
                 }
                 Pick::Effort(effort) => {
                     self.draft.effort = effort;
@@ -274,10 +275,10 @@ impl Composer {
             }
             return cx.notify();
         };
-        // New chats start with the access, effort and compact window last picked.
+        // New chats inherit the access mode and effort last picked, but not a per-chat compact
+        // window override (e.g. a lowered window for a local model).
         match &pick {
             Pick::Effort(effort) => self.draft.effort.clone_from(effort),
-            Pick::Compact(window) => self.draft.compact = *window,
             Pick::Access(mode) => self.draft.access = *mode,
             _ => {}
         }

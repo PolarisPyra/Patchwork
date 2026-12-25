@@ -14,12 +14,15 @@ pub use config::{
     todo_config,
 };
 #[doc(inline)]
-pub use crate::providers::opencode::{auth, bridge, cli, models, opencode_bin};
+pub use crate::providers::opencode::{auth, bridge, catalog, cli, models, opencode_bin};
 pub(super) use crate::providers::opencode::needs_own_database;
 pub(crate) use crate::providers::opencode::{SHARED_DATABASE, V1_DATABASE, data_dir};
 use crate::providers::opencode::major_version;
 #[doc(inline)]
-pub use requests::{approval_reply, bridge_request, interrupt_line, mode_asks, steer_line, uses_serve};
+pub use requests::{
+    approval_reply, bridge_request, compact_window_line, interrupt_line, mode_asks, steer_line,
+    uses_serve,
+};
 use requests::action;
 #[doc(inline)]
 pub use run::{parse, turn_args, turn_input};

@@ -161,6 +161,8 @@ pub struct Settings {
     /// Opening a task, or starting one, gives it a tab of its own beside the open task's,
     /// instead of showing it in the open task's tab.
     pub tasks_in_new_tab: bool,
+    /// Closing the window keeps Patchwork in the system tray instead of quitting.
+    pub close_to_tray: bool,
     pub composer_wide: bool,
     pub composer_compact: bool,
     /// Folder of hook bundles. None uses `hooks` in the config folder.
@@ -240,6 +242,7 @@ impl Default for Settings {
             reply_idle_minutes: 0,
             resume_at_launch: ResumeAtLaunch::default(),
             tasks_in_new_tab: false,
+            close_to_tray: false,
             composer_wide: false,
             composer_compact: false,
             hooks_dir: None,

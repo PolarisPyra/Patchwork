@@ -53,6 +53,12 @@ pub struct ApiModel {
     /// Shown instead of the id, when set.
     #[serde(default)]
     pub name: Option<String>,
+    /// Official reasoning effort levels reported by the provider's `/models` endpoint, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
+    /// Context window in tokens reported by the provider's `/models` endpoint, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

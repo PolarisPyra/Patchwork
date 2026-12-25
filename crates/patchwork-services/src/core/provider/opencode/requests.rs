@@ -153,6 +153,12 @@ pub fn interrupt_line() -> String {
     json!({"type": "interrupt"}).to_string()
 }
 
+/// The bridge line that updates the compact window for steps after this one.
+#[must_use]
+pub fn compact_window_line(window: u64) -> String {
+    json!({"type": "compact_window", "window": window}).to_string()
+}
+
 /// The bridge line that answers a permission request or a question.
 #[must_use]
 pub fn approval_reply(

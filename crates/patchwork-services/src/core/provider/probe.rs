@@ -134,19 +134,32 @@ pub fn list_models(kind: AgentKind) -> Vec<ModelOption> {
 fn read_models(kind: AgentKind) -> Vec<ModelOption> {
     let (default_model, models) = kind.provider().models();
     let default_model = default_model.filter(|m| !m.trim().is_empty());
-    // The default holds what the model it names holds, when that model is listed.
-    let context_window = default_model.as_deref().and_then(|id| {
-        models
-            .iter()
-            .find(|m| m.id.as_deref() == Some(id))?
-            .context_window
-    });
+    // The default inherits the official context window and efforts of the model it resolves to.
+    let resolved_default = default_model
+        .as_deref()
+        .and_then(|id| {
+            models
+                .iter()
+                .find(|m| m.id.as_deref() == Some(id))
+                .or_else(|| {
+                    let lower = id.to_ascii_lowercase();
+                    models.iter().find(|m| {
+                        !m.is_legacy
+                            && m.id
+                                .as_deref()
+                                .is_some_and(|mid| mid.to_ascii_lowercase().contains(&lower))
+                    })
+                })
+        })
+        .or_else(|| models.iter().find(|m| !m.is_legacy));
+    let context_window = resolved_default.and_then(|m| m.context_window);
+    let efforts = resolved_default.and_then(|m| m.efforts.clone());
     let mut out = vec![ModelOption {
         id: None,
         label: "Default".into(),
         default_model,
         is_legacy: false,
-        efforts: None,
+        efforts,
         context_window,
         needs_cli: None,
     }];

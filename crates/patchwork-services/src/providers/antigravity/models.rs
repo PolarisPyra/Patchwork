@@ -12,9 +12,12 @@ use crate::providers::antigravity::probe::{AcpProbe, probe_acp_cached};
 pub const EFFORT_SUFFIXES: &[(&str, &str)] = &[
     ("-extra-high", "xhigh"),
     ("-xhigh", "xhigh"),
+    ("-max", "max"),
     ("-high", "high"),
     ("-medium", "medium"),
     ("-low", "low"),
+    ("-minimal", "minimal"),
+    ("-none", "none"),
 ];
 
 /// Strips a reasoning effort suffix from a model id if present.
@@ -32,9 +35,12 @@ fn strip_effort_label(name: &str) -> &str {
     for label in [
         " (Extra High)",
         " (XHigh)",
+        " (Max)",
         " (High)",
         " (Medium)",
         " (Low)",
+        " (Minimal)",
+        " (None)",
     ] {
         if let Some(base) = name.strip_suffix(label) {
             return base;
@@ -54,11 +60,14 @@ fn effort_from_id(id: &str) -> Option<&'static str> {
 
 fn sort_efforts(efforts: &mut [String]) {
     efforts.sort_by_key(|e| match e.as_str() {
-        "low" => 1,
-        "medium" => 2,
-        "high" => 3,
-        "xhigh" => 4,
-        _ => 5,
+        "none" => 0,
+        "minimal" => 1,
+        "low" => 2,
+        "medium" => 3,
+        "high" => 4,
+        "xhigh" => 5,
+        "max" => 6,
+        _ => 7,
     });
 }
 
@@ -133,6 +142,8 @@ pub fn parse_acp_models(session_result: &Value) -> (Option<String>, Vec<ModelOpt
         .filter(|v| !v.is_empty())
         .map(String::from);
 
+    let config_efforts = crate::providers::acp::config_efforts(&session_result["configOptions"]);
+
     let mut out = Vec::new();
     for entry in config["options"].as_array().into_iter().flatten() {
         let Some(base_id) = entry["value"]
@@ -159,6 +170,11 @@ pub fn parse_acp_models(session_result: &Value) -> (Option<String>, Vec<ModelOpt
             {
                 efforts.push(effort.to_string());
             }
+        }
+        if efforts.is_empty()
+            && let Some(explicit) = &config_efforts
+        {
+            efforts.clone_from(explicit);
         }
         sort_efforts(&mut efforts);
         out.push(ModelOption {

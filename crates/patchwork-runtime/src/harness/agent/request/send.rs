@@ -318,7 +318,9 @@ impl Agent {
                         }
                         if !self.omit_reasoning_effort.get()
                             && self.request.effort.is_some()
-                            && lower.contains("reasoning_effort")
+                            && (lower.contains("reasoning_effort")
+                                || lower.contains("reasoning")
+                                || lower.contains("effort"))
                         {
                             self.omit_reasoning_effort.set(true);
                             downgraded = true;

@@ -323,8 +323,18 @@ impl Runner {
     pub fn set_compact_window(&self, chat_id: &str, window: u64) {
         self.with_turn(chat_id, |turn| {
             turn.compact_window.store(window, Ordering::SeqCst);
-            if turn.agent == provider::AgentKind::Api && !turn.idle.load(Ordering::SeqCst) {
+            if turn.idle.load(Ordering::SeqCst) {
+                return;
+            }
+            if turn.agent == provider::AgentKind::Api {
                 write_line(&turn.stdin, &provider::api::compact_window_line(window));
+            } else if turn.agent == provider::AgentKind::OpenCode
+                && provider::opencode::uses_serve()
+            {
+                write_line(
+                    &turn.stdin,
+                    &provider::opencode::compact_window_line(window),
+                );
             }
         });
     }

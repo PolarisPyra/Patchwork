@@ -137,6 +137,8 @@ const MODELS_CACHE_FILE: &str = "acp-models.json";
 struct StoredModel {
     id: String,
     label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    efforts: Option<Vec<String>>,
 }
 
 /// The models each agent's last session offered, which it lists only inside a session.
@@ -168,7 +170,15 @@ fn offered() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<ModelOption>
                 .map(|(k, list)| {
                     let models = list
                         .into_iter()
-                        .map(|m| ModelOption::listed(m.id, m.label))
+                        .map(|m| ModelOption {
+                            id: Some(m.id),
+                            label: m.label,
+                            default_model: None,
+                            is_legacy: false,
+                            efforts: m.efforts,
+                            context_window: None,
+                            needs_cli: None,
+                        })
                         .collect();
                     (k, models)
                 })
@@ -188,6 +198,7 @@ fn save_offered(map: &BTreeMap<String, Vec<ModelOption>>) {
                     m.id.as_ref().map(|id| StoredModel {
                         id: id.clone(),
                         label: m.label.clone(),
+                        efforts: m.efforts.clone(),
                     })
                 })
                 .collect();
@@ -324,6 +335,30 @@ pub fn config_options(result: &Value) -> Value {
     Value::Array(options)
 }
 
+/// Extracts the session's official thought/effort option values from ACP `configOptions`.
+#[must_use]
+pub fn config_efforts(config: &Value) -> Option<Vec<String>> {
+    let option = config.as_array()?.iter().find(|o| {
+        o["category"].as_str() == Some("thought_level")
+            || matches!(
+                o["id"].as_str(),
+                Some("thought_level" | "reasoning_effort" | "effort")
+            )
+    })?;
+    let mut levels = Vec::new();
+    for choice in option["options"].as_array().into_iter().flatten() {
+        if let Some(value) = choice["value"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !levels.iter().any(|seen| seen == value)
+        {
+            levels.push(value.to_string());
+        }
+    }
+    Some(levels)
+}
+
 /// Remembers the models `config` offers, for the picker until the agent's next session.
 pub fn remember_models(kind: AgentKind, config: &Value) {
     let Some(model) = config
@@ -334,6 +369,7 @@ pub fn remember_models(kind: AgentKind, config: &Value) {
     else {
         return;
     };
+    let efforts = config_efforts(config);
     let models: Vec<ModelOption> = model["options"]
         .as_array()
         .into_iter()
@@ -345,7 +381,7 @@ pub fn remember_models(kind: AgentKind, config: &Value) {
                 label: choice["name"].as_str().unwrap_or(id).trim().to_string(),
                 default_model: None,
                 is_legacy: false,
-                efforts: None,
+                efforts: efforts.clone(),
                 context_window: None,
                 needs_cli: None,
             })

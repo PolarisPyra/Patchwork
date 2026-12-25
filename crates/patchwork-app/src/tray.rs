@@ -49,12 +49,59 @@ struct Tray(#[expect(dead_code, reason = "kept only so the icon stays up")] Tray
 
 impl Global for Tray {}
 
+/// Keeps the handles needed to show or hide the tray icon when Settings changes.
+struct TrayHost {
+    core: Arc<Core>,
+    window: WindowHandle<Root>,
+    enabled: bool,
+    generation: u64,
+}
+
+impl Global for TrayHost {}
+
+/// Registers the window with the tray and shows the icon when `enabled` is set.
+pub(crate) fn init(core: Arc<Core>, window: WindowHandle<Root>, enabled: bool, cx: &mut App) {
+    cx.set_global(TrayHost {
+        core,
+        window,
+        enabled: false,
+        generation: 0,
+    });
+    if enabled {
+        set_enabled(true, cx);
+    }
+}
+
+/// Shows or removes the system tray icon immediately.
+pub(crate) fn set_enabled(enabled: bool, cx: &mut App) {
+    if !cx.has_global::<TrayHost>() {
+        return;
+    }
+    let has_tray = cx.has_global::<Tray>();
+    let host = cx.global_mut::<TrayHost>();
+    if host.enabled == enabled && (!enabled || has_tray) {
+        return;
+    }
+    host.enabled = enabled;
+    host.generation = host.generation.wrapping_add(1);
+    let (core, window, generation) = (Arc::clone(&host.core), host.window, host.generation);
+    if !enabled {
+        MenuEvent::set_event_handler(None::<fn(MenuEvent)>);
+        TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
+        if cx.has_global::<Tray>() {
+            let _ = cx.remove_global::<Tray>();
+        }
+        return;
+    }
+    start(core, window, generation, cx);
+}
+
 /// Puts Patchwork's icon in the system tray, acting on `window` and `core`.
 ///
 /// The logo is decoded off the main thread; the icon itself is made on the main thread, which
 /// macOS and Windows require. A desktop without a tray (GNOME without its extension) just
 /// shows nothing.
-pub(crate) fn start(core: Arc<Core>, window: WindowHandle<Root>, cx: &mut App) {
+fn start(core: Arc<Core>, window: WindowHandle<Root>, generation: u64, cx: &mut App) {
     let icon = cx.background_spawn(async { load_icon() });
     cx.spawn(async move |cx| {
         let icon = match icon.await {
@@ -66,13 +113,23 @@ pub(crate) fn start(core: Arc<Core>, window: WindowHandle<Root>, cx: &mut App) {
         };
         let (actions_tx, mut actions) = mpsc::unbounded();
         let built = cx.update(|cx| {
+            let still_wanted = cx
+                .try_global::<TrayHost>()
+                .is_some_and(|host| host.enabled && host.generation == generation);
+            if !still_wanted {
+                return Ok::<bool, tray_icon::Error>(false);
+            }
             let tray = build(icon, actions_tx)?;
             cx.set_global(Tray(tray));
-            Ok::<_, tray_icon::Error>(())
+            Ok(true)
         });
-        if let Err(e) = built {
-            log::warn!(error:% = e; "the tray icon cannot be shown: {{error}}");
-            return;
+        match built {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                log::warn!(error:% = e; "the tray icon cannot be shown: {{error}}");
+                return;
+            }
         }
         while let Some(action) = actions.next().await {
             cx.update(|cx| act(action, &core, window, cx));

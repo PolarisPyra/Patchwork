@@ -533,6 +533,10 @@ pub(super) fn provider_actions(
             }));
         }
     }
+    let delete_id = id.clone();
+    entries.push(MenuEntry::new("Delete", move |d, _, cx| {
+        d.delete_provider(delete_id.clone(), cx);
+    }));
     [
         more_menu(format!("more-{ids}{id}"), &p.name, entries, cx),
         switch(
