@@ -80,6 +80,8 @@ pub fn blank(preset: &str, name: &str, base_url: &str, models: &[&str]) -> ApiPr
             .map(|id| ApiModel {
                 id: id.to_string(),
                 name: None,
+                efforts: None,
+                context_window: None,
             })
             .collect(),
         headers: Vec::new(),
@@ -125,7 +127,7 @@ fn logo_data_url(path: &std::path::Path) -> Result<String, String> {
 pub struct Form {
     /// Names this form's fields, so the next form starts from its own values.
     prefix: String,
-    pub(super) draft: ApiProvider,
+    pub(in crate::settings::providers) draft: ApiProvider,
     pub(super) has_key: bool,
     pub(super) key: String,
     pub(super) show_key: bool,
@@ -172,6 +174,31 @@ impl Form {
             self.draft.models.push(ApiModel {
                 id: id.to_string(),
                 name: None,
+                efforts: None,
+                context_window: None,
+            });
+        }
+    }
+
+    pub(super) fn add_api_model(&mut self, model: ApiModel) {
+        let id = model.id.trim();
+        if id.is_empty() {
+            return;
+        }
+        if let Some(existing) = self.draft.models.iter_mut().find(|m| m.id == id) {
+            if model.efforts.is_some() {
+                existing.efforts = model.efforts;
+            }
+            if model.context_window.is_some() {
+                existing.context_window = model.context_window;
+            }
+            if existing.name.is_none() {
+                existing.name = model.name;
+            }
+        } else {
+            self.draft.models.push(ApiModel {
+                id: id.to_string(),
+                ..model
             });
         }
     }
@@ -233,7 +260,11 @@ impl SettingsDialog {
         true
     }
 
-    pub(super) fn close_form(&mut self, reload: bool, cx: &mut Context<Self>) {
+    pub(in crate::settings::providers) fn close_form(
+        &mut self,
+        reload: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(form) = self.providers.form.take() {
             self.drop_fields(&form.prefix);
         }
@@ -281,10 +312,15 @@ impl SettingsDialog {
         };
         form.busy = true;
         let id = form.draft.id.clone();
+        let removed_id = id.clone();
         self.run(
             move || api::remove(&id),
-            |d, removed, cx| match removed {
-                Ok(()) => d.close_form(true, cx),
+            move |d, removed, cx| match removed {
+                Ok(()) => {
+                    d.forget_local(&removed_id);
+                    d.close_form(false, cx);
+                    d.reload_after_delete(cx);
+                }
                 Err(e) => {
                     if let Some(f) = d.form_mut() {
                         f.busy = false;
@@ -336,7 +372,22 @@ impl SettingsDialog {
                 if let Some(f) = d.form_mut() {
                     f.loading = false;
                     match list {
-                        Ok(list) => f.remote = Some(list),
+                        Ok(list) => {
+                            for saved in &mut f.draft.models {
+                                if let Some(remote) = list.iter().find(|r| r.id == saved.id) {
+                                    if remote.efforts.is_some() {
+                                        saved.efforts.clone_from(&remote.efforts);
+                                    }
+                                    if remote.context_window.is_some() {
+                                        saved.context_window = remote.context_window;
+                                    }
+                                    if saved.name.is_none() {
+                                        saved.name.clone_from(&remote.name);
+                                    }
+                                }
+                            }
+                            f.remote = Some(list);
+                        }
                         Err(e) => {
                             f.models_error = Some(e.to_string());
                             f.remote = None;

@@ -442,10 +442,12 @@ pub(crate) fn end_chat(core: &Core, chat_id: &str) {
 
 /// Stops every preview server, closes every agent terminal, and closes every chat's browser,
 /// for quitting the app.
-pub(crate) fn stop_all(core: &Core) {
-    preview::stop_all();
-    terminal::stop_all(core);
-    browser::end_all_sessions();
+pub(crate) fn stop_all() {
+    std::thread::scope(|s| {
+        s.spawn(preview::stop_all);
+        s.spawn(terminal::stop_all);
+        s.spawn(browser::end_all_sessions);
+    });
 }
 
 /// The names of every tool, in the order they are listed.

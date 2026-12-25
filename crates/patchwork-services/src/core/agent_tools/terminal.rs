@@ -576,14 +576,8 @@ pub(super) fn stop_chat(core: &Core, chat_id: &str) {
     }
 }
 
-/// Closes every agent-opened terminal tab, for quitting the app.
-pub(super) fn stop_all(core: &Core) {
-    let owned: Vec<u32> = tabs().drain().map(|(id, _)| id).collect();
-    std::thread::scope(|s| {
-        for id in owned {
-            s.spawn(move || {
-                let _ = core.terminals.close(id);
-            });
-        }
-    });
+/// Clears tracked agent-opened terminal tabs on app quit; `terminals.kill_all()` ends the
+/// underlying PTYs without waiting for graceful per-tab shutdown.
+pub(super) fn stop_all() {
+    tabs().clear();
 }

@@ -74,21 +74,36 @@ const LOOK_FILE: &str = "window-look";
 /// How often a scheduled task is looked for. A tick that finds nothing to start does no work.
 const SCHEDULED_TICK: Duration = Duration::from_secs(30);
 
-/// Whether closing the window keeps this process running, minimized, so the next launch hands
-/// off to it instead of starting again. On unless `PATCHWORK_NO_RESIDENT` is set.
-#[cfg(not(target_os = "windows"))]
-struct Resident(bool);
-#[cfg(not(target_os = "windows"))]
-impl gpui::Global for Resident {}
+/// Whether this process was launched with `--standby`, which stays in the tray.
+struct Standby(bool);
+impl gpui::Global for Standby {}
 
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn is_resident(cx: &App) -> bool {
-    cx.try_global::<Resident>().is_some_and(|mode| mode.0)
+/// Whether `PATCHWORK_NO_RESIDENT` disables keeping the app in the system tray on close.
+fn resident_disabled_by_env() -> bool {
+    std::env::var_os("PATCHWORK_NO_RESIDENT").is_some_and(|value| !value.is_empty() && value != "0")
 }
 
-/// Whether this launch stays resident after its window closes.
-fn resident_by_default() -> bool {
-    std::env::var_os("PATCHWORK_NO_RESIDENT").is_none_or(|value| value.is_empty() || value == "0")
+/// Whether closing the window should minimize to the system tray instead of quitting.
+fn should_close_to_tray(core: &Core, standby: bool) -> bool {
+    !resident_disabled_by_env() && (standby || core.settings().close_to_tray)
+}
+
+/// Whether closing the window currently minimizes to the system tray instead of quitting.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn closes_to_tray(cx: &App) -> bool {
+    if resident_disabled_by_env() {
+        return false;
+    }
+    cx.try_global::<Standby>().is_some_and(|mode| mode.0)
+        || patchwork_client::AppState::get(cx).settings.close_to_tray
+}
+
+/// Applies the General -> "Close to systray" toggle to the live tray icon.
+pub(crate) fn sync_close_to_tray(enabled: bool, cx: &mut App) {
+    let standby = cx.try_global::<Standby>().is_some_and(|mode| mode.0);
+    let active = !resident_disabled_by_env() && (standby || enabled);
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    tray::set_enabled(active, cx);
 }
 
 /// Runs the helper the first argument names and returns its exit code, or None to open the app.
@@ -446,7 +461,7 @@ fn share_window(window: &gpui::Window) {
 /// Quilt's root with the workspace in it, once the data and fonts have loaded.
 fn open_workspace(
     core: &Arc<Core>,
-    resident: bool,
+    standby: bool,
     look_path: std::path::PathBuf,
     look: Option<Look>,
     window: &mut Window,
@@ -458,7 +473,7 @@ fn open_workspace(
     patchwork_ui::init_toasts(cx);
     Root::register_plugin::<window_frame::WindowFrame>(cx, |_, _| window_frame::WindowFrame);
     mark(Event::Kit);
-    let workspace = mount_workspace(Arc::clone(core), resident, window, cx);
+    let workspace = mount_workspace(Arc::clone(core), standby, window, cx);
     frame_pacing::trace(window);
     remember_look(look_path, look, window, cx);
     Root::new(workspace, window, cx)
@@ -467,12 +482,11 @@ fn open_workspace(
 /// Mount the workspace only once both background tasks have completed.
 fn mount_workspace(
     core: Arc<Core>,
-    resident: bool,
+    standby: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Entity<Workspace> {
-    #[cfg(not(target_os = "windows"))]
-    cx.set_global(Resident(resident));
+    cx.set_global(Standby(standby));
     crate::settings::bind_keys(&core, cx);
     cx.set_global(sigils::from_saved(core.state(sigils::STATE_KEY).as_deref()));
     if core.state(canvas::LAYOUT_KEY).as_deref() == Some("split") {
@@ -488,28 +502,43 @@ fn mount_workspace(
         quit_action.store(true, Ordering::Relaxed);
         cx.quit();
     });
-    // Resident: closing the window minimizes it and the process stays, so the next launch is a
-    // hand-off over the wake socket instead of a boot. Quit still quits.
-    if resident {
-        let quit_close = Arc::clone(&quitting_app);
-        window.on_window_should_close(cx, move |window, _| {
-            if quit_close.load(Ordering::Relaxed) {
-                true
-            } else {
-                window.minimize_window();
-                false
-            }
-        });
-    }
+    // When "Close to systray" is enabled (or in `--standby` mode), closing the window minimizes
+    // it so the app stays reachable from the tray. Otherwise closing the window quits cleanly.
+    let close_core = Arc::clone(&core);
+    let quit_close = Arc::clone(&quitting_app);
+    window.on_window_should_close(cx, move |window, _| {
+        if quit_close.load(Ordering::Relaxed) || !should_close_to_tray(&close_core, standby) {
+            true
+        } else {
+            window.minimize_window();
+            false
+        }
+    });
     let quitting = Arc::clone(&core);
     let quit_hook = Arc::clone(&quitting_app);
-    cx.on_app_quit(move |_| {
+    cx.on_app_quit(move |cx| {
         quit_hook.store(true, Ordering::Relaxed);
-        patchwork_services::platform::processes::instance::cleanup_wake_socket();
-        quitting.stop_agents();
-        quitting.terminals.kill_all();
-        patchwork_services::platform::ssh::close_all();
-        async {}
+        let quitting = Arc::clone(&quitting);
+        let executor = cx.background_executor().clone();
+        async move {
+            let (done_tx, done_rx) = oneshot::channel::<()>();
+            let _ = std::thread::Builder::new()
+                .name("app-quit-cleanup".into())
+                .spawn(move || {
+                    std::thread::scope(|s| {
+                        s.spawn(|| {
+                            patchwork_services::platform::processes::instance::cleanup_wake_socket(
+                            );
+                        });
+                        s.spawn(|| quitting.stop_agents());
+                        s.spawn(|| quitting.terminals.kill_all());
+                        s.spawn(patchwork_services::platform::ssh::close_all);
+                    });
+                    let _ = done_tx.send(());
+                });
+            let _ =
+                futures::future::select(done_rx, executor.timer(Duration::from_millis(2500))).await;
+        }
     })
     .detach();
     patchwork_client::init_local(Arc::clone(&core), cx);
@@ -540,7 +569,6 @@ pub fn run() -> i32 {
     let dirs = Dirs::new(&config, &data, &cache);
     // `--standby` starts the app minimized, as at login, ready for the first launch to raise.
     let standby = std::env::args().skip(1).any(|arg| arg == "--standby");
-    let resident = standby || resident_by_default();
     // Opened a second time, the app hands off to the one already running: one message on its
     // wake socket, which shows its window, and this process exits before any window or GPU work.
     // In standby mode, exit quietly if an instance already owns the data folder.
@@ -673,7 +701,7 @@ pub fn run() -> i32 {
                 };
                 let root = cx.new(|cx| match &content {
                     Content::Workspace(core) => {
-                        open_workspace(core, resident, look_file, look, window, cx)
+                        open_workspace(core, standby, look_file, look, window, cx)
                     }
                     Content::Shell(_) => {
                         let shell = cx.new(|_| Shell(first_frame));
@@ -715,7 +743,7 @@ pub fn run() -> i32 {
                         }
                     };
                     let replaced = window.update(cx, |root, window, cx| {
-                        *root = open_workspace(&core, resident, look_path, look, window, cx);
+                        *root = open_workspace(&core, standby, look_path, look, window, cx);
                         cx.notify();
                     });
                     if replaced.is_err() {
@@ -734,7 +762,12 @@ pub fn run() -> i32 {
                 patchwork_services::lifecycle::updates::confirm_startup();
                 start_background_services(Arc::clone(&core));
                 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-                tray::start(Arc::clone(&core), window, cx);
+                tray::init(
+                    Arc::clone(&core),
+                    window,
+                    should_close_to_tray(&core, standby),
+                    cx,
+                );
                 // In standby mode, minimize once warmed and prewarm the remaining fonts while idle.
                 // Otherwise the first chat drawn warms them, after its own text is shaped.
                 let _ = window.update(cx, |_, window, _| {

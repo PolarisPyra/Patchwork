@@ -23,6 +23,12 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the server may take to load the folder's commands.
 const COMMANDS_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long a freshly started server may take to finish initializing providers and models.
+const MODELS_READY_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Minimum extra context growth after a compaction before triggering another auto-compaction.
+const COMPACT_HYSTERESIS_MIN: u64 = 4_096;
+
 /// The turn, as the first stdin line.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,16 +111,20 @@ enum Msg {
     Delivered(String),
     Ended,
     Reviewed(u64, Option<Value>),
-    Compaction(bool),
+    StepEnded(u64),
+    CompactionStarted,
+    CompactionEnded(bool),
     StreamClosed,
 }
 
 fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), Error> {
     let server = Server::start(request)?;
     let api = Api::new(&server.url, &server.password);
+    let supported_variants = wait_for_model_variants(&api, request.model.as_deref());
+    let chosen_model = model_ref(request, supported_variants.as_deref());
     let session_id = match &request.session_id {
         Some(id) if api.get(&format!("/api/session/{id}")).is_ok() => {
-            if let Some(model) = model_ref(request) {
+            if let Some(model) = chosen_model {
                 api.post(
                     &format!("/api/session/{id}/model"),
                     &json!({ "model": model }),
@@ -135,7 +145,7 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
                 "agent": request.agent,
                 "location": { "directory": request.root },
             });
-            if let Some(model) = model_ref(request) {
+            if let Some(model) = chosen_model {
                 body["model"] = model;
             }
             let created = api.post("/api/session", &body)?;
@@ -166,11 +176,14 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
             let _ = api.delete(&entry);
         }
     }
-    events(&api, &session_id, request.compact_window, tx.clone())?;
+    events(&api, &session_id, tx.clone())?;
     send(&api, &session_id, request)?;
 
     let mut steers = HashSet::new();
     let (mut compacting, mut ended, mut waiting) = (false, false, false);
+    let mut compact_window = request.compact_window;
+    let mut expect_post_compact_floor = false;
+    let mut compacted_floor: Option<u64> = None;
     let mut generation = 0_u64;
     loop {
         let msg = if ended && compacting {
@@ -194,10 +207,14 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
                         let result = review_goal(&api, &session_id, &objective);
                         let _ = tx.send(Msg::Reviewed(id, result));
                     });
+                } else if value["type"] == "compact_window" {
+                    compact_window = value["window"].as_u64().unwrap_or(0);
+                    compacted_floor = None;
                 } else if value["type"] != "goal_review" {
                     if value["type"] == "steer" {
                         generation = generation.saturating_add(1);
                         waiting = false;
+                        compacted_floor = None;
                     }
                     command(&api, &session_id, &line, &mut steers);
                     if ended && !waiting && steers.is_empty() && !compacting {
@@ -213,9 +230,39 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
                     emit(&json!({"type": "bridge.steered"}));
                 }
             }
-            Msg::Compaction(on) => {
-                compacting = on;
-                if !on && ended && steers.is_empty() && !waiting {
+            Msg::StepEnded(context) => {
+                if expect_post_compact_floor {
+                    expect_post_compact_floor = false;
+                    compacted_floor = Some(context);
+                } else if compact_window > 0 && !compacting && context >= compact_window {
+                    let hysteresis = (compact_window / 4).max(COMPACT_HYSTERESIS_MIN);
+                    let can_compact = compacted_floor
+                        .is_none_or(|floor| context >= floor.saturating_add(hysteresis));
+                    if can_compact {
+                        compacting = true;
+                        let api = api.clone();
+                        let session_id = session_id.clone();
+                        let tx = tx.clone();
+                        std::thread::spawn(move || {
+                            if let Err(message) =
+                                api.post(&format!("/api/session/{session_id}/compact"), &json!({}))
+                            {
+                                log_error(&message.to_string());
+                                let _ = tx.send(Msg::CompactionEnded(false));
+                            }
+                        });
+                    }
+                }
+            }
+            Msg::CompactionStarted => {
+                compacting = true;
+            }
+            Msg::CompactionEnded(ok) => {
+                compacting = false;
+                if ok {
+                    expect_post_compact_floor = true;
+                }
+                if ended && steers.is_empty() && !waiting {
                     waiting = true;
                     request_review(&mut generation);
                 }
@@ -234,6 +281,28 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
             Msg::StreamClosed => return Err("OpenCode's event stream closed".into()),
         }
     }
+}
+
+/// Waits briefly for a freshly started server to finish initializing its provider catalog, and
+/// returns the selected model's official variants when the catalog includes that model.
+fn wait_for_model_variants(api: &Api, model: Option<&str>) -> Option<Vec<String>> {
+    let started = std::time::Instant::now();
+    let models = loop {
+        let list = api
+            .get("/api/model")
+            .ok()
+            .map(|body| crate::providers::opencode::config::parse_api_models(&body))
+            .unwrap_or_default();
+        if !list.is_empty() || started.elapsed() >= MODELS_READY_TIMEOUT {
+            break list;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let wanted = model?;
+    models
+        .into_iter()
+        .find(|m| m.id.as_deref() == Some(wanted))
+        .and_then(|m| m.efforts)
 }
 
 fn review_reply(value: &Value, generation: u64, waiting: bool) -> bool {
@@ -389,28 +458,34 @@ fn prompt_body(text: &str, files: &[String]) -> Value {
             let name = std::path::Path::new(path)
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned());
-            json!({ "uri": format!("file://{path}"), "name": name })
+            let normalized = path.replace('\\', "/");
+            let uri = if normalized.starts_with('/') {
+                format!("file://{normalized}")
+            } else {
+                format!("file:///{normalized}")
+            };
+            json!({ "uri": uri, "name": name })
         })
         .collect();
     json!({ "text": text, "files": files, "delivery": "steer" })
 }
 
-fn model_ref(request: &Request) -> Option<Value> {
+fn model_ref(request: &Request, supported_variants: Option<&[String]>) -> Option<Value> {
     let (provider, model) = request.model.as_deref()?.split_once('/')?;
     let mut model = json!({ "providerID": provider, "id": model });
-    if let Some(effort) = &request.effort {
+    if let Some(effort) = &request.effort
+        && supported_variants.is_none_or(|list| list.iter().any(|v| v == effort))
+    {
         model["variant"] = json!(effort);
     }
     Some(model)
 }
 
-fn events(api: &Api, session_id: &str, compact_window: u64, tx: Sender<Msg>) -> Result<(), Error> {
+fn events(api: &Api, session_id: &str, tx: Sender<Msg>) -> Result<(), Error> {
     let response = api.stream("/api/event")?;
     let session_id = session_id.to_string();
-    let api = api.clone();
     std::thread::spawn(move || {
         let mut tools: HashMap<String, (String, Value)> = HashMap::new();
-        let mut compacting = false;
         for line in BufReader::new(response).lines() {
             let Ok(line) = line else { break };
             let Some(data) = line.strip_prefix("data:") else {
@@ -444,27 +519,22 @@ fn events(api: &Api, session_id: &str, compact_window: u64, tx: Sender<Msg>) -> 
                         event["data"]["input"] = input;
                     }
                 }
-                "session.step.ended" if compact_window > 0 && !compacting => {
+                "session.step.ended" => {
                     let tokens = &event["data"]["tokens"];
                     let count = |v: &Value| v.as_u64().unwrap_or(0);
                     let context = count(&tokens["input"])
                         + count(&tokens["cache"]["read"])
-                        + count(&tokens["cache"]["write"])
-                        + count(&tokens["output"])
-                        + count(&tokens["reasoning"]);
-                    if context >= compact_window {
-                        match api.post(&format!("/api/session/{session_id}/compact"), &json!({})) {
-                            Ok(_) => {
-                                compacting = true;
-                                let _ = tx.send(Msg::Compaction(true));
-                            }
-                            Err(message) => log_error(&message.to_string()),
-                        }
-                    }
+                        + count(&tokens["cache"]["write"]);
+                    let _ = tx.send(Msg::StepEnded(context));
                 }
-                "session.compaction.ended" | "session.compaction.failed" if compacting => {
-                    compacting = false;
-                    let _ = tx.send(Msg::Compaction(false));
+                "session.compaction.started" => {
+                    let _ = tx.send(Msg::CompactionStarted);
+                }
+                "session.compaction.ended" => {
+                    let _ = tx.send(Msg::CompactionEnded(true));
+                }
+                "session.compaction.failed" => {
+                    let _ = tx.send(Msg::CompactionEnded(false));
                 }
                 "session.inbox.delivered" => {
                     if let Some(id) = event["data"]["inboxID"].as_str() {

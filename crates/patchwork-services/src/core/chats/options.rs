@@ -43,7 +43,13 @@ impl Core {
         let live = self
             .runner
             .set_choice(id, agent, model.as_deref(), effort.as_deref());
+        let model_changed = chat.agent != agent || chat.model != model;
         self.switch_agent(&chat, agent, model, effort)?;
+        if model_changed && chat.compact_window.is_some() {
+            let tokens = self.store.settings().tokens;
+            self.runner
+                .set_compact_window(id, tokens.compact_window(agent));
+        }
         // An idle agent that cannot change models was started with the old one.
         if !live {
             self.runner.retire_idle(id);
@@ -73,6 +79,7 @@ impl Core {
             effort.as_deref().unwrap_or("default")
         );
         let switched = chat.agent != agent;
+        let model_changed = switched || chat.model != model;
         if switched {
             self.set_resume_point(&chat.id, None)?;
             self.cancel_limit_resume(&chat.id)?;
@@ -87,6 +94,9 @@ impl Core {
             t.agent = agent;
             t.model = model;
             t.effort = effort;
+            if model_changed {
+                t.compact_window = None;
+            }
             if switched {
                 t.session_id = None;
                 t.context_pending = t.context_pending || !t.messages.is_empty();

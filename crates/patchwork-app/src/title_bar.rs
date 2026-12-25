@@ -237,7 +237,7 @@ fn window_controls(
                                 WindowButton::Minimize => window.minimize_window(),
                                 WindowButton::Maximize => window.zoom_window(),
                                 WindowButton::Close => {
-                                    if crate::is_resident(cx) {
+                                    if crate::closes_to_tray(cx) {
                                         window.minimize_window();
                                     } else {
                                         window.remove_window();
