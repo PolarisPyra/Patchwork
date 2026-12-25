@@ -14,7 +14,7 @@ use patchwork_ui::logos::{agent_label, agent_logo};
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{fs_md, radius_sm, theme};
 
-use crate::sidebar::chat_row::{TREE_GUTTER, indent_guide, tree_row};
+use crate::sidebar::chat_row::{TREE_GUTTER, TREE_ROW_H, indent_guide, tree_row};
 use crate::sidebar::frame::{empty_row, twistie};
 use crate::sidebar::{Row, Sidebar};
 
@@ -156,7 +156,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .gap(px(1.))
         .size_full()
         .p_2()
-        .pl_1()
+        .pl_1p5()
         // Rows end where the Tasks tree's do.
         .pr(px(patchwork_ui::roomy(4.) + TREE_GUTTER))
         .when(empty, |s| {
@@ -288,15 +288,15 @@ fn archived_row(
         .aria_selected(picked)
         .aria_label(title.clone())
         .tab_index(0)
-        .h(px(patchwork_ui::roomy(28.)))
+        .h(px(patchwork_ui::roomy(TREE_ROW_H)))
         .flex_none()
         .flex()
         .items_center()
         .gap_1p5()
-        .ml(px(if nested { 38. } else { 30. }))
+        .ml(px(if nested { 26. } else { 18. }))
         .mr_1()
-        .pl_2()
-        .pr_2()
+        .pl_1p5()
+        .pr_1p5()
         .mb_0p5()
         .rounded(px(radius_sm()))
         .text_color(t.text)

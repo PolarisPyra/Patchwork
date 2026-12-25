@@ -18,8 +18,8 @@ use patchwork_ui::{fs_md, theme};
 
 use crate::sidebar::chats_section::chats_section;
 use crate::sidebar::chat_row::{
-    RowStatus, TREE_GUTTER, TREE_ROW_H, chat_row, needs_attention, plus_button, plain_tree_row,
-    reveal_button, tree_row, working_shimmer,
+    RowStatus, TREE_GUTTER, TREE_ROW_H, TREE_SECTION_H, chat_row, needs_attention, plain_tree_row,
+    plus_button, reveal_button, tree_row, working_shimmer,
 };
 use crate::sidebar::frame::{empty_row, fold_caret, group_icon, section_label};
 use crate::sidebar::reorder::ProjectDrag;
@@ -83,10 +83,10 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         .gap(px(1.))
         .size_full()
         .p_2()
-        .pl_1()
+        .pl_1p5()
         .track_focus(&w.tree_focus)
         .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.tree_key(e, cx)))
-        // The web tree's `overflow-y: scroll` keeps a 10px scrollbar gutter, so rows end clear of it.
+        // Clear the thin overlay scrollbar along the tree's right edge while scrolling.
         .pr(px(patchwork_ui::roomy(4.) + TREE_GUTTER));
 
     if !favorites.is_empty() {
@@ -164,7 +164,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         } else {
             10.
         }))
-        .h(px(patchwork_ui::roomy(TREE_ROW_H)))
+        .h(px(patchwork_ui::roomy(TREE_SECTION_H)))
         .mb_0p5()
         .pl_0p5()
         .pr_2()
@@ -187,6 +187,9 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     patchwork_ui::button("toggle-projects-section")
                         .ghost()
                         .small()
+                        .w_4()
+                        .h_5()
+                        .p_0()
                         .flex_none()
                         .icon(if projects_open {
                             IconName::CaretDown
@@ -378,6 +381,10 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 patchwork_ui::button(SharedString::from(format!("toggle-project:{caret_id}")))
                     .ghost()
                     .small()
+                    .w_4()
+                    .h_5()
+                    .p_0()
+                    .flex_none()
                     .icon(if open {
                         IconName::CaretDown
                     } else {
@@ -427,7 +434,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
         let mut group = div()
             .flex_none()
             .relative()
-            .when(project_ix > 0, gpui::Styled::mt_2)
+            .when(project_ix > 0, gpui::Styled::mt_2p5)
             .on_drag_move::<ProjectDrag>(cx.listener(
                 move |this, e: &DragMoveEvent<ProjectDrag>, window, cx| {
                     let pos = e.event.position;
@@ -449,9 +456,9 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
             })
             .child(row);
         if open {
-            let mut children = div().flex().flex_col().pb(px(1.));
+            let mut children = div().flex().flex_col().pt_0p5().pb(px(1.));
             if tasks.is_empty() && folders.is_empty() {
-                children = children.child(empty_row("No tasks yet", &t).pl(px(30.)));
+                children = children.child(empty_row("No tasks yet", &t).pl(px(22.)));
             }
             for th in &pinned {
                 rows.push(Row::Chat(th.id.clone()));
@@ -556,7 +563,7 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     .group(group.clone())
                     .when(cursor, |s| s.bg(t.tree_hover))
                     .children(probe)
-                    .pl_3p5()
+                    .pl(px(18.))
                     .pr_1()
                     .child(group_icon(IconName::FolderSimple, lit, &t))
                     .child(name)

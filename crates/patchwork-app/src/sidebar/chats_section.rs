@@ -8,7 +8,7 @@ use patchwork_ui::theme;
 use patchwork_ui::chat::chat_drag::ChatDrag;
 use patchwork_domain::chats::Chat;
 
-use crate::sidebar::chat_row::{TREE_ROW_H, chat_row};
+use crate::sidebar::chat_row::{TREE_SECTION_H, chat_row};
 use crate::sidebar::frame::empty_row;
 use crate::sidebar::{Row, Sidebar};
 
@@ -49,7 +49,7 @@ pub(crate) fn chats_section(
         .items_center()
         .justify_between()
         .mt(px(if first { 4. } else { 10. }))
-        .h(px(patchwork_ui::roomy(TREE_ROW_H)))
+        .h(px(patchwork_ui::roomy(TREE_SECTION_H)))
         .mb_0p5()
         .pl_0p5()
         .pr_2()
@@ -72,6 +72,9 @@ pub(crate) fn chats_section(
                     patchwork_ui::button("toggle-chats-section")
                         .ghost()
                         .small()
+                        .w_4()
+                        .h_5()
+                        .p_0()
                         .flex_none()
                         .icon(if open {
                             IconName::CaretDown

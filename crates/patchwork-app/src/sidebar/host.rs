@@ -10,10 +10,10 @@ use crate::sidebar::Sidebar;
 use crate::sidebar::rows::Row;
 
 /// The sidebar's default width.
-pub const SIDEBAR_WIDTH: f32 = 300.;
+pub const SIDEBAR_WIDTH: f32 = 320.;
 
 /// The narrowest a drag makes the sidebar.
-pub const SIDEBAR_MIN: f32 = 200.;
+pub const SIDEBAR_MIN: f32 = 220.;
 
 /// The widest a drag makes the sidebar.
 pub const SIDEBAR_MAX: f32 = 480.;
