@@ -52,6 +52,12 @@ pub(super) struct Request {
     /// out mid-stream while generating or thinking.
     #[serde(default)]
     pub(super) local: bool,
+    /// The preset the provider was made from (`lmstudio`, `ollama`, `llamacpp`, `custom`, ...).
+    #[serde(default)]
+    pub(super) preset: String,
+    /// Saved context window in tokens for a non-local model, so turns skip probing `/models`.
+    #[serde(default)]
+    pub(super) model_context_window: Option<u64>,
     pub(super) root: String,
     pub(super) sessions_dir: String,
     pub(super) session_id: Option<String>,
@@ -197,6 +203,14 @@ pub fn run() -> i32 {
     }
 }
 
+/// State of the model's context window lookup for this turn.
+pub(super) enum ModelWindow {
+    /// Already resolved, either from saved provider metadata or a completed probe.
+    Known(Option<u64>),
+    /// Endpoint probe running on a background thread, joined lazily on first use.
+    Pending(std::thread::JoinHandle<Option<u64>>),
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is a separate state of the turn"
@@ -215,12 +229,10 @@ pub(super) struct Agent {
     pub(super) context: u64,
     /// Replies stream to Patchwork unless set, as while summarizing on the agent's own.
     pub(super) quiet: bool,
-    /// The model's context window as the endpoint reports it; None until asked, once a turn.
-    #[expect(
-        clippy::option_option,
-        reason = "None until asked, then the answer, which may be none"
-    )]
-    pub(super) model_window: Option<Option<u64>>,
+    /// The model's context window, from saved metadata or a background endpoint probe.
+    pub(super) model_window: ModelWindow,
+    /// Precomputed token estimate of `system` and `tools`, which never change during a turn.
+    pub(super) fixed_size: u64,
     pub(super) input: Receiver<Value>,
     review_sequence: u64,
     /// Steering messages, and `/compact` requests, that came in while the agent was busy.
@@ -268,6 +280,32 @@ impl Agent {
             None => (uuid::Uuid::new_v4().to_string(), false),
         };
         let session_file = Path::new(&request.sessions_dir).join(format!("{session_id}.json"));
+        let session_lost = existing && !session_file.is_file();
+        let http: ureq::Agent = ureq::Agent::config_builder()
+            // Generous for a remote endpoint; a slower connect means it is unreachable.
+            .timeout_connect(Some(Duration::from_secs(30)))
+            // A reasoning model can think for minutes before its first token. The body has no
+            // overall limit; `stream` stops a reply whose lines stop coming.
+            .timeout_recv_response(Some(Duration::from_secs(600)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        // Reuse saved context windows for non-local providers; local servers can reload a model
+        // with a different context length, so probe them in the background instead.
+        let saved_window = (!request.local)
+            .then_some(request.model_context_window)
+            .flatten()
+            .filter(|&n| n > 0);
+        let model_window = if let Some(window) = saved_window {
+            ModelWindow::Known(Some(window))
+        } else if session_lost {
+            ModelWindow::Known(None)
+        } else {
+            ModelWindow::Pending(super::request::spawn_endpoint_window(
+                http.clone(),
+                &request,
+            ))
+        };
         let Saved {
             messages,
             context,
@@ -277,15 +315,6 @@ impl Agent {
         } else {
             Saved::default()
         };
-        let http = ureq::Agent::config_builder()
-            // Generous for a remote endpoint; a slower connect means it is unreachable.
-            .timeout_connect(Some(Duration::from_secs(30)))
-            // A reasoning model can think for minutes before its first token. The body has no
-            // overall limit; `stream` stops a reply whose lines stop coming.
-            .timeout_recv_response(Some(Duration::from_secs(600)))
-            .http_status_as_error(false)
-            .build()
-            .into();
         let mut tools = if request.dispatcher {
             json!([])
         } else {
@@ -293,6 +322,7 @@ impl Agent {
         };
         let (external_mcp_deferred, deferred_servers) = populate_mcp_tools(&request, &mut tools);
         let system = system_prompt(&request, &root, &deferred_servers);
+        let fixed_size = super::context::fixed_size(&system, &tools);
         Agent {
             request,
             root,
@@ -302,7 +332,8 @@ impl Agent {
             on_disk,
             context,
             quiet: false,
-            model_window: None,
+            model_window,
+            fixed_size,
             input,
             review_sequence: 0,
             steers: Vec::new(),

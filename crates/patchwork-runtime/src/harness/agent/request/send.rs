@@ -16,15 +16,250 @@ use super::types::ReasoningField;
 use super::types::Reply;
 use crate::harness::Error;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use crate::harness::agent::context::CONTEXT_PHRASES;
-use crate::harness::agent::{Agent, emit};
+use crate::harness::agent::{Agent, Request, emit};
 
 /// The highest index a streamed tool call may carry.
 const MAX_CALL_INDEX: u64 = 255;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalEngine {
+    LmStudio,
+    LlamaCpp,
+    Ollama,
+    OpenAiCompat,
+}
+
+fn url_port(base_url: &str) -> Option<u16> {
+    let (_, rest) = base_url.split_once("://")?;
+    let authority = rest.split('/').next()?;
+    let (_, port) = authority.rsplit_once(':')?;
+    if port.contains(']') {
+        return None;
+    }
+    port.parse().ok()
+}
+
+fn detect_local_engine(preset: &str, provider: &str, base_url: &str) -> Option<LocalEngine> {
+    match preset.to_ascii_lowercase().as_str() {
+        "lmstudio" | "lm-studio" | "lm_studio" => return Some(LocalEngine::LmStudio),
+        "ollama" => return Some(LocalEngine::Ollama),
+        "llamacpp" | "llama-cpp" | "llama_cpp" | "llama.cpp" => return Some(LocalEngine::LlamaCpp),
+        "vllm" => return Some(LocalEngine::OpenAiCompat),
+        _ => {}
+    }
+    let name = provider.to_ascii_lowercase();
+    if name.contains("lm studio") || name.contains("lmstudio") {
+        return Some(LocalEngine::LmStudio);
+    }
+    if name.contains("ollama") {
+        return Some(LocalEngine::Ollama);
+    }
+    if name.contains("llama.cpp") || name.contains("llamacpp") || name.contains("llama-cpp") {
+        return Some(LocalEngine::LlamaCpp);
+    }
+    if name.contains("vllm") {
+        return Some(LocalEngine::OpenAiCompat);
+    }
+    match url_port(base_url) {
+        Some(11434) => Some(LocalEngine::Ollama),
+        Some(1234) => Some(LocalEngine::LmStudio),
+        Some(8080 | 8081) => Some(LocalEngine::LlamaCpp),
+        Some(8000) => Some(LocalEngine::OpenAiCompat),
+        _ => None,
+    }
+}
+
+struct WindowProbe {
+    base_url: String,
+    api_key: Option<String>,
+    headers: HashMap<String, String>,
+    model: String,
+    provider: String,
+    preset: String,
+    local: bool,
+}
+
+/// Starts probing the model's context window on a background thread so it overlaps with session
+/// setup and Turn 1 generation instead of blocking time-to-first-token.
+pub(in crate::harness::agent) fn spawn_endpoint_window(
+    http: ureq::Agent,
+    request: &Request,
+) -> std::thread::JoinHandle<Option<u64>> {
+    let probe = WindowProbe {
+        base_url: request.base_url.clone(),
+        api_key: request.api_key.clone(),
+        headers: request.headers.clone(),
+        model: request.model.clone(),
+        provider: request.provider.clone(),
+        preset: request.preset.clone(),
+        local: request.local,
+    };
+    std::thread::spawn(move || probe_endpoint_window(&http, &probe))
+}
+
+/// The model's context window as the endpoint reports it: the size LM Studio, llama.cpp, or
+/// Ollama loaded the model with (which can be far below its training maximum), or what `/models`
+/// lists for it (vLLM's `max_model_len`, OpenRouter's `context_length`, Groq's `context_window`).
+/// None when the endpoint does not say.
+fn probe_endpoint_window(http: &ureq::Agent, probe: &WindowProbe) -> Option<u64> {
+    let base = probe.base_url.trim_end_matches('/');
+    let get = |url: &str| -> Option<Value> {
+        let mut request = http
+            .get(url)
+            .config()
+            // A model listing is small; past this, the window is left unknown rather than holding up the turn.
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build();
+        if let Some(key) = &probe.api_key {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        for (name, value) in &probe.headers {
+            request = request.header(name, value);
+        }
+        let mut response = request.call().ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.body_mut().read_json().ok()
+    };
+    let post = |url: &str, payload: &Value| -> Option<Value> {
+        let mut request = http
+            .post(url)
+            .header("Content-Type", "application/json")
+            .config()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build();
+        if let Some(key) = &probe.api_key {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        for (name, value) in &probe.headers {
+            request = request.header(name, value);
+        }
+        let mut response = request.send(payload.to_string().as_str()).ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.body_mut().read_json().ok()
+    };
+    let model = probe.model.as_str();
+    let origin = base.strip_suffix("/v1").unwrap_or(base);
+
+    let probe_lm_studio = || {
+        // LM Studio reports the loaded context window per model.
+        get(&format!("{origin}/api/v0/models/{model}"))
+            .and_then(|v| v["loaded_context_length"].as_u64())
+            .filter(|&n| n > 0)
+    };
+    let probe_llama_cpp = || {
+        // llama.cpp reports the active context window in `/props`.
+        get(&format!("{origin}/props"))
+            .and_then(|v| v["default_generation_settings"]["n_ctx"].as_u64())
+            .filter(|&n| n > 0)
+    };
+    let probe_ollama = || {
+        // Ollama reports the running model's effective context length in `/api/ps`.
+        if let Some(running) = get(&format!("{origin}/api/ps"))
+            .and_then(|v| v["models"].as_array().cloned())
+            .and_then(|models| {
+                models.into_iter().find_map(|m| {
+                    let matches = m["name"] == model
+                        || m["model"] == model
+                        || m["name"].as_str().and_then(|n| n.strip_suffix(":latest"))
+                            == Some(model);
+                    matches
+                        .then(|| m["context_length"].as_u64())
+                        .flatten()
+                        .filter(|&n| n > 0)
+                })
+            })
+        {
+            return Some(running);
+        }
+        // Ollama `/api/show` exposes Modelfile `num_ctx` and model metadata context length.
+        let shown = post(&format!("{origin}/api/show"), &json!({"model": model}))?;
+        if let Some(num_ctx) = shown["parameters"].as_str().and_then(|params| {
+            params.lines().find_map(|line| {
+                let mut parts = line.split_whitespace();
+                (parts.next() == Some("num_ctx"))
+                    .then(|| parts.next()?.parse::<u64>().ok())
+                    .flatten()
+                    .filter(|&n| n > 0)
+            })
+        }) {
+            return Some(num_ctx);
+        }
+        shown["model_info"].as_object().and_then(|info| {
+            info.iter().find_map(|(k, v)| {
+                k.ends_with(".context_length")
+                    .then(|| v.as_u64())
+                    .flatten()
+                    .filter(|&n| n > 0)
+            })
+        })
+    };
+    let probe_models_list = || {
+        let listed = get(&format!("{base}/models"))?;
+        let entry = listed["data"]
+            .as_array()?
+            .iter()
+            .find(|m| m["id"] == model)?;
+        [
+            entry.get("max_model_len"),
+            entry.get("context_length"),
+            entry.get("context_window"),
+            entry.get("n_ctx"),
+            entry.get("max_context_length"),
+            entry.pointer("/limit/context"),
+            entry.pointer("/top_provider/context_length"),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(Value::as_u64)
+        .filter(|&n| n > 0)
+    };
+
+    if probe.local {
+        let order = match detect_local_engine(&probe.preset, &probe.provider, base) {
+            Some(LocalEngine::Ollama) => [
+                LocalEngine::Ollama,
+                LocalEngine::LmStudio,
+                LocalEngine::LlamaCpp,
+                LocalEngine::OpenAiCompat,
+            ],
+            Some(LocalEngine::LlamaCpp) => [
+                LocalEngine::LlamaCpp,
+                LocalEngine::LmStudio,
+                LocalEngine::Ollama,
+                LocalEngine::OpenAiCompat,
+            ],
+            Some(LocalEngine::OpenAiCompat) => [
+                LocalEngine::OpenAiCompat,
+                LocalEngine::LmStudio,
+                LocalEngine::LlamaCpp,
+                LocalEngine::Ollama,
+            ],
+            Some(LocalEngine::LmStudio) | None => [
+                LocalEngine::LmStudio,
+                LocalEngine::LlamaCpp,
+                LocalEngine::Ollama,
+                LocalEngine::OpenAiCompat,
+            ],
+        };
+        return order.into_iter().find_map(|engine| match engine {
+            LocalEngine::LmStudio => probe_lm_studio(),
+            LocalEngine::LlamaCpp => probe_llama_cpp(),
+            LocalEngine::Ollama => probe_ollama(),
+            LocalEngine::OpenAiCompat => probe_models_list(),
+        });
+    }
+    probe_models_list()
+}
 
 impl Agent {
     /// Whether the endpoint is on `host`, such as `openrouter.ai`.
@@ -39,122 +274,6 @@ impl Agent {
     fn cache_mark(&self) -> Option<Value> {
         (self.on_host("openrouter.ai") && self.request.model.starts_with("anthropic/"))
             .then(|| json!({"type": "ephemeral"}))
-    }
-
-    /// The model's context window as the endpoint reports it: the size LM Studio, llama.cpp, or
-    /// Ollama loaded the model with (which can be far below its training maximum), or what
-    /// `/models` lists for it (vLLM's `max_model_len`, OpenRouter's `context_length`, Groq's
-    /// `context_window`). None when the endpoint does not say.
-    pub(in crate::harness::agent) fn endpoint_window(&self) -> Option<u64> {
-        let base = self.request.base_url.trim_end_matches('/');
-        let get = |url: &str| -> Option<Value> {
-            let mut request = self
-                .http
-                .get(url)
-                .config()
-                // A model listing is small; past this, the window is left unknown rather than holding up the turn.
-                .timeout_global(Some(Duration::from_secs(5)))
-                .build();
-            if let Some(key) = &self.request.api_key {
-                request = request.header("Authorization", &format!("Bearer {key}"));
-            }
-            for (name, value) in &self.request.headers {
-                request = request.header(name, value);
-            }
-            let mut response = request.call().ok()?;
-            if !response.status().is_success() {
-                return None;
-            }
-            response.body_mut().read_json().ok()
-        };
-        let post = |url: &str, payload: &Value| -> Option<Value> {
-            let mut request = self
-                .http
-                .post(url)
-                .header("Content-Type", "application/json")
-                .config()
-                .timeout_global(Some(Duration::from_secs(5)))
-                .build();
-            if let Some(key) = &self.request.api_key {
-                request = request.header("Authorization", &format!("Bearer {key}"));
-            }
-            for (name, value) in &self.request.headers {
-                request = request.header(name, value);
-            }
-            let mut response = request.send(payload.to_string().as_str()).ok()?;
-            if !response.status().is_success() {
-                return None;
-            }
-            response.body_mut().read_json().ok()
-        };
-        let model = self.request.model.as_str();
-        if self.request.local {
-            let origin = base.strip_suffix("/v1").unwrap_or(base);
-            // LM Studio reports the loaded context window per model.
-            if let Some(loaded) = get(&format!("{origin}/api/v0/models/{model}"))
-                .and_then(|v| v["loaded_context_length"].as_u64())
-                .filter(|&n| n > 0)
-            {
-                return Some(loaded);
-            }
-            // llama.cpp reports the active context window in `/props`.
-            if let Some(n_ctx) = get(&format!("{origin}/props"))
-                .and_then(|v| v["default_generation_settings"]["n_ctx"].as_u64())
-                .filter(|&n| n > 0)
-            {
-                return Some(n_ctx);
-            }
-            // Ollama reports the running model's effective context length in `/api/ps`.
-            if let Some(running) = get(&format!("{origin}/api/ps"))
-                .and_then(|v| v["models"].as_array().cloned())
-                .and_then(|models| {
-                    models.into_iter().find_map(|m| {
-                        let matches = m["name"] == model
-                            || m["model"] == model
-                            || m["name"].as_str().and_then(|n| n.strip_suffix(":latest"))
-                                == Some(model);
-                        matches
-                            .then(|| m["context_length"].as_u64())
-                            .flatten()
-                            .filter(|&n| n > 0)
-                    })
-                })
-            {
-                return Some(running);
-            }
-            // Ollama `/api/show` exposes Modelfile `num_ctx` and model metadata context length.
-            if let Some(shown) = post(&format!("{origin}/api/show"), &json!({"model": model})) {
-                if let Some(num_ctx) = shown["parameters"].as_str().and_then(|params| {
-                    params.lines().find_map(|line| {
-                        let mut parts = line.split_whitespace();
-                        (parts.next() == Some("num_ctx"))
-                            .then(|| parts.next()?.parse::<u64>().ok())
-                            .flatten()
-                            .filter(|&n| n > 0)
-                    })
-                }) {
-                    return Some(num_ctx);
-                }
-                if let Some(ctx) = shown["model_info"].as_object().and_then(|info| {
-                    info.iter().find_map(|(k, v)| {
-                        k.ends_with(".context_length")
-                            .then(|| v.as_u64())
-                            .flatten()
-                            .filter(|&n| n > 0)
-                    })
-                }) {
-                    return Some(ctx);
-                }
-            }
-        }
-        let listed = get(&format!("{base}/models"))?;
-        let entry = listed["data"]
-            .as_array()?
-            .iter()
-            .find(|m| m["id"] == model)?;
-        ["max_model_len", "context_length", "context_window", "n_ctx"]
-            .iter()
-            .find_map(|key| entry[*key].as_u64().filter(|&n| n > 0))
     }
 
     /// Sends the conversation and streams the reply, retrying a request that failed before

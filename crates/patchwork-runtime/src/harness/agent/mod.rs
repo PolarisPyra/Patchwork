@@ -15,4 +15,4 @@ pub(super) mod request;
 pub(super) mod turn;
 mod vision;
 
-use turn::{Agent, ImageIn, Request, Vision, emit};
+use turn::{Agent, ImageIn, ModelWindow, Request, Vision, emit};
