@@ -17,7 +17,7 @@ impl Core {
     }
 
     fn connect_ready_now(&self) {
-        if !self.store.settings().onboarded || !self.store.owns_data() {
+        if self.store.with_settings(|s| !s.onboarded) || !self.store.owns_data() {
             return;
         }
         let ready: Vec<AgentKind> = DISPLAY_ORDER
@@ -25,9 +25,18 @@ impl Core {
             .filter(|kind| kind.identity().cli.is_some())
             .filter(|kind| agent_binary(*kind).is_ok() && login_saved(*kind))
             .collect();
+        if ready.is_empty()
+            || !self.store.with_settings(|s| {
+                ready
+                    .iter()
+                    .any(|kind| !s.agents.contains(kind) && !s.disconnected_agents.contains(kind))
+            })
+        {
+            return;
+        }
         match self.update_settings(|s| s.connect_ready(&ready)) {
             Ok(true) => {
-                let agents = format!("{:?}", self.store.settings().agents);
+                let agents = self.store.with_settings(|s| format!("{:?}", s.agents));
                 log::info!(agents:% = agents; "connected the signed-in agents: {{agents}}");
                 self.reload_window_settings();
             }
