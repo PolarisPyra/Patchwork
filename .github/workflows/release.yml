@@ -212,8 +212,30 @@ jobs:
           case $CHANNEL in
             nightly)
               tagged=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
-              if [ "$GITHUB_EVENT_NAME" = push ] && [ "$tagged" = "$GITHUB_SHA" ]; then
-                skip "The nightly tag already points at $GITHUB_SHA, so there is nothing new to build."
+              if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$tagged" ]; then
+                if [ "$tagged" = "$GITHUB_SHA" ]; then
+                  skip "The nightly tag already points at $GITHUB_SHA, so there is nothing new to build."
+                fi
+                # Skip push nightlies when every file changed since the nightly tag is strictly
+                # non-shipping (docs, website other than site/install.sh, or non-release CI).
+                # Fail safe to building on any other path, empty diff, or git diff error.
+                if changed=$(git -c core.quotepath=false diff --no-renames --name-only "$tagged" "$GITHUB_SHA") \
+                  && [ -n "$changed" ]; then
+                  shipping=false
+                  while IFS= read -r path; do
+                    case "$path" in
+                      README.md|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|LICENSE) ;;
+                      research/*|.github/deploy/*|.github/zizmor.yml) ;;
+                      .github/workflows/ci.yml|.github/workflows/site.yml|.github/workflows/pr-title.yml|.github/workflows/retry.yml|.github/workflows/hotfix.yml) ;;
+                      site/install.sh) shipping=true; break ;;
+                      site/*) ;;
+                      *) shipping=true; break ;;
+                    esac
+                  done <<< "$changed"
+                  if [ "$shipping" = false ]; then
+                    skip "Only non-shipping docs, site, or workflow files changed since the nightly tag, so there is nothing new to build."
+                  fi
+                fi
               fi
               echo "prerelease=$fresh-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT" ;;
             preview)
@@ -1715,8 +1737,8 @@ jobs:
           exit 1
 
   prune-caches:
-    needs: [linux-app, linux-app-arm64, linux-helpers, windows, macos, android]
-    if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'withdraw'
+    needs: [notes, linux-app, linux-app-arm64, linux-helpers, windows, macos, android]
+    if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'withdraw' && needs.notes.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
