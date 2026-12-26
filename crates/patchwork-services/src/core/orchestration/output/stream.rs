@@ -157,40 +157,67 @@ pub(in crate::core::orchestration) struct Unsaved {
 }
 
 /// Applies `event` to the stored chat. Removing a message, or taking one in or out of the queue,
-/// moves others, so that goes through `update_chat`; every other event changes at most one
-/// message in place.
+/// moves others, so that goes through `update_chat`; metadata-only events use
+/// `try_update_chat_metadata` so light chats stay light; no-op events skip the store; every other
+/// event changes at most one message in place.
 pub(in crate::core::orchestration) fn save_event(
     core: &Core,
     chat_id: &str,
     event: &ChatEvent,
 ) -> Result<(), Error> {
-    if let ChatEvent::MessageRemoved { .. }
-    | ChatEvent::MessageQueued { .. }
-    | ChatEvent::MessageSteered { .. } = event
-    {
-        return core.store.update_chat(chat_id, |t| apply(t, event));
+    match event {
+        ChatEvent::MessageRemoved { .. }
+        | ChatEvent::MessageQueued { .. }
+        | ChatEvent::MessageSteered { .. } => core.store.update_chat(chat_id, |t| apply(t, event)),
+        ChatEvent::GoalUpdated { .. }
+        | ChatEvent::SlashCommandsUpdated { .. }
+        | ChatEvent::RoleChanged { .. }
+        | ChatEvent::ModelChanged { .. }
+        | ChatEvent::TitleUpdated { .. } => core
+            .store
+            .try_update_chat_metadata(chat_id, |t| apply(t, event))
+            .map(|_| ()),
+        ChatEvent::Retrying { .. }
+        | ChatEvent::Quiet { .. }
+        | ChatEvent::ChatCreated { .. }
+        | ChatEvent::ChatDeleted
+        | ChatEvent::ChatAppsChanged
+        | ChatEvent::OptionsChanged
+        | ChatEvent::DraftChanged { .. } => Ok(()),
+        // These come many to a reply, so they are written in batches.
+        ChatEvent::ToolStarted { message_id, .. }
+        | ChatEvent::ToolFinished { message_id, .. }
+        | ChatEvent::FileTouched { message_id, .. }
+        | ChatEvent::PlanUpdated { message_id, .. }
+        | ChatEvent::Usage { message_id, .. }
+        | ChatEvent::Cursor { message_id, .. }
+        | ChatEvent::BackgroundTaskUpdated { message_id, .. }
+        | ChatEvent::Compacting { message_id } => {
+            core.store
+                .update_message_later(chat_id, message_id, |t| apply(t, event));
+            Ok(())
+        }
+        ChatEvent::MessageStarted { message } | ChatEvent::MessageEdited { message } => core
+            .store
+            .update_message(chat_id, &message.id, |t| apply(t, event)),
+        ChatEvent::TextDelta { message_id, .. }
+        | ChatEvent::Thinking { message_id, .. }
+        | ChatEvent::ApprovalRequested { message_id, .. }
+        | ChatEvent::ApprovalResolved { message_id, .. }
+        | ChatEvent::SecretResolved { message_id, .. }
+        | ChatEvent::Compacted { message_id, .. }
+        | ChatEvent::PlanProposed { message_id, .. }
+        | ChatEvent::MessageCutOff { message_id }
+        | ChatEvent::Refused { message_id, .. }
+        | ChatEvent::BackgroundTaskStarted { message_id, .. }
+        | ChatEvent::BackgroundTaskEnded { message_id, .. }
+        | ChatEvent::TurnRecorded { message_id, .. }
+        | ChatEvent::ChecksRecorded { message_id, .. }
+        | ChatEvent::TurnCompleted { message_id, .. } => {
+            core.store
+                .update_message(chat_id, message_id, |t| apply(t, event))
+        }
     }
-    // These come many to a reply, so they are written in batches.
-    if let ChatEvent::ToolStarted { message_id, .. }
-    | ChatEvent::ToolFinished { message_id, .. }
-    | ChatEvent::FileTouched { message_id, .. }
-    | ChatEvent::PlanUpdated { message_id, .. }
-    | ChatEvent::Usage { message_id, .. }
-    | ChatEvent::Cursor { message_id, .. }
-    | ChatEvent::BackgroundTaskUpdated { message_id, .. }
-    | ChatEvent::Compacting { message_id, .. } = event
-    {
-        core.store
-            .update_message_later(chat_id, message_id, |t| apply(t, event));
-        return Ok(());
-    }
-    let message_id = if let ChatEvent::MessageStarted { message } = event {
-        Some(message.id.as_str())
-    } else {
-        event.message_id()
-    };
-    core.store
-        .update_message(chat_id, message_id, |t| apply(t, event))
 }
 
 /// Ends the reasoning block still streaming, if any, as the next step starts.
