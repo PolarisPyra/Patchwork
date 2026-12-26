@@ -187,19 +187,19 @@ impl Composer {
                 let exec = active.as_ref().and_then(|g| g.reserves.executor.as_ref());
                 let label = match exec {
                     Some(pick) => format!("Exec: {}", patchwork_ui::logos::agent_label(pick.agent)),
-                    None => "Granular".to_string(),
+                    None => "Orchestration".to_string(),
                 };
                 let tip = match (exec, project_default.is_some()) {
                     (Some(pick), true) => format!(
-                        "Granular settings (project default, executor: {})",
+                        "Orchestration (project default, executor: {})",
                         patchwork_ui::logos::agent_label(pick.agent)
                     ),
                     (Some(pick), false) => format!(
-                        "Granular settings (executor: {})",
+                        "Orchestration (executor: {})",
                         patchwork_ui::logos::agent_label(pick.agent)
                     ),
-                    (None, true) => "Granular settings (using project default)".to_string(),
-                    (None, false) => "Granular settings".to_string(),
+                    (None, true) => "Orchestration (using project default)".to_string(),
+                    (None, false) => "Orchestration".to_string(),
                 };
                 Some((label, tip))
             })

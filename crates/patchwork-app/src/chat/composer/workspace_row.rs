@@ -22,7 +22,7 @@ pub(super) struct WorkspaceState {
     pub goal_seconds: Option<u64>,
     /// The tasks button, while the turn has a plan.
     pub plan: Option<AnyElement>,
-    /// Inline granular settings trigger shown when granular chats are enabled.
+    /// Inline agent selection trigger shown when granular chats are enabled.
     pub granular: Option<(String, String)>,
     pub tight: bool,
     pub compact_layout: bool,
@@ -111,12 +111,11 @@ impl Composer {
                 .text_color(t.text_muted)
                 .child(
                     div()
+                        .size_full()
                         .flex()
                         .items_center()
-                        .gap_1()
                         .text_size(px(fs_xs()))
-                        .child(icon(IconName::Gauge, 13.).flex_none())
-                        .when(!tight, |d| d.child(div().whitespace_nowrap().child(label))),
+                        .child(div().whitespace_nowrap().child(label)),
                 )
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.emit(crate::chat::host::ChatEvent::OpenGranular);
