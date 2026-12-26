@@ -28,22 +28,32 @@ impl Core {
         ) {
             return false;
         }
-        let Some(chat) = self.store().chat(chat_id) else {
-            return !self.watchers(chat_id).is_empty();
-        };
         let mut watchers = self.watchers(chat_id);
-        if watchers.is_empty()
-            && matches!(
+        if watchers.is_empty() {
+            if !matches!(
                 event,
                 ChatEvent::ApprovalRequested { .. } | ChatEvent::ApprovalResolved { .. }
-            )
-            && let Some(parent) = &chat.parent
-        {
-            watchers = self.watchers(&parent.chat_id);
+            ) {
+                return false;
+            }
+            let Some(parent_id) = self
+                .store()
+                .with_chat_as_held(chat_id, |c| c.parent.as_ref().map(|p| p.chat_id.clone()))
+                .flatten()
+            else {
+                return false;
+            };
+            watchers = self.watchers(&parent_id);
+            if watchers.is_empty() {
+                return false;
+            }
         }
-        if watchers.is_empty() {
-            return false;
-        }
+        let Some(chat) = self
+            .store()
+            .with_chat_as_held(chat_id, |c| c.with_messages(Vec::new()))
+        else {
+            return true;
+        };
         match event {
             ChatEvent::ApprovalRequested { approval, .. }
                 if !approval.auto && approval.status == ApprovalStatus::Pending =>
@@ -154,7 +164,7 @@ impl Core {
         }
         let chat = self
             .store()
-            .chat(chat_id)
+            .with_chat_as_held(chat_id, |c| c.with_messages(Vec::new()))
             .ok_or("That chat is no longer here")?;
         let conversations = self.bound_conversations(dispatcher);
         let watched = {
