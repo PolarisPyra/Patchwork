@@ -3,6 +3,12 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
+# Run the pre-PR checks in order and stop on the first failure
+verify: fmt-check clippy
+
+# Link the desktop app only after the pre-PR checks pass
+verify-desktop: verify build-desktop
+
 # Check formatting across the workspace
 fmt-check:
     cargo fmt --all -- --check
