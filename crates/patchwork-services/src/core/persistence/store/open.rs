@@ -10,7 +10,7 @@ use super::super::chats::{load_folders, load_chats, load_state, save_chat_row};
 use crate::core::settings::Settings;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
-use super::db::{Database, Writer};
+use super::db::{Database, Reader, Writer};
 use super::{Held, Inner, err, enc, stop_streaming, Store};
 use crate::core::system::Locked;
 
@@ -121,6 +121,11 @@ impl Store {
     /// The connection that writes. Taken before `lock`, never while holding it.
     pub(in super::super) fn writer(&self) -> Writer<'_> {
         self.database.writer()
+    }
+
+    /// A connection that only reads, without waiting on the writer.
+    pub(in super::super) fn reader(&self) -> rusqlite::Result<Reader<'_>> {
+        self.database.reader()
     }
 
     pub fn settings(&self) -> Settings {

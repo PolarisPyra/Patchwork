@@ -2,8 +2,12 @@ use patchwork_domain::capability::{Capabilities, CapabilityVersion, Features};
 use patchwork_domain::device::{CodeGrant, Device, DeviceAbout, PairedDevice};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-const COLUMNS: &str = "id, name, platform, scopes, created_at, last_seen_at, token_hint, model, os, app_version, cap_current, cap_min, cap_features, network, network_url";
-const SEEN_EVERY_MS: i64 = 60_000;
+macro_rules! columns {
+    () => {
+        "id, name, platform, scopes, created_at, last_seen_at, token_hint, model, os, app_version, cap_current, cap_min, cap_features, network, network_url"
+    };
+}
+pub const SEEN_EVERY_MS: i64 = 60_000;
 
 #[expect(
     clippy::missing_errors_doc,
@@ -32,21 +36,14 @@ pub fn update_device(
     name: Option<&str>,
     scopes: Option<&[String]>,
 ) -> rusqlite::Result<()> {
-    if let Some(name) = name {
-        conn.execute(
-            "UPDATE devices SET name = ?1 WHERE id = ?2",
-            params![name, id],
-        )?;
+    if name.is_none() && scopes.is_none() {
+        return Ok(());
     }
-    if let Some(scopes) = scopes {
-        conn.execute(
-            "UPDATE devices SET scopes = ?1 WHERE id = ?2",
-            params![
-                serde_json::to_string(scopes).unwrap_or_else(|_| "[]".into()),
-                id
-            ],
-        )?;
-    }
+    let scopes = scopes.map(|scopes| serde_json::to_string(scopes).unwrap_or_else(|_| "[]".into()));
+    conn.execute(
+        "UPDATE devices SET name = COALESCE(?2, name), scopes = COALESCE(?3, scopes) WHERE id = ?1",
+        params![id, name, scopes],
+    )?;
     Ok(())
 }
 
@@ -191,8 +188,10 @@ pub fn take_pair_code(
     reason = "project rules prohibit new code comments"
 )]
 pub fn paired_devices(conn: &Connection) -> rusqlite::Result<Vec<PairedDevice>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM devices ORDER BY created_at DESC, id"
+    let mut stmt = conn.prepare(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM devices ORDER BY created_at DESC, id"
     ))?;
     let rows = stmt.query_map([], device)?;
     rows.collect()
@@ -207,7 +206,7 @@ pub fn device_by_token_hash(
     token_hash: &str,
 ) -> rusqlite::Result<Option<PairedDevice>> {
     conn.query_row(
-        &format!("SELECT {COLUMNS} FROM devices WHERE token_hash = ?1"),
+        concat!("SELECT ", columns!(), " FROM devices WHERE token_hash = ?1"),
         [token_hash],
         device,
     )
@@ -220,7 +219,7 @@ pub fn device_by_token_hash(
 )]
 pub fn paired_device(conn: &Connection, id: &str) -> rusqlite::Result<Option<PairedDevice>> {
     conn.query_row(
-        &format!("SELECT {COLUMNS} FROM devices WHERE id = ?1"),
+        concat!("SELECT ", columns!(), " FROM devices WHERE id = ?1"),
         [id],
         device,
     )
