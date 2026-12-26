@@ -26,6 +26,7 @@ globset = { workspace = true, default-features = true }
 ignore = { workspace = true, default-features = true }
 libc = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
+memchr = { workspace = true, default-features = true }
 tracing = { workspace = true, features = ["std", "log"] }
 regex = { workspace = true, default-features = true }
 # Release versions, nightly prereleases among them, in the order the updater follows.
