@@ -98,11 +98,44 @@ pub struct DiscoveredServer {
 const DISCOVERY_CANDIDATES: &[(&str, &str)] = &[
     ("Ollama", "http://localhost:11434/v1"),
     ("LM Studio", "http://localhost:1234/v1"),
+    ("Strata", "http://localhost:47831/v1"),
+    ("Strata", "http://localhost:8791/v1"),
     ("llama.cpp", "http://localhost:8080/v1"),
     ("llama.cpp", "http://localhost:8081/v1"),
     ("vLLM", "http://localhost:8000/v1"),
     ("Local server", "http://localhost:5000/v1"),
 ];
+
+/// Identifies the engine behind a local `/v1/models` answer when a port is shared (such as port
+/// 8080, used by both Strata's terminal server and llama.cpp).
+fn identify_server(agent: &ureq::Agent, default_name: &str, base: &str, list: &[Value]) -> String {
+    if list.iter().any(|m| m["owned_by"] == "strata") {
+        return "Strata".to_string();
+    }
+    if default_name != "Strata" {
+        let origin = base.strip_suffix("/v1").unwrap_or(base);
+        if let Ok(mut response) = agent.get(format!("{origin}/health")).call()
+            && response.status().is_success()
+            && let Ok(text) = response.body_mut().read_to_string()
+            && let Ok(body) = serde_json::from_str::<Value>(&text)
+            && body["service"] == "strata"
+        {
+            return "Strata".to_string();
+        }
+    }
+    default_name.to_string()
+}
+
+/// Whether a `/models` entry can answer chat turns (leaves out image-generation-only entries).
+fn is_chat_model(model: &Value) -> bool {
+    match model
+        .pointer("/architecture/output_modalities")
+        .and_then(Value::as_array)
+    {
+        Some(modalities) if !modalities.is_empty() => modalities.iter().any(|m| m == "text"),
+        _ => true,
+    }
+}
 
 /// Looks for local model servers on well-known ports, sending no key, and returns the ones that
 /// answer their model list. Runs each time Settings → Providers opens.
@@ -114,41 +147,62 @@ pub fn discover() -> Vec<DiscoveredServer> {
         .http_status_as_error(false)
         .build()
         .into();
-    let mut found: Vec<DiscoveredServer> = Vec::new();
-    for (name, base) in DISCOVERY_CANDIDATES {
-        if found.iter().any(|d| d.base_url == *base) {
-            continue;
-        }
-        let Ok(mut response) = agent.get(format!("{base}/models")).call() else {
-            continue;
-        };
-        if !response.status().is_success() {
-            continue;
-        }
-        let text = response.body_mut().read_to_string().unwrap_or_default();
-        let Ok(body) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        let Some(list) = body["data"]
-            .as_array()
-            .or_else(|| body["models"].as_array())
-        else {
-            continue;
-        };
-        let models = list
+    let probed: Vec<Option<DiscoveredServer>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = DISCOVERY_CANDIDATES
             .iter()
-            .filter_map(|m| {
-                m["id"]
-                    .as_str()
-                    .or_else(|| m["name"].as_str())
-                    .map(String::from)
+            .map(|&(default_name, base)| {
+                let agent = &agent;
+                scope.spawn(move || {
+                    let mut response = agent.get(format!("{base}/models")).call().ok()?;
+                    if !response.status().is_success() {
+                        return None;
+                    }
+                    let text = response.body_mut().read_to_string().unwrap_or_default();
+                    let body = serde_json::from_str::<Value>(&text).ok()?;
+                    let list = body["data"]
+                        .as_array()
+                        .or_else(|| body["models"].as_array())?;
+                    let name = identify_server(agent, default_name, base, list);
+                    let ids: Vec<&str> = list
+                        .iter()
+                        .filter(|m| is_chat_model(m))
+                        .filter_map(|m| m["id"].as_str().or_else(|| m["name"].as_str()))
+                        .collect();
+                    let models = list
+                        .iter()
+                        .filter(|m| is_chat_model(m))
+                        // Strata lists aliases alongside the canonical model with `alias_of`; skip
+                        // duplicates when prefilling a newly discovered server.
+                        .filter(|m| {
+                            m["alias_of"]
+                                .as_str()
+                                .is_none_or(|canonical| !ids.contains(&canonical))
+                        })
+                        .filter_map(|m| {
+                            m["id"]
+                                .as_str()
+                                .or_else(|| m["name"].as_str())
+                                .map(String::from)
+                        })
+                        .collect();
+                    Some(DiscoveredServer {
+                        name,
+                        base_url: base.to_string(),
+                        models,
+                    })
+                })
             })
             .collect();
-        found.push(DiscoveredServer {
-            name: (*name).to_string(),
-            base_url: (*base).to_string(),
-            models,
-        });
+        handles
+            .into_iter()
+            .map(|h| h.join().ok().flatten())
+            .collect()
+    });
+    let mut found: Vec<DiscoveredServer> = Vec::new();
+    for server in probed.into_iter().flatten() {
+        if !found.iter().any(|d| d.base_url == server.base_url) {
+            found.push(server);
+        }
     }
     found
 }

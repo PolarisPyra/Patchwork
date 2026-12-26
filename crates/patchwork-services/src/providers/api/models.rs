@@ -146,6 +146,17 @@ pub fn fetch_models(query: ModelsQuery) -> Result<Vec<ApiModel>, Error> {
     };
     let mut models: Vec<ApiModel> = list
         .iter()
+        .filter(|m| {
+            match m
+                .pointer("/architecture/output_modalities")
+                .and_then(Value::as_array)
+            {
+                Some(modalities) if !modalities.is_empty() => {
+                    modalities.iter().any(|v| v == "text")
+                }
+                _ => true,
+            }
+        })
         .filter_map(|m| {
             let id = m["id"].as_str().or_else(|| m["name"].as_str())?.to_string();
             let name = m["name"]
@@ -221,6 +232,8 @@ fn parse_api_context_window(model: &Value) -> Option<u64> {
         model.get("n_ctx"),
         model.get("max_context_length"),
         model.pointer("/limit/context"),
+        model.pointer("/meta/n_ctx"),
+        model.pointer("/meta/context"),
         model.pointer("/top_provider/context_length"),
     ]
     .into_iter()
