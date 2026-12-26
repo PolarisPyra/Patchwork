@@ -385,7 +385,7 @@ pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
     let keep = light_ids(conn)?;
     let ids: Vec<String> = chats.iter().map(|t| t.id.clone()).collect();
     let mut lists = vec![Vec::new(); chats.len()];
-    load_messages(conn, &ids, &mut lists, Some(&keep))?;
+    load_messages(conn, &ids, &mut lists, Some(&keep), None)?;
     for (chat, messages) in chats.iter_mut().zip(lists) {
         chat.messages = messages;
     }
@@ -404,9 +404,10 @@ pub(super) fn load_chat(conn: &Connection, id: &str) -> rusqlite::Result<Option<
 /// All the messages of the chat `id`, with their tool outputs.
 pub(super) fn load_whole(conn: &Connection, id: &str) -> rusqlite::Result<Vec<Arc<Message>>> {
     let mut lists = vec![Vec::new()];
-    load_messages(conn, &[id.to_owned()], &mut lists, None)?;
+    let mut outputs = Outputs::new();
+    load_messages(conn, &[id.to_owned()], &mut lists, None, Some(&mut outputs))?;
     let mut messages = lists.pop().unwrap_or_default();
-    let outputs = read_outputs(conn, id, &at_work(&messages))?;
+    read_outputs(conn, id, &at_work(&messages), &mut outputs)?;
     fill_outputs(&mut messages, outputs);
     Ok(messages)
 }
@@ -573,7 +574,15 @@ pub(super) fn load_state(conn: &Connection) -> rusqlite::Result<BTreeMap<String,
 type Contents = (Vec<Arc<ToolCall>>, Parts);
 
 /// The calls and parts of a message, without the calls and reasoning when it is kept `slim`.
-fn decode(tools: &str, parts: &str, slim: bool) -> Contents {
+/// When `outputs` is given, any output still kept inside a call (a message not saved since
+/// `tool_outputs` got rows of its own) is cut down as it is read and collected into it.
+fn decode(
+    tools: &str,
+    parts: &str,
+    slim: bool,
+    message_id: &str,
+    outputs: Option<&mut Outputs>,
+) -> Contents {
     let mut parts = Parts::from(decode_list::<Arc<Part>>(parts));
     if slim {
         parts.retain(|part| !matches!(part, Part::Tool { .. } | Part::Thinking { .. }));
@@ -583,11 +592,21 @@ fn decode(tools: &str, parts: &str, slim: bool) -> Contents {
     // Read straight into their `Arc`s: mapping a decoded `Vec<ToolCall>` into them would collect
     // in place, leaving each message's list holding the whole calls' buffer behind its pointers.
     let mut calls: Vec<Arc<ToolCall>> = decode_list(tools);
+    let mut inline = HashMap::new();
     for call in &mut calls {
         // Outputs are loaded separately when a chat opens. A call just decoded is not shared.
-        if let Some(call) = Arc::get_mut(call) {
-            call.output = None;
+        if let Some(call) = Arc::get_mut(call)
+            && let Some(output) = call.output.take()
+            && outputs.is_some()
+        {
+            let whole = matches!(call.status, StepStatus::Running | StepStatus::Pending);
+            inline.insert(call.id.clone(), HeldOutput::of(&output, whole));
         }
+    }
+    if !inline.is_empty()
+        && let Some(outputs) = outputs
+    {
+        outputs.insert(message_id.to_owned(), inline);
     }
     (calls, parts)
 }
@@ -602,6 +621,7 @@ fn load_messages(
     ids: &[String],
     lists: &mut [Vec<Arc<Message>>],
     keep: Option<&HashMap<String, bool>>,
+    mut outputs: Option<&mut Outputs>,
 ) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
         "SELECT chat_id, id, role, text, created_at, status, tools, plan, files, error, approvals,
@@ -660,7 +680,13 @@ fn load_messages(
             via: optional_json(r, 23)?,
         };
         let tools = if slim { "[]" } else { r.get_ref(6)?.as_str()? };
-        (message.tools, message.parts) = decode(tools, r.get_ref(16)?.as_str()?, slim);
+        (message.tools, message.parts) = decode(
+            tools,
+            r.get_ref(16)?.as_str()?,
+            slim,
+            &message.id,
+            outputs.as_deref_mut(),
+        );
         messages.push(Arc::new(message));
     }
     Ok(())
@@ -685,35 +711,16 @@ impl HeldOutput {
     }
 }
 
-/// The saved tool outputs of the chat `chat_id`, each cut down as its row is read, so the
-/// chat's whole outputs are never all in memory at once. The calls `whole` names (by message
-/// and call) are still at work and keep theirs whole.
+/// Adds the saved tool outputs of the chat `chat_id` from `tool_outputs` into `outputs`,
+/// overwriting any legacy outputs collected from `messages.tools`. Each output is cut down as
+/// its row is read, so the chat's whole outputs are never all in memory at once. The calls
+/// `whole` names (by message and call) are still at work and keep theirs whole.
 fn read_outputs(
     conn: &Connection,
     chat_id: &str,
     whole: &HashSet<(&str, &str)>,
-) -> rusqlite::Result<Outputs> {
-    let held = |message: &str, tool: &str, output: &str| {
-        HeldOutput::of(output, whole.contains(&(message, tool)))
-    };
-    // A message not saved since outputs got rows of their own still has them in its calls.
-    let mut stmt = conn.prepare(
-        "SELECT id, tools FROM messages WHERE chat_id = ?1 AND instr(tools, '\"output\"') > 0",
-    )?;
-    let mut outputs: Outputs = stmt
-        .query_map([chat_id], |r| {
-            let id: String = r.get(0)?;
-            let tools: Vec<ToolCall> = from_json(r, 1)?;
-            let outputs = tools
-                .into_iter()
-                .filter_map(|tool| {
-                    let output = held(&id, &tool.id, tool.output.as_deref()?);
-                    Some((tool.id, output))
-                })
-                .collect();
-            Ok((id, outputs))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    outputs: &mut Outputs,
+) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(
         "SELECT o.message_id, o.tool_id, o.output FROM tool_outputs o
          JOIN messages m ON m.id = o.message_id WHERE m.chat_id = ?1",
@@ -722,10 +729,13 @@ fn read_outputs(
     while let Some(row) = rows.next()? {
         let (message, tool): (String, String) = (row.get(0)?, row.get(1)?);
         // Borrowed from the row, so a long output is copied only as far as it is held.
-        let output = held(&message, &tool, row.get_ref(2)?.as_str()?);
+        let output = HeldOutput::of(
+            row.get_ref(2)?.as_str()?,
+            whole.contains(&(message.as_str(), tool.as_str())),
+        );
         outputs.entry(message).or_default().insert(tool, output);
     }
-    Ok(outputs)
+    Ok(())
 }
 
 /// The calls in `messages` still at work, by message and call: their outputs are read whole.
