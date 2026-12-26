@@ -18,7 +18,9 @@ impl Store {
     ///
     /// Returns an error when the database cannot be read.
     pub fn paired_devices(&self) -> Result<Vec<PairedDevice>, Error> {
-        devices::paired_devices(&self.writer()).map_err(|e| err(e).into())
+        self.reader()
+            .and_then(|conn| devices::paired_devices(&conn))
+            .map_err(|e| err(e).into())
     }
 
     /// The device whose token hashes to `token_hash`, if one does.
@@ -27,7 +29,9 @@ impl Store {
     ///
     /// Returns an error when the database cannot be read.
     pub fn device_by_token_hash(&self, token_hash: &str) -> Result<Option<PairedDevice>, Error> {
-        devices::device_by_token_hash(&self.writer(), token_hash).map_err(|e| err(e).into())
+        self.reader()
+            .and_then(|conn| devices::device_by_token_hash(&conn, token_hash))
+            .map_err(|e| err(e).into())
     }
 
     /// The device with `id`, if it is still paired.
@@ -36,7 +40,9 @@ impl Store {
     ///
     /// Returns an error when the database cannot be read.
     pub fn paired_device(&self, id: &str) -> Result<Option<PairedDevice>, Error> {
-        devices::paired_device(&self.writer(), id).map_err(|e| err(e).into())
+        self.reader()
+            .and_then(|conn| devices::paired_device(&conn, id))
+            .map_err(|e| err(e).into())
     }
 
     /// Saves a newly paired device with the hash of its token.
@@ -69,8 +75,12 @@ impl Store {
         name: Option<&str>,
         scopes: Option<&[String]>,
     ) -> Result<Option<PairedDevice>, Error> {
-        devices::update_device(&self.writer(), id, name, scopes).map_err(err)?;
-        self.paired_device(id)
+        if name.is_none() && scopes.is_none() {
+            return self.paired_device(id);
+        }
+        let db = self.writer();
+        devices::update_device(&db, id, name, scopes).map_err(err)?;
+        devices::paired_device(&db, id).map_err(|e| err(e).into())
     }
 
     /// Notes that a device connected at `now_ms`, unless it was noted less than a minute ago.
