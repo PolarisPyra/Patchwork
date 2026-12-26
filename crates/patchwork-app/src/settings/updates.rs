@@ -34,6 +34,7 @@ struct HealthReport {
 #[derive(Default)]
 pub struct UpdatesState {
     open: Option<HashSet<String>>,
+    opened_channel_version: Option<String>,
     health: Option<HealthReport>,
     health_loading: bool,
 }
@@ -237,84 +238,118 @@ pub fn render(
     if d.updates.health.is_none() && !d.updates.health_loading {
         d.refresh_health(cx);
     }
+    let dev_build = cfg!(debug_assertions);
+    let status = d.core.update_status();
+    let failed = !dev_build && matches!(status.state, UpdateState::Failed { .. });
+    // The newer release's notes, which an up-to-date copy has no use for.
+    let notes = (!dev_build)
+        .then_some(status.notes.as_ref())
+        .flatten()
+        .filter(|_| status.state != UpdateState::UpToDate);
+    let channel_entry = (!dev_build && notes.is_none())
+        .then_some(status.channel_notes.as_ref())
+        .flatten()
+        .filter(|channel| !releases().iter().any(|r| r.version == channel.version));
+    let mut entries: Vec<(&str, String, &ReleaseNotes)> = Vec::new();
+    if let Some(channel) = channel_entry {
+        let label = match UpdateChannel::of_version_name(&channel.version) {
+            UpdateChannel::Stable => String::new(),
+            other => other.label().to_string(),
+        };
+        entries.push((channel.version.as_str(), label, &channel.notes));
+    }
+    for r in releases() {
+        entries.push((r.version.as_str(), r.date.clone(), &r.notes));
+    }
     let open = d.updates.open.get_or_insert_with(|| {
-        releases()
+        entries
             .iter()
             .take(1)
-            .map(|r| r.version.clone())
+            .map(|(version, _, _)| (*version).to_string())
             .collect()
     });
+    if let Some(channel) = channel_entry
+        && d.updates.opened_channel_version.as_deref() != Some(channel.version.as_str())
+    {
+        open.insert(channel.version.clone());
+        d.updates.opened_channel_version = Some(channel.version.clone());
+    }
     let list = div()
         .id("releases")
         .flex()
         .flex_col()
         .px_4()
         .py_1()
-        .children(releases().iter().enumerate().map(|(i, r)| {
-            let is_open = open.contains(&r.version);
-            let version = r.version.clone();
-            let header = div()
-                .id(("release", i))
-                .role(Role::Button)
-                .aria_expanded(is_open)
-                .aria_label(version.clone())
-                .tab_index(0)
-                .cursor_pointer()
-                .py_3()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .text_base()
-                .text_color(t.text)
-                .child(icon(
-                    if is_open {
-                        IconName::CaretDown
-                    } else {
-                        IconName::CaretRight
-                    },
-                    14.,
-                ))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(version.clone()),
-                )
-                .when(!r.date.is_empty(), |b| {
-                    b.child(div().text_color(t.text_muted).child(r.date.clone()))
-                })
-                .on_click(cx.listener(move |d, _, _, cx| {
-                    let expanded = d.updates.open.get_or_insert_with(HashSet::new);
-                    if !expanded.remove(&version) {
-                        expanded.insert(version.clone());
-                    }
-                    cx.notify();
-                }));
-            quilt::Collapsible::new()
-                .open(is_open)
-                .child(header)
-                .when(is_open, |section| {
-                    section.content(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .pl_5()
-                            .pb_3()
-                            .flex()
-                            .flex_col()
-                            .items_start()
-                            .child(markdown(r.notes.text.clone(), format!("release-notes-{i}")))
-                            .children(
-                                r.notes
-                                    .more
-                                    .as_deref()
-                                    .map(|url| read_more(("release-more", i), url, cx)),
-                            ),
-                    )
-                })
-        }));
-    let dev_build = cfg!(debug_assertions);
-    let status = d.core.update_status();
-    let failed = !dev_build && matches!(status.state, UpdateState::Failed { .. });
+        .children(
+            entries
+                .into_iter()
+                .enumerate()
+                .map(|(i, (ver, date, notes))| {
+                    let is_open = open.contains(ver);
+                    let version = ver.to_string();
+                    let header = div()
+                        .id(("release", i))
+                        .role(Role::Button)
+                        .aria_expanded(is_open)
+                        .aria_label(version.clone())
+                        .tab_index(0)
+                        .cursor_pointer()
+                        .py_3()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_base()
+                        .text_color(t.text)
+                        .child(icon(
+                            if is_open {
+                                IconName::CaretDown
+                            } else {
+                                IconName::CaretRight
+                            },
+                            14.,
+                        ))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(version.clone()),
+                        )
+                        .when(!date.is_empty(), |b| {
+                            b.child(div().text_color(t.text_muted).child(date))
+                        })
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            let expanded = d.updates.open.get_or_insert_with(HashSet::new);
+                            if !expanded.remove(&version) {
+                                expanded.insert(version.clone());
+                            }
+                            cx.notify();
+                        }));
+                    quilt::Collapsible::new()
+                        .open(is_open)
+                        .child(header)
+                        .when(is_open, |section| {
+                            section.content(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .pl_5()
+                                    .pb_3()
+                                    .flex()
+                                    .flex_col()
+                                    .items_start()
+                                    .child(markdown(
+                                        notes.text.clone(),
+                                        format!("release-notes-{i}"),
+                                    ))
+                                    .children(
+                                        notes
+                                            .more
+                                            .as_deref()
+                                            .map(|url| read_more(("release-more", i), url, cx)),
+                                    ),
+                            )
+                        })
+                }),
+        );
     let action = if dev_build {
         patchwork_ui::action_button("update-action")
             .disabled(true)
@@ -353,11 +388,6 @@ pub fn render(
             }
         }
     };
-    // The newer release's notes, which an up-to-date copy has no use for.
-    let notes = (!dev_build)
-        .then_some(status.notes.as_ref())
-        .flatten()
-        .filter(|_| status.state != UpdateState::UpToDate);
     let data = d
         .core
         .backgrounds_dir()

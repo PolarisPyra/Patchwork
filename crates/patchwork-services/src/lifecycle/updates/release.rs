@@ -27,7 +27,12 @@ const MAX_CHANGES: usize = 10;
 /// Notes without highlights are the full list alone, which stops after [`MAX_CHANGES`] entries.
 #[must_use]
 pub fn notes(version: &str, body: &str) -> ReleaseNotes {
-    let page = format!("https://github.com/PolarisPyra/Patchwork/releases/tag/{version}");
+    let tag = if channel_of(version) == UpdateChannel::Nightly {
+        "nightly"
+    } else {
+        version
+    };
+    let page = format!("https://github.com/PolarisPyra/Patchwork/releases/tag/{tag}");
     if let Some((summary, _)) = body.split_once("<details>") {
         return ReleaseNotes {
             text: summary.trim().to_string(),

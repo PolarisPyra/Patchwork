@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use crate::lifecycle::updates::{
-    RELEASES_URL, ReleaseNotes, RestartResult, UpdateChannel, UpdateSettings, UpdateState,
-    UpdateStatus, Updates, notes, release_helper, restart_path,
+    ChannelNotes, RELEASES_URL, ReleaseNotes, RestartResult, UpdateChannel, UpdateSettings,
+    UpdateState, UpdateStatus, Updates, notes, release_helper, restart_path,
 };
 
 use crate::core::events::WindowCommand;
