@@ -490,14 +490,16 @@ fn light_ids(conn: &Connection) -> rusqlite::Result<HashMap<String, bool>> {
 
 /// The chat rows, or only that of `id`, with their settings from `app_state` and no messages.
 fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<Chat>> {
-    let mut stmt = conn.prepare(
+    // An optional predicate with OR makes SQLite scan even for a single id.
+    let filter = if id.is_some() { "WHERE id = ?1" } else { "" };
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
                 position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
                 context_pending, role, role_pending
-         FROM chats WHERE ?1 IS NULL OR id = ?1 ORDER BY position",
-    )?;
+         FROM chats {filter} ORDER BY position",
+    ))?;
     let mut chats: Vec<Chat> = stmt
-        .query_map([id], |r| {
+        .query_map(rusqlite::params_from_iter(id), |r| {
             Ok(Chat {
                 id: r.get(0)?,
                 project_id: r.get(1)?,
@@ -600,22 +602,27 @@ fn load_messages(
     lists: &mut [Vec<Arc<Message>>],
     keep: Option<&HashMap<String, bool>>,
 ) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT chat_id, id, role, text, created_at, status, tools, plan, files, error, approvals,
-                attachments, steer, finished_at, usage, queued, parts, cut_off, refusal, turn,
-                checks, cursor, review, via, background
-         FROM messages WHERE ?1 IS NULL OR chat_id = ?1 ORDER BY chat_id, position",
-    )?;
     let only = match ids {
         [id] => Some(id.as_str()),
         _ => None,
     };
+    let filter = if only.is_some() {
+        "WHERE chat_id = ?1"
+    } else {
+        ""
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT chat_id, id, role, text, created_at, status, tools, plan, files, error, approvals,
+                attachments, steer, finished_at, usage, queued, parts, cut_off, refusal, turn,
+                checks, cursor, review, via, background
+         FROM messages {filter} ORDER BY chat_id, position",
+    ))?;
     let mut by_chat: HashMap<_, _> = ids
         .iter()
         .map(String::as_str)
         .zip(lists.iter_mut())
         .collect();
-    let mut rows = stmt.query([only])?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(only))?;
     while let Some(r) = rows.next()? {
         let Some(messages) = by_chat.get_mut(r.get_ref(0)?.as_str()?) else {
             continue;
