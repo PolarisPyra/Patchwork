@@ -47,10 +47,10 @@ pub(in crate::core::orchestration) fn mark_call(turn: &Turn, tool: &mut ToolCall
         return;
     }
     let store = &turn.core.store;
-    let Some(pick) = store
-        .chat(&turn.chat_id)
-        .and_then(|chat| sub_agent_of(store, &chat))
-    else {
+    let Some((chat, _)) = store.chat_as_held(&turn.chat_id) else {
+        return;
+    };
+    let Some(pick) = sub_agent_of(store, &chat) else {
         return;
     };
     let child_id = new_id();
@@ -165,9 +165,9 @@ impl Runner {
                 return Err(e);
             }
         };
-        let parent = core
+        let (parent, _) = core
             .store
-            .chat(chat_id)
+            .chat_as_held(chat_id)
             .ok_or("This chat is no longer here")?;
         let pick = sub_agent_of(&core.store, &parent)
             .ok_or("This chat's sub agents run on its own agent; start one with your own tool")?;
@@ -229,14 +229,19 @@ impl Runner {
             .as_str()
             .map(str::trim)
             .unwrap_or_default();
-        let child = core
+        let child_id = core
             .store
-            .chat(id)
-            .filter(|t| t.parent.as_ref().is_some_and(|p| p.chat_id == chat_id))
+            .with_chat_as_held(id, |t| {
+                t.parent
+                    .as_ref()
+                    .is_some_and(|p| p.chat_id == chat_id)
+                    .then(|| t.id.clone())
+            })
+            .flatten()
             .ok_or("No sub agent with that id in this chat")?;
         let stop = self.turn_stop_check(chat_id)?;
         let gone = || stopped() || stop();
-        self.wait_for_reply(core, &child.id, None, &gone, MAX_RUN)
+        self.wait_for_reply(core, &child_id, None, &gone, MAX_RUN)
             .map_err(|why| {
                 Error::from(match why {
                     Unanswered::Stopped => "Stopped waiting with this turn",

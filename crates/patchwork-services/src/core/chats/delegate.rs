@@ -100,7 +100,7 @@ impl Core {
     /// agents run on Patchwork's side, and [`RESULT`] too for Patchwork's own agent. None for a CLI
     /// that runs its sub agents itself.
     pub(crate) fn delegate_tools(&self, chat_id: &str) -> Vec<Value> {
-        let Some(chat) = self.store.chat(chat_id) else {
+        let Some((chat, _)) = self.store.chat_as_held(chat_id) else {
             return Vec::new();
         };
         let Some(pick) = sub_agent_of(&self.store, &chat) else {
