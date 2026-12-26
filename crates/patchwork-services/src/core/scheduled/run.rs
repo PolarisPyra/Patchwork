@@ -24,7 +24,7 @@ impl Core {
         // and the task's own name is what the list should show. This comes after the message so
         // the naming a new chat gets from its first line cannot take the name back.
         self.store
-            .update_chat(&chat.id, |t| t.title.clone_from(&task.name))?;
+            .update_chat_metadata(&chat.id, |t| t.title.clone_from(&task.name))?;
         self.emit(ChatEventEnvelope {
             chat_id: chat.id.clone(),
             event: ChatEvent::TitleUpdated {
@@ -118,8 +118,10 @@ impl Core {
         };
         self.runner.running().iter().any(|chat_id| {
             self.store
-                .chat(chat_id)
-                .is_some_and(|chat| chat.project_id.as_deref() == Some(project_id))
+                .with_chat_as_held(chat_id, |chat| {
+                    chat.project_id.as_deref() == Some(project_id)
+                })
+                .unwrap_or(false)
         })
     }
 

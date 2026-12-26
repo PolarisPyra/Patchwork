@@ -14,7 +14,15 @@ use crate::core::system::now_ms;
 use crate::core::chats::AccessMode;
 
 /// How many runs each task keeps.
-const RECENT_RUNS: i64 = 5;
+const RECENT_RUNS: usize = 5;
+
+/// Inserts `run` into `runs`, matching `ORDER BY started_at DESC, id DESC LIMIT RECENT_RUNS`.
+/// The new run has the highest `id`, so it goes before any existing run with `r.at <= run.at`.
+fn push_recent_run(runs: &mut Vec<Run>, run: Run) {
+    let pos = runs.partition_point(|r| r.at > run.at);
+    runs.insert(pos, run);
+    runs.truncate(RECENT_RUNS);
+}
 
 struct Row {
     id: String,
@@ -107,7 +115,7 @@ fn recent_runs(conn: &Connection) -> Result<HashMap<String, Vec<Run>>, Error> {
         )
         .map_err(err)?;
     let rows = stmt
-        .query_map([RECENT_RUNS], |row| {
+        .query_map([RECENT_RUNS as i64], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 Run {
@@ -140,7 +148,7 @@ fn record_run(conn: &Connection, task_id: &str, run: &Run) -> Result<(), Error> 
                  SELECT id FROM scheduled_task_runs WHERE task_id = ?1
                  ORDER BY started_at DESC, id DESC LIMIT ?2
              )",
-        params![task_id, RECENT_RUNS],
+        params![task_id, RECENT_RUNS as i64],
     )
     .map_err(err)?;
     Ok(())
@@ -180,16 +188,7 @@ fn save(conn: &Connection, task: &Task) -> Result<(), Error> {
 
 impl Store {
     pub fn scheduled_tasks(&self) -> Vec<Task> {
-        let db = self.writer();
-        match load(&db) {
-            Ok(tasks) => tasks,
-            Err(e) => {
-                // A row that cannot be read would otherwise stop every schedule without a word,
-                // and the timer would look like it was working.
-                log::error!(error:% = e; "scheduled tasks could not be read: {{error}}");
-                Vec::new()
-            }
-        }
+        self.lock().scheduled_tasks.clone()
     }
 
     /// Adds a task, or replaces the one with its id.
@@ -199,7 +198,29 @@ impl Store {
     /// Returns an error when the database write fails.
     pub fn save_scheduled_task(&self, task: &Task) -> Result<(), Error> {
         let db = self.writer();
-        save(&db, task)
+        save(&db, task)?;
+        let mut inner = self.lock();
+        if let Some(existing) = inner.scheduled_tasks.iter_mut().find(|t| t.id == task.id) {
+            // `ON CONFLICT DO UPDATE` preserves `created_at` and does not touch
+            // `scheduled_task_runs`.
+            let created_at = existing.created_at;
+            let recent_runs = std::mem::take(&mut existing.recent_runs);
+            *existing = Task {
+                created_at,
+                recent_runs,
+                ..task.clone()
+            };
+        } else {
+            let saved = Task {
+                recent_runs: Vec::new(),
+                ..task.clone()
+            };
+            let pos = inner
+                .scheduled_tasks
+                .partition_point(|t| t.created_at <= saved.created_at);
+            inner.scheduled_tasks.insert(pos, saved);
+        }
+        Ok(())
     }
 
     /// Deletes the scheduled task `id` and its runs.
@@ -208,11 +229,14 @@ impl Store {
     ///
     /// Returns an error when the database cannot delete the task or its runs.
     pub fn remove_scheduled_task(&self, id: &str) -> Result<(), Error> {
-        let db = self.writer();
-        db.execute("DELETE FROM scheduled_tasks WHERE id = ?1", [id])
+        let mut db = self.writer();
+        let tx = db.transaction().map_err(err)?;
+        tx.execute("DELETE FROM scheduled_tasks WHERE id = ?1", [id])
             .map_err(err)?;
-        db.execute("DELETE FROM scheduled_task_runs WHERE task_id = ?1", [id])
+        tx.execute("DELETE FROM scheduled_task_runs WHERE task_id = ?1", [id])
             .map_err(err)?;
+        tx.commit().map_err(err)?;
+        self.lock().scheduled_tasks.retain(|t| t.id != id);
         Ok(())
     }
 
@@ -225,16 +249,7 @@ impl Store {
         next: Option<i64>,
         started: Result<&str, &str>,
     ) -> Result<(), Error> {
-        let db = self.writer();
-        let changed = db
-            .execute(
-                "UPDATE scheduled_tasks SET last_run_at = ?2, next_run_at = ?3 WHERE id = ?1",
-                params![id, at, next],
-            )
-            .map_err(err)?;
-        if changed == 0 {
-            return Err("The scheduled task no longer exists".into());
-        }
+        let mut db = self.writer();
         let run = match started {
             Ok(chat_id) => Run {
                 at,
@@ -249,7 +264,24 @@ impl Store {
                 detail: Some(why.to_string()),
             },
         };
-        record_run(&db, id, &run)
+        let tx = db.transaction().map_err(err)?;
+        let changed = tx
+            .execute(
+                "UPDATE scheduled_tasks SET last_run_at = ?2, next_run_at = ?3 WHERE id = ?1",
+                params![id, at, next],
+            )
+            .map_err(err)?;
+        if changed == 0 {
+            return Err("The scheduled task no longer exists".into());
+        }
+        record_run(&tx, id, &run)?;
+        tx.commit().map_err(err)?;
+        if let Some(task) = self.lock().scheduled_tasks.iter_mut().find(|t| t.id == id) {
+            task.last_run_at = Some(at);
+            task.next_run_at = next;
+            push_recent_run(&mut task.recent_runs, run);
+        }
+        Ok(())
     }
 
     /// Records that a task's slot went by too long ago to run late, and moves it on to `next`.
@@ -260,8 +292,9 @@ impl Store {
         next: Option<i64>,
         detail: String,
     ) -> Result<(), Error> {
-        let db = self.writer();
-        let missed: Option<i64> = db
+        let mut db = self.writer();
+        let tx = db.transaction().map_err(err)?;
+        let missed: Option<i64> = tx
             .query_row(
                 "SELECT next_run_at FROM scheduled_tasks WHERE id = ?1",
                 [id],
@@ -270,7 +303,7 @@ impl Store {
             .optional()
             .map_err(err)?
             .ok_or("The scheduled task no longer exists")?;
-        db.execute(
+        tx.execute(
             "UPDATE scheduled_tasks SET next_run_at = ?2 WHERE id = ?1",
             params![id, next],
         )
@@ -281,6 +314,12 @@ impl Store {
             outcome: RunOutcome::Skipped,
             detail: Some(detail),
         };
-        record_run(&db, id, &run)
+        record_run(&tx, id, &run)?;
+        tx.commit().map_err(err)?;
+        if let Some(task) = self.lock().scheduled_tasks.iter_mut().find(|t| t.id == id) {
+            task.next_run_at = next;
+            push_recent_run(&mut task.recent_runs, run);
+        }
+        Ok(())
     }
 }
