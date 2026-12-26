@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use minisign_verify::{PublicKey, Signature};
@@ -210,9 +211,14 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+fn probe_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| agent(PROBE_TIMEOUT))
+}
+
 /// The latest release's tag, from a file the website serves and each release refreshes. Blocks.
 pub(super) fn latest_tag() -> Option<String> {
-    let body = agent(PROBE_TIMEOUT)
+    let body = probe_agent()
         .get(LATEST_TAG)
         .call()
         .ok()?

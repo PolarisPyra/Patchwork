@@ -127,6 +127,12 @@ impl Store {
         self.lock().settings.clone()
     }
 
+    /// Minutes between background update checks, without cloning the full settings.
+    #[must_use]
+    pub fn update_check_every_minutes(&self) -> u32 {
+        self.lock().settings.updates.check_every_minutes
+    }
+
     /// Changes the settings with `f` and saves what `stored` makes of them, returning what `f`
     /// returns. The settings in memory are the ones `f` left.
     ///
