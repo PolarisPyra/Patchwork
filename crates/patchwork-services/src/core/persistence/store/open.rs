@@ -64,7 +64,7 @@ impl Store {
             {
                 let paused = crate::core::chats::GoalStatus::Paused;
                 t.goal = Some(goal.with_status(paused, crate::core::system::now_ms()));
-                save_chat_row(&tx, t).map_err(err)?;
+                save_chat_row(&tx, t, None).map_err(err)?;
                 goals_cut_off.push(t.id.clone());
             }
         }

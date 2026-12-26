@@ -691,24 +691,38 @@ impl Core {
         }
         let mut answered = Vec::new();
         let mut resumed_goal = None;
-        if let Err(e) =
-            self.store
-                .update_chat_with_state(chat_id, Some(&question_key), |t, marker| {
-                    let question_goal = t
-                        .goal
-                        .as_ref()
-                        .filter(|goal| {
-                            goal.status == GoalStatus::Paused
-                                && marker.as_deref()
-                                    == Some(orchestration::goal::signature(goal).as_str())
+        let needs_question_cleanup = self.store.state(&question_key).is_some()
+            || self
+                .store
+                .with_chat_as_held(chat_id, |t| {
+                    t.messages.iter().any(|message| {
+                        message.approvals.iter().any(|a| {
+                            a.by_message
+                                && a.status == ApprovalStatus::Pending
+                                && answering_approval_id != Some(a.id.as_str())
                         })
-                        .cloned();
-                    (answered, resumed_goal) = answer_questions_and_resume(
-                        t,
-                        question_goal.as_ref(),
-                        answering_approval_id,
-                    );
+                    })
                 })
+                .unwrap_or(false);
+        if needs_question_cleanup
+            && let Err(e) =
+                self.store
+                    .update_chat_with_state(chat_id, Some(&question_key), |t, marker| {
+                        let question_goal = t
+                            .goal
+                            .as_ref()
+                            .filter(|goal| {
+                                goal.status == GoalStatus::Paused
+                                    && marker.as_deref()
+                                        == Some(orchestration::goal::signature(goal).as_str())
+                            })
+                            .cloned();
+                        (answered, resumed_goal) = answer_questions_and_resume(
+                            t,
+                            question_goal.as_ref(),
+                            answering_approval_id,
+                        );
+                    })
         {
             log::warn!(chat = chat_id, error:% = e; "failed to close open questions after delivery: {{error}}");
         }

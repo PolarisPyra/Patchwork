@@ -16,54 +16,171 @@ use patchwork_domain::chats::{ToolCard, app_view};
 /// What tool calls returned, by message id and then call id.
 type Outputs = HashMap<String, HashMap<String, HeldOutput>>;
 
-pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> {
-    tx.prepare_cached(
-        "INSERT INTO chats
-             (id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
-              position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
-              context_pending, role, role_pending)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19)
-         ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id,
-             title = excluded.title, agent = excluded.agent, model = excluded.model,
-             session_id = excluded.session_id, access_mode = excluded.access_mode,
-             goal = excluded.goal, effort = excluded.effort, archived_at = excluded.archived_at,
-             parent = excluded.parent,
-             slash_commands = excluded.slash_commands, imported_from = excluded.imported_from,
-             context_pending = excluded.context_pending, role = excluded.role,
-             role_pending = excluded.role_pending",
-    )?
-    .execute(params![
-        t.id,
-        t.project_id,
-        t.title,
-        enc(&t.agent),
-        t.model,
-        t.session_id,
-        t.created_at,
-        enc(&t.access_mode),
-        t.goal.as_ref().map(json),
-        t.position,
-        t.folder_id,
-        t.effort,
-        t.archived_at,
-        t.parent.as_ref().map(json),
-        json(&t.slash_commands),
-        t.imported_from,
-        t.context_pending,
-        t.role,
-        t.role_pending
-    ])?;
+/// Which persisted pieces of a [`Chat`] differ between two snapshots.
+#[derive(Debug, Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag tracks one independently persisted table or app_state key"
+)]
+pub(super) struct ChatRowDiff {
+    pub(super) chats_table: bool,
+    pub(super) compact_window: bool,
+    pub(super) background: bool,
+    pub(super) favorite: bool,
+    pub(super) pinned: bool,
+    pub(super) unread: bool,
+    pub(super) model_changes: bool,
+    /// Fields written by `INSERT INTO chats` only (updated by dedicated reorder/folder SQL),
+    /// tracked so metadata updates still apply them in memory without an unnecessary DB write.
+    pub(super) in_memory_only: bool,
+}
+
+impl ChatRowDiff {
+    pub(super) fn between(before: &Chat, after: &Chat) -> Self {
+        // Exhaustive destructuring so any new `Chat` field forces updating this diff.
+        let Chat {
+            id,
+            project_id,
+            title,
+            agent,
+            model,
+            access_mode,
+            effort,
+            compact_window,
+            background,
+            session_id,
+            created_at,
+            messages,
+            goal,
+            position,
+            folder_id,
+            archived_at,
+            parent,
+            slash_commands,
+            imported_from,
+            context_pending,
+            role,
+            role_pending,
+            favorite,
+            pinned,
+            unread,
+            model_changes,
+        } = before;
+        let _ = messages;
+        let chats_table = id != &after.id
+            || project_id != &after.project_id
+            || title != &after.title
+            || agent != &after.agent
+            || model != &after.model
+            || access_mode != &after.access_mode
+            || effort != &after.effort
+            || session_id != &after.session_id
+            || goal != &after.goal
+            || archived_at != &after.archived_at
+            || parent != &after.parent
+            || slash_commands != &after.slash_commands
+            || imported_from != &after.imported_from
+            || context_pending != &after.context_pending
+            || role != &after.role
+            || role_pending != &after.role_pending;
+        Self {
+            chats_table,
+            compact_window: compact_window != &after.compact_window,
+            background: background != &after.background,
+            favorite: favorite != &after.favorite,
+            pinned: pinned != &after.pinned,
+            unread: unread != &after.unread,
+            model_changes: model_changes != &after.model_changes,
+            in_memory_only: created_at != &after.created_at
+                || position != &after.position
+                || folder_id != &after.folder_id,
+        }
+    }
+
+    /// Whether any column or `app_state` key persisted by `save_chat_row` changed.
+    pub(super) const fn any_persisted(self) -> bool {
+        self.chats_table
+            || self.compact_window
+            || self.background
+            || self.favorite
+            || self.pinned
+            || self.unread
+            || self.model_changes
+    }
+
+    /// Whether any non-message field on `Chat` changed.
+    pub(super) const fn any_metadata(self) -> bool {
+        self.any_persisted() || self.in_memory_only
+    }
+}
+
+pub(super) fn save_chat_row(
+    tx: &Transaction,
+    t: &Chat,
+    before: Option<&Chat>,
+) -> rusqlite::Result<()> {
+    let diff = before.map(|prev| ChatRowDiff::between(prev, t));
+    if diff.is_none_or(|d| d.chats_table) {
+        tx.prepare_cached(
+            "INSERT INTO chats
+                 (id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
+                  position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
+                  context_pending, role, role_pending)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                     ?19)
+             ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id,
+                 title = excluded.title, agent = excluded.agent, model = excluded.model,
+                 session_id = excluded.session_id, access_mode = excluded.access_mode,
+                 goal = excluded.goal, effort = excluded.effort, archived_at = excluded.archived_at,
+                 parent = excluded.parent,
+                 slash_commands = excluded.slash_commands, imported_from = excluded.imported_from,
+                 context_pending = excluded.context_pending, role = excluded.role,
+                 role_pending = excluded.role_pending",
+        )?
+        .execute(params![
+            t.id,
+            t.project_id,
+            t.title,
+            enc(&t.agent),
+            t.model,
+            t.session_id,
+            t.created_at,
+            enc(&t.access_mode),
+            t.goal.as_ref().map(json),
+            t.position,
+            t.folder_id,
+            t.effort,
+            t.archived_at,
+            t.parent.as_ref().map(json),
+            json(&t.slash_commands),
+            t.imported_from,
+            t.context_pending,
+            t.role,
+            t.role_pending
+        ])?;
+    }
     // Kept in `app_state` rather than columns of their own, so the schema stays the same and a
     // build without these settings can still open the database.
-    let window = t.compact_window.map(|w| w.to_string());
-    save_state(tx, &compact_window_key(&t.id), window)?;
-    save_state(tx, &background_key(&t.id), t.background.as_ref().map(json))?;
-    save_state(tx, &favorite_key(&t.id), t.favorite.then(|| "1".into()))?;
-    save_state(tx, &pinned_key(&t.id), t.pinned.then(|| "1".into()))?;
-    save_state(tx, &unread_key(&t.id), t.unread.then(|| "1".into()))?;
-    let changes = (!t.model_changes.is_empty()).then(|| json(&t.model_changes));
-    save_state(tx, &model_changes_key(&t.id), changes)?;
+    if diff.is_none_or(|d| d.compact_window) {
+        let window = t.compact_window.map(|w| w.to_string());
+        save_state(tx, &compact_window_key(&t.id), window)?;
+    }
+    if diff.is_none_or(|d| d.background) {
+        save_state(tx, &background_key(&t.id), t.background.as_ref().map(json))?;
+    }
+    if diff.is_none_or(|d| d.favorite) {
+        save_state(tx, &favorite_key(&t.id), t.favorite.then(|| "1".into()))?;
+    }
+    if diff.is_none_or(|d| d.pinned) {
+        save_state(tx, &pinned_key(&t.id), t.pinned.then(|| "1".into()))?;
+    }
+    if diff.is_none_or(|d| d.unread) {
+        save_state(tx, &unread_key(&t.id), t.unread.then(|| "1".into()))?;
+    }
+    if diff.is_none_or(|d| d.model_changes) {
+        let changes = (!t.model_changes.is_empty()).then(|| json(&t.model_changes));
+        save_state(tx, &model_changes_key(&t.id), changes)?;
+    }
     Ok(())
 }
 

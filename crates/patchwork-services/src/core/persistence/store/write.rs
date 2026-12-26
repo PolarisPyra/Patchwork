@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use rusqlite::params;
 use super::super::chats::{
-    MessageRow, copy_outputs, load_chat, save_chat_row, save_message, write_message,
+    ChatRowDiff, MessageRow, copy_outputs, load_chat, save_chat_row, save_message, write_message,
 };
 use crate::core::chats::Chat;
 use super::state::{forget_state, write_state};
@@ -30,20 +30,27 @@ impl Store {
         edit: impl FnOnce(&mut Chat) -> R,
     ) -> Result<Option<R>, Error> {
         let mut db = self.writer();
-        let (mut next, index) = {
+        let (before, index) = {
             let inner = self.lock();
             let Some(index) = inner.index(id) else {
                 return Ok(None);
             };
             (inner.chats[index].with_messages(Vec::new()), index)
         };
+        let mut next = before.clone();
         let result = edit(&mut next);
         if next.id != id || !next.messages.is_empty() {
             return Err("A metadata update cannot replace the chat or its messages".into());
         }
-        let tx = db.transaction().map_err(err)?;
-        save_chat_row(&tx, &next).map_err(err)?;
-        tx.commit().map_err(err)?;
+        let diff = ChatRowDiff::between(&before, &next);
+        if !diff.any_metadata() {
+            return Ok(Some(result));
+        }
+        if diff.any_persisted() {
+            let tx = db.transaction().map_err(err)?;
+            save_chat_row(&tx, &next, Some(&before)).map_err(err)?;
+            tx.commit().map_err(err)?;
+        }
         let held = &mut self.lock().chats[index];
         next.messages = std::mem::take(&mut held.chat.messages);
         held.chat = next;
@@ -66,7 +73,7 @@ impl Store {
         let mut db = self.writer();
         let tx = db.transaction().map_err(err)?;
         for t in &chats {
-            save_chat_row(&tx, t).map_err(err)?;
+            save_chat_row(&tx, t, None).map_err(err)?;
             for (i, m) in t.messages.iter().enumerate() {
                 save_message(&tx, &t.id, i, m).map_err(err)?;
             }
@@ -137,7 +144,7 @@ impl Store {
         f: impl FnOnce(&mut Chat, &mut Option<String>),
     ) -> Result<(), Error> {
         let mut db = self.writer();
-        let (before, mut state, index) = {
+        let (before, before_state, index) = {
             let Some((inner, index)) = self.whole(id, Some(&db)).transpose()? else {
                 return Ok(());
             };
@@ -145,7 +152,10 @@ impl Store {
             (inner.chats[index].chat.clone(), state, index)
         };
         let mut next = before.clone();
+        let mut state = before_state.clone();
         f(&mut next, &mut state);
+        let diff = ChatRowDiff::between(&before, &next);
+        let state_changed = key.is_some() && state != before_state;
         // A message `f` left alone is still the one allocation, which is told without reading it.
         let changed: Vec<usize> = (0..next.messages.len())
             .filter(|&i| {
@@ -163,29 +173,41 @@ impl Store {
             .filter(|old| !kept.contains(old.id.as_str()))
             .map(|message| message.id.clone())
             .collect();
-        let tx = db.transaction().map_err(err)?;
-        save_chat_row(&tx, &next).map_err(err)?;
-        if let Some(key) = key {
-            match &state {
-                Some(value) => write_state(&tx, key, value),
-                None => forget_state(&tx, key),
+        let chat_changed = diff.any_metadata() || !removed.is_empty() || !changed.is_empty();
+        let db_changed =
+            diff.any_persisted() || state_changed || !removed.is_empty() || !changed.is_empty();
+        if !chat_changed && !db_changed {
+            return Ok(());
+        }
+        if db_changed {
+            let tx = db.transaction().map_err(err)?;
+            if diff.any_persisted() {
+                save_chat_row(&tx, &next, Some(&before)).map_err(err)?;
             }
-            .map_err(err)?;
+            if state_changed && let Some(key) = key {
+                match &state {
+                    Some(value) => write_state(&tx, key, value),
+                    None => forget_state(&tx, key),
+                }
+                .map_err(err)?;
+            }
+            for message_id in removed {
+                tx.execute(
+                    "DELETE FROM messages WHERE id = ?1 AND chat_id = ?2",
+                    params![message_id, next.id],
+                )
+                .map_err(err)?;
+            }
+            for i in changed {
+                save_message(&tx, &next.id, i, &next.messages[i]).map_err(err)?;
+            }
+            tx.commit().map_err(err)?;
         }
-        for message_id in removed {
-            tx.execute(
-                "DELETE FROM messages WHERE id = ?1 AND chat_id = ?2",
-                params![message_id, next.id],
-            )
-            .map_err(err)?;
-        }
-        for i in changed {
-            save_message(&tx, &next.id, i, &next.messages[i]).map_err(err)?;
-        }
-        tx.commit().map_err(err)?;
         let mut inner = self.lock();
-        inner.chats[index].replace(next);
-        if let Some(key) = key {
+        if chat_changed {
+            inner.chats[index].replace(next);
+        }
+        if state_changed && let Some(key) = key {
             match state {
                 Some(value) => inner.set_state_value(key.to_owned(), value),
                 None => inner.remove_state_value(key),
@@ -209,41 +231,58 @@ impl Store {
         }
     }
 
-    /// Mutates one chat in place (no-op if missing) and saves its row and the message
-    /// `message_id`, if given. Unlike `update_chat` it copies nothing, so it is for
-    /// changes confined to that message and the chat's own fields; removing or
-    /// reordering messages goes through `update_chat`.
+    /// Mutates one chat in place (no-op if missing) and saves only the message
+    /// `message_id`. Unlike `update_chat` it copies nothing, so it is for changes
+    /// confined to that message; metadata changes go through `try_update_chat_metadata`,
+    /// and removing or reordering messages goes through `update_chat`.
     pub(crate) fn update_message(
         &self,
         id: &str,
-        message_id: Option<&str>,
+        message_id: &str,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
         let mut db = self.writer();
-        let key = message_id.map(|mid| (id.to_owned(), mid.to_owned()));
-        let (chat, message, index) = {
+        let key = (id.to_owned(), message_id.to_owned());
+        let (message, index) = {
             let Some((mut inner, index)) = self.whole(id, Some(&db)).transpose()? else {
                 return Ok(());
             };
+            let before = inner.chats[index]
+                .messages
+                .iter()
+                .find(|m| m.id == message_id)
+                .map(Arc::clone);
             f(&mut inner.chats[index]);
-            let chat = &inner.chats[index];
-            let message = message_id
-                .and_then(|mid| chat.messages.iter().enumerate().find(|(_, m)| m.id == mid))
+            let after = inner.chats[index]
+                .messages
+                .iter()
+                .enumerate()
+                .find(|(_, m)| m.id == message_id)
                 .map(|(position, message)| (position, Arc::clone(message)));
-            (chat.with_messages(Vec::new()), message, index)
-        };
-        let row = message
-            .as_ref()
-            .zip(key.as_ref())
-            .map(|((position, message), key)| {
-                let saved = self.lock().saved_tools(key);
-                (*position, MessageRow::new(message, &saved))
-            });
-        let written = db.transaction().and_then(|tx| {
-            save_chat_row(&tx, &chat)?;
-            if let Some((position, row)) = &row {
-                write_message(&tx, id, *position, row)?;
+            let unchanged = match (&before, &after) {
+                (Some(was), Some((_, now))) => Arc::ptr_eq(was, now) || was == now,
+                (None, None) => true,
+                _ => false,
+            };
+            if unchanged && !inner.unwritten.contains_key(&key) {
+                if let Some(was) = before
+                    && let Some((position, now)) = after
+                    && !Arc::ptr_eq(&was, &now)
+                {
+                    inner.chats[index].messages[position] = was;
+                }
+                return Ok(());
             }
+            (after, index)
+        };
+        let Some((position, message)) = message else {
+            return Ok(());
+        };
+        let saved = self.lock().saved_tools(&key);
+        let row = MessageRow::new(&message, &saved);
+        drop(saved);
+        let written = db.transaction().and_then(|tx| {
+            write_message(&tx, id, position, &row)?;
             tx.commit()
         });
         if let Err(e) = written {
@@ -254,16 +293,12 @@ impl Store {
             }
             return Err(err(e).into());
         }
-        if let Some(key) = key {
-            let mut inner = self.lock();
-            inner.unwritten.remove(&key);
-            if let Some(((_, message), (_, row))) = message.zip(row) {
-                inner.note_write(key, &message, row.size());
-                // A reply has ended, so the chats that ran beside it may have gone quiet.
-                if message.finished_at.is_some() {
-                    inner.lighten_unused();
-                }
-            }
+        let mut inner = self.lock();
+        inner.unwritten.remove(&key);
+        inner.note_write(key, &message, row.size());
+        // A reply has ended, so the chats that ran beside it may have gone quiet.
+        if message.finished_at.is_some() {
+            inner.lighten_unused();
         }
         Ok(())
     }
