@@ -64,7 +64,7 @@ impl Core {
                 let Some(core) = core.upgrade() else {
                     return;
                 };
-                let after = match core.store.settings().vault.timeout {
+                let after = match core.store.vault_timeout() {
                     VaultTimeout::Minutes(mins) => u64::from(mins) * 60_000,
                     _ => 0,
                 };
@@ -174,7 +174,7 @@ fn watch(bus: Bus, core: &std::sync::Weak<Core>, left: &AtomicBool) -> zbus::Res
             return Ok(());
         };
         let held_off = gone
-            && core.store.settings().vault.timeout == VaultTimeout::SystemLock
+            && core.store.vault_timeout() == VaultTimeout::SystemLock
             && !core.lock_left("the screen was locked or the computer went to sleep");
         left.store(held_off, Ordering::Relaxed);
     }
