@@ -623,12 +623,12 @@ pub(crate) struct AgentTools;
 
 impl BuiltinToolSet for AgentTools {
     fn tools(&self, ctx: &ToolContext<'_>) -> Vec<Value> {
-        if ctx.core.store.settings().chat_tools_off
+        if ctx.core.store.with_settings(|s| s.chat_tools_off)
             && ctx
                 .core
                 .store
-                .chat(ctx.chat_id)
-                .is_some_and(|c| c.parent.is_none())
+                .with_chat_as_held(ctx.chat_id, |c| c.parent.is_none())
+                .unwrap_or(false)
         {
             // Settings → Chat turns Patchwork's own tools off; the agent tools go with them.
             return Vec::new();

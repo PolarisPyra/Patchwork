@@ -69,8 +69,12 @@ impl Store {
     /// Never reads the database, so it is quick enough for the UI thread; a chat not in use
     /// comes light until [`Self::read_outputs`] has run.
     pub fn chat_as_held(&self, id: &str) -> Option<(Chat, bool)> {
-        let inner = self.lock();
-        let held = inner.chats.iter().find(|t| t.id == id)?;
+        let mut inner = self.lock();
+        let index = inner.index(id)?;
+        if inner.chats[index].whole {
+            inner.touch(index);
+        }
+        let held = &inner.chats[index];
         Some((held.chat.clone(), held.whole))
     }
 

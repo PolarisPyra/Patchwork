@@ -596,8 +596,9 @@ fn set_title(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     cx.core.rename_chat(&cx.chat.id, title)?;
     let now = cx
         .core
-        .chat(&cx.chat.id)
-        .map_or_else(|_| title.to_string(), |c| c.title);
+        .store()
+        .with_chat_as_held(&cx.chat.id, |c| c.title.clone())
+        .unwrap_or_else(|| title.to_string());
     Ok(notice(
         CardKind::Session,
         format!("Chat renamed to {now}"),
