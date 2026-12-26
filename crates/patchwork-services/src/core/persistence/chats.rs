@@ -382,13 +382,11 @@ fn optional_json<T: serde::de::DeserializeOwned>(
 /// those no longer live `slim`.
 pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
     let mut chats = chat_rows(conn, None)?;
-    let keep = light_ids(conn)?;
-    let ids: Vec<String> = chats.iter().map(|t| t.id.clone()).collect();
-    let mut lists = vec![Vec::new(); chats.len()];
-    load_messages(conn, &ids, &mut lists, Some(&keep), None)?;
-    for (chat, messages) in chats.iter_mut().zip(lists) {
-        chat.messages = messages;
+    if chats.is_empty() {
+        return Ok(chats);
     }
+    let keep = light_ids(conn)?;
+    load_kept_messages(conn, &mut chats, &keep)?;
     Ok(chats)
 }
 
@@ -464,10 +462,11 @@ pub(super) fn slims(m: &Message) -> bool {
             .any(|part| matches!(part, Part::Tool { .. } | Part::Thinking { .. }))
 }
 
-/// The ids of the messages each chat keeps while not in use, each with whether it is live, read
-/// without their contents. `live_messages`, which the database keeps as messages are written,
-/// may take a message that is not live for live, never miss one that is.
-fn light_ids(conn: &Connection) -> rusqlite::Result<HashMap<String, bool>> {
+/// The ids of the messages each chat keeps while not in use, in `(chat_id, position)` order,
+/// each with whether it is live, read without their contents. `live_messages`, which the
+/// database keeps as messages are written, may take a message that is not live for live, never
+/// miss one that is.
+fn light_ids(conn: &Connection) -> rusqlite::Result<Vec<(String, bool)>> {
     let mut stmt = conn.prepare(
         "SELECT m.chat_id, m.id,
                 CASE WHEN l.id IS NULL THEN (m.role = 'user') ELSE (m.role = 'user' AND NOT m.queued) END,
@@ -479,7 +478,7 @@ fn light_ids(conn: &Connection) -> rusqlite::Result<HashMap<String, bool>> {
     let rows: Vec<(String, String, (bool, bool))> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, (r.get(2)?, r.get(3)?))))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut keep = HashMap::new();
+    let mut keep = Vec::new();
     for chat in rows.chunk_by(|a, b| a.0 == b.0) {
         let facts: Vec<(bool, bool)> = chat.iter().map(|(_, _, facts)| *facts).collect();
         keep.extend(
@@ -651,45 +650,91 @@ fn load_messages(
                 Some(live) => !live,
             },
         };
-        let mut message = Message {
-            id: r.get(1)?,
-            role: dec(r.get(2)?)?,
-            text: r.get(3)?,
-            created_at: r.get(4)?,
-            status: dec(r.get(5)?)?,
-            tools: Vec::new(),
-            plan: from_json(r, 7)?,
-            files: from_json(r, 8)?,
-            error: r.get(9)?,
-            approvals: from_json(r, 10)?,
-            attachments: from_json(r, 11)?,
-            steer: r.get(12)?,
-            queued: r.get(15)?,
-            // A task still live here was cut off by the app closing; recovery marks it
-            // stopped.
-            background: optional_json(r, 24)?.unwrap_or_default(),
-            finished_at: r.get(13)?,
-            usage: optional_json(r, 14)?,
-            cut_off: r.get(17)?,
-            refusal: optional_json(r, 18)?,
-            parts: Parts::new(),
-            turn: optional_json(r, 19)?,
-            checks: optional_json(r, 20)?,
-            cursor: r.get(21)?,
-            review: optional_json(r, 22)?,
-            via: optional_json(r, 23)?,
-        };
-        let tools = if slim { "[]" } else { r.get_ref(6)?.as_str()? };
-        (message.tools, message.parts) = decode(
-            tools,
-            r.get_ref(16)?.as_str()?,
-            slim,
-            &message.id,
-            outputs.as_deref_mut(),
-        );
+        let message = decode_message_row(r, slim, outputs.as_deref_mut())?;
         messages.push(Arc::new(message));
     }
     Ok(())
+}
+
+/// Reads only the kept messages `keep` (already ordered by `(chat_id, position)` from
+/// `light_ids`) by primary key into `chats`. Non-live rows are kept `slim` and skip
+/// materializing `tools` in SQLite.
+///
+/// Every message is decoded on the calling thread, for the same allocator locality reason as
+/// `load_messages`.
+fn load_kept_messages(
+    conn: &Connection,
+    chats: &mut [Chat],
+    keep: &[(String, bool)],
+) -> rusqlite::Result<()> {
+    if chats.is_empty() || keep.is_empty() {
+        return Ok(());
+    }
+    let keep_json = json(&keep);
+    let mut stmt = conn.prepare(
+        "SELECT m.chat_id, m.id, m.role, m.text, m.created_at, m.status,
+                CASE WHEN json_extract(k.value, '$[1]') THEN m.tools ELSE '[]' END,
+                m.plan, m.files, m.error, m.approvals, m.attachments, m.steer,
+                m.finished_at, m.usage, m.queued, m.parts, m.cut_off, m.refusal,
+                m.turn, m.checks, m.cursor, m.review, m.via, m.background, k.key
+         FROM json_each(?1) AS k
+         CROSS JOIN messages m ON m.id = json_extract(k.value, '$[0]')",
+    )?;
+    let mut by_chat: HashMap<&str, &mut Vec<Arc<Message>>> = chats
+        .iter_mut()
+        .map(|chat| (chat.id.as_str(), &mut chat.messages))
+        .collect();
+    let mut rows = stmt.query([keep_json])?;
+    while let Some(r) = rows.next()? {
+        let Some(messages) = by_chat.get_mut(r.get_ref(0)?.as_str()?) else {
+            continue;
+        };
+        let idx: usize = r.get(25)?;
+        let slim = !keep.get(idx).is_some_and(|(_, live)| *live);
+        messages.push(Arc::new(decode_message_row(r, slim, None)?));
+    }
+    Ok(())
+}
+
+/// Decodes a message row whose columns match the 25-column projection used by `load_messages`
+/// and `load_kept_messages`.
+fn decode_message_row(
+    r: &rusqlite::Row<'_>,
+    slim: bool,
+    outputs: Option<&mut Outputs>,
+) -> rusqlite::Result<Message> {
+    let mut message = Message {
+        id: r.get(1)?,
+        role: dec(r.get(2)?)?,
+        text: r.get(3)?,
+        created_at: r.get(4)?,
+        status: dec(r.get(5)?)?,
+        tools: Vec::new(),
+        plan: from_json(r, 7)?,
+        files: from_json(r, 8)?,
+        error: r.get(9)?,
+        approvals: from_json(r, 10)?,
+        attachments: from_json(r, 11)?,
+        steer: r.get(12)?,
+        queued: r.get(15)?,
+        // A task still live here was cut off by the app closing; recovery marks it
+        // stopped.
+        background: optional_json(r, 24)?.unwrap_or_default(),
+        finished_at: r.get(13)?,
+        usage: optional_json(r, 14)?,
+        cut_off: r.get(17)?,
+        refusal: optional_json(r, 18)?,
+        parts: Parts::new(),
+        turn: optional_json(r, 19)?,
+        checks: optional_json(r, 20)?,
+        cursor: r.get(21)?,
+        review: optional_json(r, 22)?,
+        via: optional_json(r, 23)?,
+    };
+    let tools = if slim { "[]" } else { r.get_ref(6)?.as_str()? };
+    (message.tools, message.parts) =
+        decode(tools, r.get_ref(16)?.as_str()?, slim, &message.id, outputs);
+    Ok(message)
 }
 
 /// A saved tool output as a read chat holds it, and whether that is only an excerpt.
