@@ -70,12 +70,22 @@ impl Store {
         }
         tx.commit().map_err(err)?;
         let folders = load_folders(&conn).map_err(err)?;
+        let scheduled_tasks = match super::super::scheduled::load(&conn) {
+            Ok(tasks) => tasks,
+            Err(e) => {
+                // A row that cannot be read would otherwise stop every schedule without a word,
+                // and the timer would look like it was working.
+                log::error!(error:% = e; "scheduled tasks could not be read: {{error}}");
+                Vec::new()
+            }
+        };
         let state = load_state(&conn).map_err(err)?;
         Ok(Self {
             inner: Mutex::new(Inner {
                 settings,
                 chats: chats.into_iter().map(Held::light).collect(),
                 folders,
+                scheduled_tasks,
                 state,
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,

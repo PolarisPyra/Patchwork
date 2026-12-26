@@ -63,7 +63,16 @@ impl Store {
     ///
     /// Returns an error when the database write fails.
     pub fn set_state(&self, key: &str, value: &str) -> Result<(), Error> {
-        self.update_state(key, |_| Some(value.to_owned()))
+        if self.lock().state.get(key).map(String::as_str) == Some(value) {
+            return Ok(());
+        }
+        let db = self.writer();
+        if self.lock().state.get(key).map(String::as_str) == Some(value) {
+            return Ok(());
+        }
+        write_state(&db, key, value).map_err(err)?;
+        self.lock().state.insert(key.to_owned(), value.to_owned());
+        Ok(())
     }
 
     /// Changes the value under `key` with `f`, which gets the value kept now and returns the one
@@ -100,6 +109,9 @@ impl Store {
 
     /// Forgets a stored value, so `state` answers None for it again.
     pub(crate) fn clear_state(&self, key: &str) -> Result<(), Error> {
+        if !self.lock().state.contains_key(key) {
+            return Ok(());
+        }
         let db = self.writer();
         if self.lock().state.contains_key(key) {
             forget_state(&db, key).map_err(err)?;

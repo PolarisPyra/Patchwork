@@ -23,6 +23,7 @@ use rusqlite::Connection;
 use db::Database;
 use super::chats::{light_facts, light_keeps, load_whole, save_message, slim, slims, without_output};
 use crate::core::projects::Folder;
+use crate::core::scheduled::Task;
 use crate::core::settings::Settings;
 use crate::core::chats::{Chat, Message, ToolCall};
 use crate::core::system::Locked;
@@ -51,6 +52,7 @@ pub(super) struct Inner {
     pub(super) settings: Settings,
     pub(super) chats: Vec<Held>,
     pub(super) folders: Vec<Folder>,
+    pub(super) scheduled_tasks: Vec<Task>,
     /// The `app_state` table, but for the settings of chats, which are in their `Chat`.
     state: BTreeMap<String, String>,
     /// Messages changed in memory and not yet written, by chat and message id, with when each
