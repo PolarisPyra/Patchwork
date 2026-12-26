@@ -1,12 +1,12 @@
 use crate::core::Error;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 use rusqlite::params;
 use super::super::chats::{
     ChatRowDiff, MessageRow, copy_outputs, load_chat, save_chat_row, save_message, write_message,
 };
-use crate::core::chats::Chat;
+use crate::core::chats::{Chat, Message};
 use super::state::{forget_state, write_state};
 use super::{WRITE_DELAY, Held, err, Store};
 
@@ -199,15 +199,39 @@ impl Store {
         let diff = ChatRowDiff::between(&before, &next);
         let state_changed = key.is_some() && state != before_state;
         // A message `f` left alone is still the one allocation, which is told without reading it.
-        let changed: Vec<usize> = (0..next.messages.len())
-            .filter(|&i| {
-                let now = &next.messages[i];
-                before
-                    .messages
-                    .get(i)
-                    .is_none_or(|was| !Arc::ptr_eq(was, now) && was != now)
-            })
-            .collect();
+        // One moved to another index without being reallocated only needs its `position` updated;
+        // value-equal reallocations still take the full `save_message` path so an in-flight
+        // deferred flush (`write_message_now`, which checks `Arc::ptr_eq`) is never dropped.
+        let mut before_by_id: Option<HashMap<&str, &Arc<Message>>> = None;
+        let mut repositioned = Vec::new();
+        let mut changed = Vec::new();
+        let same_chat = next.id == before.id;
+        for (i, now) in next.messages.iter().enumerate() {
+            if before
+                .messages
+                .get(i)
+                .is_some_and(|was| Arc::ptr_eq(was, now) || was == now)
+            {
+                continue;
+            }
+            if same_chat && !before.messages.is_empty() && Arc::strong_count(now) > 1 {
+                let by_id = before_by_id.get_or_insert_with(|| {
+                    before
+                        .messages
+                        .iter()
+                        .map(|message| (message.id.as_str(), message))
+                        .collect()
+                });
+                if by_id
+                    .get(now.id.as_str())
+                    .is_some_and(|was| Arc::ptr_eq(was, now))
+                {
+                    repositioned.push(i);
+                    continue;
+                }
+            }
+            changed.push(i);
+        }
         let kept: HashSet<&str> = next.messages.iter().map(|m| m.id.as_str()).collect();
         let removed: Vec<String> = before
             .messages
@@ -215,9 +239,15 @@ impl Store {
             .filter(|old| !kept.contains(old.id.as_str()))
             .map(|message| message.id.clone())
             .collect();
-        let chat_changed = diff.any_metadata() || !removed.is_empty() || !changed.is_empty();
-        let db_changed =
-            diff.any_persisted() || state_changed || !removed.is_empty() || !changed.is_empty();
+        let chat_changed = diff.any_metadata()
+            || !removed.is_empty()
+            || !repositioned.is_empty()
+            || !changed.is_empty();
+        let db_changed = diff.any_persisted()
+            || state_changed
+            || !removed.is_empty()
+            || !repositioned.is_empty()
+            || !changed.is_empty();
         if !chat_changed && !db_changed {
             return Ok(());
         }
@@ -239,6 +269,22 @@ impl Store {
                     params![message_id, next.id],
                 )
                 .map_err(err)?;
+            }
+            if !repositioned.is_empty() {
+                let mut update_position = tx
+                    .prepare_cached(
+                        "UPDATE messages SET position = ?1 WHERE id = ?2 AND chat_id = ?3",
+                    )
+                    .map_err(err)?;
+                for i in repositioned {
+                    let message = &next.messages[i];
+                    let updated = update_position
+                        .execute(params![i as i64, message.id, next.id])
+                        .map_err(err)?;
+                    if updated == 0 {
+                        save_message(&tx, &next.id, i, message).map_err(err)?;
+                    }
+                }
             }
             for i in changed {
                 save_message(&tx, &next.id, i, &next.messages[i]).map_err(err)?;
