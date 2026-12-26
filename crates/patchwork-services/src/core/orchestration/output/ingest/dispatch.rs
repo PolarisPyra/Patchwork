@@ -362,12 +362,14 @@ impl Reading {
             Parsed::Compacting | Parsed::Compacted(_)
                 if self.caps.patchwork_compacts && self.compaction.is_compacting() => {}
             Parsed::Compacting => {
+                self.turn.compacting.store(true, Ordering::SeqCst);
                 self.turn.save_text(&mut self.unsaved);
                 self.turn.publish(ChatEvent::Compacting {
                     message_id: self.turn.message_id.clone(),
                 });
             }
             Parsed::Compacted(summary) => {
+                self.turn.compacting.store(false, Ordering::SeqCst);
                 self.turn.publish(ChatEvent::Compacted {
                     message_id: self.turn.message_id.clone(),
                     summary,
@@ -406,6 +408,7 @@ impl Reading {
         self.open_calls.clear();
         self.unprompted.set(Unprompted::No, &self.turn.alone);
         if self.turn.cancelled.load(Ordering::SeqCst) && self.turn.interrupts.waiting() {
+            self.turn.compacting.store(false, Ordering::SeqCst);
             self.stopped();
             return;
         }
@@ -444,7 +447,9 @@ impl Reading {
                 self.ended = false;
                 return;
             }
-            After::Ends => {}
+            After::Ends => {
+                self.turn.compacting.store(false, Ordering::SeqCst);
+            }
         }
         if !self.turn.cancelled.load(Ordering::SeqCst) && self.answers_steers() {
             // An error from the cancelled prompt does not carry over to the steer.

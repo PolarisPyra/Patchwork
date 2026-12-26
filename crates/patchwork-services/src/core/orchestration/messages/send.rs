@@ -758,17 +758,21 @@ impl Core {
         chat.current_context().is_some_and(|c| c >= window)
     }
 
-    /// Whether the Antigravity reply under way is compacting (either `/compact` or Patchwork's
-    /// mid-turn compaction). A steer would stop it, so messages sent meanwhile wait in the queue.
-    pub(crate) fn compacting(&self, chat_id: &str) -> bool {
+    /// Whether the reply under way is compacting (a `/compact` turn, provider mid-turn
+    /// compaction, or Patchwork's mid-turn compaction). Neither steers nor stop should interrupt
+    /// it until compaction finishes.
+    #[must_use]
+    pub fn compacting(&self, chat_id: &str) -> bool {
         if self.runner.is_compacting(chat_id) {
             return true;
         }
         let Some(chat) = self.store.chat(chat_id) else {
             return false;
         };
-        chat.agent == AgentKind::Antigravity
-            && self.runner.is_running(chat_id)
+        if chat.is_compacting() {
+            return true;
+        }
+        self.runner.is_running(chat_id)
             && chat
                 .messages
                 .iter()
@@ -780,8 +784,18 @@ impl Core {
     }
 
     /// Stops the running turn by interrupting the agent, so its session records the stop and an
-    /// agent that can stays up for the next message.
+    /// agent that can stays up for the next message. Ignored while the chat is compacting so
+    /// compaction is not corrupted mid-flight.
     pub fn cancel_turn(&self, chat_id: &str) {
+        if self.compacting(chat_id) {
+            CHAT_LOG.text(
+                LogLevel::Info,
+                chat_id,
+                "chat",
+                "stop ignored while compacting context".into(),
+            );
+            return;
+        }
         CHAT_LOG.text(
             LogLevel::Info,
             chat_id,

@@ -569,12 +569,12 @@ fn start_talking(state: &mut State, cx: &mut Cx<'_>) {
     match state.talk {
         Some(Talk::Speaking { .. }) => {
             call("speak_stop", "");
-            if running(cx) {
+            if running(cx) && !super::compacting(cx) {
                 Session::stop(cx);
             }
         }
         Some(Talk::Thinking { .. }) => {
-            if running(cx) {
+            if running(cx) && !super::compacting(cx) {
                 Session::stop(cx);
             }
         }
@@ -643,13 +643,13 @@ fn toggle_mute_or_barge(shell: &mut Shell, cx: &mut Cx<'_>) {
         }
         Some(Talk::Speaking { .. }) => {
             call("speak_stop", "");
-            if running(cx) {
+            if running(cx) && !super::compacting(cx) {
                 Session::stop(cx);
             }
             listen(&mut shell.screens.chat);
         }
         Some(Talk::Thinking { .. }) => {
-            if running(cx) {
+            if running(cx) && !super::compacting(cx) {
                 Session::stop(cx);
             }
             listen(&mut shell.screens.chat);

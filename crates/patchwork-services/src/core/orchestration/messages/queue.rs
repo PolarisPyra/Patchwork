@@ -454,9 +454,7 @@ impl Core {
             .ok_or("Finish editing the queued message first")?;
         // A steer would stop the compaction, and the message is sent once it ends anyway.
         if self.compacting(chat_id) {
-            return Err(
-                "Antigravity is compacting this chat; the message goes once it ends".into(),
-            );
+            return Err("This chat is compacting; the message goes once it ends".into());
         }
         let chat = self.chat(chat_id)?;
         let Some(message) = chat.messages.iter().find(|m| m.id == message_id) else {

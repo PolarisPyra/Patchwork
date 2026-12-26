@@ -772,10 +772,13 @@ impl Workspace {
     }
 
     pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {
-        if let Some(chat) = &self.chat
-            && let Err(e) = self.core.chats().stop_with_goal(&chat.id)
-        {
-            AppState::set_error(cx, Some(e.to_string()));
+        if let Some(chat) = &self.chat {
+            if chat.is_compacting() || self.core.compacting(&chat.id) {
+                return;
+            }
+            if let Err(e) = self.core.chats().stop_with_goal(&chat.id) {
+                AppState::set_error(cx, Some(e.to_string()));
+            }
         }
         cx.notify();
     }

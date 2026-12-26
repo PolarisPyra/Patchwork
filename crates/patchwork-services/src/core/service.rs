@@ -245,8 +245,11 @@ impl Chats<'_> {
     }
 
     /// Stops a chat's running turn, as the person's stop button does. A goal the chat is
-    /// pursuing is paused with it.
+    /// pursuing is paused with it. Ignored while the chat is compacting context.
     pub fn stop(self, chat_id: &str) {
+        if self.core.compacting(chat_id) {
+            return;
+        }
         self.core.pause_goal(chat_id);
         self.core
             .send_goal(chat_id, crate::core::provider::GoalRequest::Pause);
@@ -257,9 +260,15 @@ impl Chats<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the goal's dismissal cannot be saved.
+    /// Returns an error when the chat is currently compacting or when the goal's dismissal
+    /// cannot be saved.
     pub fn stop_with_goal(self, chat_id: &str) -> Result<(), Error> {
         let core = self.core;
+        if core.compacting(chat_id) {
+            return Err(
+                "Cannot stop while compacting context; wait for compaction to finish".into(),
+            );
+        }
         core.pause_goal(chat_id);
         core.cancel_turn(chat_id);
         core.stop_goal(chat_id)?;

@@ -261,6 +261,11 @@ pub(crate) fn running(cx: &App) -> bool {
         .is_some_and(|chat| chat.status == ChatStatus::Running)
 }
 
+/// Whether the open chat is currently compacting its context.
+pub(crate) fn compacting(cx: &App) -> bool {
+    messages::is_compacting_now(&Session::get(cx).messages.list, running(cx))
+}
+
 pub(crate) fn has_live_work(cx: &App) -> bool {
     running(cx)
         || Session::get(cx)
