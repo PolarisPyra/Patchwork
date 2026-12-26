@@ -89,6 +89,7 @@ pub(super) struct Item {
     pub(super) label: SharedString,
     pub(super) icon: IconName,
     pub(super) danger: bool,
+    pub(super) disabled: bool,
     pub(super) act: Act,
     /// A line above it, setting it apart from the items before.
     pub(super) separated: bool,
@@ -104,6 +105,7 @@ impl Item {
             label: label.into(),
             icon,
             danger: false,
+            disabled: false,
             act,
             separated: false,
             keys: None,
@@ -126,6 +128,12 @@ impl Item {
     #[must_use]
     pub(super) fn danger(mut self) -> Self {
         self.danger = true;
+        self
+    }
+
+    #[must_use]
+    pub(super) fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }

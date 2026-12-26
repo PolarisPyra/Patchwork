@@ -410,7 +410,8 @@ fn built_chat_row(
         RowStatus::Idle => "",
     });
     let label = SharedString::from(label);
-    let archive = ArchiveButton {
+    let working = th.is_replying() || AppState::get(cx).core().turn_live(&th.id);
+    let archive = (!working).then(|| ArchiveButton {
         id: SharedString::from(format!("archive:{}", th.id)).into(),
         label: format!("Archive {title}").into(),
         row: group.clone(),
@@ -419,7 +420,7 @@ fn built_chat_row(
             cx.stop_propagation();
             this.archive(&archive_id, cx);
         })),
-    };
+    });
     let row = div()
         .id(SharedString::from(format!("chat:{}", th.id)))
         .group(group)
@@ -512,7 +513,7 @@ fn built_chat_row(
                 })
                 .map(|s| {
                     if !show_actions {
-                        return s.child(archive);
+                        return s.children(archive);
                     }
                     s.gap_0p5()
                         .child(w.menu_button(
@@ -522,7 +523,7 @@ fn built_chat_row(
                             &t,
                             cx,
                         ))
-                        .child(archive)
+                        .children(archive)
                 }),
         )
         // Dragged onto a pane, the task opens there as a tab, or in a new pane at its edge.

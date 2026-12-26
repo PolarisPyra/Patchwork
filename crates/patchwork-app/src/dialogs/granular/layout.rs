@@ -236,9 +236,7 @@ impl Render for GranularDialog {
             .when(show_executor, |d| {
                 d.child(dialog.panel(Slot::Executor, &t, cx))
             });
-        let save = if dialog.first.is_some() {
-            "Send"
-        } else if project && dialog.settings.granular_chats {
+        let save = if project && dialog.settings.granular_chats {
             "Apply to all chats"
         } else {
             "Save"
@@ -282,7 +280,7 @@ impl Render for GranularDialog {
                 patchwork_ui::action_button("granular-cancel")
                     .label("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.close(false, cx);
+                        this.close(cx);
                     })),
             )
             .children(make_default)

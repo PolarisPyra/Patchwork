@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui::App;
 use patchwork_client::{Features, Session};
+use patchwork_protocol::chats::ChatStatus;
 use crate::shared::{Haptic, compat, count, haptic};
 
 use crate::shell::{Confirm, Menu, MenuItem, Shell};
@@ -54,9 +55,25 @@ fn chats_word(n: usize) -> String {
     count(n, "chat", "chats")
 }
 
-/// Archives chats `ids` and says so, with Undo bringing them back.
+/// Archives idle chats in `ids` and says so, with Undo bringing them back. Working chats are
+/// left alone.
 pub(crate) fn archive_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>) {
     if ids.is_empty() || !gate(shell, "archive chats", cx) {
+        return;
+    }
+    let ids: Vec<String> = {
+        let chats = &Session::get(cx).chats.list;
+        ids.into_iter()
+            .filter(|id| {
+                chats
+                    .iter()
+                    .find(|c| &c.id == id)
+                    .is_none_or(|c| c.status != ChatStatus::Running)
+            })
+            .collect()
+    };
+    if ids.is_empty() {
+        shell.toast("Stop the reply before archiving", None, cx);
         return;
     }
     for id in &ids {

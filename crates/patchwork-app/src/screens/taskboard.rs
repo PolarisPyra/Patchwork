@@ -67,9 +67,6 @@ impl Workspace {
         self.keep_chat_draft(&chat.id, text);
         self.reveal_chat(&chat.id, cx);
         window.focus(&self.composer.read(cx).editor.read(cx).focus_handle(cx), cx);
-        if self.core.asks_granular(chat.project_id.as_deref()) {
-            self.ask_granular(chat.id, window, cx);
-        }
         page.update(cx, Orchestrator::reload_tickets);
     }
 }

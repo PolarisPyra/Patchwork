@@ -225,7 +225,8 @@ impl Workspace {
             .logging
             .chat_menu
             .then(|| item("Open logs", IconName::FileText, Act::OpenLogs));
-        let archive = item("Archive", IconName::Archive, Act::Remove);
+        let archive =
+            item("Archive", IconName::Archive, Act::Remove).disabled(self.is_chat_working(id, cx));
         if !from_tab {
             listed.insert(0, rename);
             more.extend(export);
@@ -309,11 +310,18 @@ impl Workspace {
         }
         let n = targets.len();
         let remove = if archiving {
-            item(
-                &format!("Archive {n} items"),
-                IconName::Archive,
-                Act::Remove,
-            )
+            let archivable = chats
+                .iter()
+                .filter(|t| !self.is_chat_working(&t.id, cx))
+                .count();
+            let label = if archivable == 0 || archivable == n {
+                format!("Archive {n} items")
+            } else if archivable == 1 {
+                "Archive 1 item".to_string()
+            } else {
+                format!("Archive {archivable} items")
+            };
+            item(&label, IconName::Archive, Act::Remove).disabled(archivable == 0)
         } else {
             item(&format!("Remove {n} items"), IconName::Trash, Act::Remove).danger()
         };
@@ -509,11 +517,14 @@ impl Workspace {
             } else {
                 PopupMenuItem::new(item.label)
             };
-            let mut row = row.icon(item.icon).on_click(move |_, window, cx| {
-                let _ = workspace.update(cx, |this, cx| {
-                    this.act(target.clone(), act.clone(), window, cx);
-                });
-            });
+            let mut row =
+                row.icon(item.icon)
+                    .disabled(item.disabled)
+                    .on_click(move |_, window, cx| {
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.act(target.clone(), act.clone(), window, cx);
+                        });
+                    });
             if let Some(keys) = item.keys {
                 row = row.action(keys.boxed_clone());
             }
@@ -670,14 +681,24 @@ impl Workspace {
             (Target::Archived(ids), Act::Remove) => {
                 return self.confirm_delete(ids.clone(), window, cx);
             }
-            (Target::Chat(id), Act::Remove) => return self.archive(id, cx),
+            (Target::Chat(id), Act::Remove) => {
+                if self.is_chat_working(id, cx) {
+                    patchwork_ui::push_toast(
+                        patchwork_ui::Toast::new("Stop the reply before archiving"),
+                        window,
+                        cx,
+                    );
+                    return;
+                }
+                return self.archive(id, cx);
+            }
             (Target::Chat(id), Act::Granular) => {
                 let scope = GranularScope::Chat(id.clone());
-                return self.open_granular_dialog(scope, None, window, cx);
+                return self.open_granular_dialog(scope, window, cx);
             }
             (Target::Project(id), Act::Granular) => {
                 let scope = GranularScope::Project(id.clone());
-                return self.open_granular_dialog(scope, None, window, cx);
+                return self.open_granular_dialog(scope, window, cx);
             }
             (Target::Chat(id), Act::CopyMarkdown) => return self.copy_chat_markdown(id, cx),
             (Target::Chat(id), Act::Export) => return self.export_chat(id, cx),

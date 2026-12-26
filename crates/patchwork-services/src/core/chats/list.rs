@@ -207,18 +207,28 @@ impl Core {
         Ok(())
     }
 
-    /// Moves a chat to the archive, or back to the task list. Archiving stops its running turn.
+    /// Moves a chat to the archive, or back to the task list. A chat that is working cannot be
+    /// archived.
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown or the change cannot be saved.
+    /// Returns an error when the chat is unknown, is currently working, or the change cannot be
+    /// saved.
     pub(crate) fn set_chat_archived(&self, id: &str, archived: bool) -> Result<(), Error> {
         if archived {
-            self.store
-                .with_chats(|chats| chats.iter().any(|chat| chat.id == id))
-                .then_some(())
+            let replying = self
+                .store
+                .with_chats(|chats| {
+                    chats
+                        .iter()
+                        .find(|chat| chat.id == id)
+                        .map(|chat| chat.is_replying())
+                })
                 .ok_or(super::NOT_FOUND)?;
-            self.runner.cancel(id);
+            if self.turn_live(id) || replying {
+                return Err("Stop the reply before archiving".into());
+            }
+            self.runner.retire_idle(id);
             crate::core::logging::CHAT_LOG.forget(id);
             crate::core::agent_tools::end_chat(self, id);
         }
