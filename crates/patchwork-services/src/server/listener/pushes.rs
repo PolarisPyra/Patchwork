@@ -88,13 +88,6 @@ pub(super) fn push_changes(live: &Live, changes: &Receiver<Touched>) {
                 Err(_) => break,
             }
         }
-        let mut by_chat: Vec<Touched> = Vec::new();
-        for touched in gathered {
-            match by_chat.iter_mut().find(|t| t.chat_id == touched.chat_id) {
-                Some(seen) => seen.merge(touched),
-                None => by_chat.push(touched),
-            }
-        }
         let Some(backend) = live.backend.upgrade() else {
             return;
         };
@@ -102,6 +95,15 @@ pub(super) fn push_changes(live: &Live, changes: &Receiver<Touched>) {
         // those before it; with no one connected there is no one to have what was sent.
         if live.shared.sockets.locked().is_empty() {
             sent = Sent::default();
+            last_round = None;
+            continue;
+        }
+        let mut by_chat: Vec<Touched> = Vec::new();
+        for touched in gathered {
+            match by_chat.iter_mut().find(|t| t.chat_id == touched.chat_id) {
+                Some(seen) => seen.merge(touched),
+                None => by_chat.push(touched),
+            }
         }
         for touched in &by_chat {
             for push in super::super::events::client_pushes(&backend, touched) {
