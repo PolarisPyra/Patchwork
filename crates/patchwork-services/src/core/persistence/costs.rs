@@ -17,28 +17,31 @@ impl Store {
     pub(crate) fn save_reply_costs(&self, rows: &[ReplyCost]) -> Result<(), Error> {
         let mut db = self.writer();
         let tx = db.transaction().map_err(err)?;
-        for r in rows {
-            tx.execute(
+        let mut stmt = tx
+            .prepare_cached(
                 "INSERT OR REPLACE INTO reply_costs (message_id, chat_id, title, project, agent,
                  model, at, input, cache_read, cache_write, output, cost_micros)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![
-                    r.message_id,
-                    r.chat_id,
-                    r.title,
-                    r.project,
-                    enc(&r.agent),
-                    r.model,
-                    r.at,
-                    r.usage.input,
-                    r.usage.cache_read,
-                    r.usage.cache_write,
-                    r.usage.output,
-                    r.usage.cost_micros,
-                ],
             )
             .map_err(err)?;
+        for r in rows {
+            stmt.execute(params![
+                r.message_id,
+                r.chat_id,
+                r.title,
+                r.project,
+                enc(&r.agent),
+                r.model,
+                r.at,
+                r.usage.input,
+                r.usage.cache_read,
+                r.usage.cache_write,
+                r.usage.output,
+                r.usage.cost_micros,
+            ])
+            .map_err(err)?;
         }
+        drop(stmt);
         tx.commit().map_err(err)?;
         Ok(())
     }

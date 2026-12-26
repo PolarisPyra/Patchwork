@@ -840,11 +840,11 @@ impl Core {
     /// with it. The commands Patchwork runs for the chat's agent, which outlive its process as
     /// background jobs, stop with it.
     pub(crate) fn stop_turn(&self, chat_id: &str, interrupt: bool) {
-        let session_id = self
-            .store
-            .with_chat_as_held(chat_id, |t| t.session_id.clone())
-            .flatten();
         if interrupt {
+            let session_id = self
+                .store
+                .with_chat_as_held(chat_id, |t| t.session_id.clone())
+                .flatten();
             self.runner.interrupt(chat_id, session_id.as_deref());
         } else {
             self.runner.cancel(chat_id);

@@ -179,4 +179,141 @@ impl Store {
             .filter_map(|t| t.imported_from.clone())
             .collect()
     }
+
+    /// Replies with token counts of the chat `chat_id` from its `from`th message on: from memory
+    /// when the chat is whole (so unwritten streaming usage is never missed), and from the
+    /// database without hydrating messages or tool outputs when it is light.
+    pub(crate) fn chat_usage(&self, chat_id: &str, from: usize) -> Vec<(String, u64, TokenUsage)> {
+        {
+            let inner = self.lock();
+            let Some(held) = inner.chats.iter().find(|t| t.id == chat_id) else {
+                return Vec::new();
+            };
+            if held.whole {
+                return held
+                    .messages
+                    .iter()
+                    .skip(from)
+                    .filter_map(|m| {
+                        Some((
+                            m.id.clone(),
+                            m.finished_at.unwrap_or(m.created_at),
+                            m.usage?,
+                        ))
+                    })
+                    .collect();
+            }
+        }
+        let stored = self.database.reader().and_then(|conn| {
+            if from == 0 {
+                conn.prepare(
+                    "SELECT id, coalesce(finished_at, created_at), usage FROM messages
+                     WHERE chat_id = ?1 AND usage IS NOT NULL ORDER BY position",
+                )?
+                .query_map([chat_id], |r| {
+                    let usage: Option<TokenUsage> =
+                        serde_json::from_str(r.get_ref(2)?.as_str()?).ok();
+                    Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?, usage))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            } else {
+                let offset = i64::try_from(from).unwrap_or(i64::MAX);
+                conn.prepare(
+                    "SELECT id, coalesce(finished_at, created_at), usage FROM (
+                         SELECT id, finished_at, created_at, usage, position FROM messages
+                         WHERE chat_id = ?1 ORDER BY position LIMIT -1 OFFSET ?2
+                     ) WHERE usage IS NOT NULL ORDER BY position",
+                )?
+                .query_map(rusqlite::params![chat_id, offset], |r| {
+                    let usage: Option<TokenUsage> =
+                        serde_json::from_str(r.get_ref(2)?.as_str()?).ok();
+                    Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?, usage))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            }
+        });
+        match stored {
+            Ok(rows) => rows
+                .into_iter()
+                .filter_map(|(id, at, usage)| Some((id, at, usage?)))
+                .collect(),
+            Err(e) => {
+                log::warn!(chat:% = chat_id, error:% = e; "could not read the token counts of {{chat}}: {{error}}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Each requested chat's replies with token counts: from memory for whole chats (so unwritten
+    /// streaming usage is never missed), and from a single batched database query for light chats
+    /// without hydrating messages or tool outputs.
+    pub(crate) fn chats_usage<S: AsRef<str>>(&self, chat_ids: &[S]) -> Usages {
+        if chat_ids.is_empty() {
+            return Usages::new();
+        }
+        let mut by_chat = Usages::new();
+        let mut light_ids: Vec<String> = Vec::new();
+        {
+            let inner = self.lock();
+            let wanted: std::collections::HashSet<&str> =
+                chat_ids.iter().map(AsRef::as_ref).collect();
+            for held in &inner.chats {
+                if !wanted.contains(held.id.as_str()) {
+                    continue;
+                }
+                if held.whole {
+                    let replies = held
+                        .messages
+                        .iter()
+                        .filter_map(|m| {
+                            Some((
+                                m.id.clone(),
+                                m.finished_at.unwrap_or(m.created_at),
+                                m.usage?,
+                            ))
+                        })
+                        .collect();
+                    by_chat.insert(held.id.clone(), replies);
+                } else {
+                    light_ids.push(held.id.clone());
+                }
+            }
+        }
+        if light_ids.is_empty() {
+            return by_chat;
+        }
+        let ids_json = super::json(&light_ids);
+        let stored = self.database.reader().and_then(|conn| {
+            conn.prepare(
+                "SELECT m.chat_id, m.id, coalesce(m.finished_at, m.created_at), m.usage
+                 FROM json_each(?1) AS ids
+                 JOIN messages AS m ON m.chat_id = ids.value
+                 WHERE m.usage IS NOT NULL
+                 ORDER BY m.chat_id, m.position",
+            )?
+            .query_map([&ids_json], |r| {
+                let usage: Option<TokenUsage> = serde_json::from_str(r.get_ref(3)?.as_str()?).ok();
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, u64>(2)?,
+                    usage,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        });
+        match stored {
+            Ok(rows) => {
+                for (chat, id, at, usage) in rows {
+                    if let Some(usage) = usage {
+                        by_chat.entry(chat).or_default().push((id, at, usage));
+                    }
+                }
+            }
+            Err(e) => {
+                log::warn!(error:% = e; "could not read the token counts of replies: {{error}}");
+            }
+        }
+        by_chat
+    }
 }

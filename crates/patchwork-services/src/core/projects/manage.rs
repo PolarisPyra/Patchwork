@@ -453,8 +453,8 @@ impl Core {
         });
         for chat in &chats {
             self.forget_chat(chat);
-            self.keep_reply_costs(chat, 0);
         }
+        self.keep_chats_reply_costs(&chats);
         if let Some(root) = worktree {
             Self::remove_worktree(&root)?;
         }
