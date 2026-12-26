@@ -468,9 +468,12 @@ pub(super) fn slims(m: &Message) -> bool {
 /// may take a message that is not live for live, never miss one that is.
 fn light_ids(conn: &Connection) -> rusqlite::Result<HashMap<String, bool>> {
     let mut stmt = conn.prepare(
-        "SELECT chat_id, id, role = 'user' AND NOT queued,
-                status = 'streaming' OR queued OR id IN (SELECT id FROM live_messages)
-         FROM messages ORDER BY chat_id, position",
+        "SELECT m.chat_id, m.id,
+                CASE WHEN l.id IS NULL THEN (m.role = 'user') ELSE (m.role = 'user' AND NOT m.queued) END,
+                l.id IS NOT NULL
+         FROM messages m
+         LEFT JOIN live_messages l ON l.id = m.id
+         ORDER BY m.chat_id, m.position",
     )?;
     let rows: Vec<(String, String, (bool, bool))> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, (r.get(2)?, r.get(3)?))))?

@@ -37,7 +37,7 @@ impl Store {
         // that one, so the database is left alone and the reply is only shown as stopped here.
         if owner.is_some() {
             conn.execute(
-                "UPDATE messages SET status = ?1 WHERE status = ?2",
+                "UPDATE messages SET status = ?1 WHERE id IN (SELECT id FROM live_messages) AND status = ?2",
                 params![
                     enc(&MessageStatus::Interrupted),
                     enc(&MessageStatus::Streaming)
