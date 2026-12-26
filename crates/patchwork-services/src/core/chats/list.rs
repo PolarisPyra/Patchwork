@@ -99,13 +99,26 @@ impl Core {
         folder_id: Option<&str>,
         before_id: Option<&str>,
     ) -> Result<(), Error> {
-        let chat = self.chat(id)?;
-        if chat.parent.is_some() || chat.archived_at.is_some() || chat.pinned || chat.favorite {
+        let (movable, current_project_id, current_folder_id) = self
+            .store
+            .with_chat_as_held(id, |chat| {
+                (
+                    chat.parent.is_none()
+                        && chat.archived_at.is_none()
+                        && !chat.pinned
+                        && !chat.favorite,
+                    chat.project_id.clone(),
+                    chat.folder_id.clone(),
+                )
+            })
+            .ok_or(super::NOT_FOUND)?;
+        if !movable {
             return Err("this chat cannot be moved from the sidebar".into());
         }
         // A chat whose turn runs may be reordered where it is, never moved out of its list.
         if self.turn_live(id)
-            && (chat.project_id.as_deref() != project_id || chat.folder_id.as_deref() != folder_id)
+            && (current_project_id.as_deref() != project_id
+                || current_folder_id.as_deref() != folder_id)
         {
             return Err("a chat with a running turn can only be reordered in its own list".into());
         }
@@ -118,25 +131,29 @@ impl Core {
                 return Err("the folder is not in the destination project".into());
             }
         }
-        if chat.project_id.as_deref() != project_id && self.has_worktree_record(id) {
+        if current_project_id.as_deref() != project_id && self.has_worktree_record(id) {
             return Err(
                 "merge or clear this task's worktree before moving it to another project".into(),
             );
         }
         if let Some(before_id) = before_id {
-            let before = self.chat(before_id)?;
-            if before_id == id
-                || before.parent.is_some()
-                || before.archived_at.is_some()
-                || before.pinned
-                || before.favorite
-                || before.project_id.as_deref() != project_id
-                || before.folder_id.as_deref() != folder_id
-            {
+            let valid = self
+                .store
+                .with_chat_as_held(before_id, |before| {
+                    before_id != id
+                        && before.parent.is_none()
+                        && before.archived_at.is_none()
+                        && !before.pinned
+                        && !before.favorite
+                        && before.project_id.as_deref() == project_id
+                        && before.folder_id.as_deref() == folder_id
+                })
+                .ok_or(super::NOT_FOUND)?;
+            if !valid {
                 return Err("the destination chat is not in the target list".into());
             }
         }
-        self.store.update_chat(id, |chat| {
+        self.store.update_chat_metadata(id, |chat| {
             chat.project_id = project_id.map(str::to_owned);
             chat.folder_id = folder_id.map(str::to_owned);
             chat.pinned = false;

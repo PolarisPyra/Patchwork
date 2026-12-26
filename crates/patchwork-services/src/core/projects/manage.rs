@@ -224,13 +224,13 @@ impl Core {
     /// or a chat cannot be saved.
     pub fn relocate_project(&self, id: &str, path: &str) -> Result<(), Error> {
         let path = make_project(path)?.path;
-        let chats: Vec<String> = self
-            .store
-            .chats()
-            .into_iter()
-            .filter(|t| t.project_id.as_deref() == Some(id))
-            .map(|t| t.id)
-            .collect();
+        let chats: Vec<String> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter(|t| t.project_id.as_deref() == Some(id))
+                .map(|t| t.id.clone())
+                .collect()
+        });
         if chats.iter().any(|t| self.runner.is_running(t)) {
             return Err("Stop this project's running tasks before changing its folder".into());
         }
@@ -254,9 +254,13 @@ impl Core {
             for chat_id in &chats {
                 // An idle agent still runs in the old folder, and may still be at work there.
                 self.runner.replace_idle(chat_id);
-                self.store.update_chat(chat_id, |t| {
+                let has_messages = self
+                    .store
+                    .with_chat_as_held(chat_id, |t| !t.messages.is_empty())
+                    .unwrap_or(false);
+                self.store.try_update_chat_metadata(chat_id, |t| {
                     t.session_id = None;
-                    t.context_pending = !t.messages.is_empty();
+                    t.context_pending = has_messages;
                 })?;
             }
         }
@@ -338,11 +342,14 @@ impl Core {
             }
             root.to_string_lossy().into_owned()
         };
-        let running = self
-            .store
-            .chats()
-            .into_iter()
-            .any(|t| t.project_id.as_deref() == Some(id) && self.runner.is_running(&t.id));
+        let chats: Vec<String> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter(|t| t.project_id.as_deref() == Some(id))
+                .map(|t| t.id.clone())
+                .collect()
+        });
+        let running = chats.iter().any(|chat_id| self.runner.is_running(chat_id));
         if running {
             return Err("Stop this worktree's running tasks before removing it".into());
         }

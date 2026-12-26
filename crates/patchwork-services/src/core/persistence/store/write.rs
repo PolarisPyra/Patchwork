@@ -18,10 +18,23 @@ impl Store {
         id: &str,
         edit: impl FnOnce(&mut Chat) -> R,
     ) -> Result<R, Error> {
+        self.try_update_chat_metadata(id, edit)?
+            .ok_or_else(|| crate::core::chats::NOT_FOUND.into())
+    }
+
+    /// Edit only chat fields (no-op if missing). The closure sees no messages, and the existing
+    /// transcript and its output cache stay untouched even if the write fails.
+    pub(crate) fn try_update_chat_metadata<R>(
+        &self,
+        id: &str,
+        edit: impl FnOnce(&mut Chat) -> R,
+    ) -> Result<Option<R>, Error> {
         let mut db = self.writer();
         let (mut next, index) = {
             let inner = self.lock();
-            let index = inner.index(id).ok_or(crate::core::chats::NOT_FOUND)?;
+            let Some(index) = inner.index(id) else {
+                return Ok(None);
+            };
             (inner.chats[index].with_messages(Vec::new()), index)
         };
         let result = edit(&mut next);
@@ -35,7 +48,7 @@ impl Store {
         next.messages = std::mem::take(&mut held.chat.messages);
         held.chat = next;
         held.summary.take();
-        Ok(result)
+        Ok(Some(result))
     }
 
     pub(crate) fn insert_chats(&self, chats: Vec<Chat>) -> Result<(), Error> {

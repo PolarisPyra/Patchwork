@@ -38,7 +38,7 @@ pub(super) fn client_pushes(core: &Core, touched: &Touched) -> Vec<Push> {
         return deleted();
     }
     let running = core.turn_live(&touched.chat_id);
-    let found = core.store().with_chat(&touched.chat_id, |chat| {
+    let inspect = |chat: &crate::core::chats::Chat| {
         if let Some(parent) = &chat.parent {
             if !touched.approval_changed {
                 return None;
@@ -48,7 +48,12 @@ pub(super) fn client_pushes(core: &Core, touched: &Touched) -> Vec<Push> {
         }
         let changed = collect_touched(&chat.messages, &touched.messages);
         Some((Some(client_chat_as(chat, running)), None, changed))
-    });
+    };
+    let found = if touched.messages.is_empty() {
+        core.store().with_chat_as_held(&touched.chat_id, inspect)
+    } else {
+        core.store().with_chat(&touched.chat_id, inspect)
+    };
     let Some(listed) = found else {
         return deleted();
     };
@@ -60,7 +65,7 @@ pub(super) fn client_pushes(core: &Core, touched: &Touched) -> Vec<Push> {
         let parent_running = core.turn_live(&parent_id);
         if let Some(parent) = core
             .store()
-            .with_chat(&parent_id, |c| client_chat_as(c, parent_running))
+            .with_chat_as_held(&parent_id, |c| client_chat_as(c, parent_running))
         {
             pushes.push(Push::ChatUpserted(with_draft(core, parent)));
         }

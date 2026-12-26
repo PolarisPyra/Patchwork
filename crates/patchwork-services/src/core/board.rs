@@ -9,7 +9,6 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::core::chats::Chat;
 use crate::core::system::{Locked, new_id};
 use crate::core::{Core, Error};
 
@@ -343,14 +342,13 @@ impl Core {
     /// The project whose board the chat uses: a task's, unless it is a sub agent's, which works on
     /// its parent's task.
     fn board_project(&self, chat_id: &str) -> Option<String> {
-        let chat: Chat = self.store.chat(chat_id)?;
-        if chat.parent.is_some() {
+        let (has_parent, project_id) = self.store.with_chat_as_held(chat_id, |chat| {
+            (chat.parent.is_some(), chat.project_id.clone())
+        })?;
+        if has_parent || !crate::core::chats::tools::offered_for(self, chat_id, has_parent) {
             return None;
         }
-        if !crate::core::chats::tools::offered(self, &chat) {
-            return None;
-        }
-        chat.project_id
+        project_id
     }
 
     /// The board's tools as Patchwork's own server lists them for the chat's agent.
