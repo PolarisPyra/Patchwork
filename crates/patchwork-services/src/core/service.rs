@@ -174,13 +174,23 @@ impl Chats<'_> {
         agent: AgentKind,
         model: Option<String>,
     ) -> Result<(), Error> {
-        let before = self.core.chat(chat_id)?;
+        let before_agent = self
+            .core
+            .store
+            .with_chat_as_held(chat_id, |t| t.agent)
+            .ok_or(crate::core::chats::NOT_FOUND)?;
+        let failed = before_agent != agent
+            && self
+                .core
+                .store
+                .with_chat(chat_id, |t| {
+                    t.resumable_reply()
+                        .is_some_and(|m| m.status == MessageStatus::Error)
+                })
+                .unwrap_or(false);
         self.core.set_chat_model(chat_id, agent, model)?;
         self.announce(chat_id, ChatEvent::OptionsChanged);
-        let failed = before
-            .resumable_reply()
-            .is_some_and(|m| m.status == MessageStatus::Error);
-        if before.agent != agent && failed {
+        if failed {
             self.core.resume_turn(chat_id)?;
         }
         Ok(())

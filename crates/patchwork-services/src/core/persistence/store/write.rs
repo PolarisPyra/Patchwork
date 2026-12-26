@@ -132,6 +132,48 @@ impl Store {
         Ok(true)
     }
 
+    /// Atomically updates `goal` when the chat still holds `expected` and its last user message
+    /// still matches `last_user` (if given), without hydrating the full transcript.
+    pub(crate) fn set_goal_matching_review(
+        &self,
+        id: &str,
+        expected: &crate::core::chats::Goal,
+        next: crate::core::chats::Goal,
+        last_user: Option<&Option<String>>,
+    ) -> Result<bool, Error> {
+        let mut db = self.writer();
+        let index = {
+            let inner = self.lock();
+            let Some(index) = inner.index(id) else {
+                return Ok(false);
+            };
+            let chat = &inner.chats[index];
+            if chat.goal.as_ref() != Some(expected) {
+                return Ok(false);
+            }
+            if last_user.is_some_and(|last| {
+                crate::core::orchestration::goal::last_user_message(chat) != *last
+            }) {
+                return Ok(false);
+            }
+            if chat.goal.as_ref() == Some(&next) {
+                return Ok(true);
+            }
+            index
+        };
+        let encoded = super::json(&next);
+        let tx = db.transaction().map_err(err)?;
+        tx.execute(
+            "UPDATE chats SET goal = ?1 WHERE id = ?2",
+            params![encoded, id],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+        let mut inner = self.lock();
+        inner.chats[index].goal = Some(next);
+        Ok(true)
+    }
+
     /// Mutate one chat (no-op if missing) and persist what changed.
     pub(crate) fn update_chat(&self, id: &str, f: impl FnOnce(&mut Chat)) -> Result<(), Error> {
         self.update_chat_with_state(id, None, |chat, _| f(chat))

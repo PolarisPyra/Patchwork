@@ -57,15 +57,16 @@ impl Core {
         if self.busy(chat_id) {
             return false;
         }
-        let Some(chat) = self.store.chat(chat_id) else {
-            return true;
-        };
-        let waits = chat.messages.iter().any(|m| m.queued);
-        let answered = chat
-            .messages
-            .last()
-            .is_some_and(|m| m.role == Role::Assistant);
-        !waits && (answered || !sent)
+        self.store
+            .with_chat_as_held(chat_id, |chat| {
+                let waits = chat.messages.iter().any(|m| m.queued);
+                let answered = chat
+                    .messages
+                    .last()
+                    .is_some_and(|m| m.role == Role::Assistant);
+                !waits && (answered || !sent)
+            })
+            .unwrap_or(true)
     }
 
     /// Brings task `chat_id` into its project, holding its worktree meanwhile. `doing` is told
@@ -92,7 +93,12 @@ impl Core {
             self.runner.retire_idle(&id);
         }
         doing(Doing::Updating);
-        let chat = self.store.chat(chat_id).ok_or(NOT_FOUND)?;
+        let (title, project_id) = self
+            .store
+            .with_chat_as_held(chat_id, |chat| {
+                (chat.title.clone(), chat.project_id.clone())
+            })
+            .ok_or(NOT_FOUND)?;
         let top = self.verify(chat_id, &worktree)?;
         let into = on_base(&top, &worktree)?;
         if in_progress(&worktree.top) {
@@ -101,7 +107,7 @@ impl Core {
                     .into(),
             );
         }
-        let committed = Self::commit_worktree(&worktree, &chat.title)?;
+        let committed = Self::commit_worktree(&worktree, &title)?;
         self.record_step_commit(&worktree.root, chat_id, committed.as_deref());
         let ready = match bring_in(&top, &worktree, into)? {
             Ok(ready) => ready,
@@ -114,7 +120,7 @@ impl Core {
             return Ok(Queued::Left);
         }
         // What the project runs is the project's to say, not the task's.
-        let project = self.project_root(chat.project_id.as_deref().ok_or(NOT_FOUND)?)?;
+        let project = self.project_root(project_id.as_deref().ok_or(NOT_FOUND)?)?;
         if let Some(check) = checks::command_at(&project) {
             doing(Doing::Checking);
             let env = self.worktree_env(&worktree.root);
@@ -140,7 +146,7 @@ impl Core {
             }
         }
         doing(Doing::Merging);
-        let message = format!("Merge {}", chat.title);
+        let message = format!("Merge {title}");
         let Some(merged) = land(&top, &worktree, &ready, &message)? else {
             return Ok(Queued::Later);
         };

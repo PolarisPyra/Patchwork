@@ -88,7 +88,10 @@ impl Core {
         };
         orchestration::goal::clear_question_pause(&self.store, chat_id)?;
         orchestration::goal::reset_stall(&self.store, chat_id)?;
-        let current = self.store.chat(chat_id).and_then(|chat| chat.goal);
+        let current = self
+            .store
+            .with_chat_as_held(chat_id, |chat| chat.goal.clone())
+            .flatten();
         let goal = if let provider::GoalCommand::Set(objective) = command {
             orchestration::goal::new_goal(current.as_ref(), objective)
         } else {
@@ -125,8 +128,11 @@ impl Core {
     }
 
     fn record_goal_status(&self, chat_id: &str) -> Result<(), Error> {
-        let chat = self.store.chat(chat_id).ok_or("Chat not found")?;
-        let text = orchestration::goal::status_text(chat.goal.as_ref());
+        let goal = self
+            .store
+            .with_chat_as_held(chat_id, |chat| chat.goal.clone())
+            .ok_or("Chat not found")?;
+        let text = orchestration::goal::status_text(goal.as_ref());
         let message = Message::new(Role::Assistant, text, MessageStatus::Complete);
         self.store.update_chat(chat_id, |chat| {
             chat.messages.push(Arc::new(message.clone()));
@@ -185,18 +191,19 @@ impl Core {
             let Some(strong) = core.upgrade() else {
                 return;
             };
-            let mut fallback_saved = false;
             if !first_line.is_empty() {
-                let saved = strong.store.update_chat(&chat_id, |t| {
+                let saved = strong.store.try_update_chat_metadata(&chat_id, |t| {
                     if t.title == placeholder {
                         t.title.clone_from(&first_line);
-                        fallback_saved = true;
+                        true
+                    } else {
+                        false
                     }
                 });
                 if let Err(e) = &saved {
                     log::warn!(chat:% = chat_id, error:% = e; "could not save the title of {{chat}}: {{error}}");
                 }
-                if fallback_saved && saved.is_ok() {
+                if matches!(saved, Ok(Some(true))) {
                     strong.emit(ChatEventEnvelope {
                         chat_id: chat_id.clone(),
                         event: ChatEvent::TitleUpdated {
@@ -218,17 +225,18 @@ impl Core {
             let Some(core) = core.upgrade() else {
                 return;
             };
-            let mut renamed = false;
-            let saved = core.store.update_chat(&chat_id, |t| {
+            let saved = core.store.try_update_chat_metadata(&chat_id, |t| {
                 if t.title == first_line {
                     t.title.clone_from(&generated);
-                    renamed = true;
+                    true
+                } else {
+                    false
                 }
             });
             if let Err(e) = &saved {
                 log::warn!(chat:% = chat_id, error:% = e; "could not save the title of {{chat}}: {{error}}");
             }
-            if renamed && saved.is_ok() {
+            if matches!(saved, Ok(Some(true))) {
                 core.emit(ChatEventEnvelope {
                     chat_id,
                     event: ChatEvent::TitleUpdated { title: generated },
@@ -380,8 +388,10 @@ impl Core {
             Some(provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)
         ) && let Some(reason) = self
             .store
-            .chat(chat_id)
-            .and_then(|chat| patchwork_domain::goal::goal_unavailable(chat.agent))
+            .with_chat_as_held(chat_id, |chat| {
+                patchwork_domain::goal::goal_unavailable(chat.agent)
+            })
+            .flatten()
         {
             return Err(reason.into());
         }
@@ -445,7 +455,10 @@ impl Core {
         if !defer_goal_command && let Some(command) = provider::goal_command(&text) {
             orchestration::goal::clear_question_pause(&self.store, chat_id)?;
             orchestration::goal::reset_stall(&self.store, chat_id)?;
-            let current = self.store.chat(chat_id).and_then(|t| t.goal);
+            let current = self
+                .store
+                .with_chat_as_held(chat_id, |t| t.goal.clone())
+                .flatten();
             let goal = if let provider::GoalCommand::Set(objective) = command {
                 orchestration::goal::new_goal(current.as_ref(), objective)
             } else {
@@ -468,8 +481,8 @@ impl Core {
         if !orchestration::is_goal_continuation(&text)
             && self
                 .store
-                .chat(chat_id)
-                .is_some_and(|chat| chat.goal.is_some())
+                .with_chat_as_held(chat_id, |chat| chat.goal.is_some())
+                .unwrap_or(false)
         {
             orchestration::goal::reset_stall(&self.store, chat_id)?;
         }
@@ -540,7 +553,10 @@ impl Core {
             self.name_chat(chat_id, subject, placeholder, agent, model);
         }
         if !provider::is_goal_command(&text)
-            && let Some(goal) = self.store.chat(chat_id).and_then(|t| t.goal)
+            && let Some(goal) = self
+                .store
+                .with_chat_as_held(chat_id, |t| t.goal.clone())
+                .flatten()
             && goal.status == GoalStatus::Complete
         {
             self.store
@@ -780,21 +796,22 @@ impl Core {
         if self.runner.is_compacting(chat_id) {
             return true;
         }
-        let Some(chat) = self.store.chat(chat_id) else {
-            return false;
-        };
-        if chat.is_compacting() {
-            return true;
-        }
-        self.runner.is_running(chat_id)
-            && chat
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.role == Role::User && !m.queued)
-                .is_some_and(|m| {
-                    orchestration::upkeep(&m.text) == Some(orchestration::Upkeep::Compact)
-                })
+        let running = self.runner.is_running(chat_id);
+        self.store
+            .with_chat_as_held(chat_id, |chat| {
+                chat.is_compacting()
+                    || (running
+                        && chat
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.role == Role::User && !m.queued)
+                            .is_some_and(|m| {
+                                orchestration::upkeep(&m.text)
+                                    == Some(orchestration::Upkeep::Compact)
+                            }))
+            })
+            .unwrap_or(false)
     }
 
     /// Stops the running turn by interrupting the agent, so its session records the stop and an
@@ -823,7 +840,10 @@ impl Core {
     /// with it. The commands Patchwork runs for the chat's agent, which outlive its process as
     /// background jobs, stop with it.
     pub(crate) fn stop_turn(&self, chat_id: &str, interrupt: bool) {
-        let session_id = self.store.chat(chat_id).and_then(|t| t.session_id);
+        let session_id = self
+            .store
+            .with_chat_as_held(chat_id, |t| t.session_id.clone())
+            .flatten();
         if interrupt {
             self.runner.interrupt(chat_id, session_id.as_deref());
         } else {

@@ -98,14 +98,20 @@ pub(crate) fn own(store: &Store, chat_id: &str) -> Option<bool> {
     let mark = store.state(&own_key(chat_id)).filter(|m| !m.is_empty())?;
     Some(
         store
-            .chat(chat_id)
-            .and_then(|chat| chat.goal)
-            .is_some_and(|goal| goal.status == GoalStatus::Active && signature(&goal) == mark),
+            .with_chat_as_held(chat_id, |chat| {
+                chat.goal.as_ref().is_some_and(|goal| {
+                    goal.status == GoalStatus::Active && signature(goal) == mark
+                })
+            })
+            .unwrap_or(false),
     )
 }
 
 pub(crate) fn hand_to_own(store: &Store, chat_id: &str) {
-    let Some(goal) = store.chat(chat_id).and_then(|chat| chat.goal) else {
+    let Some(goal) = store
+        .with_chat_as_held(chat_id, |chat| chat.goal.clone())
+        .flatten()
+    else {
         return;
     };
     if let Err(e) = store.set_state(&own_key(chat_id), &signature(&goal)) {
@@ -242,14 +248,16 @@ fn carry_on(goal: &Goal) -> String {
 /// The text the agent gets for `text`: a `/goal` that sets or resumes the goal becomes its brief,
 /// and any other message is unchanged.
 pub(crate) fn agent_text(store: &Store, chat_id: &str, text: String) -> String {
-    let native = store
-        .chat(chat_id)
-        .is_some_and(|t| t.agent.capabilities().native_goals)
-        || own(store, chat_id) == Some(true);
+    let (native_goals, goal) = store
+        .with_chat_as_held(chat_id, |t| {
+            (t.agent.capabilities().native_goals, t.goal.clone())
+        })
+        .unwrap_or((false, None));
+    let native = native_goals || own(store, chat_id) == Some(true);
     match goal_command(&text) {
         Some(GoalCommand::Set(_)) if native => text,
         Some(GoalCommand::Set(objective)) => brief(objective),
-        Some(GoalCommand::Resume) => store.chat(chat_id).and_then(|t| t.goal).map_or(text, |g| {
+        Some(GoalCommand::Resume) => goal.map_or(text, |g| {
             if native {
                 format!("/goal {}", g.objective)
             } else {
@@ -265,15 +273,18 @@ pub(crate) fn keeps_up(active: bool, question: bool, cancelled: bool) -> bool {
 }
 
 pub(in crate::core::orchestration) fn native_keeps_up(turn: &Turn) -> bool {
-    turn.core.store.chat(&turn.chat_id).is_some_and(|chat| {
-        keeps_up(
-            chat.goal
-                .as_ref()
-                .is_some_and(|g| g.status == GoalStatus::Active),
-            has_pending_question(&chat),
-            turn.cancelled.load(std::sync::atomic::Ordering::SeqCst),
-        )
-    })
+    turn.core
+        .store
+        .with_chat_as_held(&turn.chat_id, |chat| {
+            keeps_up(
+                chat.goal
+                    .as_ref()
+                    .is_some_and(|g| g.status == GoalStatus::Active),
+                has_pending_question(chat),
+                turn.cancelled.load(std::sync::atomic::Ordering::SeqCst),
+            )
+        })
+        .unwrap_or(false)
 }
 
 pub(in crate::core::orchestration) fn pause_native(turn: &Turn, request: GoalRequest<'_>) -> bool {
@@ -283,9 +294,12 @@ pub(in crate::core::orchestration) fn pause_native(turn: &Turn, request: GoalReq
     let active = turn
         .core
         .store
-        .chat(&turn.chat_id)
-        .and_then(|t| t.goal)
-        .is_some_and(|g| g.status == GoalStatus::Active);
+        .with_chat_as_held(&turn.chat_id, |t| {
+            t.goal
+                .as_ref()
+                .is_some_and(|g| g.status == GoalStatus::Active)
+        })
+        .unwrap_or(false);
     if !active {
         return false;
     }
@@ -381,8 +395,8 @@ pub(in crate::core::orchestration) fn native_update(turn: &Turn, objective: &str
     let Some(goal) = turn
         .core
         .store
-        .chat(&turn.chat_id)
-        .and_then(|chat| chat.goal)
+        .with_chat_as_held(&turn.chat_id, |chat| chat.goal.clone())
+        .flatten()
     else {
         return;
     };
@@ -403,20 +417,21 @@ pub(in crate::core::orchestration) fn native_update(turn: &Turn, objective: &str
             Err(error) => log::warn!(error:% = error; "failed to clear completed goal: {{error}}"),
         }
     } else {
-        let mut updated = None;
-        let saved = turn.core.store.update_chat(&turn.chat_id, |chat| {
-            if chat.goal.as_ref() == Some(&goal) {
-                let next = goal.with_status(status, now_ms());
-                chat.goal = Some(next.clone());
-                updated = Some(next);
-            }
-        });
+        let saved = turn
+            .core
+            .store
+            .try_update_chat_metadata(&turn.chat_id, |chat| {
+                (chat.goal.as_ref() == Some(&goal)).then(|| {
+                    let next = goal.with_status(status, now_ms());
+                    chat.goal = Some(next.clone());
+                    next
+                })
+            });
         match saved {
-            Ok(()) => {
-                if let Some(goal) = updated {
-                    turn.emit(ChatEvent::GoalUpdated { goal: Some(goal) });
-                }
+            Ok(Some(Some(goal))) => {
+                turn.emit(ChatEvent::GoalUpdated { goal: Some(goal) });
             }
+            Ok(_) => {}
             Err(error) => log::warn!(error:% = error; "failed to update native goal: {{error}}"),
         }
     }
@@ -433,23 +448,42 @@ pub(in crate::core::orchestration) fn settle(
     review: Option<&(Goal, Option<String>, GoalStatus, Option<String>)>,
 ) -> bool {
     // The stored goal is read again, since the user may have paused or cleared it meanwhile.
-    let chat = turn.core.store.chat(&turn.chat_id);
-    let Some(goal) = chat
-        .as_ref()
-        .and_then(|t| t.goal.clone())
-        .filter(|g| g.status == GoalStatus::Active)
+    let Some((goal, current_last_user, pending_question, last_reply_text, idle)) = turn
+        .core
+        .store
+        .with_chat(&turn.chat_id, |chat| {
+            let goal = chat
+                .goal
+                .clone()
+                .filter(|g| g.status == GoalStatus::Active)?;
+            let current_last_user = last_user_message(chat);
+            let pending_question = has_pending_question(chat);
+            let matched: Vec<_> = chat
+                .messages
+                .iter()
+                .filter(|m| replies.contains(&m.id))
+                .collect();
+            let last_reply_text = matched.last().map(|m| m.text.clone()).unwrap_or_default();
+            let idle = matched.iter().all(|m| m.tools.is_empty())
+                && !chat.messages.iter().any(|message| message.queued);
+            Some((
+                goal,
+                current_last_user,
+                pending_question,
+                last_reply_text,
+                idle,
+            ))
+        })
+        .flatten()
     else {
         return false;
     };
     if let Some((reviewed, last_user, _, _)) = review
-        && (reviewed != &goal || chat.as_ref().and_then(last_user_message) != *last_user)
+        && (reviewed != &goal || current_last_user != *last_user)
     {
         return false;
     }
-    if !cancelled
-        && status == MessageStatus::Complete
-        && chat.as_ref().is_some_and(has_pending_question)
-    {
+    if !cancelled && status == MessageStatus::Complete && pending_question {
         return false;
     }
     let mut reason = review.and_then(|(_, _, _, reason)| reason.clone());
@@ -463,22 +497,7 @@ pub(in crate::core::orchestration) fn settle(
             GoalStatus::Paused
         }
     } else {
-        let replies: Vec<_> = chat
-            .as_ref()
-            .map(|t| {
-                t.messages
-                    .iter()
-                    .filter(|m| replies.contains(&m.id))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let last = replies.last().map(|m| m.text.as_str()).unwrap_or_default();
-        let idle = replies.iter().all(|m| m.tools.is_empty())
-            && !chat
-                .as_ref()
-                .is_some_and(|chat| chat.messages.iter().any(|message| message.queued));
-        let verdict = if usage_limited(last) {
+        let verdict = if usage_limited(&last_reply_text) {
             reason = Some(LIMITED.into());
             GoalStatus::Paused
         } else if let Some((_, _, status, _)) = review {
@@ -514,16 +533,13 @@ pub(in crate::core::orchestration) fn settle(
         }
         return false;
     }
-    let mut changed = false;
-    match turn.core.store.update_chat(&turn.chat_id, |chat| {
-        if chat.goal.as_ref() == Some(&goal)
-            && review.is_none_or(|(_, last_user, _, _)| last_user_message(chat) == *last_user)
-        {
-            chat.goal = Some(settled.clone());
-            changed = true;
-        }
-    }) {
-        Ok(()) if changed => {
+    match turn.core.store.set_goal_matching_review(
+        &turn.chat_id,
+        &goal,
+        settled.clone(),
+        review.map(|(_, last_user, _, _)| last_user),
+    ) {
+        Ok(true) => {
             if !cancelled && status == MessageStatus::Error {
                 note_cut_off(&turn.core.store, &turn.chat_id, &settled, true);
             }
@@ -532,7 +548,7 @@ pub(in crate::core::orchestration) fn settle(
             });
             next == GoalStatus::Active
         }
-        Ok(()) => false,
+        Ok(false) => false,
         Err(error) => {
             log::warn!(error:% = error; "failed to settle goal: {{error}}");
             false
@@ -546,14 +562,23 @@ pub(in crate::core::orchestration) fn carry_on_later(core: &Arc<Core>, chat_id: 
     let core = Arc::clone(core);
     let chat_id = chat_id.to_string();
     std::thread::spawn(move || {
-        let Some(chat) = core.store.chat(&chat_id) else {
+        let Some((has_queued, has_pending_q, active_goal)) =
+            core.store.with_chat_as_held(&chat_id, |chat| {
+                (
+                    chat.messages.iter().any(|m| m.queued),
+                    has_pending_question(chat),
+                    chat.goal
+                        .as_ref()
+                        .filter(|g| g.status == GoalStatus::Active)
+                        .cloned(),
+                )
+            })
+        else {
             return;
         };
-        let sent = if chat.messages.iter().any(|m| m.queued) {
+        let sent = if has_queued {
             core.resume_queued(&chat_id)
-        } else if !has_pending_question(&chat)
-            && let Some(goal) = chat.goal.filter(|g| g.status == GoalStatus::Active)
-        {
+        } else if !has_pending_q && let Some(goal) = active_goal {
             core.send_message(chat_id, carry_on(&goal), vec![], false)
                 .map(|_| ())
         } else {
@@ -567,11 +592,13 @@ pub(in crate::core::orchestration) fn carry_on_later(core: &Arc<Core>, chat_id: 
 
 impl Core {
     pub(crate) fn send_goal(&self, chat_id: &str, request: GoalRequest<'_>) -> Option<bool> {
-        let chat = self.store.chat(chat_id)?;
-        if !chat.agent.capabilities().native_goals && own(&self.store, chat_id).is_none() {
+        let (agent, session_id) = self
+            .store
+            .with_chat_as_held(chat_id, |chat| (chat.agent, chat.session_id.clone()))?;
+        if !agent.capabilities().native_goals && own(&self.store, chat_id).is_none() {
             return None;
         }
-        let line = goal_line(chat.agent, chat.session_id.as_deref()?, request)?;
+        let line = goal_line(agent, session_id.as_deref()?, request)?;
         self.runner
             .with_turn(chat_id, |run| write_line(&run.stdin, &line))
     }
@@ -582,7 +609,11 @@ impl Core {
     ///
     /// Returns an error when the goal's dismissal cannot be saved.
     pub fn stop_goal(self: &Arc<Self>, chat_id: &str) -> Result<(), Error> {
-        let Some(goal) = self.store.chat(chat_id).and_then(|t| t.goal) else {
+        let Some(goal) = self
+            .store
+            .with_chat_as_held(chat_id, |t| t.goal.clone())
+            .flatten()
+        else {
             return Ok(());
         };
         if self

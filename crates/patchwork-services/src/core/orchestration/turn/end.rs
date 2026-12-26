@@ -176,7 +176,7 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
     }
     if session_lost && unanswered.is_empty() {
         let core = &turn.core;
-        let reset = core.store.update_chat(&turn.chat_id, |t| {
+        let reset = core.store.try_update_chat_metadata(&turn.chat_id, |t| {
             t.session_id = None;
             t.context_pending = true;
         });
@@ -184,12 +184,15 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
             log::warn!(error:% = e; "failed to drop a lost session: {{error}}");
         } else {
             // Kept so the reply can go back in the chat, with its error, if the rerun never starts.
-            let reply = core.store.chat(&turn.chat_id).and_then(|t| {
-                t.messages
-                    .iter()
-                    .find(|m| m.id == turn.message_id)
-                    .map(|m| (**m).clone())
-            });
+            let reply = core
+                .store
+                .with_chat(&turn.chat_id, |t| {
+                    t.messages
+                        .iter()
+                        .find(|m| m.id == turn.message_id)
+                        .map(|m| (**m).clone())
+                })
+                .flatten();
             turn.publish(ChatEvent::MessageRemoved {
                 message_id: turn.message_id.clone(),
             });

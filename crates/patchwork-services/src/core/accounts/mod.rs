@@ -200,7 +200,10 @@ impl Core {
     /// Returns an error when the chat or the account is unknown, the chat is replying or is
     /// carried on in a terminal, or the change cannot be saved.
     pub fn set_chat_account(&self, chat_id: &str, account: Option<&str>) -> Result<(), Error> {
-        let chat = self.chat(chat_id)?;
+        let (has_parent, agent) = self
+            .store
+            .with_chat_as_held(chat_id, |t| (t.parent.is_some(), t.agent))
+            .ok_or(crate::core::chats::NOT_FOUND)?;
         if self.chat_account_id(chat_id).as_deref() == account {
             return Ok(());
         }
@@ -208,7 +211,7 @@ impl Core {
         if let Some(room) = self.room(chat_id) {
             return self.speak_next(chat_id, &room, account);
         }
-        if chat.parent.is_some() {
+        if has_parent {
             return Err("A sub agent runs on the account of the chat that started it".into());
         }
         if self.runner.is_running(chat_id) {
@@ -226,11 +229,15 @@ impl Core {
         // Its idle Claude was started on the account before.
         self.runner.retire_idle(chat_id);
         self.put_account(chat_id, account)?;
-        if chat.agent == AgentKind::Claude {
+        if agent == AgentKind::Claude {
             self.set_resume_point(chat_id, None)?;
-            self.store.update_chat(chat_id, |t| {
+            let has_messages = self
+                .store
+                .with_chat_as_held(chat_id, |t| !t.messages.is_empty())
+                .unwrap_or(false);
+            self.store.try_update_chat_metadata(chat_id, |t| {
                 t.session_id = None;
-                t.context_pending = !t.messages.is_empty();
+                t.context_pending = has_messages;
             })?;
         }
         Ok(())

@@ -3,7 +3,7 @@
 //! Only what the clients need to follow and drive a chat is here; every other method answers
 //! that this version does not have it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -67,21 +67,29 @@ impl Core {
                     .collect())
             }),
             ListMessages::NAME => answer::<ListMessages>(params, |ChatParams { chat_id }| {
-                let chat = core.chat(&chat_id)?;
-                Ok(client_messages(&chat.id, &chat.messages))
+                let messages = core
+                    .store()
+                    .with_chat(&chat_id, |chat| chat.messages.clone())
+                    .ok_or(crate::core::chats::NOT_FOUND)?;
+                Ok(client_messages(&chat_id, &messages))
             }),
             GetAttachment::NAME => answer::<GetAttachment>(params, |p: AttachmentParams| {
                 const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
-                let chat = core.chat(&p.chat_id)?;
-                let message = chat
-                    .messages
-                    .iter()
-                    .find(|m| m.id == p.message_id)
-                    .ok_or("No such message")?;
-                let attachment = message
-                    .attachments
-                    .get(p.index)
-                    .ok_or("No such attachment")?;
+                let attachment = core
+                    .store()
+                    .with_chat(&p.chat_id, |chat| {
+                        let message = chat
+                            .messages
+                            .iter()
+                            .find(|m| m.id == p.message_id)
+                            .ok_or("No such message")?;
+                        message
+                            .attachments
+                            .get(p.index)
+                            .cloned()
+                            .ok_or("No such attachment")
+                    })
+                    .ok_or(crate::core::chats::NOT_FOUND)??;
                 if attachment.kind != patchwork_domain::chats::AttachmentKind::Image {
                     return Err("Attachment is not an image".into());
                 }
@@ -191,60 +199,69 @@ impl Core {
                 let answers: HashMap<String, Vec<String>> =
                     p.answers.unwrap_or_default().into_iter().collect();
                 let allow = p.allow.unwrap_or(false);
-                if let Some(chat) = core.store().chat(&p.chat_id)
-                    && let Some(approval) = chat
-                        .messages
-                        .iter()
-                        .flat_map(|m| &m.approvals)
-                        .find(|a| a.id == p.approval_id)
+                if let Some(err) = core
+                    .store()
+                    .with_chat_as_held(&p.chat_id, |chat| {
+                        let approval = chat
+                            .messages
+                            .iter()
+                            .flat_map(|m| &m.approvals)
+                            .find(|a| a.id == p.approval_id)?;
+                        if approval.secret.is_some() {
+                            return Some("Secrets can only be entered on your computer");
+                        }
+                        if allow
+                            && !approval.questions.is_empty()
+                            && approval.questions.iter().any(|q| {
+                                answers
+                                    .get(&q.id)
+                                    .is_none_or(|v| v.iter().all(|s| s.trim().is_empty()))
+                            })
+                        {
+                            return Some("Choose an answer before submitting");
+                        }
+                        None
+                    })
+                    .flatten()
                 {
-                    if approval.secret.is_some() {
-                        return Err("Secrets can only be entered on your computer".into());
-                    }
-                    if allow
-                        && !approval.questions.is_empty()
-                        && approval.questions.iter().any(|q| {
-                            answers
-                                .get(&q.id)
-                                .is_none_or(|v| v.iter().all(|s| s.trim().is_empty()))
-                        })
-                    {
-                        return Err("Choose an answer before submitting".into());
-                    }
+                    return Err(err.into());
                 }
                 core.chats()
                     .answer(&p.chat_id, &p.approval_id, allow, answers, None)
             }),
             ListApprovals::NAME => answer::<ListApprovals>(params, |_| {
                 let version = core.approvals_version();
-                let mut items = Vec::new();
-                for chat in core.store().chats() {
-                    if chat.archived_at.is_some() {
-                        continue;
-                    }
-                    let running = core.turn_running(&chat.id);
-                    let parent_chat_id = chat.parent.as_ref().map(|p| p.chat_id.clone());
-                    for message in &chat.messages {
-                        for approval in &message.approvals {
-                            if approval.status != ApprovalStatus::Pending
-                                || approval.auto
-                                || (!running && !approval.by_message)
-                            {
-                                continue;
+                let running: HashSet<String> = core.runner.running().into_iter().collect();
+                let items = core.store().with_chats(|chats| {
+                    let mut items = Vec::new();
+                    for chat in chats {
+                        if chat.archived_at.is_some() {
+                            continue;
+                        }
+                        let is_running = running.contains(&chat.id);
+                        for message in &chat.messages {
+                            for approval in &message.approvals {
+                                if approval.status != ApprovalStatus::Pending
+                                    || approval.auto
+                                    || (!is_running && !approval.by_message)
+                                {
+                                    continue;
+                                }
+                                items.push(PendingApprovalItem {
+                                    chat_id: chat.id.clone(),
+                                    message_id: message.id.clone(),
+                                    id: approval.id.clone(),
+                                    title: approval.title.clone(),
+                                    detail: approval.detail.clone(),
+                                    questions: approval.questions.clone(),
+                                    secret: approval.secret.is_some(),
+                                    parent_chat_id: chat.parent.as_ref().map(|p| p.chat_id.clone()),
+                                });
                             }
-                            items.push(PendingApprovalItem {
-                                chat_id: chat.id.clone(),
-                                message_id: message.id.clone(),
-                                id: approval.id.clone(),
-                                title: approval.title.clone(),
-                                detail: approval.detail.clone(),
-                                questions: approval.questions.clone(),
-                                secret: approval.secret.is_some(),
-                                parent_chat_id: parent_chat_id.clone(),
-                            });
                         }
                     }
-                }
+                    items
+                });
                 Ok(PendingApprovals { version, items })
             }),
             GetSettings::NAME => answer::<GetSettings>(params, |_| {

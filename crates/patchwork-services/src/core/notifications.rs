@@ -360,7 +360,7 @@ impl Core {
         if !event.may_notify() || self.window_focused() || self.in_background(chat_id) {
             return;
         }
-        let Some(chat) = self.store.chat(chat_id) else {
+        let Some((chat, _)) = self.store.chat_as_held(chat_id) else {
             return;
         };
         let Some((kind, preview)) = self.notice_options(Place::Desktop, &chat, event) else {

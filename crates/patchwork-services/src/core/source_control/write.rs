@@ -75,19 +75,19 @@ impl Core {
             local_only: tokens.titles_local_only,
             account,
         };
-        let chat = chat_id.and_then(|id| self.store.chat(id));
+        let (agent, model) = chat_id
+            .and_then(|id| {
+                self.store
+                    .with_chat_as_held(id, |t| (t.agent, t.model.clone()))
+            })
+            .map_or((None, None), |(agent, model)| (Some(agent), model));
         let request = Request {
             prompt,
             schema,
             label: "Changes",
             input,
         };
-        title::ask(
-            &request,
-            chat.as_ref().map(|t| t.agent),
-            chat.as_ref().and_then(|t| t.model.as_deref()),
-            &writer,
-        )
+        title::ask(&request, agent, model.as_deref(), &writer)
     }
 }
 
