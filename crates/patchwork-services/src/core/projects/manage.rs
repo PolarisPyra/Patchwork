@@ -158,6 +158,13 @@ impl Core {
         project: Project,
         activate: bool,
     ) -> Result<Project, Error> {
+        if let Some(existing) = self.store.with_settings(|s| {
+            let existing = s.projects.iter().find(|p| p.path == project.path)?;
+            (!activate || s.window.active_project_id.as_deref() == Some(existing.id.as_str()))
+                .then(|| existing.clone())
+        }) {
+            return Ok(existing);
+        }
         self.update_settings(|s| {
             let p = if let Some(existing) = s.projects.iter().find(|p| p.path == project.path) {
                 existing.clone()
