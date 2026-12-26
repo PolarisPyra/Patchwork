@@ -8,6 +8,7 @@ use patchwork_storage::migrations;
 use super::super::settings::{load_settings, save_settings};
 use super::super::chats::{load_folders, load_chats, load_state, save_chat_row};
 use crate::core::settings::Settings;
+use crate::core::vault::VaultTimeout;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
 use super::db::{Database, Writer};
@@ -131,6 +132,12 @@ impl Store {
     #[must_use]
     pub fn update_check_every_minutes(&self) -> u32 {
         self.lock().settings.updates.check_every_minutes
+    }
+
+    /// When an open vault with a password locks by itself, without cloning the full settings.
+    #[must_use]
+    pub fn vault_timeout(&self) -> VaultTimeout {
+        self.lock().settings.vault.timeout
     }
 
     /// Changes the settings with `f` and saves what `stored` makes of them, returning what `f`
