@@ -170,11 +170,17 @@ impl Agent {
         tools: Option<&Value>,
         last_user: Option<usize>,
     ) -> Result<Reply, Failure> {
-        let history: Cow<[Value]> = if self.request.images_ok {
+        let has_images = self.messages.iter().any(|m| {
+            m["content"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
+        });
+        let history: Cow<[Value]> = if self.request.images_ok || !has_images {
             Cow::Borrowed(&*self.messages)
         } else {
             Cow::Owned(self.without_images())
         };
+        let sent_images = self.request.images_ok && has_images;
         let last_user = last_user.unwrap_or_else(|| {
             self.messages
                 .iter()
@@ -223,11 +229,6 @@ impl Agent {
             serde_json::to_string(&body).map_err(|e| Failure::Other(e.to_string()))
         };
         let mut body = build_body()?;
-        let has_images = self.messages.iter().any(|m| {
-            m["content"]
-                .as_array()
-                .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
-        });
         let url = format!(
             "{}/chat/completions",
             self.request.base_url.trim_end_matches('/')
@@ -302,7 +303,7 @@ impl Agent {
                         return Err(Failure::Context(message));
                     }
                     let about_images = lower.contains("image") || lower.contains("multimodal");
-                    if refused && has_images && about_images {
+                    if refused && sent_images && about_images {
                         return Err(Failure::Images(message));
                     }
                     // Strict OpenAI-compatible gateways and older local servers sometimes reject
