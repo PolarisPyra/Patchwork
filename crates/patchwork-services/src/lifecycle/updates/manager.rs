@@ -109,6 +109,7 @@ impl Updates {
         inner.notes = None;
         inner.channel_notes = None;
         inner.last_check = None;
+        inner.probed = None;
         Ok(())
     }
 
@@ -157,13 +158,29 @@ impl Updates {
         restart::evaluate(self.is_ready(), running_turns, force, resumes_at_launch)
     }
 
-    /// Whether the latest release's tag moved since the last probe, which means one was just
-    /// published.
+    /// Whether a background check can run now: idle and not already waiting for a restart into an
+    /// installed update.
+    fn can_background_check(&self) -> bool {
+        let inner = self.lock();
+        inner.check == Check::Idle && !matches!(inner.shown, UpdateState::Ready { .. })
+    }
+
+    /// Whether the latest Stable release's tag moved since the last probe, which means one was
+    /// just published. Preview and Nightly do not publish to `latest.txt`.
     fn published(&self) -> bool {
+        if self.channel() != UpdateChannel::Stable {
+            return false;
+        }
         let Some(tag) = release::latest_tag() else {
             return false;
         };
         let mut inner = self.lock();
+        if inner.channel != Some(UpdateChannel::Stable)
+            || inner.check != Check::Idle
+            || matches!(inner.shown, UpdateState::Ready { .. })
+        {
+            return false;
+        }
         let moved = inner.probed.as_ref().is_some_and(|probed| *probed != tag);
         inner.probed = Some(tag);
         moved
@@ -383,10 +400,12 @@ impl Updates {
             .spawn(move || {
                 std::thread::sleep(FIRST_CHECK);
                 loop {
-                    let minutes = check_every_minutes();
-                    let every = Duration::from_secs(u64::from(minutes.clamp(10, 60)) * 60);
-                    if updates.published() || updates.due(every) {
-                        updates.check(false);
+                    if updates.can_background_check() {
+                        let minutes = check_every_minutes();
+                        let every = Duration::from_secs(u64::from(minutes.clamp(10, 60)) * 60);
+                        if updates.published() || updates.due(every) {
+                            updates.check(false);
+                        }
                     }
                     std::thread::sleep(TICK);
                 }
