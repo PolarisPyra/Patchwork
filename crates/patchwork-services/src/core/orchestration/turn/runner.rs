@@ -53,6 +53,8 @@ pub enum Delivery {
 pub struct Runner {
     /// Each chat's run, by chat id. A chat with nothing running has no entry.
     runs: Mutex<HashMap<String, ChatRun>>,
+    /// Wakes idle-gated watchers when a reply starts or resumes in a chat.
+    reply_wake: Arc<crate::core::projects::watch::PollWake>,
     pub(in crate::core::orchestration) queue_holds:
         Mutex<HashMap<(String, String), super::super::messages::queue::HoldState>>,
     /// The commands Patchwork's own agent runs, which outlive its turns as background jobs.
@@ -153,13 +155,27 @@ impl Runner {
             .is_some_and(|run| run.starting)
     }
 
+    /// The wake signal notified whenever a reply starts or resumes in a chat.
+    pub(crate) fn reply_wake(&self) -> Arc<crate::core::projects::watch::PollWake> {
+        Arc::clone(&self.reply_wake)
+    }
+
+    /// Wakes idle-gated watchers waiting for a reply to start.
+    pub(in crate::core::orchestration) fn notify_reply_started(&self) {
+        self.reply_wake.notify();
+    }
+
     /// Records the agent `pid` that `turn` started. True when the chat was stopped while the
     /// turn was starting, so the caller stops the agent now that it is up.
     pub(in crate::core::orchestration) fn register(&self, turn: &Turn, pid: u32) -> bool {
-        self.with_run(&turn.chat_id, |run| {
+        let stop = self.with_run(&turn.chat_id, |run| {
             run.turn = Some(turn.running(pid));
             std::mem::take(&mut run.stop_when_up)
-        })
+        });
+        if !stop {
+            self.notify_reply_started();
+        }
+        stop
     }
 
     /// Whether a reply is under way in the chat. An agent that is only kept up by shell
@@ -425,7 +441,7 @@ impl Runner {
             merged,
         } = input;
         self.background_subagents(chat_id, subagents);
-        self.with_run(chat_id, |run| {
+        let delivery = self.with_run(chat_id, |run| {
             let Some(turn) = &run.turn else {
                 return Delivery::NotRunning;
             };
@@ -513,7 +529,11 @@ impl Runner {
             }
             turn.queue.locked().push(follow_up);
             Delivery::Queued
-        })
+        });
+        if matches!(delivery, Delivery::Resumed) {
+            self.notify_reply_started();
+        }
+        delivery
     }
 
     /// Stops the turn and drops the messages waiting for it. The agent's scope is stopped along

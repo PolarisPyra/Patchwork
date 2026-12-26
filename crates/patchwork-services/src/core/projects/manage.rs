@@ -93,7 +93,7 @@ impl Core {
             let core = Arc::downgrade(self);
             let id = project_id.to_string();
             let folder = project_root.clone();
-            start_watcher(&project_root, move |burst: Vec<watch::Change>| {
+            let on_burst = move |burst: Vec<watch::Change>| {
                 let Some(core) = core.upgrade() else {
                     return;
                 };
@@ -104,7 +104,23 @@ impl Core {
                 if let Ok(changes) = source_control::git_changes(&folder) {
                     core.note_project_changes(&id, &folder, &changes, &burst);
                 }
-            })
+            };
+            if ssh::is_remote(&project_root) {
+                let core = Arc::downgrade(self);
+                let active_folder = project_root.clone();
+                watch::ProjectWatcher::poll_when_active(
+                    &project_root,
+                    self.runner.reply_wake(),
+                    watch::IDLE_GRACE,
+                    move || {
+                        core.upgrade()
+                            .is_some_and(|core| core.replies_under_way_in(&active_folder))
+                    },
+                    on_burst,
+                )
+            } else {
+                start_watcher(&project_root, on_burst)
+            }
             .inspect_err(|e| {
                 log::warn!(error:% = e; "could not watch the project for replies: {{error}}");
             })

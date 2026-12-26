@@ -13,8 +13,9 @@ use crate::core::system::Locked;
 use crate::core::Error;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
@@ -151,12 +152,87 @@ pub struct Change {
     pub at: Instant,
 }
 
+/// How long an idle-gated SSH watcher keeps its remote session warm after the last reply in the
+/// folder ends, so back-to-back replies avoid reconnecting.
+pub const IDLE_GRACE: Duration = Duration::from_secs(30);
+
+/// Wake signal shared between callers that activate remote polling (such as a reply starting) and
+/// idle-gated SSH watchers parked waiting for work.
+#[derive(Debug, Default)]
+pub struct PollWake {
+    generation: Mutex<u64>,
+    ready: Condvar,
+}
+
+impl PollWake {
+    /// Captures the current wake generation before checking whether work is ready.
+    #[must_use]
+    pub fn snapshot(&self) -> u64 {
+        *self.generation.locked()
+    }
+
+    /// Advances the generation and wakes every watcher parked on this signal.
+    pub fn notify(&self) {
+        let mut generation = self.generation.locked();
+        *generation = generation.wrapping_add(1);
+        drop(generation);
+        self.ready.notify_all();
+    }
+
+    /// Parks until [`Self::notify`] advances the generation past `seen`.
+    pub fn wait_since(&self, seen: u64) {
+        let mut generation = self.generation.locked();
+        while *generation == seen {
+            generation = self
+                .ready
+                .wait(generation)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Parks until [`Self::notify`] advances the generation past `seen` or `timeout` elapses.
+    pub fn wait_timeout_since(&self, seen: u64, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut generation = self.generation.locked();
+        while *generation == seen {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if remaining.is_zero() {
+                break;
+            }
+            let (next, result) = self
+                .ready
+                .wait_timeout(generation, remaining)
+                .unwrap_or_else(PoisonError::into_inner);
+            generation = next;
+            if result.timed_out() {
+                break;
+            }
+        }
+    }
+}
+
+/// Keeps a remote polling thread alive; dropping it stops the thread and wakes it if parked.
+#[derive(Debug)]
+struct PollHandle {
+    stopped: Arc<AtomicBool>,
+    wake: Arc<PollWake>,
+}
+
+impl Drop for PollHandle {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
+        self.wake.notify();
+    }
+}
+
 /// Watches until dropped.
 #[derive(Debug)]
 pub struct ProjectWatcher {
     _watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
-    /// Held while a remote project is polled; the polling chat ends once it is dropped.
-    _polling: Option<Arc<()>>,
+    /// Held while a remote project is polled; the polling thread ends once it is dropped.
+    _polling: Option<PollHandle>,
 }
 
 impl ProjectWatcher {
@@ -205,13 +281,15 @@ impl ProjectWatcher {
     ) -> Result<Self, Error> {
         let at = crate::core::system::ssh::split(root).ok_or("Not a remote project")?;
         let mut watch = crate::core::system::ssh::op::Watch::new(at.host, at.path);
-        let alive = Arc::new(());
-        let weak = Arc::downgrade(&alive);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(PollWake::default());
+        let thread_stopped = Arc::clone(&stopped);
+        let thread_wake = Arc::clone(&wake);
         std::thread::Builder::new()
             .name("project-poll".into())
             .spawn(move || {
                 let mut failures = 0u32;
-                while weak.strong_count() > 0 {
+                while !thread_stopped.load(Ordering::Acquire) {
                     match watch.changes() {
                         Ok(paths) => {
                             failures = 0;
@@ -220,7 +298,7 @@ impl ProjectWatcher {
                                 .into_iter()
                                 .map(|path| Change { path, at })
                                 .collect();
-                            if !changed.is_empty() && weak.strong_count() > 0 {
+                            if !changed.is_empty() && !thread_stopped.load(Ordering::Acquire) {
                                 on_change(changed);
                             }
                         }
@@ -230,12 +308,15 @@ impl ProjectWatcher {
                             if failures == 0 {
                                 log::info!(error:% = e; "could not ask the host what changed: {{error}}");
                             }
-                            std::thread::sleep(
-                                POLL_RETRY
-                                    .saturating_mul(2u32.saturating_pow(failures))
-                                    .min(POLL_RETRY_MAX),
-                            );
+                            let delay = POLL_RETRY
+                                .saturating_mul(2u32.saturating_pow(failures))
+                                .min(POLL_RETRY_MAX);
                             failures = failures.saturating_add(1);
+                            let seen = thread_wake.snapshot();
+                            if thread_stopped.load(Ordering::Acquire) {
+                                break;
+                            }
+                            thread_wake.wait_timeout_since(seen, delay);
                         }
                     }
                 }
@@ -243,7 +324,102 @@ impl ProjectWatcher {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             _watcher: None,
-            _polling: Some(alive),
+            _polling: Some(PollHandle { stopped, wake }),
+        })
+    }
+
+    /// Watches the remote project at `root` only while `active` returns true, keeping the SSH
+    /// session warm for `idle_grace` after activity ends before dropping it and parking on `wake`.
+    ///
+    /// While parked, no SSH session or remote helper runs. On each wake from idle, the first poll
+    /// emits every path in the initial snapshot so edits made during the connect window are not
+    /// absorbed silently into the watcher's baseline.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `root` is not remote or the polling thread cannot be created.
+    pub fn poll_when_active(
+        root: &str,
+        wake: Arc<PollWake>,
+        idle_grace: Duration,
+        active: impl Fn() -> bool + Send + 'static,
+        mut on_change: impl FnMut(Vec<Change>) + Send + 'static,
+    ) -> Result<Self, Error> {
+        let at = crate::core::system::ssh::split(root).ok_or("Not a remote project")?;
+        let host = at.host.to_string();
+        let path = at.path.to_string();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let thread_stopped = Arc::clone(&stopped);
+        let thread_wake = Arc::clone(&wake);
+        std::thread::Builder::new()
+            .name("project-poll-credit".into())
+            .spawn(move || {
+                let mut watch: Option<crate::core::system::ssh::op::Watch> = None;
+                let mut idle_since: Option<Instant> = None;
+                let mut failures = 0u32;
+                loop {
+                    let seen = thread_wake.snapshot();
+                    if thread_stopped.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if !active() {
+                        if watch.is_none() {
+                            thread_wake.wait_since(seen);
+                            continue;
+                        }
+                        let since = *idle_since.get_or_insert_with(Instant::now);
+                        if let Some(remaining) = idle_grace.checked_sub(since.elapsed())
+                            && !remaining.is_zero()
+                        {
+                            thread_wake.wait_timeout_since(seen, remaining);
+                            continue;
+                        }
+                        watch = None;
+                        idle_since = None;
+                        failures = 0;
+                        continue;
+                    }
+                    if idle_since.take().is_some()
+                        && let Some(current) = watch.as_mut()
+                    {
+                        current.reset_known();
+                    }
+                    let current = watch.get_or_insert_with(|| {
+                        crate::core::system::ssh::op::Watch::new_reporting_initial(&host, &path)
+                    });
+                    match current.changes() {
+                        Ok(paths) => {
+                            failures = 0;
+                            let at = Instant::now();
+                            let changed: Vec<Change> = paths
+                                .into_iter()
+                                .map(|path| Change { path, at })
+                                .collect();
+                            if !changed.is_empty() && !thread_stopped.load(Ordering::Acquire) {
+                                on_change(changed);
+                            }
+                        }
+                        Err(e) => {
+                            if failures == 0 {
+                                log::info!(error:% = e; "could not ask the host what changed: {{error}}");
+                            }
+                            let delay = POLL_RETRY
+                                .saturating_mul(2u32.saturating_pow(failures))
+                                .min(POLL_RETRY_MAX);
+                            failures = failures.saturating_add(1);
+                            let retry_seen = thread_wake.snapshot();
+                            if thread_stopped.load(Ordering::Acquire) {
+                                break;
+                            }
+                            thread_wake.wait_timeout_since(retry_seen, delay);
+                        }
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            _watcher: None,
+            _polling: Some(PollHandle { stopped, wake }),
         })
     }
 }
