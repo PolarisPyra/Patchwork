@@ -99,7 +99,7 @@ pub fn focused_chat(
     // however long it takes, rather than showing the turn alone and then jumping.
     let held = w.chat.as_ref().is_some_and(|chat| {
         w.transcript.rows.0.as_deref() != Some(chat.id.as_str())
-            && (w.outputs_loading.as_deref() == Some(chat.id.as_str())
+            && (w.outputs_loading.contains(&chat.id)
                 || w.opened_at.elapsed() < OPEN_HOLD
                     && chat.messages.iter().rev().take(HELD_MESSAGES).any(|m| {
                         GitModel::read(cx)
