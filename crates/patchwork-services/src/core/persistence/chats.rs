@@ -16,54 +16,171 @@ use patchwork_domain::chats::{ToolCard, app_view};
 /// What tool calls returned, by message id and then call id.
 type Outputs = HashMap<String, HashMap<String, HeldOutput>>;
 
-pub(super) fn save_chat_row(tx: &Transaction, t: &Chat) -> rusqlite::Result<()> {
-    tx.prepare_cached(
-        "INSERT INTO chats
-             (id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
-              position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
-              context_pending, role, role_pending)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-                 ?19)
-         ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id,
-             title = excluded.title, agent = excluded.agent, model = excluded.model,
-             session_id = excluded.session_id, access_mode = excluded.access_mode,
-             goal = excluded.goal, effort = excluded.effort, archived_at = excluded.archived_at,
-             parent = excluded.parent,
-             slash_commands = excluded.slash_commands, imported_from = excluded.imported_from,
-             context_pending = excluded.context_pending, role = excluded.role,
-             role_pending = excluded.role_pending",
-    )?
-    .execute(params![
-        t.id,
-        t.project_id,
-        t.title,
-        enc(&t.agent),
-        t.model,
-        t.session_id,
-        t.created_at,
-        enc(&t.access_mode),
-        t.goal.as_ref().map(json),
-        t.position,
-        t.folder_id,
-        t.effort,
-        t.archived_at,
-        t.parent.as_ref().map(json),
-        json(&t.slash_commands),
-        t.imported_from,
-        t.context_pending,
-        t.role,
-        t.role_pending
-    ])?;
+/// Which persisted pieces of a [`Chat`] differ between two snapshots.
+#[derive(Debug, Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag tracks one independently persisted table or app_state key"
+)]
+pub(super) struct ChatRowDiff {
+    pub(super) chats_table: bool,
+    pub(super) compact_window: bool,
+    pub(super) background: bool,
+    pub(super) favorite: bool,
+    pub(super) pinned: bool,
+    pub(super) unread: bool,
+    pub(super) model_changes: bool,
+    /// Fields written by `INSERT INTO chats` only (updated by dedicated reorder/folder SQL),
+    /// tracked so metadata updates still apply them in memory without an unnecessary DB write.
+    pub(super) in_memory_only: bool,
+}
+
+impl ChatRowDiff {
+    pub(super) fn between(before: &Chat, after: &Chat) -> Self {
+        // Exhaustive destructuring so any new `Chat` field forces updating this diff.
+        let Chat {
+            id,
+            project_id,
+            title,
+            agent,
+            model,
+            access_mode,
+            effort,
+            compact_window,
+            background,
+            session_id,
+            created_at,
+            messages,
+            goal,
+            position,
+            folder_id,
+            archived_at,
+            parent,
+            slash_commands,
+            imported_from,
+            context_pending,
+            role,
+            role_pending,
+            favorite,
+            pinned,
+            unread,
+            model_changes,
+        } = before;
+        let _ = messages;
+        let chats_table = id != &after.id
+            || project_id != &after.project_id
+            || title != &after.title
+            || agent != &after.agent
+            || model != &after.model
+            || access_mode != &after.access_mode
+            || effort != &after.effort
+            || session_id != &after.session_id
+            || goal != &after.goal
+            || archived_at != &after.archived_at
+            || parent != &after.parent
+            || slash_commands != &after.slash_commands
+            || imported_from != &after.imported_from
+            || context_pending != &after.context_pending
+            || role != &after.role
+            || role_pending != &after.role_pending;
+        Self {
+            chats_table,
+            compact_window: compact_window != &after.compact_window,
+            background: background != &after.background,
+            favorite: favorite != &after.favorite,
+            pinned: pinned != &after.pinned,
+            unread: unread != &after.unread,
+            model_changes: model_changes != &after.model_changes,
+            in_memory_only: created_at != &after.created_at
+                || position != &after.position
+                || folder_id != &after.folder_id,
+        }
+    }
+
+    /// Whether any column or `app_state` key persisted by `save_chat_row` changed.
+    pub(super) const fn any_persisted(self) -> bool {
+        self.chats_table
+            || self.compact_window
+            || self.background
+            || self.favorite
+            || self.pinned
+            || self.unread
+            || self.model_changes
+    }
+
+    /// Whether any non-message field on `Chat` changed.
+    pub(super) const fn any_metadata(self) -> bool {
+        self.any_persisted() || self.in_memory_only
+    }
+}
+
+pub(super) fn save_chat_row(
+    tx: &Transaction,
+    t: &Chat,
+    before: Option<&Chat>,
+) -> rusqlite::Result<()> {
+    let diff = before.map(|prev| ChatRowDiff::between(prev, t));
+    if diff.is_none_or(|d| d.chats_table) {
+        tx.prepare_cached(
+            "INSERT INTO chats
+                 (id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
+                  position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
+                  context_pending, role, role_pending)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+                     ?19)
+             ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id,
+                 title = excluded.title, agent = excluded.agent, model = excluded.model,
+                 session_id = excluded.session_id, access_mode = excluded.access_mode,
+                 goal = excluded.goal, effort = excluded.effort, archived_at = excluded.archived_at,
+                 parent = excluded.parent,
+                 slash_commands = excluded.slash_commands, imported_from = excluded.imported_from,
+                 context_pending = excluded.context_pending, role = excluded.role,
+                 role_pending = excluded.role_pending",
+        )?
+        .execute(params![
+            t.id,
+            t.project_id,
+            t.title,
+            enc(&t.agent),
+            t.model,
+            t.session_id,
+            t.created_at,
+            enc(&t.access_mode),
+            t.goal.as_ref().map(json),
+            t.position,
+            t.folder_id,
+            t.effort,
+            t.archived_at,
+            t.parent.as_ref().map(json),
+            json(&t.slash_commands),
+            t.imported_from,
+            t.context_pending,
+            t.role,
+            t.role_pending
+        ])?;
+    }
     // Kept in `app_state` rather than columns of their own, so the schema stays the same and a
     // build without these settings can still open the database.
-    let window = t.compact_window.map(|w| w.to_string());
-    save_state(tx, &compact_window_key(&t.id), window)?;
-    save_state(tx, &background_key(&t.id), t.background.as_ref().map(json))?;
-    save_state(tx, &favorite_key(&t.id), t.favorite.then(|| "1".into()))?;
-    save_state(tx, &pinned_key(&t.id), t.pinned.then(|| "1".into()))?;
-    save_state(tx, &unread_key(&t.id), t.unread.then(|| "1".into()))?;
-    let changes = (!t.model_changes.is_empty()).then(|| json(&t.model_changes));
-    save_state(tx, &model_changes_key(&t.id), changes)?;
+    if diff.is_none_or(|d| d.compact_window) {
+        let window = t.compact_window.map(|w| w.to_string());
+        save_state(tx, &compact_window_key(&t.id), window)?;
+    }
+    if diff.is_none_or(|d| d.background) {
+        save_state(tx, &background_key(&t.id), t.background.as_ref().map(json))?;
+    }
+    if diff.is_none_or(|d| d.favorite) {
+        save_state(tx, &favorite_key(&t.id), t.favorite.then(|| "1".into()))?;
+    }
+    if diff.is_none_or(|d| d.pinned) {
+        save_state(tx, &pinned_key(&t.id), t.pinned.then(|| "1".into()))?;
+    }
+    if diff.is_none_or(|d| d.unread) {
+        save_state(tx, &unread_key(&t.id), t.unread.then(|| "1".into()))?;
+    }
+    if diff.is_none_or(|d| d.model_changes) {
+        let changes = (!t.model_changes.is_empty()).then(|| json(&t.model_changes));
+        save_state(tx, &model_changes_key(&t.id), changes)?;
+    }
     Ok(())
 }
 
@@ -382,13 +499,11 @@ fn optional_json<T: serde::de::DeserializeOwned>(
 /// those no longer live `slim`.
 pub(super) fn load_chats(conn: &Connection) -> rusqlite::Result<Vec<Chat>> {
     let mut chats = chat_rows(conn, None)?;
-    let keep = light_ids(conn)?;
-    let ids: Vec<String> = chats.iter().map(|t| t.id.clone()).collect();
-    let mut lists = vec![Vec::new(); chats.len()];
-    load_messages(conn, &ids, &mut lists, Some(&keep), None)?;
-    for (chat, messages) in chats.iter_mut().zip(lists) {
-        chat.messages = messages;
+    if chats.is_empty() {
+        return Ok(chats);
     }
+    let keep = light_ids(conn)?;
+    load_kept_messages(conn, &mut chats, &keep)?;
     Ok(chats)
 }
 
@@ -464,10 +579,11 @@ pub(super) fn slims(m: &Message) -> bool {
             .any(|part| matches!(part, Part::Tool { .. } | Part::Thinking { .. }))
 }
 
-/// The ids of the messages each chat keeps while not in use, each with whether it is live, read
-/// without their contents. `live_messages`, which the database keeps as messages are written,
-/// may take a message that is not live for live, never miss one that is.
-fn light_ids(conn: &Connection) -> rusqlite::Result<HashMap<String, bool>> {
+/// The ids of the messages each chat keeps while not in use, in `(chat_id, position)` order,
+/// each with whether it is live, read without their contents. `live_messages`, which the
+/// database keeps as messages are written, may take a message that is not live for live, never
+/// miss one that is.
+fn light_ids(conn: &Connection) -> rusqlite::Result<Vec<(String, bool)>> {
     let mut stmt = conn.prepare(
         "SELECT m.chat_id, m.id,
                 CASE WHEN l.id IS NULL THEN (m.role = 'user') ELSE (m.role = 'user' AND NOT m.queued) END,
@@ -479,7 +595,7 @@ fn light_ids(conn: &Connection) -> rusqlite::Result<HashMap<String, bool>> {
     let rows: Vec<(String, String, (bool, bool))> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, (r.get(2)?, r.get(3)?))))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut keep = HashMap::new();
+    let mut keep = Vec::new();
     for chat in rows.chunk_by(|a, b| a.0 == b.0) {
         let facts: Vec<(bool, bool)> = chat.iter().map(|(_, _, facts)| *facts).collect();
         keep.extend(
@@ -651,45 +767,91 @@ fn load_messages(
                 Some(live) => !live,
             },
         };
-        let mut message = Message {
-            id: r.get(1)?,
-            role: dec(r.get(2)?)?,
-            text: r.get(3)?,
-            created_at: r.get(4)?,
-            status: dec(r.get(5)?)?,
-            tools: Vec::new(),
-            plan: from_json(r, 7)?,
-            files: from_json(r, 8)?,
-            error: r.get(9)?,
-            approvals: from_json(r, 10)?,
-            attachments: from_json(r, 11)?,
-            steer: r.get(12)?,
-            queued: r.get(15)?,
-            // A task still live here was cut off by the app closing; recovery marks it
-            // stopped.
-            background: optional_json(r, 24)?.unwrap_or_default(),
-            finished_at: r.get(13)?,
-            usage: optional_json(r, 14)?,
-            cut_off: r.get(17)?,
-            refusal: optional_json(r, 18)?,
-            parts: Parts::new(),
-            turn: optional_json(r, 19)?,
-            checks: optional_json(r, 20)?,
-            cursor: r.get(21)?,
-            review: optional_json(r, 22)?,
-            via: optional_json(r, 23)?,
-        };
-        let tools = if slim { "[]" } else { r.get_ref(6)?.as_str()? };
-        (message.tools, message.parts) = decode(
-            tools,
-            r.get_ref(16)?.as_str()?,
-            slim,
-            &message.id,
-            outputs.as_deref_mut(),
-        );
+        let message = decode_message_row(r, slim, outputs.as_deref_mut())?;
         messages.push(Arc::new(message));
     }
     Ok(())
+}
+
+/// Reads only the kept messages `keep` (already ordered by `(chat_id, position)` from
+/// `light_ids`) by primary key into `chats`. Non-live rows are kept `slim` and skip
+/// materializing `tools` in SQLite.
+///
+/// Every message is decoded on the calling thread, for the same allocator locality reason as
+/// `load_messages`.
+fn load_kept_messages(
+    conn: &Connection,
+    chats: &mut [Chat],
+    keep: &[(String, bool)],
+) -> rusqlite::Result<()> {
+    if chats.is_empty() || keep.is_empty() {
+        return Ok(());
+    }
+    let keep_json = json(&keep);
+    let mut stmt = conn.prepare(
+        "SELECT m.chat_id, m.id, m.role, m.text, m.created_at, m.status,
+                CASE WHEN json_extract(k.value, '$[1]') THEN m.tools ELSE '[]' END,
+                m.plan, m.files, m.error, m.approvals, m.attachments, m.steer,
+                m.finished_at, m.usage, m.queued, m.parts, m.cut_off, m.refusal,
+                m.turn, m.checks, m.cursor, m.review, m.via, m.background, k.key
+         FROM json_each(?1) AS k
+         CROSS JOIN messages m ON m.id = json_extract(k.value, '$[0]')",
+    )?;
+    let mut by_chat: HashMap<&str, &mut Vec<Arc<Message>>> = chats
+        .iter_mut()
+        .map(|chat| (chat.id.as_str(), &mut chat.messages))
+        .collect();
+    let mut rows = stmt.query([keep_json])?;
+    while let Some(r) = rows.next()? {
+        let Some(messages) = by_chat.get_mut(r.get_ref(0)?.as_str()?) else {
+            continue;
+        };
+        let idx: usize = r.get(25)?;
+        let slim = !keep.get(idx).is_some_and(|(_, live)| *live);
+        messages.push(Arc::new(decode_message_row(r, slim, None)?));
+    }
+    Ok(())
+}
+
+/// Decodes a message row whose columns match the 25-column projection used by `load_messages`
+/// and `load_kept_messages`.
+fn decode_message_row(
+    r: &rusqlite::Row<'_>,
+    slim: bool,
+    outputs: Option<&mut Outputs>,
+) -> rusqlite::Result<Message> {
+    let mut message = Message {
+        id: r.get(1)?,
+        role: dec(r.get(2)?)?,
+        text: r.get(3)?,
+        created_at: r.get(4)?,
+        status: dec(r.get(5)?)?,
+        tools: Vec::new(),
+        plan: from_json(r, 7)?,
+        files: from_json(r, 8)?,
+        error: r.get(9)?,
+        approvals: from_json(r, 10)?,
+        attachments: from_json(r, 11)?,
+        steer: r.get(12)?,
+        queued: r.get(15)?,
+        // A task still live here was cut off by the app closing; recovery marks it
+        // stopped.
+        background: optional_json(r, 24)?.unwrap_or_default(),
+        finished_at: r.get(13)?,
+        usage: optional_json(r, 14)?,
+        cut_off: r.get(17)?,
+        refusal: optional_json(r, 18)?,
+        parts: Parts::new(),
+        turn: optional_json(r, 19)?,
+        checks: optional_json(r, 20)?,
+        cursor: r.get(21)?,
+        review: optional_json(r, 22)?,
+        via: optional_json(r, 23)?,
+    };
+    let tools = if slim { "[]" } else { r.get_ref(6)?.as_str()? };
+    (message.tools, message.parts) =
+        decode(tools, r.get_ref(16)?.as_str()?, slim, &message.id, outputs);
+    Ok(message)
 }
 
 /// A saved tool output as a read chat holds it, and whether that is only an excerpt.

@@ -38,6 +38,8 @@ use crate::core::{Core, Error};
 /// What a tool call runs with: the core, the chat that called and how to tell it was stopped.
 pub(crate) struct Cx<'a> {
     pub(crate) core: &'a Arc<Core>,
+    /// Metadata for the calling chat (`messages` is empty). Tools that need transcript messages
+    /// must load them via `cx.core.chat(&cx.chat.id)` (as `workspace::export` does).
     pub(crate) chat: Chat,
     pub(crate) stopped: &'a dyn Fn() -> bool,
     /// The person clicked a card's button for this call, so it needs no confirmation.
@@ -607,7 +609,10 @@ impl Core {
         if !is_tool(tool) || !CARD_BUTTON_TOOLS.contains(&tool) {
             return Err(format!("Tool {tool} cannot be invoked from a card button").into());
         }
-        let chat = self.store.chat(chat_id).ok_or("The chat is gone")?;
+        let chat = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.with_messages(Vec::new()))
+            .ok_or("The chat is gone")?;
         let cx = Cx {
             core: self,
             chat,
@@ -623,12 +628,12 @@ pub(crate) struct AgentTools;
 
 impl BuiltinToolSet for AgentTools {
     fn tools(&self, ctx: &ToolContext<'_>) -> Vec<Value> {
-        if ctx.core.store.settings().chat_tools_off
+        if ctx.core.store.with_settings(|s| s.chat_tools_off)
             && ctx
                 .core
                 .store
-                .chat(ctx.chat_id)
-                .is_some_and(|c| c.parent.is_none())
+                .with_chat_as_held(ctx.chat_id, |c| c.parent.is_none())
+                .unwrap_or(false)
         {
             // Settings → Chat turns Patchwork's own tools off; the agent tools go with them.
             return Vec::new();
@@ -650,7 +655,11 @@ impl BuiltinToolSet for AgentTools {
         if tool == FIND_TOOL {
             return Ok(find_tools(args));
         }
-        let chat = ctx.core.store.chat(ctx.chat_id).ok_or("The chat is gone")?;
+        let chat = ctx
+            .core
+            .store
+            .with_chat_as_held(ctx.chat_id, |c| c.with_messages(Vec::new()))
+            .ok_or("The chat is gone")?;
         let cx = Cx {
             core: ctx.core,
             chat,

@@ -93,7 +93,7 @@ impl Core {
             let core = Arc::downgrade(self);
             let id = project_id.to_string();
             let folder = project_root.clone();
-            start_watcher(&project_root, move |burst: Vec<watch::Change>| {
+            let on_burst = move |burst: Vec<watch::Change>| {
                 let Some(core) = core.upgrade() else {
                     return;
                 };
@@ -104,7 +104,23 @@ impl Core {
                 if let Ok(changes) = source_control::git_changes(&folder) {
                     core.note_project_changes(&id, &folder, &changes, &burst);
                 }
-            })
+            };
+            if ssh::is_remote(&project_root) {
+                let core = Arc::downgrade(self);
+                let active_folder = project_root.clone();
+                watch::ProjectWatcher::poll_when_active(
+                    &project_root,
+                    self.runner.reply_wake(),
+                    watch::IDLE_GRACE,
+                    move || {
+                        core.upgrade()
+                            .is_some_and(|core| core.replies_under_way_in(&active_folder))
+                    },
+                    on_burst,
+                )
+            } else {
+                start_watcher(&project_root, on_burst)
+            }
             .inspect_err(|e| {
                 log::warn!(error:% = e; "could not watch the project for replies: {{error}}");
             })
@@ -127,11 +143,12 @@ impl Core {
     /// Returns an error when the project is unknown.
     pub fn project_root(&self, project_id: &str) -> Result<String, Error> {
         self.store
-            .settings()
-            .projects
-            .into_iter()
-            .find(|p| p.id == project_id)
-            .map(|p| p.path)
+            .with_settings(|s| {
+                s.projects
+                    .iter()
+                    .find(|p| p.id == project_id)
+                    .map(|p| p.path.clone())
+            })
             .ok_or_else(|| format!("unknown project {project_id}").into())
     }
 
@@ -141,6 +158,13 @@ impl Core {
         project: Project,
         activate: bool,
     ) -> Result<Project, Error> {
+        if let Some(existing) = self.store.with_settings(|s| {
+            let existing = s.projects.iter().find(|p| p.path == project.path)?;
+            (!activate || s.window.active_project_id.as_deref() == Some(existing.id.as_str()))
+                .then(|| existing.clone())
+        }) {
+            return Ok(existing);
+        }
         self.update_settings(|s| {
             let p = if let Some(existing) = s.projects.iter().find(|p| p.path == project.path) {
                 existing.clone()
@@ -278,10 +302,7 @@ impl Core {
     pub fn create_worktree(&self, project_id: &str) -> Result<Project, Error> {
         let source = self
             .store
-            .settings()
-            .projects
-            .into_iter()
-            .find(|p| p.id == project_id)
+            .with_settings(|s| s.projects.iter().find(|p| p.id == project_id).cloned())
             .ok_or_else(|| format!("unknown project {project_id}"))?;
         let top = source_control::run_git(&source.path, &["rev-parse", "--show-toplevel"])
             .map_err(|_discarded| format!("{} isn't a git repository", source.name))?;

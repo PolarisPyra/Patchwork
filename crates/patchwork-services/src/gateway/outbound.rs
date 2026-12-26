@@ -24,6 +24,9 @@ const REPLY_EVERY: Duration = Duration::from_millis(1500);
 /// How often a working chat shows typing at most.
 const TYPING_EVERY: Duration = Duration::from_secs(5);
 
+/// How often `forward` re-checks whether the user went away during a burst of streaming deltas.
+const AWAY_CHECK_EVERY: Duration = Duration::from_secs(1);
+
 /// The most characters of a tool's summary or a request's detail a chat app is shown.
 const DETAIL_LIMIT: usize = 1500;
 
@@ -47,12 +50,28 @@ pub(crate) struct Progress {
 pub(super) fn forward(core: &Weak<Core>, events: &Receiver<Out>) {
     let mut working: HashMap<String, Progress> = HashMap::new();
     let mut was_away = false;
+    let mut last_away_check: Option<Instant> = None;
+    let check_away = |core: &Arc<Core>, was_away: &mut bool, last_check: &mut Option<Instant>| {
+        let away_now = core.away();
+        if away_now && !*was_away {
+            core.flush_pending_approvals(None);
+        }
+        *was_away = away_now;
+        *last_check = Some(Instant::now());
+    };
     loop {
         match events.recv_timeout(Duration::from_secs(15)) {
             Ok(out) => {
                 let Some(core) = core.upgrade() else {
                     return;
                 };
+                let streaming_delta = matches!(
+                    &out,
+                    Out::Event(ChatEventEnvelope {
+                        event: ChatEvent::TextDelta { .. } | ChatEvent::Thinking { .. },
+                        ..
+                    })
+                );
                 match out {
                     Out::Event(event) => core.send_out(event, &mut working),
                     Out::Sent {
@@ -66,21 +85,17 @@ pub(super) fn forward(core: &Weak<Core>, events: &Receiver<Out>) {
                         core.show_sent(&chat_id, &message, from.as_ref());
                     }
                 }
-                let away_now = core.away();
-                if away_now && !was_away {
-                    core.flush_pending_approvals(None);
+                if !streaming_delta
+                    || last_away_check.is_none_or(|at| at.elapsed() >= AWAY_CHECK_EVERY)
+                {
+                    check_away(&core, &mut was_away, &mut last_away_check);
                 }
-                was_away = away_now;
             }
             Err(RecvTimeoutError::Timeout) => {
                 let Some(core) = core.upgrade() else {
                     return;
                 };
-                let away_now = core.away();
-                if away_now && !was_away {
-                    core.flush_pending_approvals(None);
-                }
-                was_away = away_now;
+                check_away(&core, &mut was_away, &mut last_away_check);
             }
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -355,9 +370,8 @@ impl Core {
                 ChatEvent::ApprovalRequested { .. } | ChatEvent::ApprovalResolved { .. }
             ) && let Some(parent_id) = self
                 .store()
-                .chat(&chat_id)
-                .and_then(|c| c.parent)
-                .map(|p| p.chat_id)
+                .with_chat_as_held(&chat_id, |c| c.parent.as_ref().map(|p| p.chat_id.clone()))
+                .flatten()
             {
                 let parent_bound = self.bound_conversations(&parent_id);
                 let parent_local = working.get(&parent_id).is_some_and(|p| p.local);
@@ -366,7 +380,7 @@ impl Core {
                         ChatEvent::ApprovalRequested { approval, .. }
                             if !approval.auto && approval.status == ApprovalStatus::Pending =>
                         {
-                            if let Some(chat) = self.store().chat(&chat_id) {
+                            if let Some((chat, _)) = self.store().chat_as_held(&chat_id) {
                                 for b in parent_bound {
                                     let core = Arc::clone(self);
                                     let chat = chat.clone();
@@ -623,14 +637,15 @@ impl Core {
     }
 
     pub(super) fn asked_on_chat_app(&self, chat_id: &str, reply: &str) -> bool {
-        let Some(chat) = self.store().chat(chat_id) else {
-            return false;
-        };
-        let before = match chat.messages.iter().position(|m| m.id == reply) {
-            Some(at) => chat.messages[..at].last(),
-            None => chat.messages.last(),
-        };
-        before.is_some_and(|m| m.role == Role::User && m.via.is_some())
+        self.store()
+            .with_chat(chat_id, |chat| {
+                let before = match chat.messages.iter().position(|m| m.id == reply) {
+                    Some(at) => chat.messages[..at].last(),
+                    None => chat.messages.last(),
+                };
+                before.is_some_and(|m| m.role == Role::User && m.via.is_some())
+            })
+            .unwrap_or(false)
     }
 
     pub(super) fn reply(
@@ -640,33 +655,37 @@ impl Core {
         status: MessageStatus,
         error: Option<String>,
     ) -> Option<String> {
-        let chat = self.store().chat(chat_id)?;
-        let message = chat.messages.iter().find(|m| m.id == message_id)?;
-        let mut parts = Vec::new();
-        let text = message.text.trim();
-        if !text.is_empty() {
-            parts.push(text.to_string());
-        }
-        match status {
-            MessageStatus::Streaming => return None,
-            MessageStatus::Complete => {}
-            MessageStatus::Error => parts.push(format!(
-                "Error: {}",
-                error.or_else(|| message.error.clone()).unwrap_or_default()
-            )),
-            MessageStatus::Cancelled => parts.push("Stopped.".to_string()),
-            MessageStatus::Interrupted => parts.push("Interrupted.".to_string()),
-        }
-        if !message.files.is_empty() {
-            let mut files: Vec<_> = message.files.iter().take(FILES_LISTED).cloned().collect();
-            if message.files.len() > FILES_LISTED {
-                files.push(format!("and {} more", message.files.len() - FILES_LISTED));
-            }
-            parts.push(format!("Changed: {}", files.join(", ")));
-        }
-        if parts.is_empty() {
-            parts.push("Done.".to_string());
-        }
-        Some(parts.join("\n\n"))
+        self.store()
+            .with_chat_as_held(chat_id, |chat| {
+                let message = chat.messages.iter().find(|m| m.id == message_id)?;
+                let mut parts = Vec::new();
+                let text = message.text.trim();
+                if !text.is_empty() {
+                    parts.push(text.to_string());
+                }
+                match status {
+                    MessageStatus::Streaming => return None,
+                    MessageStatus::Complete => {}
+                    MessageStatus::Error => parts.push(format!(
+                        "Error: {}",
+                        error.or_else(|| message.error.clone()).unwrap_or_default()
+                    )),
+                    MessageStatus::Cancelled => parts.push("Stopped.".to_string()),
+                    MessageStatus::Interrupted => parts.push("Interrupted.".to_string()),
+                }
+                if !message.files.is_empty() {
+                    let mut files: Vec<_> =
+                        message.files.iter().take(FILES_LISTED).cloned().collect();
+                    if message.files.len() > FILES_LISTED {
+                        files.push(format!("and {} more", message.files.len() - FILES_LISTED));
+                    }
+                    parts.push(format!("Changed: {}", files.join(", ")));
+                }
+                if parts.is_empty() {
+                    parts.push("Done.".to_string());
+                }
+                Some(parts.join("\n\n"))
+            })
+            .flatten()
     }
 }

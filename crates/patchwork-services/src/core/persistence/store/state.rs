@@ -1,9 +1,44 @@
+use std::collections::HashMap;
 use std::ops::Bound;
 
-use crate::core::Error;
+use patchwork_domain::chats::Attachment;
+use patchwork_domain::handoff::ChatMention;
 use rusqlite::{Connection, params};
+
 use super::super::chats::chat_state_keys;
 use super::{Inner, Store, err};
+use crate::core::Error;
+
+const DRAFTS_KEY: &str = "chat_drafts_text";
+const MENTIONS_KEY: &str = "chat_drafts_chats";
+const ATTACHMENTS_KEY: &str = "chat_drafts_attachments";
+
+/// Lazily parsed composer draft maps backed by `app_state`.
+///
+/// Any mutation of `Inner::state` for one of the draft keys clears the matching entry so
+/// callers that go through `set_state` or `clear_state` directly never leave a stale cache.
+#[derive(Debug, Default)]
+pub(super) struct DraftCache {
+    text: Option<HashMap<String, String>>,
+    mentions: Option<HashMap<String, Vec<ChatMention>>>,
+    attachments: Option<HashMap<String, Vec<Attachment>>>,
+}
+
+impl DraftCache {
+    fn invalidate(&mut self, key: &str) {
+        match key {
+            DRAFTS_KEY => self.text = None,
+            MENTIONS_KEY => self.mentions = None,
+            ATTACHMENTS_KEY => self.attachments = None,
+            _ => {}
+        }
+    }
+}
+
+fn parse_json<T: serde::de::DeserializeOwned + Default>(raw: Option<&String>) -> T {
+    raw.and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default()
+}
 
 /// Saves `value` under `key` in `app_state`, on its own or in the transaction `conn` is in.
 pub(in super::super) fn write_state(
@@ -27,6 +62,57 @@ pub(in super::super) fn forget_state(conn: &Connection, key: &str) -> rusqlite::
 }
 
 impl Inner {
+    /// Records `key => value` in `state` and invalidates any cached parsed view of `key`.
+    pub(super) fn set_state_value(&mut self, key: String, value: String) {
+        self.drafts.invalidate(&key);
+        self.state.insert(key, value);
+    }
+
+    /// Removes `key` from `state` and invalidates any cached parsed view of `key`.
+    pub(super) fn remove_state_value(&mut self, key: &str) {
+        self.drafts.invalidate(key);
+        self.state.remove(key);
+    }
+
+    fn drafts_text(&mut self) -> &HashMap<String, String> {
+        let state = &self.state;
+        self.drafts
+            .text
+            .get_or_insert_with(|| parse_json(state.get(DRAFTS_KEY)))
+    }
+
+    fn drafts_mentions(&mut self) -> &HashMap<String, Vec<ChatMention>> {
+        let state = &self.state;
+        self.drafts
+            .mentions
+            .get_or_insert_with(|| parse_json(state.get(MENTIONS_KEY)))
+    }
+
+    fn drafts_attachments(&mut self) -> &HashMap<String, Vec<Attachment>> {
+        let state = &self.state;
+        self.drafts
+            .attachments
+            .get_or_insert_with(|| parse_json(state.get(ATTACHMENTS_KEY)))
+    }
+
+    fn draft_changes(
+        &mut self,
+        chat_id: &str,
+        kept: Option<&str>,
+        mentions: &[ChatMention],
+    ) -> Result<(bool, bool), Error> {
+        if self.index(chat_id).is_none() {
+            return Err(format!("No chat {chat_id}").into());
+        }
+        let text_changed = self.drafts_text().get(chat_id).map(String::as_str) != kept;
+        let mentions_changed = self
+            .drafts_mentions()
+            .get(chat_id)
+            .map_or(&[][..], Vec::as_slice)
+            != mentions;
+        Ok((text_changed, mentions_changed))
+    }
+
     /// The app state whose keys start with `prefix`.
     fn state_under<'a>(
         &'a self,
@@ -71,32 +157,176 @@ impl Store {
             return Ok(());
         }
         write_state(&db, key, value).map_err(err)?;
-        self.lock().state.insert(key.to_owned(), value.to_owned());
+        self.lock()
+            .set_state_value(key.to_owned(), value.to_owned());
         Ok(())
     }
 
-    /// Changes the value under `key` with `f`, which gets the value kept now and returns the one
-    /// to keep, or None to leave it. No other change to the app state comes between.
+    /// Each chat's unsent composer text, by chat id.
+    pub(crate) fn chat_drafts(&self) -> HashMap<String, String> {
+        self.lock().drafts_text().clone()
+    }
+
+    /// Chat `chat_id`'s unsent composer text, if it has any.
+    pub(crate) fn chat_draft(&self, chat_id: &str) -> Option<String> {
+        self.lock().drafts_text().get(chat_id).cloned()
+    }
+
+    /// The chats each chat's unsent composer text brings in, by chat id.
+    pub(crate) fn chat_draft_mentions_all(&self) -> HashMap<String, Vec<ChatMention>> {
+        self.lock().drafts_mentions().clone()
+    }
+
+    /// The chats chat `chat_id`'s unsent composer text brings in.
+    pub(crate) fn chat_draft_mentions(&self, chat_id: &str) -> Vec<ChatMention> {
+        self.lock()
+            .drafts_mentions()
+            .get(chat_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Chat `chat_id`'s unsent composer text and the chats it brings in, under one lock.
+    pub(crate) fn chat_draft_and_mentions(
+        &self,
+        chat_id: &str,
+    ) -> (Option<String>, Vec<ChatMention>) {
+        let mut inner = self.lock();
+        let draft = inner.drafts_text().get(chat_id).cloned();
+        let mentions = inner
+            .drafts_mentions()
+            .get(chat_id)
+            .cloned()
+            .unwrap_or_default();
+        (draft, mentions)
+    }
+
+    /// The attachments kept on each chat's unsent composer draft, by chat id.
+    pub(crate) fn chat_draft_attachments_all(&self) -> HashMap<String, Vec<Attachment>> {
+        self.lock().drafts_attachments().clone()
+    }
+
+    /// Saves `attachments` for chat `chat_id`'s unsent composer draft.
     ///
     /// # Errors
     ///
     /// Returns an error when the database write fails.
-    pub(crate) fn update_state(
+    pub(crate) fn set_chat_draft_attachments(
         &self,
-        key: &str,
-        f: impl FnOnce(Option<String>) -> Option<String>,
+        chat_id: &str,
+        attachments: &[Attachment],
     ) -> Result<(), Error> {
-        let db = self.writer();
-        let now = self.state(key);
-        let Some(value) = f(now.clone()) else {
-            return Ok(());
-        };
-        if now.as_ref() == Some(&value) {
+        if self
+            .lock()
+            .drafts_attachments()
+            .get(chat_id)
+            .map_or(&[][..], Vec::as_slice)
+            == attachments
+        {
             return Ok(());
         }
-        write_state(&db, key, &value).map_err(err)?;
-        self.lock().state.insert(key.to_owned(), value);
+        let db = self.writer();
+        let mut all = {
+            let mut inner = self.lock();
+            if inner
+                .drafts_attachments()
+                .get(chat_id)
+                .map_or(&[][..], Vec::as_slice)
+                == attachments
+            {
+                return Ok(());
+            }
+            inner.drafts_attachments().clone()
+        };
+        if attachments.is_empty() {
+            all.remove(chat_id);
+        } else {
+            all.insert(chat_id.to_owned(), attachments.to_vec());
+        }
+        let raw = serde_json::to_string(&all).unwrap_or_default();
+        write_state(&db, ATTACHMENTS_KEY, &raw).map_err(err)?;
+        let mut inner = self.lock();
+        inner.state.insert(ATTACHMENTS_KEY.to_owned(), raw);
+        inner.drafts.attachments = Some(all);
         Ok(())
+    }
+
+    /// Updates chat `chat_id`'s unsent composer text and mentions in at most one transaction.
+    ///
+    /// Returns whether either changed. No-op calls return without taking the database writer lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the chat is unknown or the database write fails.
+    pub(crate) fn set_chat_draft(
+        &self,
+        chat_id: &str,
+        kept: Option<&str>,
+        mentions: &[ChatMention],
+    ) -> Result<bool, Error> {
+        {
+            let (text_changed, mentions_changed) =
+                self.lock().draft_changes(chat_id, kept, mentions)?;
+            if !text_changed && !mentions_changed {
+                return Ok(false);
+            }
+        }
+        let mut db = self.writer();
+        let (mut next_text, mut next_mentions) = {
+            let mut inner = self.lock();
+            let (text_changed, mentions_changed) = inner.draft_changes(chat_id, kept, mentions)?;
+            if !text_changed && !mentions_changed {
+                return Ok(false);
+            }
+            (
+                text_changed.then(|| inner.drafts_text().clone()),
+                mentions_changed.then(|| inner.drafts_mentions().clone()),
+            )
+        };
+        let text_raw = next_text.as_mut().map(|drafts| {
+            match kept {
+                Some(text) => {
+                    drafts.insert(chat_id.to_owned(), text.to_owned());
+                }
+                None => {
+                    drafts.remove(chat_id);
+                }
+            }
+            serde_json::to_string(drafts).unwrap_or_default()
+        });
+        let mentions_raw = next_mentions.as_mut().map(|all| {
+            if mentions.is_empty() {
+                all.remove(chat_id);
+            } else {
+                all.insert(chat_id.to_owned(), mentions.to_vec());
+            }
+            serde_json::to_string(all).unwrap_or_default()
+        });
+        match (&text_raw, &mentions_raw) {
+            (Some(text_raw), Some(mentions_raw)) => {
+                let tx = db.transaction().map_err(err)?;
+                write_state(&tx, DRAFTS_KEY, text_raw).map_err(err)?;
+                write_state(&tx, MENTIONS_KEY, mentions_raw).map_err(err)?;
+                tx.commit().map_err(err)?;
+            }
+            (Some(text_raw), None) => {
+                write_state(&db, DRAFTS_KEY, text_raw).map_err(err)?;
+            }
+            (None, Some(mentions_raw)) => {
+                write_state(&db, MENTIONS_KEY, mentions_raw).map_err(err)?;
+            }
+            (None, None) => return Ok(false),
+        }
+        let mut inner = self.lock();
+        if let (Some(drafts), Some(raw)) = (next_text, text_raw) {
+            inner.state.insert(DRAFTS_KEY.to_owned(), raw);
+            inner.drafts.text = Some(drafts);
+        }
+        if let (Some(all), Some(raw)) = (next_mentions, mentions_raw) {
+            inner.state.insert(MENTIONS_KEY.to_owned(), raw);
+            inner.drafts.mentions = Some(all);
+        }
+        Ok(true)
     }
 
     /// The keys in the app state that start with `prefix`.
@@ -115,7 +345,7 @@ impl Store {
         let db = self.writer();
         if self.lock().state.contains_key(key) {
             forget_state(&db, key).map_err(err)?;
-            self.lock().state.remove(key);
+            self.lock().remove_state_value(key);
         }
         Ok(())
     }
@@ -166,7 +396,7 @@ impl Store {
         let mut inner = self.lock();
         inner.chats.retain(|t| t.id != id);
         for key in &keys {
-            inner.state.remove(key);
+            inner.remove_state_value(key);
         }
         Ok(())
     }
@@ -192,7 +422,7 @@ impl Store {
         tx.commit().map_err(err)?;
         let mut inner = self.lock();
         for key in &keys {
-            inner.state.remove(key);
+            inner.remove_state_value(key);
         }
         inner
             .chats

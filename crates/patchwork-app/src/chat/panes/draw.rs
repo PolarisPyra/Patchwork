@@ -279,9 +279,18 @@ fn other_pane(
         let scheme = backdrop::chat_scheme(w, cx);
         let _scope = scheme.map(InScheme::enter);
         let t = *theme(cx);
-        sync_transcript(w, cx);
+        // A chat not in use holds only its last turn until the rest is read, so wait for that
+        // rather than showing the turn alone and then jumping.
+        let held = w.chat.as_ref().is_some_and(|chat| {
+            w.transcript.rows.0.as_deref() != Some(chat.id.as_str())
+                && w.outputs_loading.contains(&chat.id)
+        });
+        if !held {
+            sync_transcript(w, cx);
+        }
         w.count_reply_time(cx);
         let body = match &w.chat {
+            Some(chat) if held && !chat.messages.is_empty() => div().flex_1().into_any_element(),
             Some(chat) if !chat.messages.is_empty() => {
                 transcript(w, Some(id), chat, &t, window, cx).into_any_element()
             }

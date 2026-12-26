@@ -114,24 +114,34 @@ impl Workspace {
         opened
     }
 
-    /// Reads the tool outputs of the open chat `id` in the background, then shows them.
+    /// Reads the tool outputs of chat `id` in the background, then applies the whole chat to
+    /// whichever pane currently holds it.
     pub(crate) fn read_outputs(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.outputs_loading = Some(id.to_owned());
+        if !self.outputs_loading.insert(id.to_owned()) {
+            return;
+        }
         let (core, id) = (Arc::clone(&self.core), id.to_owned());
         let read = cx.background_spawn({
             let (core, id) = (Arc::clone(&core), id.clone());
             async move { core.read_chat_outputs(&id) }
         });
         cx.spawn(async move |this, cx| {
-            let _loaded = read.await;
+            let loaded = read.await;
             this.update(cx, |this, cx| {
-                if this.outputs_loading.as_deref() == Some(id.as_str()) {
-                    this.outputs_loading = None;
+                let removed = this.outputs_loading.remove(&id);
+                let freshest = core
+                    .chat_as_held(&id)
+                    .filter(|(_, whole)| *whole)
+                    .map(|(chat, _)| chat)
+                    .or(loaded);
+                if let Some(chat) = freshest {
+                    if this.chat.as_ref().is_some_and(|t| t.id == id) {
+                        this.chat = Some(chat);
+                    } else if let Some(slot) = this.pane_chat_mut(&id) {
+                        *slot = chat;
+                    }
                 }
-                if this.chat.as_ref().is_some_and(|t| t.id == id)
-                    && let Some((chat, _)) = core.chat_as_held(&id)
-                {
-                    this.chat = Some(chat);
+                if removed {
                     cx.notify();
                 }
             })
@@ -526,26 +536,14 @@ impl Workspace {
         let mut changed = false;
         if let Some(id) = self.chat.as_ref().map(|t| t.id.clone()) {
             let old_project = self.chat.as_ref().and_then(|chat| chat.project_id.clone());
-            // While the chat's tool outputs are read in, it is taken as it is held, so the
-            // read stays off the UI thread.
-            if self.outputs_loading.as_deref() == Some(id.as_str()) {
-                if let Some((chat, _)) = self.core.chat_as_held(&id) {
-                    changed = put(&mut self.chat, chat);
-                } else {
+            // Never read the database on the UI thread: apply a whole chat directly, and keep
+            // what is on screen while an evicted chat's full history loads in the background.
+            match self.core.chat_as_held(&id) {
+                Some((chat, true)) => changed = put(&mut self.chat, chat),
+                Some((_chat, false)) => self.read_outputs(&id, cx),
+                None => {
                     self.close_chat(cx);
                     changed = true;
-                }
-            } else {
-                match self.core.chat(&id) {
-                    Ok(chat) => changed = put(&mut self.chat, chat),
-                    // A failed read keeps the chat on screen; a deleted chat is gone from the list.
-                    Err(e) if AppState::get(cx).chats.iter().any(|t| t.id == id) => {
-                        log::warn!(chat:% = id, error:% = e; "reloading chat {{chat}}: {{error}}");
-                    }
-                    Err(_) => {
-                        self.close_chat(cx);
-                        changed = true;
-                    }
                 }
             }
             if self.chat.as_ref().and_then(|chat| chat.project_id.clone()) != old_project
@@ -557,7 +555,7 @@ impl Workspace {
                 self.sync_panel(cx);
             }
         }
-        changed |= self.reload_pane_chats();
+        changed |= self.reload_pane_chats(cx);
         self.load_worktree_marks(cx);
         changed
     }

@@ -222,16 +222,22 @@ pub fn last_active(chat: &Chat) -> u64 {
         .map_or(chat.created_at, |m| m.finished_at.unwrap_or(m.created_at))
 }
 
+/// Whether `list_chats` shows `chat_id` the chats of every project: a chat run from a chat app,
+/// where the person is away from Patchwork and asks about all of it.
+pub(crate) fn sees_every_project_for(core: &Core, chat_id: &str) -> bool {
+    core.is_dispatcher(chat_id) || !core.bound_conversations(chat_id).is_empty()
+}
+
 /// Whether `list_chats` shows `chat` the chats of every project: a chat run from a chat app,
 /// where the person is away from Patchwork and asks about all of it.
 pub(crate) fn sees_every_project(core: &Core, chat: &Chat) -> bool {
-    core.is_dispatcher(&chat.id) || !core.bound_conversations(&chat.id).is_empty()
+    sees_every_project_for(core, &chat.id)
 }
 
 /// Whether the agent of a chat with `chat_id` and `has_parent` is given the tools: a chat a person
 /// started, with them on. A dispatcher always is, having nothing else.
 pub(crate) fn offered_for(core: &Core, chat_id: &str, has_parent: bool) -> bool {
-    !has_parent && (core.is_dispatcher(chat_id) || !core.store.settings().chat_tools_off)
+    !has_parent && (core.is_dispatcher(chat_id) || !core.store.with_settings(|s| s.chat_tools_off))
 }
 
 /// Whether the agent of `chat` is given the tools: a chat a person started, with them on. A
@@ -245,14 +251,17 @@ impl Core {
     /// chat is not offered them. A dispatcher's are the capabilities instead (see
     /// `crate::core::orchestration::capabilities`).
     pub(crate) fn chat_tools(&self, chat_id: &str) -> Vec<Value> {
-        let Some(chat) = self.store.chat(chat_id) else {
+        let Some(has_parent) = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.parent.is_some())
+        else {
             return Vec::new();
         };
-        if !offered(self, &chat) {
+        if !offered_for(self, chat_id, has_parent) {
             return Vec::new();
         }
         let id = json!({"type": "string", "description": "The chat's id, from list_chats or start_chat."});
-        let list = if sees_every_project(self, &chat) {
+        let list = if sees_every_project_for(self, chat_id) {
             "List the chats in Patchwork, which are the tasks its agents run: each one's id, title, project, agent and model, whether it is replying, waiting for an answer, done or failed, what it is doing now, and the end of its latest reply. Use it for any question about what is running, what the tasks are or what is going on in a project, and pass project to keep to one project's chats. Answer from it; never look for tasks with shell commands, processes, git or log files. read_chat tells more about one chat. Only the chats in this chat's project can be messaged or waited on."
         } else {
             "List the other chats in this project, which are the tasks its agents run: each one's id, title, agent and model, whether it is replying, waiting for an answer, done or failed, what it is doing now, and the end of its latest reply. Use it for any question about what is running here; never look for tasks with shell commands, processes, git or log files. read_chat tells more about one chat."

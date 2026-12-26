@@ -101,13 +101,16 @@ impl Core {
     ///
     /// Returns an error when the chat is unknown.
     pub fn chat_granular(&self, id: &str) -> Result<Granular, Error> {
-        let chat = self.chat(id)?;
-        Ok(Granular {
-            main: AgentPick {
+        let main = self
+            .store
+            .with_chat_as_held(id, |chat| AgentPick {
                 agent: chat.agent,
-                model: chat.model,
-                effort: chat.effort,
-            },
+                model: chat.model.clone(),
+                effort: chat.effort.clone(),
+            })
+            .ok_or(super::NOT_FOUND)?;
+        Ok(Granular {
+            main,
             reserves: saved(&self.store, id),
         })
     }
@@ -120,11 +123,16 @@ impl Core {
     /// has started, or the change cannot be saved.
     pub fn set_chat_granular(&self, id: &str, mut granular: Granular) -> Result<(), Error> {
         granular.tidy();
-        let chat = self.chat(id)?;
         let Granular { main, reserves } = granular;
-        can_switch(&chat, main.agent)?;
+        let (chat_agent, chat_model, chat_effort) = self
+            .store
+            .with_chat_as_held(id, |chat| {
+                can_switch(chat, main.agent)?;
+                Ok::<_, Error>((chat.agent, chat.model.clone(), chat.effort.clone()))
+            })
+            .ok_or(super::NOT_FOUND)??;
         let same_main =
-            chat.agent == main.agent && chat.model == main.model && chat.effort == main.effort;
+            chat_agent == main.agent && chat_model == main.model && chat_effort == main.effort;
         let same_reserves = saved(&self.store, id) == reserves;
         if same_main && same_reserves {
             return Ok(());
@@ -135,7 +143,14 @@ impl Core {
             save(&self.store, id, &reserves)?;
         }
         if !same_main {
-            self.switch_agent(&chat, main.agent, main.model, main.effort)?;
+            self.switch_agent(
+                id,
+                chat_agent,
+                chat_model.as_deref(),
+                main.agent,
+                main.model,
+                main.effort,
+            )?;
         }
         // An idle agent was started with what the chat ran with before.
         self.runner.retire_idle(id);
@@ -201,18 +216,21 @@ impl Core {
         let mut failed = Vec::new();
         for id in &chats {
             // Read as each is reached: a chat may have started since the list was made.
-            let Some(chat) = self.store.chat(id) else {
+            // Release the store lock before calling `set_chat_granular`, which re-enters `Store`.
+            let Some(kept_main) = self.store.with_chat_as_held(id, |chat| {
+                let started = !chat.messages.is_empty() && !chat.context_pending;
+                (started && chat.agent != granular.main.agent).then(|| AgentPick {
+                    agent: chat.agent,
+                    model: chat.model.clone(),
+                    effort: chat.effort.clone(),
+                })
+            }) else {
                 continue;
             };
-            let mut given = granular.clone();
-            let started = !chat.messages.is_empty() && !chat.context_pending;
-            if started && chat.agent != given.main.agent {
-                given.main = AgentPick {
-                    agent: chat.agent,
-                    model: chat.model,
-                    effort: chat.effort,
-                };
-            }
+            let given = Granular {
+                main: kept_main.unwrap_or_else(|| granular.main.clone()),
+                reserves: granular.reserves.clone(),
+            };
             if let Err(e) = self.set_chat_granular(id, given) {
                 log::warn!(
                     chat = id.as_str(), error:% = e;

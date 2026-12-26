@@ -93,23 +93,25 @@ fn tell_quiet(w: &Watched) {
     if now_ms().saturating_sub(since) < quiet_ms || !w.pending.locked().is_empty() {
         return;
     }
-    let Some(chat) = w.core.store.chat(&w.chat_id) else {
-        return;
-    };
-    let Some(reply) = chat.live_reply() else {
+    let Some((message_id, created_at)) = w
+        .core
+        .store
+        .with_chat_as_held(&w.chat_id, |chat| {
+            chat.live_reply()
+                .map(|reply| (reply.id.clone(), reply.created_at))
+        })
+        .flatten()
+    else {
         return;
     };
     // A reply that started after the last output has been quiet only since it started.
-    let since = since.max(reply.created_at);
+    let since = since.max(created_at);
     if now_ms().saturating_sub(since) < quiet_ms {
         return;
     }
     w.core.emit(ChatEventEnvelope {
         chat_id: w.chat_id.clone(),
-        event: ChatEvent::Quiet {
-            message_id: reply.id.clone(),
-            since,
-        },
+        event: ChatEvent::Quiet { message_id, since },
     });
 }
 
@@ -125,14 +127,18 @@ fn stalled(w: &Watched) -> bool {
     {
         return false;
     }
-    w.core.store.chat(&w.chat_id).is_some_and(|chat| {
-        let reply = chat.live_reply();
-        reply.is_some_and(|reply| now_ms().saturating_sub(since.max(reply.created_at)) >= stall_ms)
-            && chat
+    w.core
+        .store
+        .with_chat_as_held(&w.chat_id, |chat| {
+            let reply = chat.live_reply();
+            reply.is_some_and(|reply| {
+                now_ms().saturating_sub(since.max(reply.created_at)) >= stall_ms
+            }) && chat
                 .messages
                 .iter()
                 .all(|m| m.background.iter().all(|task| !task.status.is_live()))
-    })
+        })
+        .unwrap_or(false)
 }
 
 /// Whether the agent `pid` has exited and waits to be reaped.

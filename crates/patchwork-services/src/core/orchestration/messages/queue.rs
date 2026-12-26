@@ -146,19 +146,25 @@ impl Runner {
         subagents: &[String],
     ) -> bool {
         self.background_subagents(chat_id, subagents);
-        self.with_turn(chat_id, |turn| promote(turn, message_id, session_id))
-            .unwrap_or(false)
+        let (promoted, resumed) = self
+            .with_turn(chat_id, |turn| promote(turn, message_id, session_id))
+            .unwrap_or((false, false));
+        if resumed {
+            self.notify_reply_started();
+        }
+        promoted
     }
 }
 
 /// Writes the queued message `message_id` to `turn`'s agent, as `promote_queued` does.
-fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> bool {
+/// Returns `(promoted, resumed_from_idle)`.
+fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> (bool, bool) {
     let mut queue = turn.queue.locked();
     let Some(index) = queue.iter().position(|f| f.message_id == message_id) else {
-        return false;
+        return (false, false);
     };
     if turn.cancelled.load(Ordering::SeqCst) {
-        return false;
+        return (false, false);
     }
     let follow_up = queue.remove(index);
     let turn_id = turn.native.locked().clone();
@@ -183,10 +189,10 @@ fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> bo
             turn.idle.store(false, Ordering::SeqCst);
             turn.steers.locked().push_back(follow_up);
             turn.wake.reply_due();
-            return true;
+            return (true, true);
         }
         queue.insert(index, follow_up);
-        return false;
+        return (false, false);
     }
     let line = provider::steer_input(turn.agent, prompt, session_id, turn_id.as_deref());
     // As in `steer`: during Patchwork's compaction, or when the agent is already stopping its
@@ -196,15 +202,15 @@ fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> bo
     let waits = turn.compacting.load(Ordering::SeqCst) || already_cancelling;
     if waits {
         turn.steers.locked().push_back(follow_up);
-        true
+        (true, false)
     } else if let Some(line) = line.filter(|line| write_to(&mut stdin, line)) {
         let id = follow_up.message_id.clone();
         turn.steers.locked().push_back(follow_up);
         watch_steer(turn, &id, line);
-        true
+        (true, false)
     } else {
         queue.insert(index, follow_up);
-        false
+        (false, false)
     }
 }
 
