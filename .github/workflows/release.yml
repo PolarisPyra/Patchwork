@@ -445,6 +445,7 @@ jobs:
             Cargo.lock
             CHANGELOG.md
           if-no-files-found: error
+          retention-days: 3
 
       # Prerelease notes: GitHub's generated notes for what changed since the channel's last build
       # (for preview, the newest of the last preview or Stable tag in semver order; for nightly,
@@ -499,6 +500,7 @@ jobs:
             section.md
             CHANGELOG.md
           if-no-files-found: error
+          retention-days: 3
 
   linux-app:
     needs: notes
@@ -573,6 +575,7 @@ jobs:
             target/release/patchwork
             Cargo.toml
           if-no-files-found: error
+          retention-days: 3
 
   linux-app-arm64:
     needs: notes
@@ -645,6 +648,7 @@ jobs:
             target/release/patchwork
             Cargo.toml
           if-no-files-found: error
+          retention-days: 3
 
   linux-helpers:
     needs: notes
@@ -716,6 +720,7 @@ jobs:
             target/remote/aarch64-unknown-linux-musl/release/patchwork-remote
             target/remote/x86_64-pc-windows-gnu/release/patchwork-remote.exe
           if-no-files-found: error
+          retention-days: 3
 
   linux:
     needs: [notes, linux-app, linux-helpers]
@@ -776,6 +781,7 @@ jobs:
             target/release/Patchwork_x86_64.flatpak
             target/release/Patchwork.AppDir/usr/bin/patchwork-remote-*
           if-no-files-found: error
+          retention-days: 3
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.notes.outputs.channel != ''
@@ -786,6 +792,7 @@ jobs:
             target/release/Patchwork_amd64.tar.xz
             target/release/Patchwork.AppDir/usr/bin/patchwork-remote-*
           if-no-files-found: error
+          retention-days: 3
 
   linux-arm64:
     needs: [notes, linux-app-arm64, linux-helpers]
@@ -845,6 +852,7 @@ jobs:
             target/release/Patchwork_aarch64.rpm
             target/release/Patchwork_aarch64.flatpak
           if-no-files-found: error
+          retention-days: 3
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.notes.outputs.channel != ''
@@ -854,6 +862,7 @@ jobs:
             target/release/Patchwork_aarch64.AppImage
             target/release/Patchwork_aarch64.tar.xz
           if-no-files-found: error
+          retention-days: 3
 
   # A preview or nightly: signs the desktop builds and publishes them with a signed latest.json the
   # app's update check reads. A preview is its own prerelease, tagged YY.M.N-pre.K, and the fixed
@@ -1135,6 +1144,7 @@ jobs:
             Patchwork_x64.exe
             Patchwork_x64.msi
           if-no-files-found: error
+          retention-days: 3
 
   macos:
     needs: notes
@@ -1262,6 +1272,7 @@ jobs:
             Patchwork_aarch64.dmg
             dmg/Patchwork.app/Contents/MacOS/patchwork-remote-*
           if-no-files-found: error
+          retention-days: 3
 
   android:
     needs: notes
@@ -1353,6 +1364,7 @@ jobs:
           name: release-android
           path: Patchwork_android.apk
           if-no-files-found: error
+          retention-days: 3
 
   # Publishes the release once all four platforms are built, and only then: the release stays a
   # draft until every file is on it, so latest.json, the website's links (releases/latest/download)
