@@ -7,11 +7,20 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use patchwork_client::local::core::gateway::{Pairing, Personality, Platform, PlatformSettings, Status};
+use patchwork_services::platform::now_ms;
 
+use super::paired::pairing_minutes_left;
 use crate::settings::SettingsDialog;
 
-/// How often the open pane reads the connections' status again.
-const POLL_EVERY: Duration = Duration::from_secs(1);
+/// How often the open pane reads the connections' status while a pairing code is active or a
+/// chat app is connecting.
+const POLL_ACTIVE: Duration = Duration::from_secs(1);
+
+/// How often the open pane reads the connections' status at rest.
+const POLL_IDLE: Duration = Duration::from_secs(2);
+
+/// How many poll ticks pass between rescans of the `personalities/` folder on disk.
+const PERSONALITIES_EVERY_TICKS: u64 = 10;
 
 #[derive(Default)]
 pub struct GatewayState {
@@ -27,6 +36,9 @@ pub struct GatewayState {
     pub(super) pairings: Vec<Pairing>,
     /// The pairing code and when it stops working, in epoch milliseconds.
     pub(super) code: Option<(String, u64)>,
+    /// The last rendered whole minutes left on `code`, so the countdown redraws only when it
+    /// ticks down or expires.
+    pub(super) code_minutes_left: Option<u64>,
     /// The personalities a chat app's chats can talk in, and the folder they are in.
     pub(super) personalities: Vec<Personality>,
     pub(super) personalities_dir: String,
@@ -123,42 +135,90 @@ impl SettingsDialog {
         );
     }
 
-    /// Reads the status, the pairing code and the pairings every second while the pane is
-    /// open.
+    /// Creates a new one-time pairing code and updates the displayed countdown.
+    pub(super) fn new_pairing_code(&mut self, cx: &mut Context<Self>) {
+        let code = self.core.new_pairing_code();
+        self.gateway.code_minutes_left = pairing_minutes_left(Some(&code), now_ms());
+        self.gateway.code = Some(code);
+        cx.notify();
+    }
+
+    /// Reads the status, the pairing code and the pairings while the pane is open, redrawing
+    /// only when something shown changes and rescanning the personalities folder periodically.
     pub(super) fn poll_gateway(&mut self, cx: &mut Context<Self>) {
         self.gateway.polling = true;
         let core = Arc::clone(&self.core);
         cx.spawn(async move |this, cx| {
+            let mut tick: u64 = 0;
             loop {
                 let open = this.read_with(cx, |d, _| d.section == "chat-apps");
                 if !open.unwrap_or(false) {
                     let _ = this.update(cx, |d, _| d.gateway.polling = false);
                     return;
                 }
+                let scan_personalities = tick.is_multiple_of(PERSONALITIES_EVERY_TICKS);
+                tick = tick.wrapping_add(1);
                 let core = Arc::clone(&core);
-                let (statuses, pairing, paired, personalities, dir) = cx
+                let (statuses, pairing, paired, personalities) = cx
                     .background_spawn(async move {
+                        let personalities = scan_personalities.then(|| {
+                            (
+                                core.personalities(),
+                                core.personalities_dir().to_string_lossy().into_owned(),
+                            )
+                        });
                         (
                             core.gateway_status(),
                             core.pairing_code(),
                             core.pairings(),
-                            core.personalities(),
-                            core.personalities_dir().to_string_lossy().into_owned(),
+                            personalities,
                         )
                     })
                     .await;
-                let applied = this.update(cx, |d, cx| {
-                    d.gateway.statuses = statuses.into_iter().collect();
-                    d.gateway.code = pairing;
-                    d.gateway.pairings = paired;
-                    d.gateway.personalities = personalities;
-                    d.gateway.personalities_dir = dir;
-                    cx.notify();
+                let next_delay = this.update(cx, |d, cx| {
+                    let mut changed = false;
+                    let statuses: HashMap<Platform, Status> = statuses.into_iter().collect();
+                    if d.gateway.statuses != statuses {
+                        d.gateway.statuses = statuses;
+                        changed = true;
+                    }
+                    if d.gateway.code != pairing {
+                        d.gateway.code = pairing;
+                        changed = true;
+                    }
+                    let minutes_left = pairing_minutes_left(d.gateway.code.as_ref(), now_ms());
+                    if d.gateway.code_minutes_left != minutes_left {
+                        d.gateway.code_minutes_left = minutes_left;
+                        changed = true;
+                    }
+                    if d.gateway.pairings != paired {
+                        d.gateway.pairings = paired;
+                        changed = true;
+                    }
+                    if let Some((personalities, dir)) = personalities {
+                        if d.gateway.personalities != personalities {
+                            d.gateway.personalities = personalities;
+                            changed = true;
+                        }
+                        if d.gateway.personalities_dir != dir {
+                            d.gateway.personalities_dir = dir;
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                    let active = d.gateway.code.is_some()
+                        || d.gateway
+                            .statuses
+                            .values()
+                            .any(|status| matches!(status, Status::Connecting));
+                    if active { POLL_ACTIVE } else { POLL_IDLE }
                 });
-                if applied.is_err() {
+                let Ok(delay) = next_delay else {
                     return;
-                }
-                cx.background_executor().timer(POLL_EVERY).await;
+                };
+                cx.background_executor().timer(delay).await;
             }
         })
         .detach();
