@@ -11,7 +11,7 @@ use crate::core::settings::Settings;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
 use super::db::{Database, Writer};
-use super::{Held, Inner, err, enc, stop_streaming, Store};
+use super::{DraftCache, Held, Inner, Store, enc, err, stop_streaming};
 use crate::core::system::Locked;
 
 impl Store {
@@ -87,6 +87,7 @@ impl Store {
                 folders,
                 scheduled_tasks,
                 state,
+                drafts: DraftCache::default(),
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,
                 rewrites: HashMap::new(),
