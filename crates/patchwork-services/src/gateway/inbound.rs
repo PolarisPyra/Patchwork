@@ -109,8 +109,8 @@ impl Core {
         // chat, where it can be seen.
         let chat = self.bound_chat(platform, conversation).filter(|id| {
             self.store()
-                .chat(id)
-                .is_some_and(|t| t.archived_at.is_none())
+                .with_chat_as_held(id, |t| t.archived_at.is_none())
+                .unwrap_or(false)
         });
         let text = message.text.trim();
         let command = text.starts_with('/');
@@ -220,16 +220,19 @@ impl Core {
 
     pub(super) fn waiting_approvals(&self, chat_id: &str) -> Vec<Approval> {
         let running = self.turn_running(chat_id);
-        let Some(chat) = self.store().chat(chat_id) else {
-            return Vec::new();
-        };
-        chat.messages
-            .iter()
-            .rev()
-            .flat_map(|m| m.approvals.iter())
-            .filter(|a| a.status == ApprovalStatus::Pending && !a.auto && (running || a.by_message))
-            .cloned()
-            .collect()
+        self.store()
+            .with_chat_as_held(chat_id, |chat| {
+                chat.messages
+                    .iter()
+                    .rev()
+                    .flat_map(|m| m.approvals.iter())
+                    .filter(|a| {
+                        a.status == ApprovalStatus::Pending && !a.auto && (running || a.by_message)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(super) fn answer(
@@ -317,7 +320,10 @@ impl Core {
         chat_id: &str,
         approval: &Approval,
     ) {
-        let project = self.store().chat(chat_id).and_then(|t| t.project_id);
+        let project = self
+            .store()
+            .with_chat_as_held(chat_id, |t| t.project_id.clone())
+            .flatten();
         let name = project.as_ref().map_or_else(
             || "Chats".to_string(),
             |id| {
@@ -397,8 +403,8 @@ impl Core {
             && self.is_dispatcher(&id)
             && self
                 .store()
-                .chat(&id)
-                .is_some_and(|t| t.access_mode != access)
+                .with_chat_as_held(&id, |t| t.access_mode != access)
+                .unwrap_or(false)
             && let Err(error) = self.chats().set_access_mode(&id, access)
         {
             log::warn!(error:% = error; "could not set a chat's access: {{error}}");

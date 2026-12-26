@@ -243,7 +243,10 @@ impl Core {
             chat_id,
             "Wait for the task and its background commands to finish before merging it",
         )?;
-        let title = self.chat(chat_id)?.title;
+        let title = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.title.clone())
+            .ok_or(crate::core::chats::NOT_FOUND)?;
         let top = self.verify(chat_id, &worktree)?;
         let _merging = merge_lock(&top, waiting)?;
         // Git would refuse to merge anyway, and undoing that refusal would undo the user's own.
@@ -339,7 +342,10 @@ impl Core {
             chat_id,
             "Wait for the task and its background commands to finish before updating it",
         )?;
-        let title = self.chat(chat_id)?.title;
+        let title = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.title.clone())
+            .ok_or(crate::core::chats::NOT_FOUND)?;
         let top = self.verify(chat_id, &worktree)?;
         if in_progress(&worktree.top) {
             return Err(

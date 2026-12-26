@@ -62,14 +62,18 @@ impl Core {
     ///
     /// Returns an error when the chat's changes cannot be saved to the database.
     pub fn set_chat_role(&self, id: &str, role: Option<String>) -> Result<(), Error> {
-        let mut changed = false;
-        self.store.update_chat(id, |t| {
-            if t.role != role {
-                t.role.clone_from(&role);
-                t.role_pending = true;
-                changed = true;
-            }
-        })?;
+        let changed = self
+            .store
+            .try_update_chat_metadata(id, |t| {
+                if t.role == role {
+                    false
+                } else {
+                    t.role.clone_from(&role);
+                    t.role_pending = true;
+                    true
+                }
+            })?
+            .unwrap_or(false);
         if changed {
             self.emit(ChatEventEnvelope {
                 chat_id: id.into(),
@@ -158,23 +162,26 @@ impl Core {
     pub(crate) fn told_role(&self, chat_id: &str, switched: Option<String>) {
         let pending = self
             .store
-            .with_chats(|chats| chats.iter().any(|t| t.id == chat_id && t.role_pending));
+            .with_chat_as_held(chat_id, |t| t.role_pending)
+            .unwrap_or(false);
         if !pending && switched.is_none() {
             return;
         }
-        let saved = self.store.update_chat(chat_id, |t| {
+        let saved = self.store.try_update_chat_metadata(chat_id, |t| {
             t.role_pending = false;
             if let Some(role) = &switched {
                 t.role = Some(role.clone());
             }
         });
-        if let Err(e) = saved {
-            log::warn!(error:% = e; "failed to save the chat's agent: {{error}}");
-        } else if switched.is_some() {
-            self.emit(ChatEventEnvelope {
-                chat_id: chat_id.into(),
-                event: ChatEvent::RoleChanged { role: switched },
-            });
+        match saved {
+            Err(e) => log::warn!(error:% = e; "failed to save the chat's agent: {{error}}"),
+            Ok(Some(())) if switched.is_some() => {
+                self.emit(ChatEventEnvelope {
+                    chat_id: chat_id.into(),
+                    event: ChatEvent::RoleChanged { role: switched },
+                });
+            }
+            Ok(_) => {}
         }
     }
 }

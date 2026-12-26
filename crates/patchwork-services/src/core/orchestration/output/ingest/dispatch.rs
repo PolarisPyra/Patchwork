@@ -188,21 +188,25 @@ impl Reading {
             Parsed::SteerRejected(message) => self.steer_rejected(&message),
             Parsed::SessionId(id) => self.session_started(id),
             Parsed::GoalReviewRequested(id) => {
-                let chat = self.turn.core.store.chat(&self.turn.chat_id);
-                let mut goal = chat
-                    .as_ref()
-                    .and_then(|chat| chat.goal.clone())
-                    .filter(|goal| {
-                        goal.status == crate::core::chats::GoalStatus::Active
-                            && !self.turn.cancelled.load(Ordering::SeqCst)
-                            && self.stream_error.is_none()
-                            && !chat
-                                .as_ref()
-                                .is_some_and(super::super::super::goal::has_pending_question)
-                    });
-                let last_user = chat
-                    .as_ref()
-                    .and_then(super::super::super::goal::last_user_message);
+                let (goal, pending_question, last_user, has_queued) = self
+                    .turn
+                    .core
+                    .store
+                    .with_chat_as_held(&self.turn.chat_id, |chat| {
+                        (
+                            chat.goal.clone(),
+                            super::super::super::goal::has_pending_question(chat),
+                            super::super::super::goal::last_user_message(chat),
+                            chat.messages.iter().any(|message| message.queued),
+                        )
+                    })
+                    .unwrap_or((None, false, None, false));
+                let mut goal = goal.filter(|goal| {
+                    goal.status == crate::core::chats::GoalStatus::Active
+                        && !self.turn.cancelled.load(Ordering::SeqCst)
+                        && self.stream_error.is_none()
+                        && !pending_question
+                });
                 self.goal_review = None;
                 if !self.children.is_empty() {
                     self.goal_review = goal.take().map(|goal| {
@@ -217,11 +221,7 @@ impl Reading {
                         )
                     });
                 }
-                if self.goal_review.is_none()
-                    && chat
-                        .as_ref()
-                        .is_some_and(|chat| chat.messages.iter().any(|message| message.queued))
-                {
+                if self.goal_review.is_none() && has_queued {
                     self.goal_review = goal.take().map(|goal| {
                         (
                             goal,
@@ -279,8 +279,8 @@ impl Reading {
                         .turn
                         .core
                         .store
-                        .chat(&self.turn.chat_id)
-                        .and_then(|chat| chat.goal);
+                        .with_chat_as_held(&self.turn.chat_id, |chat| chat.goal.clone())
+                        .flatten();
                     let wrote = if super::super::super::goal::native_keeps_up(&self.turn)
                         && current
                             .as_ref()
@@ -601,7 +601,9 @@ impl Reading {
     /// The agent named its session, which later turns resume.
     fn session_started(&mut self, id: String) {
         let store = &self.turn.core.store;
-        if let Err(e) = store.update_chat(&self.turn.chat_id, |t| t.session_id = Some(id.clone())) {
+        if let Err(e) =
+            store.try_update_chat_metadata(&self.turn.chat_id, |t| t.session_id = Some(id.clone()))
+        {
             log::warn!(error:% = e; "failed to save session id: {{error}}");
         }
         // The session has gone on from an undo's or a fork's point, and a later

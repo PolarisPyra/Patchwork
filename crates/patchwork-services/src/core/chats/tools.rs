@@ -228,10 +228,16 @@ pub(crate) fn sees_every_project(core: &Core, chat: &Chat) -> bool {
     core.is_dispatcher(&chat.id) || !core.bound_conversations(&chat.id).is_empty()
 }
 
+/// Whether the agent of a chat with `chat_id` and `has_parent` is given the tools: a chat a person
+/// started, with them on. A dispatcher always is, having nothing else.
+pub(crate) fn offered_for(core: &Core, chat_id: &str, has_parent: bool) -> bool {
+    !has_parent && (core.is_dispatcher(chat_id) || !core.store.settings().chat_tools_off)
+}
+
 /// Whether the agent of `chat` is given the tools: a chat a person started, with them on. A
 /// dispatcher always is, having nothing else.
 pub(crate) fn offered(core: &Core, chat: &Chat) -> bool {
-    chat.parent.is_none() && (core.is_dispatcher(&chat.id) || !core.store.settings().chat_tools_off)
+    offered_for(core, &chat.id, chat.parent.is_some())
 }
 
 impl Core {

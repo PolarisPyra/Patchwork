@@ -242,7 +242,9 @@ pub(super) fn finish_within(
 
 /// The project a chat belongs to, or None for a chat without one.
 fn project_of(core: &Core, chat_id: &str) -> Option<String> {
-    core.store.chat(chat_id)?.project_id
+    core.store
+        .with_chat_as_held(chat_id, |chat| chat.project_id.clone())
+        .flatten()
 }
 
 /// Whether a reply's turn is one to check: it finished, and it changed files.
@@ -255,18 +257,32 @@ pub(crate) fn worth_checking(
     if status != MessageStatus::Complete {
         return false;
     }
-    let Some(chat) = store.chat(chat_id) else {
-        return false;
-    };
     // A subagent's own transcript is not a reply the person reads on its own, and its work is
     // part of the turn that started it: that turn checks, once.
-    if chat.project_id.is_none() || chat.parent.is_some() {
-        return false;
+    let checked = store.with_chat_as_held(chat_id, |chat| {
+        if chat.project_id.is_none() || chat.parent.is_some() {
+            return Some(false);
+        }
+        chat.messages
+            .iter()
+            .find(|m| m.id == message_id)
+            .map(|m| !m.files.is_empty())
+    });
+    match checked {
+        None => false,
+        Some(Some(worth)) => worth,
+        Some(None) => store
+            .with_chat(chat_id, |chat| {
+                if chat.project_id.is_none() || chat.parent.is_some() {
+                    return false;
+                }
+                chat.messages
+                    .iter()
+                    .find(|m| m.id == message_id)
+                    .is_some_and(|m| !m.files.is_empty())
+            })
+            .unwrap_or(false),
     }
-    chat.messages
-        .iter()
-        .find(|m| m.id == message_id)
-        .is_some_and(|m| !m.files.is_empty())
 }
 
 /// A time limit in words: "5 minutes", "300 milliseconds".
