@@ -43,6 +43,7 @@ impl Core {
     }
 
     pub(crate) fn follow_skills(self: &Arc<Self>) {
+        skills::invalidate_cache();
         let settings = self.store.settings();
         let mut current = self.follow_watch.locked();
         *current = None;
@@ -78,6 +79,7 @@ impl Core {
         self: &Arc<Self>,
         on_change: impl Fn(Vec<skills::Skill>) + Send + 'static,
     ) -> Result<(), Error> {
+        skills::invalidate_cache();
         let mut current = self.skills_watch.locked();
         *current = None;
         // The watcher lives in the core, so it holds the core weakly.
@@ -181,10 +183,11 @@ impl Core {
         {
             core.share_with_clis();
         }
-        if old.skills_dir != new.skills_dir
-            && let Some(core) = &core
-        {
-            core.follow_skills();
+        if old.skills_dir != new.skills_dir {
+            skills::invalidate_cache();
+            if let Some(core) = &core {
+                core.follow_skills();
+            }
         }
         // Keeping or dropping the key that opens a vault that never locks waits on the keychain.
         if old.vault.timeout != new.vault.timeout {

@@ -14,7 +14,7 @@ use crate::core::events::ChatEvent;
 use crate::core::Core;
 use crate::core::permissions::{self, Decision, RuleRef, Target};
 use crate::core::provider;
-use crate::core::chats::{AccessMode, ApprovalStatus, Chat, Question};
+use crate::core::chats::{AccessMode, ApprovalStatus, Question};
 
 /// The user's answer to an approval request: whether it was allowed, any answers to questions,
 /// and the rule the user saved with it.
@@ -33,14 +33,14 @@ pub(in crate::core::orchestration) fn decide(
     root: &str,
     target: &Target,
 ) -> Option<Decision> {
-    let chat = core.store.chat(chat_id);
+    let (project_id, attachments) = chat_scope(core, chat_id);
     let settings = core.store.settings();
     permissions::decide(
         &settings.permissions,
-        chat.as_ref().and_then(|t| t.project_id.as_deref()),
+        project_id.as_deref(),
         std::path::Path::new(root),
         target,
-        &readable(chat.as_ref(), &settings),
+        &readable(attachments, &settings),
     )
 }
 
@@ -53,31 +53,42 @@ pub(in crate::core::orchestration) fn unasked(
     target: &Target,
     asks: bool,
 ) -> permissions::Unasked {
-    let chat = core.store.chat(chat_id);
+    let (project_id, attachments) = chat_scope(core, chat_id);
     let settings = core.store.settings();
     permissions::unasked(
         &settings.permissions,
-        chat.as_ref().and_then(|t| t.project_id.as_deref()),
+        project_id.as_deref(),
         std::path::Path::new(root),
         target,
-        &readable(chat.as_ref(), &settings),
+        &readable(attachments, &settings),
         asks,
     )
 }
 
-/// The folders chat `chat_id`'s agent reads without asking: the skills and every file and
-/// folder the user attached in the chat.
+/// The project id and attached file/folder paths of `chat_id`, borrowed from the store without
+/// cloning the chat. The store lock is released before any permission check or skill lookup.
+fn chat_scope(core: &Core, chat_id: &str) -> (Option<String>, Vec<std::path::PathBuf>) {
+    core.store
+        .with_chat(chat_id, |chat| {
+            let attachments = chat
+                .messages
+                .iter()
+                .flat_map(|m| &m.attachments)
+                .map(|a| std::path::PathBuf::from(&a.path))
+                .collect();
+            (chat.project_id.clone(), attachments)
+        })
+        .unwrap_or_default()
+}
+
+/// The folders a chat's agent reads without asking: the skills and every file and folder the user
+/// attached in the chat.
 fn readable(
-    chat: Option<&Chat>,
+    attachments: Vec<std::path::PathBuf>,
     settings: &crate::core::settings::Settings,
 ) -> Vec<std::path::PathBuf> {
     let mut folders = crate::core::extensions::skills::folders(settings);
-    folders.extend(
-        chat.iter()
-            .flat_map(|t| &t.messages)
-            .flat_map(|m| &m.attachments)
-            .map(|a| std::path::PathBuf::from(&a.path)),
-    );
+    folders.extend(attachments);
     folders
 }
 
@@ -395,15 +406,19 @@ fn answer_in_new_turn(
         answers,
         rule,
     } = decision;
-    let Some((message_id, questions)) = core.store.chat(chat_id).and_then(|chat| {
-        chat.messages.iter().find_map(|message| {
-            let approval = message
-                .approvals
-                .iter()
-                .find(|a| a.id == approval_id && a.status == ApprovalStatus::Pending)?;
-            Some((message.id.clone(), approval.questions.clone()))
+    let Some((message_id, questions)) = core
+        .store
+        .with_chat(chat_id, |chat| {
+            chat.messages.iter().find_map(|message| {
+                let approval = message
+                    .approvals
+                    .iter()
+                    .find(|a| a.id == approval_id && a.status == ApprovalStatus::Pending)?;
+                Some((message.id.clone(), approval.questions.clone()))
+            })
         })
-    }) else {
+        .flatten()
+    else {
         runner.release_recent_resolve(approval_id);
         return Err("This request was already answered".into());
     };
