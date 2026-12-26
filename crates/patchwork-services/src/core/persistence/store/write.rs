@@ -120,7 +120,7 @@ impl Store {
             .map_err(err)?;
         tx.commit().map_err(err)?;
         let mut inner = self.lock();
-        inner.state.insert(key, signature.to_owned());
+        inner.set_state_value(key, signature.to_owned());
         inner.chats[index].goal = None;
         Ok(true)
     }
@@ -187,9 +187,9 @@ impl Store {
         inner.chats[index].replace(next);
         if let Some(key) = key {
             match state {
-                Some(value) => inner.state.insert(key.to_owned(), value),
-                None => inner.state.remove(key),
-            };
+                Some(value) => inner.set_state_value(key.to_owned(), value),
+                None => inner.remove_state_value(key),
+            }
         }
         Ok(())
     }

@@ -29,6 +29,7 @@ use crate::core::chats::{Chat, Message, ToolCall};
 use crate::core::system::Locked;
 
 pub(super) use codec::{dec, decode_list, enc, err, from_json, json};
+use state::DraftCache;
 pub(super) use state::{forget_state, write_state};
 pub(crate) use open::DB_FILE;
 
@@ -55,6 +56,8 @@ pub(super) struct Inner {
     pub(super) scheduled_tasks: Vec<Task>,
     /// The `app_state` table, but for the settings of chats, which are in their `Chat`.
     state: BTreeMap<String, String>,
+    /// Parsed composer draft maps cached from `state`, invalidated on raw state writes.
+    drafts: DraftCache,
     /// Messages changed in memory and not yet written, by chat and message id, with when each
     /// was first left unwritten.
     unwritten: HashMap<(String, String), Instant>,
