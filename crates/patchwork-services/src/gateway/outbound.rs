@@ -24,6 +24,9 @@ const REPLY_EVERY: Duration = Duration::from_millis(1500);
 /// How often a working chat shows typing at most.
 const TYPING_EVERY: Duration = Duration::from_secs(5);
 
+/// How often `forward` re-checks whether the user went away during a burst of streaming deltas.
+const AWAY_CHECK_EVERY: Duration = Duration::from_secs(1);
+
 /// The most characters of a tool's summary or a request's detail a chat app is shown.
 const DETAIL_LIMIT: usize = 1500;
 
@@ -47,12 +50,28 @@ pub(crate) struct Progress {
 pub(super) fn forward(core: &Weak<Core>, events: &Receiver<Out>) {
     let mut working: HashMap<String, Progress> = HashMap::new();
     let mut was_away = false;
+    let mut last_away_check: Option<Instant> = None;
+    let check_away = |core: &Arc<Core>, was_away: &mut bool, last_check: &mut Option<Instant>| {
+        let away_now = core.away();
+        if away_now && !*was_away {
+            core.flush_pending_approvals(None);
+        }
+        *was_away = away_now;
+        *last_check = Some(Instant::now());
+    };
     loop {
         match events.recv_timeout(Duration::from_secs(15)) {
             Ok(out) => {
                 let Some(core) = core.upgrade() else {
                     return;
                 };
+                let streaming_delta = matches!(
+                    &out,
+                    Out::Event(ChatEventEnvelope {
+                        event: ChatEvent::TextDelta { .. } | ChatEvent::Thinking { .. },
+                        ..
+                    })
+                );
                 match out {
                     Out::Event(event) => core.send_out(event, &mut working),
                     Out::Sent {
@@ -66,21 +85,17 @@ pub(super) fn forward(core: &Weak<Core>, events: &Receiver<Out>) {
                         core.show_sent(&chat_id, &message, from.as_ref());
                     }
                 }
-                let away_now = core.away();
-                if away_now && !was_away {
-                    core.flush_pending_approvals(None);
+                if !streaming_delta
+                    || last_away_check.is_none_or(|at| at.elapsed() >= AWAY_CHECK_EVERY)
+                {
+                    check_away(&core, &mut was_away, &mut last_away_check);
                 }
-                was_away = away_now;
             }
             Err(RecvTimeoutError::Timeout) => {
                 let Some(core) = core.upgrade() else {
                     return;
                 };
-                let away_now = core.away();
-                if away_now && !was_away {
-                    core.flush_pending_approvals(None);
-                }
-                was_away = away_now;
+                check_away(&core, &mut was_away, &mut last_away_check);
             }
             Err(RecvTimeoutError::Disconnected) => return,
         }
