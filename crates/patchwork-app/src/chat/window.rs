@@ -26,6 +26,7 @@ use crate::chat::backdrop::Backgrounds;
 use crate::chat::panes::{Layout, Node, PaneId};
 use crate::chat::top_right::subagent_list::Lineage;
 use crate::chat::transcript::view_state::TranscriptView;
+use crate::chat::worktree_marks::WorktreeMarksKey;
 
 /// What a running reply's head line adds about it until the reply's next output.
 #[derive(Debug)]
@@ -100,7 +101,7 @@ pub struct ChatUi {
     /// What each task's worktree needs from the user, as the sidebar marks it.
     pub worktree_marks: HashMap<String, WorktreeMark>,
     /// The tasks as they were when the marks were last read, so a change reads them again.
-    pub worktree_marks_key: Option<u64>,
+    pub worktree_marks_key: Option<WorktreeMarksKey>,
     /// A redraw is due in a second, for the elapsed times on screen.
     pub ticking: bool,
     pub chat_drafts: ChatDrafts,
