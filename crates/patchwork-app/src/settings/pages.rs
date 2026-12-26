@@ -45,7 +45,7 @@ pub(super) const PAGES: &[Page] = &[
             "Show thoughts",
             "Click answers twice to send",
             "Enter steers a running reply",
-            "Granular chats",
+            "Orchestration",
             "Agents can start and message chats",
             "Tool step limit",
             "Token limit per turn",

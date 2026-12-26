@@ -93,7 +93,7 @@ impl Workspace {
                 }
                 let mut settings = Vec::new();
                 let defaults_label = if state.settings.granular_chats {
-                    "Granular settings…"
+                    "Orchestration…"
                 } else {
                     "Project defaults…"
                 };
@@ -213,7 +213,7 @@ impl Workspace {
         }
         let mut more = Vec::new();
         if state.settings.granular_chats {
-            more.push(item("Granular settings…", IconName::Gauge, Act::Granular));
+            more.push(item("Orchestration…", IconName::Gauge, Act::Granular));
         }
         more.extend(self.chat_app_items(id, cx));
         let export = vec![

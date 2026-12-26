@@ -201,12 +201,12 @@ impl GranularDialog {
                     main: default_pick(&settings, None),
                     reserves: Reserves::default(),
                 });
-                (
-                    format!("Default {} settings", project.name),
-                    value,
-                    false,
-                    Some(id.clone()),
-                )
+                let title = if settings.granular_chats {
+                    format!("{} orchestration", project.name)
+                } else {
+                    format!("Default {} settings", project.name)
+                };
+                (title, value, false, Some(id.clone()))
             }
         };
         let default = default_for

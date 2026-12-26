@@ -92,7 +92,7 @@ const FLAGS: [Flag; 9] = [
     ),
     (
         "granular-chats",
-        "Granular chats",
+        "Orchestration",
         |s| s.granular_chats,
         |s, on| s.granular_chats = on,
     ),
