@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
+
+use regex::{Regex, RegexBuilder};
 
 use crate::platform::now_ms;
 use crate::providers::core::AgentKind;
@@ -209,11 +211,14 @@ impl DebugLog {
     /// below that only when it may report an error. The chat's log takes it the same way at its
     /// own level. Copies the line only when it is logged.
     pub fn line(&self, event: &'static str, source: &Source, line: &str) {
-        if let Some((level, data)) = line_record(|level| self.logs(level), line) {
+        let mut error_hint = None;
+        let mut has_error = || *error_hint.get_or_insert_with(|| may_report_error(line));
+        if let Some((level, data)) = line_record(|level| self.logs(level), line, &mut has_error) {
             self.send(level, event, source, data);
         }
         if source.chat.is_some()
-            && let Some((level, data)) = line_record(|level| CHAT_LOG.logs(level), line)
+            && let Some((level, data)) =
+                line_record(|level| CHAT_LOG.logs(level), line, &mut has_error)
         {
             CHAT_LOG.write(level, event, source, data);
         }
@@ -221,22 +226,45 @@ impl DebugLog {
 }
 
 /// How a log at the levels `logs` accepts records an agent's line, if at all.
-fn line_record(logs: impl Fn(LogLevel) -> bool, line: &str) -> Option<(LogLevel, Data)> {
+fn line_record(
+    logs: impl Fn(LogLevel) -> bool,
+    line: &str,
+    has_error: &mut impl FnMut() -> bool,
+) -> Option<(LogLevel, Data)> {
     if logs(LogLevel::Trace) {
         Some((LogLevel::Trace, Data::Line(line.into())))
     } else if logs(LogLevel::Debug) {
         Some((LogLevel::Debug, Data::Outline(line.into())))
-    } else if logs(LogLevel::Error) && may_report_error(line) {
+    } else if logs(LogLevel::Error) && has_error() {
         Some((LogLevel::Error, Data::Outline(line.into())))
     } else {
         None
     }
 }
 
+fn contains_ascii_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// ASCII case-insensitive matcher for `"error"` or `"fail"`.
+static ERROR_HINT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    RegexBuilder::new("error|fail")
+        .case_insensitive(true)
+        .unicode(false)
+        .build()
+        .ok()
+});
+
 /// A quick check before a line is sent to be logged at Error; the writer checks it properly.
-pub(super) fn may_report_error(line: &str) -> bool {
-    let line = line.to_ascii_lowercase();
-    line.contains("error") || line.contains("fail")
+#[must_use]
+pub fn may_report_error(line: &str) -> bool {
+    if let Some(re) = ERROR_HINT.as_ref() {
+        return re.is_match(line);
+    }
+    let bytes = line.as_bytes();
+    contains_ascii_ignore_case(bytes, b"error") || contains_ascii_ignore_case(bytes, b"fail")
 }
 
 fn write_record(dir: &Path, files: &mut HashMap<&'static str, LogFile>, record: Record) {

@@ -8,7 +8,7 @@ use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
 /// Strings in logged JSON longer than this are cut to it.
-const MAX_STRING_CHARS: usize = 300;
+pub(super) const MAX_STRING_CHARS: usize = 300;
 
 /// Text that is not JSON is cut to this.
 pub(super) const MAX_TEXT_CHARS: usize = 4000;
@@ -38,11 +38,32 @@ pub(super) fn scrub(json: &mut Json, secret: bool) {
 /// `apiKey`, `x-api-key`, `access_token`, `AWS_SECRET_ACCESS_KEY`, `DB_PASSWD`, `GITHUB_PAT`,
 /// `headers` and the like: the words the text pattern in [`SECRETS`] looks for, anywhere in the
 /// key, and a key that ends in `key` or `pat`.
-fn is_secret(key: &str) -> bool {
-    let key: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
-    let key = key.to_ascii_lowercase();
-    SECRET_WORDS.iter().any(|word| key.contains(word))
-        || ["key", "pat"].iter().any(|end| key.ends_with(end))
+pub(super) fn is_secret(key: &str) -> bool {
+    let mut stack = [0u8; 64];
+    let mut heap = Vec::new();
+    let mut len = 0;
+    for b in key.bytes().filter(u8::is_ascii_alphanumeric) {
+        let lower = b.to_ascii_lowercase();
+        if heap.is_empty() && len < stack.len() {
+            stack[len] = lower;
+            len += 1;
+        } else {
+            if heap.is_empty() {
+                heap.extend_from_slice(&stack[..len]);
+            }
+            heap.push(lower);
+        }
+    }
+    let bytes = if heap.is_empty() {
+        &stack[..len]
+    } else {
+        &heap
+    };
+    SECRET_WORDS
+        .iter()
+        .any(|word| bytes.windows(word.len()).any(|w| w == word.as_bytes()))
+        || bytes.ends_with(b"key")
+        || bytes.ends_with(b"pat")
 }
 
 /// The words that make a field's value a secret.

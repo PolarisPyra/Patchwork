@@ -15,7 +15,7 @@ use super::idle::go_idle;
 use super::unprompted::{Lines, Next, Unprompted};
 use crate::core::chats::{Goal, GoalStatus, MessageStatus};
 use crate::core::events::ChatEvent;
-use crate::core::logging::{AGENT_LOG, Data, Source};
+use crate::core::logging::{AGENT_LOG, CHAT_LOG, Data, Source, may_report_error};
 use crate::core::orchestration::output::stream::{Unsaved, publish};
 use crate::core::orchestration::output::usage::Request;
 use crate::core::orchestration::tasks::background::Background;
@@ -77,6 +77,51 @@ pub(super) fn close_steered_segment(turn: &Turn, segments: &[String], completed:
         });
     }
     *completed = segments.len();
+}
+
+/// What kind of streaming text or reasoning delta a parsed output line is, if any.
+fn stream_delta_kind(value: &Value) -> Option<&'static str> {
+    match value["type"].as_str() {
+        Some("api.text") => return Some("api.text"),
+        Some("api.reasoning") => return Some("api.reasoning"),
+        Some("session.text.delta") => return Some("session.text.delta"),
+        Some("session.reasoning.delta") => return Some("session.reasoning.delta"),
+        Some("stream_event") if value["event"]["type"].as_str() == Some("content_block_delta") => {
+            return Some(match value["event"]["delta"]["type"].as_str() {
+                Some("text_delta") => "text_delta",
+                Some("thinking_delta") => "thinking_delta",
+                Some("input_json_delta") => "input_json_delta",
+                Some("signature_delta") => "signature_delta",
+                _ => "content_block_delta",
+            });
+        }
+        _ => {}
+    }
+    if value.get("id").is_none() {
+        match value["method"].as_str() {
+            Some("item/agentMessage/delta") => return Some("item/agentMessage/delta"),
+            Some("item/reasoning/summaryTextDelta") => {
+                return Some("item/reasoning/summaryTextDelta");
+            }
+            Some("item/reasoning/textDelta") => return Some("item/reasoning/textDelta"),
+            Some("session/update") => {
+                return match value["params"]["update"]["sessionUpdate"].as_str() {
+                    Some("agent_message_chunk") => Some("agent_message_chunk"),
+                    Some("agent_thought_chunk") => Some("agent_thought_chunk"),
+                    _ => None,
+                };
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A run of consecutive streaming deltas of one kind summarized below Trace.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DeltaBurst {
+    kind: &'static str,
+    suppressed: usize,
 }
 
 /// Whether the agent has listed its slash commands yet, with the line waiting until it has.
@@ -149,6 +194,8 @@ pub(super) struct Reading {
     /// Kinds of output the parser had no use for, logged once each per turn, so a CLI that
     /// changes how it reports something shows up in the agent log.
     pub(super) logged_kinds: HashSet<String>,
+    /// Consecutive streaming deltas summarized below Trace.
+    pub(super) delta_burst: Option<DeltaBurst>,
     pub(super) unprompted: Unprompted,
 }
 
@@ -189,6 +236,7 @@ impl Reading {
             open_calls: HashSet::new(),
             call_ended: false,
             logged_kinds: HashSet::new(),
+            delta_burst: None,
             unprompted: Unprompted::No,
         }
     }
@@ -201,6 +249,7 @@ impl Reading {
 
     /// Completes the replies not yet completed and leaves the agent idle.
     pub(super) fn idle(&mut self, stopped: bool, error: Option<&str>) {
+        self.flush_deltas();
         go_idle(
             &self.turn,
             &self.segments,
@@ -213,9 +262,36 @@ impl Reading {
 
     /// Starts the next reply of the turn, with no text in it yet.
     pub(super) fn start_segment(&mut self) {
+        self.flush_deltas();
         self.turn.next_segment(&mut self.unsaved);
         self.segments.push(self.turn.message_id.clone());
         (self.has_text, self.last_was_text) = (false, false);
+    }
+
+    /// Writes a summary of any suppressed streaming deltas so Debug logs still show the burst.
+    pub(super) fn flush_deltas(&mut self) {
+        let Some(burst) = self.delta_burst.take() else {
+            return;
+        };
+        if burst.suppressed == 0
+            || !(AGENT_LOG.logs(LogLevel::Debug) || CHAT_LOG.logs(LogLevel::Debug))
+        {
+            return;
+        }
+        let noun = if burst.suppressed == 1 {
+            "delta"
+        } else {
+            "deltas"
+        };
+        AGENT_LOG.write(
+            LogLevel::Debug,
+            "out",
+            &self.source(),
+            Data::Text(format!(
+                "<{} more stream {noun} ({})>",
+                burst.suppressed, burst.kind
+            )),
+        );
     }
 
     /// Handles what comes next from the agent; false once its output has closed.
@@ -317,10 +393,8 @@ impl Reading {
         let Some(line) = line else {
             return Some(Value::Null);
         };
-        if AGENT_LOG.logs(LogLevel::Error) {
-            AGENT_LOG.line("out", &self.source(), line);
-        }
         let value = serde_json::from_str::<Value>(line).ok();
+        self.log_output(line, value.as_ref());
         if value.is_none() && self.logged_kinds.insert("unparsed".into()) {
             AGENT_LOG.write(
                 LogLevel::Warning,
@@ -332,9 +406,46 @@ impl Reading {
         value
     }
 
+    /// Logs an output line from the agent, summarizing streaming delta bursts below Trace.
+    fn log_output(&mut self, line: &str, value: Option<&Value>) {
+        if !(AGENT_LOG.logs(LogLevel::Error) || CHAT_LOG.logs(LogLevel::Error)) {
+            self.delta_burst = None;
+            return;
+        }
+        let trace = AGENT_LOG.logs(LogLevel::Trace) || CHAT_LOG.logs(LogLevel::Trace);
+        let debug = trace || AGENT_LOG.logs(LogLevel::Debug) || CHAT_LOG.logs(LogLevel::Debug);
+        if !trace && let Some(kind) = value.and_then(stream_delta_kind) {
+            if !may_report_error(line) {
+                if let Some(burst) = &mut self.delta_burst
+                    && burst.kind == kind
+                {
+                    burst.suppressed += 1;
+                    return;
+                }
+                self.flush_deltas();
+                self.delta_burst = Some(DeltaBurst {
+                    kind,
+                    suppressed: 0,
+                });
+                if debug {
+                    AGENT_LOG.line("out", &self.source(), line);
+                }
+                return;
+            }
+            self.flush_deltas();
+            AGENT_LOG.line("out", &self.source(), line);
+            return;
+        }
+        self.flush_deltas();
+        if debug || may_report_error(line) {
+            AGENT_LOG.line("out", &self.source(), line);
+        }
+    }
+
     /// The agent stopped working by itself, so the reply it started ends. A message sent meanwhile
     /// that it has yet to answer keeps the reply open for that answer.
     fn went_quiet(&mut self) {
+        self.flush_deltas();
         if self.turn.steers.locked().is_empty() {
             // Before the reply ends, so the messages it sends on find the agent idle.
             self.unprompted.set(Unprompted::No, &self.turn.alone);
