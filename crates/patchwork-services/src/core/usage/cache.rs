@@ -166,6 +166,9 @@ impl UsageCache {
             self.invalidate(kind);
             match kind {
                 AgentKind::Claude => claude::forget_plan(),
+                AgentKind::Codex => {
+                    crate::core::provider::invalidate_models(Some(AgentKind::Codex));
+                }
                 AgentKind::Antigravity => antigravity::forget_sign_in(),
                 _ => {}
             }

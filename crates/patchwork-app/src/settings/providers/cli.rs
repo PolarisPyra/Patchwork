@@ -271,7 +271,10 @@ pub fn render(
             .disabled(busy)
             .label("Read again")
             .when(!busy, |b| {
-                b.on_click(cx.listener(|d, _, _, cx| d.read_details(cx)))
+                b.on_click(cx.listener(move |d, _, _, cx| {
+                    patchwork_client::local::core::provider::invalidate_models(Some(kind));
+                    d.read_details(cx);
+                }))
             })
     };
 

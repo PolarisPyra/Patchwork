@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::core::accounts::ClaudeAccount;
 use crate::platform::Locked;
@@ -99,35 +99,139 @@ fn version_text(kind: AgentKind) -> Option<String> {
     version_output(&bin, || probe(kind, &["--version"]))
 }
 
+/// How long a slow CLI model listing is reused before asking the CLI again.
+const MODEL_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Shorter TTL when the CLI returned only the default entry, so signing in or starting a local
+/// server recovers promptly without repeatedly hammering a failing CLI.
+const MODEL_CACHE_FAILED_TTL: Duration = Duration::from_secs(5);
+
 /// A model listing under way, which callers asking for the same agent meanwhile wait for.
 type Listing = Arc<Mutex<Option<Vec<ModelOption>>>>;
 
-static LISTING: Mutex<Vec<(AgentKind, Listing)>> = Mutex::new(Vec::new());
+struct CachedModels {
+    fetched: Instant,
+    models: Vec<ModelOption>,
+}
+
+struct ModelState {
+    generations: Vec<(AgentKind, u64)>,
+    cache: Vec<(AgentKind, CachedModels)>,
+    in_flight: Vec<(AgentKind, Listing)>,
+}
+
+impl ModelState {
+    fn generation(&self, kind: AgentKind) -> u64 {
+        self.generations
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map_or(0, |(_, g)| *g)
+    }
+
+    fn bump(&mut self, kind: AgentKind) {
+        if let Some((_, g)) = self.generations.iter_mut().find(|(k, _)| *k == kind) {
+            *g = g.wrapping_add(1);
+        } else {
+            self.generations.push((kind, 1));
+        }
+    }
+}
+
+static MODELS: Mutex<ModelState> = Mutex::new(ModelState {
+    generations: Vec::new(),
+    cache: Vec::new(),
+    in_flight: Vec::new(),
+});
+
+/// Whether `kind` spawns a CLI subprocess to discover models and benefits from short-term caching.
+///
+/// API and Claude read fast local files; Antigravity and listed ACP agents maintain their own
+/// caches.
+const fn caches_models(kind: AgentKind) -> bool {
+    matches!(kind, AgentKind::Codex | AgentKind::OpenCode)
+}
+
+/// Drops cached model listings so the next [`list_models`] asks the CLI fresh.
+///
+/// Pass `Some(kind)` for one agent, or `None` for every cached agent.
+pub fn invalidate_models(kind: Option<AgentKind>) {
+    let mut state = MODELS.locked();
+    match kind {
+        Some(target) if caches_models(target) => {
+            state.bump(target);
+            state.cache.retain(|(k, _)| *k != target);
+            state.in_flight.retain(|(k, _)| *k != target);
+        }
+        Some(_) => {}
+        None => {
+            for cached in [AgentKind::Codex, AgentKind::OpenCode] {
+                state.bump(cached);
+            }
+            state.cache.clear();
+            state.in_flight.retain(|(k, _)| !caches_models(*k));
+        }
+    }
+}
+
+/// Drops any cached models for `kind` and reads them fresh from the provider.
+#[must_use]
+pub fn refresh_models(kind: AgentKind) -> Vec<ModelOption> {
+    invalidate_models(Some(kind));
+    list_models(kind)
+}
 
 /// Models offered for `kind`, starting with the CLI default.
 ///
 /// Callers asking for the same agent while a listing runs (the composer, Settings and the startup
-/// refresh often do) share that run instead of each starting the CLI.
+/// refresh often do) share that run instead of each starting the CLI. Slow CLI-spawning providers
+/// (`Codex` and `OpenCode`) reuse recent results until the cache expires or [`invalidate_models`]
+/// clears them.
 #[must_use]
 pub fn list_models(kind: AgentKind) -> Vec<ModelOption> {
-    let mut all = LISTING.locked();
-    if let Some((_, running)) = all.iter().find(|(k, _)| *k == kind) {
+    let mut state = MODELS.locked();
+    if caches_models(kind)
+        && let Some((_, entry)) = state.cache.iter().find(|(k, _)| *k == kind)
+    {
+        let ttl = if entry.models.len() > 1 {
+            MODEL_CACHE_TTL
+        } else {
+            MODEL_CACHE_FAILED_TTL
+        };
+        if entry.fetched.elapsed() < ttl {
+            return entry.models.clone();
+        }
+    }
+    if let Some((_, running)) = state.in_flight.iter().find(|(k, _)| *k == kind) {
         let running = Arc::clone(running);
-        drop(all);
+        drop(state);
         if let Some(models) = running.locked().as_ref() {
             return models.clone();
         }
         return read_models(kind);
     }
+    let start_gen = state.generation(kind);
     let running = Listing::default();
     let mut result = running.locked();
-    all.push((kind, Arc::clone(&running)));
-    drop(all);
+    state.in_flight.push((kind, Arc::clone(&running)));
+    drop(state);
+
     let models = read_models(kind);
     *result = Some(models.clone());
-    LISTING
-        .locked()
+    let mut state = MODELS.locked();
+    if caches_models(kind) && state.generation(kind) == start_gen {
+        state.cache.retain(|(k, _)| *k != kind);
+        state.cache.push((
+            kind,
+            CachedModels {
+                fetched: Instant::now(),
+                models: models.clone(),
+            },
+        ));
+    }
+    state
+        .in_flight
         .retain(|(_, listing)| !Arc::ptr_eq(listing, &running));
+    drop(state);
+    drop(result);
     models
 }
 
