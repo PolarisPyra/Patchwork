@@ -72,6 +72,7 @@ fn preset_logo(preset: &str) -> Option<(&'static str, bool)> {
         "openrouter" => ("openrouter.svg", true),
         "perplexity" => ("perplexity-color.svg", false),
         "lmstudio" => ("lmstudio.svg", true),
+        "strata" => ("strata.svg", true),
         _ => return None,
     })
 }

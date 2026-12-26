@@ -47,12 +47,12 @@ pub struct LocalState {
     repair_error: Option<String>,
 }
 
-/// The preset a found server is saved as, which picks its logo: only LM Studio has one.
+/// The preset a found server is saved as, which picks its logo.
 fn preset_of(d: &DiscoveredServer) -> &'static str {
-    if d.name == "LM Studio" {
-        "lmstudio"
-    } else {
-        "custom"
+    match d.name.as_str() {
+        "LM Studio" => "lmstudio",
+        "Strata" => "strata",
+        _ => "custom",
     }
 }
 
