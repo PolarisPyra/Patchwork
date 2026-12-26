@@ -243,6 +243,15 @@ impl CostReport {
     }
 }
 
+/// The replies counted and the chats that are still open, taken on one local calendar day so
+/// range and filter changes can add them up again without reading the database.
+#[derive(Debug, Clone)]
+pub struct CostSnapshot {
+    pub(super) replies: Vec<ReplyCost>,
+    pub(super) open: std::collections::HashSet<String>,
+    pub(super) day: NaiveDate,
+}
+
 /// A finished reply's tokens, with what it is counted under. The ledger keeps one for each reply
 /// that is deleted.
 #[derive(Debug, Clone, PartialEq)]

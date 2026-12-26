@@ -18,6 +18,6 @@ mod types;
 pub(crate) use prices::{priced, reported, turn_model};
 pub(crate) use types::ReplyCost;
 pub use types::{
-    Bucket, ChatCost, CostFilter, CostRange, CostReport, ModelCost, ProjectCost, ProviderCost,
-    Tally,
+    Bucket, ChatCost, CostFilter, CostRange, CostReport, CostSnapshot, ModelCost, ProjectCost,
+    ProviderCost, Tally,
 };
