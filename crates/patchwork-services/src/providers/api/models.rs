@@ -253,6 +253,16 @@ pub fn connection(model: Option<&str>) -> Result<Value, Error> {
         let var = provider.key_env.as_deref().unwrap_or_default();
         return Err(format!("{var} is not set, so {} has no key", provider.name).into());
     }
+    let model_context_window = (!provider.local)
+        .then(|| {
+            provider
+                .models
+                .iter()
+                .find(|m| m.id == model_id)
+                .and_then(|m| m.context_window)
+                .filter(|&n| n > 0)
+        })
+        .flatten();
     let headers: serde_json::Map<String, Value> = provider
         .headers
         .iter()
@@ -266,6 +276,7 @@ pub fn connection(model: Option<&str>) -> Result<Value, Error> {
         "provider": provider.name,
         "local": provider.local,
         "preset": provider.preset,
+        "modelContextWindow": model_context_window,
         "systemPrompt": provider.system_prompt,
     }))
 }
