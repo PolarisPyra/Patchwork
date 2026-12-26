@@ -193,12 +193,7 @@ impl GranularDialog {
                 let default_for = chat
                     .project_id
                     .filter(|id| !started && core.project_granular(id).is_none());
-                (
-                    "Granular chat settings".to_string(),
-                    value,
-                    started,
-                    default_for,
-                )
+                ("Orchestration".to_string(), value, started, default_for)
             }
             GranularScope::Project(id) => {
                 let project = settings.projects.iter().find(|p| &p.id == id)?;
