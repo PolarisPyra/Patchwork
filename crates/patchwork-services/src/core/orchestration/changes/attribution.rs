@@ -378,18 +378,21 @@ impl Core {
             if root != folder {
                 continue;
             }
-            let Some(chat) = self.store.chat(&chat_id) else {
+            let Some((reply_id, files)) = self
+                .store
+                .with_chat_as_held(&chat_id, |chat| {
+                    if chat.project_id.as_deref() != Some(project_id) {
+                        return None;
+                    }
+                    let reply = chat.live_reply()?;
+                    Some((reply.id.clone(), reply.files.clone()))
+                })
+                .flatten()
+            else {
                 continue;
             };
-            if chat.project_id.as_deref() != Some(project_id) {
-                continue;
-            }
-            let reply = chat.live_reply();
-            let Some(reply) = reply else { continue };
-            let candidates = attribution
-                .locked()
-                .candidates(changes, burst, &reply.files);
-            replies.push((chat_id, reply.id.clone(), attribution, candidates));
+            let candidates = attribution.locked().candidates(changes, burst, &files);
+            replies.push((chat_id, reply_id, attribution, candidates));
         }
         let decided = claims(
             &replies

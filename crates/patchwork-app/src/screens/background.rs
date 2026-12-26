@@ -26,7 +26,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Ok(chat) = self.core.chat(id) else {
+        let Some((chat, _)) = self.core.chat_as_held(id) else {
             return;
         };
         if chat.parent.is_some() {
@@ -47,7 +47,7 @@ impl Workspace {
     /// The background `owner` has of its own, read again.
     fn own_background(&self, owner: &Owner) -> Option<ChatBackground> {
         match owner {
-            Owner::Chat(id) => self.core.chat(id).ok().and_then(|t| t.background),
+            Owner::Chat(id) => self.core.chat_as_held(id).and_then(|(t, _)| t.background),
         }
     }
 

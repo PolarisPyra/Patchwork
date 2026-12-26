@@ -1,6 +1,7 @@
 //! Showing what the disk cache kept of a Patchwork, and keeping what changes there.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use patchwork_protocol::app::ProjectInfo;
 use patchwork_protocol::chats::Chat;
 use patchwork_protocol::messages::{Message, MessageStatus};
 
-use crate::cache::{Cache, Cached, KEPT_MESSAGES};
+use crate::cache::{Cache, Cached, KEPT_MESSAGES, PreparedWrite};
 use crate::session::{Session, now_ms};
 use crate::stores::Pairing;
 
@@ -95,6 +96,67 @@ impl Written {
     }
 }
 
+/// Drops writes superseded by a later write in the same burst, keeping chronological order.
+///
+/// For any pairing, a `Forget` discards every earlier write for that pairing; repeated `Chats`,
+/// `Projects` or per-chat `Messages` keep only the last one.
+fn coalesce_writes(writes: Vec<Write>) -> Vec<Write> {
+    if writes.len() <= 1 {
+        return writes;
+    }
+    let mut forgotten = HashSet::new();
+    let mut seen_chats = HashSet::new();
+    let mut seen_projects = HashSet::new();
+    let mut seen_messages = HashSet::new();
+    let mut kept = Vec::with_capacity(writes.len());
+
+    for write in writes.into_iter().rev() {
+        let keep = match &write {
+            Write::Forget(pairing) => forgotten.insert(pairing.clone()),
+            Write::Chats(pairing, _) => {
+                !forgotten.contains(pairing) && seen_chats.insert(pairing.clone())
+            }
+            Write::Projects(pairing, _) => {
+                !forgotten.contains(pairing) && seen_projects.insert(pairing.clone())
+            }
+            Write::Messages(pairing, chat_id, _) => {
+                !forgotten.contains(pairing)
+                    && seen_messages.insert((pairing.clone(), chat_id.clone()))
+            }
+        };
+        if keep {
+            kept.push(write);
+        }
+    }
+    kept.reverse();
+    kept
+}
+
+/// Pre-serializes every write in `writes` outside any SQLite transaction, logging and skipping
+/// individual serialization failures so one bad write cannot roll back valid ones.
+fn prepare_writes(writes: Vec<Write>) -> Vec<PreparedWrite> {
+    let mut prepared = Vec::with_capacity(writes.len());
+    let mut last_at = None;
+    for write in writes {
+        let ready = match write {
+            Write::Chats(pairing, chats) => PreparedWrite::chats(pairing, &chats),
+            Write::Projects(pairing, projects) => PreparedWrite::projects(pairing, &projects),
+            Write::Messages(pairing, chat_id, messages) => {
+                let at =
+                    last_at.map_or_else(now_ms, |prev: u64| now_ms().max(prev.saturating_add(1)));
+                last_at = Some(at);
+                PreparedWrite::messages(pairing, chat_id, &messages, at)
+            }
+            Write::Forget(pairing) => Ok(PreparedWrite::forget(pairing)),
+        };
+        match ready {
+            Ok(write) => prepared.push(write),
+            Err(error) => log::error!("failed to serialize cache write: {error:#}"),
+        }
+    }
+    prepared
+}
+
 impl Session {
     /// Shows what `cache` kept of the Patchwork at `pairing`, and keeps the chats, the projects
     /// and the open chat's newest messages there as they change. Unpairing forgets them.
@@ -105,22 +167,16 @@ impl Session {
                 Err(error) => log::error!("failed to read the cache: {error:#}"),
             }
         }
-        let (writes, written) = mpsc::channel::<Write>();
+        let (writes, written) = mpsc::channel::<Vec<Write>>();
         let spawned = std::thread::Builder::new()
             .name("patchwork-cache".into())
             .spawn(move || {
-                for write in written {
-                    let done = match &write {
-                        Write::Chats(pairing, chats) => cache.keep_chats(pairing, chats),
-                        Write::Projects(pairing, projects) => {
-                            cache.keep_projects(pairing, projects)
-                        }
-                        Write::Messages(pairing, chat_id, messages) => {
-                            cache.keep_messages(pairing, chat_id, messages, now_ms())
-                        }
-                        Write::Forget(pairing) => cache.forget(pairing),
-                    };
-                    if let Err(error) = done {
+                while let Ok(mut batch) = written.recv() {
+                    while let Ok(more) = written.try_recv() {
+                        batch.extend(more);
+                    }
+                    let prepared = prepare_writes(coalesce_writes(batch));
+                    if let Err(error) = cache.apply_batch(&prepared) {
                         log::error!("failed to write the cache: {error:#}");
                     }
                 }
@@ -145,8 +201,9 @@ impl Session {
                 cx.background_executor().timer(WRITE_AFTER).await;
                 cx.update(|cx| {
                     scheduled.set(false);
-                    for write in state.borrow_mut().changes(Self::get(cx)) {
-                        let _ = writes.send(write);
+                    let batch = state.borrow_mut().changes(Self::get(cx));
+                    if !batch.is_empty() {
+                        let _ = writes.send(batch);
                     }
                 });
             })

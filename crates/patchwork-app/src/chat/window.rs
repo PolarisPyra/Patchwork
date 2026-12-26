@@ -120,8 +120,8 @@ pub struct ChatUi {
     pub folder_check: Option<(String, Option<bool>)>,
     /// When the open chat was chosen, which its transcript waits on for at most `OPEN_HOLD`.
     pub opened_at: Instant,
-    /// The open chat while its tool outputs are read in off the UI thread.
-    pub outputs_loading: Option<String>,
+    /// Chats whose tool outputs are being read in off the UI thread.
+    pub outputs_loading: HashSet<String>,
     pub focus: FocusHandle,
     /// What the reload of the chats already on its way draws again, when there is one.
     pub reload_queued: Option<Redraw>,
@@ -181,7 +181,7 @@ impl ChatUi {
             secrets: SecretState::default(),
             folder_check: None,
             opened_at: Instant::now(),
-            outputs_loading: None,
+            outputs_loading: HashSet::new(),
             focus,
             reload_queued: None,
         }

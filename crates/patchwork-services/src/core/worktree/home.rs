@@ -213,9 +213,13 @@ impl Core {
             self.store.set_state(&key(&id), &record)?;
             // Agents keep their sessions by folder, so the next message starts a new one, sent
             // the transcript.
-            self.store.update_chat(&id, |t| {
+            let has_messages = self
+                .store
+                .with_chat_as_held(&id, |t| !t.messages.is_empty())
+                .unwrap_or(false);
+            self.store.try_update_chat_metadata(&id, |t| {
                 if t.session_id.take().is_some() {
-                    t.context_pending = !t.messages.is_empty();
+                    t.context_pending = has_messages;
                 }
             })?;
         }

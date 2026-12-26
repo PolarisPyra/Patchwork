@@ -75,11 +75,16 @@ impl Core {
                 | ChatEvent::TurnCompleted { .. }
                 | ChatEvent::GoalUpdated { goal: Some(_) }
         );
-        let always = self.store().settings().notifications.chat_apps_when == ChatAppsWhen::Always;
-        if !relevant || !(always || self.away()) {
+        if !relevant {
             return;
         }
-        let Some(chat) = self.store().chat(chat_id) else {
+        let always = self
+            .store()
+            .with_settings(|s| s.notifications.chat_apps_when == ChatAppsWhen::Always);
+        if !(always || self.away()) {
+            return;
+        }
+        let Some((chat, _)) = self.store().chat_as_held(chat_id) else {
             return;
         };
         let Some(kind) = self.notice_kind(Place::ChatApps, &chat, event) else {
@@ -172,7 +177,9 @@ impl Core {
     }
 
     pub(super) fn flush_pending_approvals(self: &Arc<Self>, only_platform: Option<Platform>) {
-        let always = self.store().settings().notifications.chat_apps_when == ChatAppsWhen::Always;
+        let always = self
+            .store()
+            .with_settings(|s| s.notifications.chat_apps_when == ChatAppsWhen::Always);
         if !(always || self.away()) {
             return;
         }
@@ -184,11 +191,21 @@ impl Core {
         if places.is_empty() {
             return;
         }
-        let chats = self.store().chats();
+        let chats: Vec<Chat> = self.store().with_chats(|chats| {
+            chats
+                .iter()
+                .filter(|chat| {
+                    chat.archived_at.is_none()
+                        && chat.messages.iter().any(|m| {
+                            m.approvals.iter().any(|a| {
+                                a.status == ApprovalStatus::Pending && !a.auto && a.secret.is_none()
+                            })
+                        })
+                })
+                .map(|chat| Chat::clone(chat))
+                .collect()
+        });
         for chat in chats {
-            if chat.archived_at.is_some() {
-                continue;
-            }
             let bound = !self.bound_conversations(&chat.id).is_empty();
             let running = self.turn_running(&chat.id);
             for message in &chat.messages {
@@ -317,16 +334,18 @@ impl Core {
     pub(super) fn approval_waiting(&self, chat_id: &str, approval_id: &str) -> Option<Approval> {
         let running = self.turn_running(chat_id);
         self.store()
-            .chat(chat_id)?
-            .messages
-            .iter()
-            .flat_map(|m| m.approvals.iter())
-            .find(|a| {
-                a.id == approval_id
-                    && a.status == ApprovalStatus::Pending
-                    && (running || a.by_message)
+            .with_chat_as_held(chat_id, |chat| {
+                chat.messages
+                    .iter()
+                    .flat_map(|m| m.approvals.iter())
+                    .find(|a| {
+                        a.id == approval_id
+                            && a.status == ApprovalStatus::Pending
+                            && (running || a.by_message)
+                    })
+                    .cloned()
             })
-            .cloned()
+            .flatten()
     }
 
     pub(super) fn close_notices(approval_id: &str, resolution: super::outbound::Resolution) {
@@ -362,16 +381,15 @@ impl Core {
             _ => (false, rest),
         };
         let named = if project {
-            self.store()
-                .settings()
-                .projects
-                .into_iter()
-                .find(|p| p.id == id)
-                .map(|p| format!("chats in {}", p.name))
+            self.store().with_settings(|s| {
+                s.projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| format!("chats in {}", p.name))
+            })
         } else {
             self.store()
-                .chat(id)
-                .map(|t| format!("\u{201c}{}\u{201d}", t.title))
+                .with_chat_as_held(id, |t| format!("\u{201c}{}\u{201d}", t.title))
         };
         let Some(named) = named else {
             return "Press a Mute button under a notice to stop hearing from that chat."
@@ -391,7 +409,10 @@ impl Core {
     }
 
     pub(super) fn resume_at_reset(&self, chat_id: &str) -> String {
-        let Some(chat) = self.store().chat(chat_id) else {
+        let Some(title) = self
+            .store()
+            .with_chat_as_held(chat_id, |chat| chat.title.clone())
+        else {
             return "Press Continue when it resets under a notice to pick the chat.".to_string();
         };
         match self.resume_at_limit_reset(chat_id) {
@@ -401,8 +422,7 @@ impl Core {
                     event: ChatEvent::OptionsChanged,
                 });
                 format!(
-                    "\u{201c}{}\u{201d} continues {}.",
-                    chat.title,
+                    "\u{201c}{title}\u{201d} continues {}.",
                     resets_in(at, now_ms())
                 )
             }
@@ -453,12 +473,12 @@ impl Core {
 
     pub(super) fn heading(&self, chat: &Chat) -> String {
         let project = chat.project_id.as_ref().and_then(|id| {
-            self.store()
-                .settings()
-                .projects
-                .into_iter()
-                .find(|p| &p.id == id)
-                .map(|p| p.name)
+            self.store().with_settings(|s| {
+                s.projects
+                    .iter()
+                    .find(|p| &p.id == id)
+                    .map(|p| p.name.clone())
+            })
         });
         match project {
             Some(name) => format!("\u{201c}{}\u{201d} in {name}", chat.title),

@@ -239,19 +239,21 @@ impl Runner {
         } else {
             None
         };
-        let native_goal_paused = agent
+        let native_goal = agent
             .capabilities()
             .native_goals
-            .then(|| core.store.chat(&chat_id).and_then(|chat| chat.goal))
-            .flatten()
+            .then(|| {
+                core.store
+                    .with_chat_as_held(&chat_id, |chat| chat.goal.clone())
+                    .flatten()
+            })
+            .flatten();
+        let native_goal_paused = native_goal
+            .as_ref()
             .map(|goal| goal.status != crate::core::chats::GoalStatus::Active);
-        let native_goal_question_resume = core
-            .store
-            .chat(&chat_id)
-            .and_then(|chat| chat.goal)
+        let native_goal_question_resume = native_goal
             .filter(|goal| {
-                agent.capabilities().native_goals
-                    && goal.status == crate::core::chats::GoalStatus::Active
+                goal.status == crate::core::chats::GoalStatus::Active
                     && (session_id.is_none()
                         || crate::core::orchestration::goal::question_paused(
                             &core.store,
@@ -527,7 +529,7 @@ impl Runner {
         if (sends_context || point.is_some())
             && let Err(error) = core
                 .store
-                .update_chat(&chat_id, |t| t.context_pending = false)
+                .try_update_chat_metadata(&chat_id, |t| t.context_pending = false)
         {
             return abandon(&mut child, error);
         }

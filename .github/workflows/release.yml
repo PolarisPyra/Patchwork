@@ -23,10 +23,10 @@ name: Release
 #
 # Builds move Nightly → Preview → Stable, each channel shipping only what the one before it ran.
 #
-# Nightly follows main: every push to main (or a manual `mode=nightly` run) builds main for the
-# Nightly channel, moves the `nightly` tag to it, and skips when the tag already points at main.
-# Nightly runs never cancel one another mid-publish; a newer push waits, and only the newest
-# waiting one runs.
+# Nightly follows main: a daily scheduled run at 01:13 UTC (or a manual `mode=nightly` run) builds
+# main for the Nightly channel, moves the `nightly` tag to it, and skips scheduled runs when no
+# shipping changes have landed since the tag. Nightly runs never cancel one another mid-publish; a
+# newer run waits, and only the newest waiting one runs.
 #
 # Preview is the release candidate for Stable, run as a weekly train. Each Monday's run (or a
 # manual `mode=preview` one on main) cuts the commit the `nightly` tag is on: it takes the next
@@ -49,7 +49,7 @@ name: Release
 
 run-name: >-
   ${{
-    (github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.mode == 'nightly') && 'Desktop nightly'
+    (github.event.schedule == '13 1 * * *' || inputs.mode == 'nightly') && 'Desktop nightly'
     || (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) && 'Desktop preview'
     || inputs.mode == 'withdraw' && format('Withdraw {0}', inputs.version)
     || inputs.mode == 'hotfix' && format('Hotfix {0}', inputs.branch || 'branch')
@@ -61,12 +61,13 @@ run-name: >-
 
 on:
   schedule:
+    # Nightly builds daily at 01:13 UTC (2 hours before Monday's Preview cut so Nightly finishes first).
+    - cron: "13 1 * * *"
     # The Preview train leaves every Monday.
     - cron: "13 3 * * 1"
   push:
-    # Every merge to main builds Nightly, and every backport to a preview branch builds Preview. The
-    # "Release YY.M.N [skip ci]" commit publish makes does not.
-    branches: [main, "preview/**"]
+    # Every backport to a preview branch builds Preview.
+    branches: ["preview/**"]
     # Preview tags (YY.M.N-pre.K) are pushed by the run that publishes them.
     tags: ["[0-9]*.[0-9]*.[0-9]*", "!*-*"]
   workflow_dispatch:
@@ -112,13 +113,13 @@ permissions:
 concurrency:
   group: >-
     release-${{
-      (github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.mode == 'nightly') && 'nightly' ||
+      (github.event.schedule == '13 1 * * *' || inputs.mode == 'nightly') && 'nightly' ||
       (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) && 'preview' ||
       (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'release' || inputs.mode == 'hotfix' || inputs.mode == 'withdraw')))
       && (github.ref_type == 'tag' && github.ref_name || 'publish')
       || 'check'
     }}
-  cancel-in-progress: ${{ !((github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.mode == 'nightly') || (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) || inputs.mode == 'withdraw' || inputs.mode == 'hotfix' || (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
+  cancel-in-progress: ${{ !((github.event.schedule == '13 1 * * *' || inputs.mode == 'nightly') || (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) || inputs.mode == 'withdraw' || inputs.mode == 'hotfix' || (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release'))) }}
 
 env:
   # Avoid serial whole-program LLVM optimization on every release.
@@ -191,7 +192,7 @@ jobs:
         id: source
         env:
           MODE: ${{ inputs.mode || 'release' }}
-          CHANNEL: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || inputs.mode == 'nightly') && 'nightly' || (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) && 'preview' || '' }}
+          CHANNEL: ${{ (github.event.schedule == '13 1 * * *' || inputs.mode == 'nightly') && 'nightly' || (github.event.schedule == '13 3 * * 1' || inputs.mode == 'preview' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/')) && 'preview' || '' }}
           SOURCE: ${{ inputs.source || 'preview' }}
           PREVIEW_TAG: ${{ inputs.preview }}
           HOTFIX_BRANCH: ${{ inputs.branch }}
@@ -212,27 +213,55 @@ jobs:
           case $CHANNEL in
             nightly)
               tagged=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
-              if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$tagged" ]; then
+              if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "$tagged" ]; then
                 if [ "$tagged" = "$GITHUB_SHA" ]; then
                   skip "The nightly tag already points at $GITHUB_SHA, so there is nothing new to build."
                 fi
-                # Skip push nightlies when every file changed since the nightly tag is strictly
-                # non-shipping (docs, website other than site/install.sh, or non-release CI).
-                # Fail safe to building on any other path, empty diff, or git diff error.
-                if changed=$(git -c core.quotepath=false diff --no-renames --name-only "$tagged" "$GITHUB_SHA") \
-                  && [ -n "$changed" ]; then
+                # Skip scheduled nightlies when only release bookkeeping commits or strictly
+                # non-shipping files (docs, website other than site/install.sh, or non-release CI)
+                # landed since the nightly tag. GitHub schedule ignores [skip ci], so Stable's
+                # "Release YY.M.N [skip ci]" commits on main are excluded before checking paths.
+                # Fail safe to building on non-ancestor history, any git error, or an empty diff.
+                if git merge-base --is-ancestor "$tagged" "$GITHUB_SHA" \
+                  && commits=$(git log --format='%H %s' "$tagged..$GITHUB_SHA") \
+                  && [ -n "$commits" ]; then
+                  release_re='^Release [0-9]+\.[0-9]+\.[0-9]+( \[skip ci\])?$'
+                  non_release=()
+                  while IFS= read -r line; do
+                    [ -n "$line" ] || continue
+                    commit=${line%% *}
+                    subject=${line#* }
+                    if [[ "$subject" =~ $release_re ]]; then
+                      continue
+                    fi
+                    non_release+=("$commit")
+                  done <<< "$commits"
+                  if [ "${#non_release[@]}" -eq 0 ]; then
+                    skip "Only release bookkeeping commits landed since the nightly tag, so there is nothing new to build."
+                  fi
                   shipping=false
-                  while IFS= read -r path; do
-                    case "$path" in
-                      README.md|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|LICENSE) ;;
-                      research/*|.github/deploy/*|.github/zizmor.yml) ;;
-                      .github/workflows/ci.yml|.github/workflows/site.yml|.github/workflows/pr-title.yml|.github/workflows/retry.yml|.github/workflows/hotfix.yml) ;;
-                      site/install.sh) shipping=true; break ;;
-                      site/*) ;;
-                      *) shipping=true; break ;;
-                    esac
-                  done <<< "$changed"
-                  if [ "$shipping" = false ]; then
+                  inspected=0
+                  for commit in "${non_release[@]}"; do
+                    if ! files=$(git -c core.quotepath=false diff-tree --root --no-commit-id --name-only -r --no-renames -m "$commit") \
+                      || [ -z "$files" ]; then
+                      shipping=true
+                      break
+                    fi
+                    while IFS= read -r path; do
+                      [ -n "$path" ] || continue
+                      inspected=$((inspected + 1))
+                      case "$path" in
+                        README.md|AGENTS.md|CLAUDE.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|LICENSE) ;;
+                        research/*|.github/deploy/*|.github/zizmor.yml) ;;
+                        .github/workflows/ci.yml|.github/workflows/site.yml|.github/workflows/pr-title.yml|.github/workflows/retry.yml|.github/workflows/hotfix.yml) ;;
+                        site/install.sh) shipping=true; break ;;
+                        site/*) ;;
+                        *) shipping=true; break ;;
+                      esac
+                    done <<< "$files"
+                    [ "$shipping" = false ] || break
+                  done
+                  if [ "$shipping" = false ] && [ "$inspected" -gt 0 ]; then
                     skip "Only non-shipping docs, site, or workflow files changed since the nightly tag, so there is nothing new to build."
                   fi
                 fi
