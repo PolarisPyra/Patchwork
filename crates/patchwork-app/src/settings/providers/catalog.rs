@@ -331,6 +331,7 @@ impl SettingsDialog {
     }
 
     fn cli_changed(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        patchwork_client::local::core::provider::invalidate_models(Some(kind));
         self.tokens.asked.remove(&kind);
         self.tokens.models.remove(&kind);
         self.providers.models.remove(&kind);

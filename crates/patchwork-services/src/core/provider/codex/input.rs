@@ -7,11 +7,12 @@ use serde_json::{Value, json};
 use crate::core::chats::AccessMode;
 use crate::core::chats::Attachment;
 use crate::core::chats::AttachmentKind;
+use crate::core::provider::AgentKind;
 use crate::core::provider::Parsed;
 use crate::core::provider::prompt;
 use crate::core::provider::TurnSpec;
 
-use super::{configured_model, models};
+use super::configured_model;
 
 /// `codex app-server` speaks JSON-RPC on stdio; `turn_input` starts the conversation.
 ///
@@ -55,7 +56,11 @@ fn agents_config(spec: &TurnSpec) -> Option<Value> {
     if spec.agents.is_empty() {
         return None;
     }
-    let models = models();
+    let models = if spec.agents.iter().any(|a| a.model.is_some()) {
+        crate::core::provider::list_models(AgentKind::Codex)
+    } else {
+        Vec::new()
+    };
     let mut roles = serde_json::Map::new();
     for agent in spec.agents {
         let mut doc = toml_edit::DocumentMut::new();

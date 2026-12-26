@@ -1,5 +1,6 @@
 //! Finding the agent CLIs and building the commands that start turns.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -8,9 +9,22 @@ use crate::core::Error;
 use super::{AgentKind, ProviderKind};
 
 #[doc(inline)]
-pub use crate::providers::core::{set_agent_paths, user_command};
+pub use crate::providers::core::user_command;
 pub(crate) use crate::providers::core::find_binary;
 pub(super) use crate::providers::core::{command_at, located, located_or};
+
+/// Stores user-configured CLI paths and drops cached models for any CLI whose path changed.
+pub fn set_agent_paths(paths: &HashMap<AgentKind, String>) {
+    let prev_codex = located(AgentKind::Codex);
+    let prev_opencode = located(AgentKind::OpenCode);
+    crate::providers::core::set_agent_paths(paths);
+    if located(AgentKind::Codex) != prev_codex {
+        super::invalidate_models(Some(AgentKind::Codex));
+    }
+    if located(AgentKind::OpenCode) != prev_opencode {
+        super::invalidate_models(Some(AgentKind::OpenCode));
+    }
+}
 
 /// Where `kind`'s CLI is: the path the user chose, else the one found on PATH or in its usual
 /// install folder.

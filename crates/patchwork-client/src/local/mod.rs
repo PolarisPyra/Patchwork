@@ -160,7 +160,7 @@ pub fn init(core: Arc<Core>, cx: &mut App) {
                         if kind == AgentKind::Claude {
                             core::provider::claude::cli::refresh_catalog();
                         }
-                        (kind, core::provider::list_models(kind))
+                        (kind, core::provider::refresh_models(kind))
                     })
                 })
                 .collect::<Vec<_>>();

@@ -144,6 +144,7 @@ pub fn update_cli(kind: AgentKind) -> Result<(), Error> {
     if !is_older(&installed, &now) {
         return Err(format!("`{shown}` finished, but the CLI is still {now}").into());
     }
+    super::invalidate_models(Some(kind));
     log::info!(agent:? = kind; "updated the {{agent}} CLI");
     Ok(())
 }
@@ -166,9 +167,11 @@ impl Core {
     /// Reads the user's shell environment again and shares Patchwork's MCP servers with a CLI
     /// that was just installed, off the calling thread.
     pub(crate) fn cli_changed(self: &Arc<Self>) {
+        super::invalidate_models(None);
         let share = self.settings().share_with_clis;
         std::thread::spawn(move || {
             crate::core::system::reload_login_env();
+            super::invalidate_models(None);
             crate::core::mcp::register(share);
         });
     }
