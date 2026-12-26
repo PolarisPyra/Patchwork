@@ -37,7 +37,7 @@ pub(super) fn tools() -> Vec<Value> {
         ),
         spec(
             ARCHIVE,
-            "Archive another chat, which stops its reply and takes it off the chat list, or bring an archived chat back. A chat cannot archive itself.",
+            "Archive another idle chat and take it off the chat list, or bring an archived chat back. A chat cannot archive itself or a working chat.",
             json!({
                 "chat": {"type": "string", "description": "The chat's id, or its title"},
                 "archived": {"type": "boolean", "description": "false brings it back; true (the default) archives it"},

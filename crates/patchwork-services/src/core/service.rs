@@ -147,11 +147,12 @@ impl Chats<'_> {
         Ok(())
     }
 
-    /// Archives a chat, which stops its turn, or brings it back to the list.
+    /// Archives an idle chat, or brings an archived chat back to the list.
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown or the change cannot be saved.
+    /// Returns an error when the chat is unknown, is currently working, or the change cannot be
+    /// saved.
     pub fn archive(self, chat_id: &str, archived: bool) -> Result<(), Error> {
         self.core.set_chat_archived(chat_id, archived)?;
         self.announce(chat_id, ChatEvent::OptionsChanged);

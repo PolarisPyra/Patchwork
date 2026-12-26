@@ -166,7 +166,7 @@ impl Core {
         self.store.set_state(&project_key(project_id), &json)
     }
 
-    /// Forgets what each new chat in the project starts with, so a new chat there is asked.
+    /// Forgets what each new chat in the project starts with.
     ///
     /// # Errors
     ///
@@ -244,14 +244,6 @@ impl Core {
             return project.main;
         }
         self.store.settings().global_default_pick(fallback_model)
-    }
-
-    /// Whether a new chat in `project_id` is asked what it runs with: granular chats are on, and
-    /// its project has no settings to give it.
-    #[must_use]
-    pub fn asks_granular(&self, project_id: Option<&str>) -> bool {
-        self.store.settings().granular_chats
-            && project_id.is_none_or(|id| self.project_granular(id).is_none())
     }
 
     /// Applies a project's saved override to a newly created chat.

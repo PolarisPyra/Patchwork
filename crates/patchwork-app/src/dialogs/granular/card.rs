@@ -7,7 +7,7 @@ use std::sync::Arc;
 use quilt::overlay::DialogExt as _;
 use gpui::{App, Entity, EventEmitter, FocusHandle, SharedString, Window, prelude::*, px};
 use patchwork_client::local::core::Core;
-use patchwork_client::local::core::chats::{AgentPick, Attachment, Granular, Reserves};
+use patchwork_client::local::core::chats::{AgentPick, Granular, Reserves};
 use patchwork_domain::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::Settings;
 
@@ -60,19 +60,11 @@ pub(super) enum Part {
     Effort,
 }
 
-/// The message a chat starts with, held until its card is answered: the text, its attachments,
-/// and whether it waits in the chat's queue.
-pub type First = (String, Vec<Attachment>, bool);
-
 /// What the card tells the window.
 #[derive(Debug, Clone)]
 pub enum GranularEvent {
-    /// The card closed, `saved` or not, handing back the message its chat starts with.
-    Closed {
-        scope: GranularScope,
-        first: Option<First>,
-        saved: bool,
-    },
+    /// The card closed.
+    Closed { scope: GranularScope },
 }
 
 /// Granular settings of a chat or a project, in a card over the window.
@@ -87,7 +79,6 @@ pub struct GranularDialog {
     /// The chat's conversation has started, which belongs to one agent.
     pub(super) agent_fixed: bool,
     pub(super) focus: FocusHandle,
-    pub(super) first: Option<First>,
     /// Whether the dialog that holds the card is still open.
     pub(super) shown: bool,
     /// The project whose new chats the card can set what they start with: the card's own, or
@@ -167,16 +158,14 @@ fn default_pick(settings: &Settings, agent: Option<AgentKind>) -> AgentPick {
 }
 
 impl GranularDialog {
-    /// Opens the granular settings of a chat or a project, focused. `first` is the message a new
-    /// chat starts with, sent once the card is saved. None for a subagent's chat, which runs with
-    /// what its parent gave it, or for a chat or project that is gone.
+    /// Opens the granular settings of a chat or a project, focused. None for a subagent's chat,
+    /// which runs with what its parent gave it, or for a chat or project that is gone.
     #[must_use]
     pub fn open(
         core: Arc<Core>,
         settings: Settings,
         models: HashMap<AgentKind, Vec<ModelOption>>,
         scope: GranularScope,
-        first: Option<First>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<Self>> {
@@ -223,7 +212,6 @@ impl GranularDialog {
                 value,
                 agent_fixed,
                 focus,
-                first,
                 shown: true,
                 default_for,
                 default,
@@ -241,7 +229,7 @@ impl GranularDialog {
                 .on_close(move |_, _, cx| {
                     closed.update(cx, |this, cx| {
                         this.shown = false;
-                        this.close(false, cx);
+                        this.close(cx);
                     });
                 })
         });
@@ -291,7 +279,7 @@ impl GranularDialog {
         cx.spawn_in(window, async move |this, cx| {
             let saved = task.await;
             let _ = this.update(cx, |this, cx| match saved {
-                Ok(()) => this.close(true, cx),
+                Ok(()) => this.close(cx),
                 Err(e) => {
                     this.saving = false;
                     this.error = Some(e.to_string().into());
@@ -339,7 +327,7 @@ impl GranularDialog {
             Ok(()) => {
                 self.default = None;
                 self.error = None;
-                self.close(true, cx);
+                self.close(cx);
             }
             Err(e) => {
                 self.error = Some(e.to_string().into());
@@ -348,13 +336,10 @@ impl GranularDialog {
         }
     }
 
-    /// Closes the card, handing the window the first message to send when the settings were
-    /// saved, or to put back in the chat box when they were not.
-    pub(super) fn close(&mut self, saved: bool, cx: &mut Context<Self>) {
+    /// Closes the card.
+    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(GranularEvent::Closed {
             scope: self.scope.clone(),
-            first: self.first.take(),
-            saved,
         });
     }
 

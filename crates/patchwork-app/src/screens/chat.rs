@@ -71,7 +71,7 @@ impl ChatHost for Host {
         let _ = self.0.update(cx, |w, cx| w.answer_question(answer, cx));
     }
 
-    fn send(&self, message: Outgoing, window: &mut Window, cx: &mut App) {
+    fn send(&self, message: Outgoing, _window: &mut Window, cx: &mut App) {
         let _ = self.0.update(cx, |w, cx| {
             let Outgoing {
                 text,
@@ -80,13 +80,7 @@ impl ChatHost for Host {
                 role,
                 queue,
             } = message;
-            // A granular chat is asked what it runs with before its first message goes, unless
-            // its project says.
-            if w.chat.is_none() && w.core.asks_granular(new.project_id.as_deref()) {
-                w.start_granular_chat(new, role, (text, attachments, queue), window, cx);
-            } else {
-                w.send_with(text, attachments, Some(new), role, queue, cx);
-            }
+            w.send_with(text, attachments, Some(new), role, queue, cx);
             // Sending moves on: the tasks Patchwork closing ended stop asking to run again.
             w.dismiss_all_cut_off(cx);
         });
@@ -138,11 +132,11 @@ impl Workspace {
             ChatEvent::OpenGranular => {
                 if let Some(chat) = &self.chat {
                     let scope = crate::dialogs::granular::GranularScope::Chat(chat.id.clone());
-                    self.open_granular_dialog(scope, None, window, cx);
+                    self.open_granular_dialog(scope, window, cx);
                 } else if let Some(project) = self.project(cx) {
                     let scope =
                         crate::dialogs::granular::GranularScope::Project(project.id.clone());
-                    self.open_granular_dialog(scope, None, window, cx);
+                    self.open_granular_dialog(scope, window, cx);
                 }
             }
             ChatEvent::StopTask(task_id) => self.stop_background_task(task_id.clone(), cx),

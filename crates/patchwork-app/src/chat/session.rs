@@ -562,7 +562,18 @@ impl Workspace {
         changed
     }
 
+    /// Whether chat `id` has a reply starting or running.
+    pub(crate) fn is_chat_working(&self, id: &str, cx: &gpui::App) -> bool {
+        self.core.turn_live(id)
+            || self
+                .chat_by_id(id, cx)
+                .is_some_and(crate::chat::window::is_working)
+    }
+
     pub(crate) fn archive(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.is_chat_working(id, cx) {
+            return;
+        }
         if self.chat.as_ref().is_some_and(|t| t.id == id) {
             self.close_chat(cx);
         }
@@ -766,9 +777,6 @@ impl Workspace {
         self.reveal_chat(&chat.id, cx);
         let editor = self.composer.read(cx).editor.clone();
         window.focus(&editor.read(cx).focus_handle(cx), cx);
-        if self.core.asks_granular(chat.project_id.as_deref()) {
-            self.ask_granular(chat.id, window, cx);
-        }
     }
 
     pub(crate) fn stop(&mut self, cx: &mut Context<Self>) {

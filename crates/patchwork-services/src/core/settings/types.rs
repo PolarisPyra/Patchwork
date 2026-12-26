@@ -137,7 +137,8 @@ pub struct Settings {
     #[serde(default)]
     pub copy_as_plain_text: bool,
     pub voice: VoiceSettings,
-    /// A chat's task list stays once its tasks are done or its turn ends, instead of folding away.
+    /// An open task list stays open once its tasks are done or its turn ends, instead of folding
+    /// away.
     pub keep_finished_tasks: bool,
     /// Each chat picks the agent, model and effort of its orchestrator and its executor.
     pub granular_chats: bool,

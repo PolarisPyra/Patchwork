@@ -16,7 +16,7 @@ use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Chat, Message, PlanStep, Role as MessageRole, StepStatus};
 use patchwork_ui::icons::{IconName, Spinner, icon};
 use patchwork_ui::text::markdown::markdown;
-use patchwork_ui::{Theme, fs_sm, fs_xs, line_height, radius_lg};
+use patchwork_ui::{Theme, fs_sm, fs_xs, radius_lg};
 
 use super::draft::Composer;
 
@@ -98,11 +98,14 @@ fn done_count(steps: &[PlanStep]) -> usize {
 }
 
 impl Composer {
-    /// The steps the button shows. A finished plan, or one whose turn ended, stays, or with
-    /// "Keep task list open when done" off stays a moment, then folds away; a new plan brings it
-    /// back. Plans that ended before the chat was opened are not
-    /// shown.
-    fn plan_steps(&mut self, plan: TurnPlan, cx: &mut Context<Self>) -> Vec<PlanStep> {
+    /// The steps the button shows. A finished plan, or one whose turn ended, folds away after a
+    /// moment unless "Keep task list open when done" is on and the checklist is currently open; a
+    /// new plan brings it back. Plans that ended before the chat was opened are not shown.
+    fn plan_steps(
+        &mut self,
+        plan: TurnPlan,
+        cx: &mut Context<Self>,
+    ) -> (Vec<PlanStep>, bool, String) {
         let TurnPlan {
             chat_id,
             id,
@@ -114,35 +117,38 @@ impl Composer {
         if live && state.shown.as_deref() != Some(id.as_str()) {
             state.shown = Some(id.clone());
             state.folded = None;
+            state.fold_queued = None;
         }
         if state.shown.as_deref() != Some(id.as_str()) {
-            return Vec::new();
+            return (Vec::new(), false, String::new());
         }
         let key = steps_key(&steps);
         let over = !live || steps.iter().all(|s| s.status == StepStatus::Done);
-        if !over || keep_finished {
+        if !over || (keep_finished && state.open) {
             state.folded = None;
-            return steps;
+            state.fold_queued = None;
+            return (steps, over, key);
         }
         if state.folded.as_deref() == Some(key.as_str()) {
-            return Vec::new();
+            return (Vec::new(), over, key);
         }
         if state.fold_queued.as_deref() != Some(key.as_str()) {
             state.fold_queued = Some(key.clone());
+            let timer_key = key.clone();
             patchwork_ui::tasks::after(cx, Duration::from_millis(FOLD_MS), move |this, cx| {
                 let Some(state) = this.plan.chats.get_mut(&chat_id) else {
                     return;
                 };
-                if state.fold_queued.as_deref() == Some(key.as_str())
+                if state.fold_queued.as_deref() == Some(timer_key.as_str())
                     && state.shown.as_deref() == Some(id.as_str())
                 {
-                    state.folded = Some(key);
+                    state.folded = Some(timer_key);
                     state.open = false;
                     cx.notify();
                 }
             });
         }
-        steps
+        (steps, over, key)
     }
 
     /// The tasks button, and the checklist that floats above the row while it is open, while the
@@ -157,7 +163,7 @@ impl Composer {
             return (None, None);
         };
         let chat_id = plan.chat_id.clone();
-        let steps = self.plan_steps(plan, cx);
+        let (steps, over, key) = self.plan_steps(plan, cx);
         let Some(state) = self.plan.chats.get_mut(&chat_id) else {
             return (None, None);
         };
@@ -173,23 +179,31 @@ impl Composer {
             .accessibility_label(label.clone())
             .tooltip(label)
             .aria_expanded(open)
-            .h_5()
+            .h_full()
             .px_0()
+            .line_height(px(16.))
             .text_color(if open { t.text } else { t.text_muted })
             .child(
                 div()
+                    .size_full()
                     .flex()
                     .items_center()
                     .gap_1()
                     .text_size(px(fs_xs()))
-                    .line_height(px(line_height(fs_xs())))
-                    .whitespace_nowrap()
                     .child(icon(IconName::ListChecks, 13.).flex_none())
-                    .child(format!("{done}/{}", steps.len())),
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .child(format!("{done}/{}", steps.len())),
+                    ),
             );
         let button = button.on_click(cx.listener(move |this, _, _, cx| {
             if let Some(state) = this.plan.chats.get_mut(&chat_id) {
                 state.open = !state.open;
+                if !state.open && over {
+                    state.folded = Some(key.clone());
+                    state.fold_queued = None;
+                }
                 cx.notify();
             }
         }));

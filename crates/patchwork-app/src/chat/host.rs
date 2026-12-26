@@ -89,7 +89,7 @@ pub trait ChatHost {
     /// Answers the agent's question with `answer`.
     fn answer(&self, answer: String, cx: &mut App);
 
-    /// Sends `message`, first asking what a new granular chat runs with when its project asks.
+    /// Sends `message`.
     fn send(&self, message: Outgoing, window: &mut Window, cx: &mut App);
 
     /// The composer offers to move the message to another project.

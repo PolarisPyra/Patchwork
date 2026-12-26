@@ -471,16 +471,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn ask_granular(
-        &mut self,
-        chat_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scope = crate::dialogs::granular::GranularScope::Chat(chat_id);
-        self.open_granular_dialog(scope, None, window, cx);
-    }
-
     pub(crate) fn context_menu(
         this: &Entity<Self>,
         target: crate::chat::MenuTarget,
