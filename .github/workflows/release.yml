@@ -1289,9 +1289,17 @@ jobs:
             log="$RUNNER_TEMP/android-build.log"
             set -o pipefail
             if ! ./gradlew "${args[@]}" 2>&1 | tee "$log"; then
-              # Refresh cached misses only for dependency resolution failures.
-              grep -Eq 'Could not (resolve all files|find [^ ]+:[^ ]+:)' "$log" || exit 1
-              ./gradlew "${args[@]}" --refresh-dependencies
+              # A rate-limited repository needs fewer requests. Give it a minute
+              # and reuse resolved dependencies on the one retry.
+              if grep -Fq 'Received status code 429 from server' "$log"; then
+                echo "Dependency download rate limited. Retrying once in 60 seconds."
+                sleep 60
+                ./gradlew "${args[@]}"
+              elif grep -Eq 'Could not (resolve all files|find [^ ]+:[^ ]+:)' "$log"; then
+                ./gradlew "${args[@]}" --refresh-dependencies
+              else
+                exit 1
+              fi
             fi
           )
           rm -f "$RUNNER_TEMP/release.keystore"
