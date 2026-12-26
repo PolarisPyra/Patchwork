@@ -143,11 +143,12 @@ impl Core {
     /// Returns an error when the project is unknown.
     pub fn project_root(&self, project_id: &str) -> Result<String, Error> {
         self.store
-            .settings()
-            .projects
-            .into_iter()
-            .find(|p| p.id == project_id)
-            .map(|p| p.path)
+            .with_settings(|s| {
+                s.projects
+                    .iter()
+                    .find(|p| p.id == project_id)
+                    .map(|p| p.path.clone())
+            })
             .ok_or_else(|| format!("unknown project {project_id}").into())
     }
 
@@ -294,10 +295,7 @@ impl Core {
     pub fn create_worktree(&self, project_id: &str) -> Result<Project, Error> {
         let source = self
             .store
-            .settings()
-            .projects
-            .into_iter()
-            .find(|p| p.id == project_id)
+            .with_settings(|s| s.projects.iter().find(|p| p.id == project_id).cloned())
             .ok_or_else(|| format!("unknown project {project_id}"))?;
         let top = source_control::run_git(&source.path, &["rev-parse", "--show-toplevel"])
             .map_err(|_discarded| format!("{} isn't a git repository", source.name))?;

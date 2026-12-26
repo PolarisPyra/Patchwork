@@ -269,7 +269,10 @@ impl Core {
         if self.window_focused() {
             return false;
         }
-        let after = u64::from(self.store.settings().notifications.away_after_secs) * 1000;
+        let after = u64::from(
+            self.store
+                .with_settings(|s| s.notifications.away_after_secs),
+        ) * 1000;
         now_ms().saturating_sub(self.presence.since.load(Ordering::SeqCst)) >= after
     }
 }
@@ -339,15 +342,16 @@ impl Core {
             }
             _ => return None,
         };
-        let settings = self.store.settings().notifications;
-        settings
-            .wants(
-                place,
-                kind,
-                effective_chat_id,
-                effective_project_id.as_deref(),
-            )
-            .then_some((kind, settings.desktop_preview))
+        self.store.with_settings(|s| {
+            s.notifications
+                .wants(
+                    place,
+                    kind,
+                    effective_chat_id,
+                    effective_project_id.as_deref(),
+                )
+                .then_some((kind, s.notifications.desktop_preview))
+        })
     }
 
     /// Sends the desktop a notice of `event`, while Patchwork's window is out of focus and the

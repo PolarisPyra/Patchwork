@@ -128,6 +128,12 @@ impl Store {
         self.lock().settings.clone()
     }
 
+    /// Runs `f` over the settings without copying them. The store lock is held while `f` runs, so
+    /// `f` takes what it needs and must not call back into [`Store`].
+    pub fn with_settings<R>(&self, f: impl FnOnce(&Settings) -> R) -> R {
+        f(&self.lock().settings)
+    }
+
     /// Minutes between background update checks, without cloning the full settings.
     #[must_use]
     pub fn update_check_every_minutes(&self) -> u32 {

@@ -75,8 +75,13 @@ impl Core {
                 | ChatEvent::TurnCompleted { .. }
                 | ChatEvent::GoalUpdated { goal: Some(_) }
         );
-        let always = self.store().settings().notifications.chat_apps_when == ChatAppsWhen::Always;
-        if !relevant || !(always || self.away()) {
+        if !relevant {
+            return;
+        }
+        let always = self
+            .store()
+            .with_settings(|s| s.notifications.chat_apps_when == ChatAppsWhen::Always);
+        if !(always || self.away()) {
             return;
         }
         let Some(chat) = self.store().chat(chat_id) else {
@@ -172,7 +177,9 @@ impl Core {
     }
 
     pub(super) fn flush_pending_approvals(self: &Arc<Self>, only_platform: Option<Platform>) {
-        let always = self.store().settings().notifications.chat_apps_when == ChatAppsWhen::Always;
+        let always = self
+            .store()
+            .with_settings(|s| s.notifications.chat_apps_when == ChatAppsWhen::Always);
         if !(always || self.away()) {
             return;
         }
@@ -362,12 +369,12 @@ impl Core {
             _ => (false, rest),
         };
         let named = if project {
-            self.store()
-                .settings()
-                .projects
-                .into_iter()
-                .find(|p| p.id == id)
-                .map(|p| format!("chats in {}", p.name))
+            self.store().with_settings(|s| {
+                s.projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| format!("chats in {}", p.name))
+            })
         } else {
             self.store()
                 .chat(id)
@@ -453,12 +460,12 @@ impl Core {
 
     pub(super) fn heading(&self, chat: &Chat) -> String {
         let project = chat.project_id.as_ref().and_then(|id| {
-            self.store()
-                .settings()
-                .projects
-                .into_iter()
-                .find(|p| &p.id == id)
-                .map(|p| p.name)
+            self.store().with_settings(|s| {
+                s.projects
+                    .iter()
+                    .find(|p| &p.id == id)
+                    .map(|p| p.name.clone())
+            })
         });
         match project {
             Some(name) => format!("\u{201c}{}\u{201d} in {name}", chat.title),
