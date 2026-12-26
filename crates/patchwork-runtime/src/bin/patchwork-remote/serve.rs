@@ -84,14 +84,10 @@ fn start(bytes: &[u8]) -> i32 {
 
 /// The command `spec` describes, with the host's login environment, found where the user's
 /// shell would find it. When it cannot be found, what to say and the exit code a shell gives.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the helper runs on the SSH host and its command shares the console ssh gave it"
-)]
 pub fn command(spec: &Spec) -> Result<Command, (String, i32)> {
     let program = if spec.program.contains(['/', '\\']) {
         PathBuf::from(&spec.program)
-    } else if let Some(found) = patchwork_runtime::platform::find_program(&spec.program) {
+    } else if let Some(found) = crate::answer::find_program(&spec.program) {
         found
     } else {
         return Err((
@@ -99,6 +95,15 @@ pub fn command(spec: &Spec) -> Result<Command, (String, i32)> {
             127,
         ));
     };
+    Ok(command_with(spec, program))
+}
+
+/// The command `spec` describes, running `program` with the host's login environment.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the helper runs on the SSH host and its command shares the console ssh gave it"
+)]
+pub fn command_with(spec: &Spec, program: PathBuf) -> Command {
     let mut cmd = Command::new(program);
     cmd.current_dir(&spec.cwd);
     args(&mut cmd, &spec.args);
@@ -106,7 +111,7 @@ pub fn command(spec: &Spec) -> Result<Command, (String, i32)> {
         cmd.env(key, value);
     }
     cmd.envs(spec.env.iter().map(|(k, v)| (k, v)));
-    Ok(cmd)
+    cmd
 }
 
 /// Gives `cmd` its arguments. On Windows, `cmd /d /s /c <line>` gets its line as written, since
