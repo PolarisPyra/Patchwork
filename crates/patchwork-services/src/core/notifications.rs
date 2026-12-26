@@ -251,7 +251,8 @@ impl Core {
     }
 
     /// How long ago the window was last used, in milliseconds: 0 until the desktop reports.
-    pub(crate) fn idle_ms(&self) -> u64 {
+    #[must_use]
+    pub fn idle_ms(&self) -> u64 {
         match self.presence.active.load(Ordering::Relaxed) {
             0 => 0,
             at => now_ms().saturating_sub(at),

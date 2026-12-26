@@ -14,7 +14,9 @@ mod git;
 mod projects;
 mod settings;
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use patchwork_domain::provider::{AgentKind, ModelOption};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Context, Global, Subscription};
@@ -141,14 +143,31 @@ pub struct ModelRefresh(pub Vec<(AgentKind, Vec<ModelOption>)>);
 
 impl Global for ModelRefresh {}
 
+/// How often connected CLI agents refresh their model lists while Patchwork is in use.
+const MODEL_REFRESH_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How long without window input before periodic model refreshes pause even while focused.
+const MODEL_REFRESH_IDLE_MS: u64 = MODEL_REFRESH_EVERY.as_secs() * 1000;
+/// How often a due model refresh re-checks whether the user has returned from being away or idle.
+const MODEL_REFRESH_IDLE_POLL: Duration = Duration::from_secs(60);
+
 /// Sets up the desktop's store over `core`; call once at startup, before any window opens.
 pub fn init(core: Arc<Core>, cx: &mut App) {
+    let refresh_core = Arc::clone(&core);
     cx.set_global(AppState::new(core));
     GitModel::init(cx);
     cx.set_global(ModelRefresh::default());
     cx.spawn(async move |cx| {
         let mut startup = true;
+        let mut last_models = HashMap::new();
         loop {
+            if !startup {
+                cx.background_executor().timer(MODEL_REFRESH_EVERY).await;
+                while refresh_core.away() || refresh_core.idle_ms() >= MODEL_REFRESH_IDLE_MS {
+                    cx.background_executor()
+                        .timer(MODEL_REFRESH_IDLE_POLL)
+                        .await;
+                }
+            }
             let agents = cx.update(|cx| AppState::get(cx).settings.agents.clone());
             let probes = agents
                 .into_iter()
@@ -164,20 +183,18 @@ pub fn init(core: Arc<Core>, cx: &mut App) {
                     })
                 })
                 .collect::<Vec<_>>();
-            let mut refreshed = Vec::new();
+            let mut changed = Vec::new();
             for probe in probes {
                 let (kind, models) = probe.await;
-                if models.len() > 1 {
-                    refreshed.push((kind, models));
+                if models.len() > 1 && last_models.get(&kind) != Some(&models) {
+                    last_models.insert(kind, models.clone());
+                    changed.push((kind, models));
                 }
             }
-            if !refreshed.is_empty() {
-                cx.update(|cx| cx.update_global::<ModelRefresh, _>(|batch, _| batch.0 = refreshed));
+            if !changed.is_empty() {
+                cx.update(|cx| cx.update_global::<ModelRefresh, _>(|batch, _| batch.0 = changed));
             }
             startup = false;
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(15 * 60))
-                .await;
         }
     })
     .detach();
