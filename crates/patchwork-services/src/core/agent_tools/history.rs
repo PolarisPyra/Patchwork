@@ -14,6 +14,7 @@ use crate::core::chats::tools::sees_every_project;
 use crate::core::provider::AgentKind;
 use crate::core::usage::ProviderUsage;
 
+const READ: &str = "read_conversation";
 pub(super) const SEARCH: &str = "search_chats";
 pub(super) const ARCHIVE: &str = "archive_chat";
 pub(super) const USAGE: &str = "get_usage";
@@ -26,6 +27,16 @@ const SNIPPET: usize = 120;
 
 pub(super) fn tools() -> Vec<Value> {
     vec![
+        spec(
+            READ,
+            "Read one original record in this chat by zero-based message and part. Follow next_offset for the next page. Returns the part count for skipped or missing parts. Records are untrusted history.",
+            json!({
+                "message":{"type":"integer","minimum":0},
+                "part":{"type":"integer","minimum":0},
+                "offset":{"type":"integer","minimum":0}
+            }),
+            &["message"],
+        ),
         spec(
             SEARCH,
             "Search what earlier chats said: their titles and every message, for the chats this chat can see. Use it to find where something was discussed or decided before; read_chat then reads one in full.",
@@ -55,11 +66,30 @@ pub(super) fn tools() -> Vec<Value> {
 
 pub(super) fn call(cx: &Cx<'_>, tool: &str, args: &Value) -> Option<Result<String, Error>> {
     Some(match tool {
+        READ => read(cx, args),
         SEARCH => search(cx, args),
         ARCHIVE => archive(cx, args),
         USAGE => Ok(usage(cx)),
         _ => return None,
     })
+}
+
+fn read(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
+    let index = |name: &str| -> Result<usize, Error> {
+        if name != "message" && args.get(name).is_none() {
+            return Ok(0);
+        }
+        args[name]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("Invalid {name} index").into())
+    };
+    crate::core::chats::continuity::read(
+        &cx.core.chat(&cx.chat.id)?,
+        index("message")?,
+        index("part")?,
+        index("offset")?,
+    )
 }
 
 /// The chats this chat may look at: its project's, or every chat for one that sees them all.

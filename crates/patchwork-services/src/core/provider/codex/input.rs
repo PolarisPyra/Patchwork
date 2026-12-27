@@ -147,6 +147,28 @@ pub(super) fn chat_params(spec: &TurnSpec, resume: Option<&str>) -> Value {
     chat
 }
 
+pub(super) const HISTORY_REQUEST: u64 = 21;
+
+/// Codex persists raw Responses items in a new thread. Wait for the RPC
+/// acknowledgement before submitting any live input.
+pub(super) fn inject(history: &crate::core::chats::continuity::History, id: &str) -> String {
+    let mut items = vec![json!({"type":"message","role":"user",
+        "content":[{"type":"input_text","text":history.header}]})];
+    for item in &history.entries {
+        if let Some(call) = &item.call {
+            items.push(json!({"type":"function_call","name":"historical_tool","arguments":"{}","call_id":call}));
+            items.push(json!({"type":"function_call_output","call_id":call,"output":item.content}));
+        } else {
+            let kind = match item.role {
+                crate::core::chats::Role::User => "input_text",
+                crate::core::chats::Role::Assistant => "output_text",
+            };
+            items.push(json!({"type":"message","role":item.role,"content":[{"type":kind,"text":item.content}]}));
+        }
+    }
+    json!({"id":HISTORY_REQUEST,"method":"thread/inject_items","params":{"threadId":id,"items":items}}).to_string()
+}
+
 pub(super) const BARE_CHAT_REQUEST: u64 = 20;
 
 pub(super) fn bare_chat_request(spec: &TurnSpec, resume: Option<&str>) -> String {
@@ -205,11 +227,44 @@ pub(super) const GOAL_PRE_CLEAR_REQUEST: u64 = 17;
 pub(super) const GOAL_PRE_GET_REQUEST: u64 = 18;
 pub(super) const GOAL_PRE_PAUSE_REQUEST: u64 = 19;
 
+const MAX_GOAL_CHARS: usize = 4_000;
+
+pub(crate) fn oversized_goal(objective: &str) -> bool {
+    objective.chars().nth(MAX_GOAL_CHARS).is_some()
+}
+
+// Keep distinct briefs with identical openings separate across restarts.
+pub(crate) fn native_objective(objective: &str) -> std::borrow::Cow<'_, str> {
+    use sha2::{Digest, Sha256};
+    if !oversized_goal(objective) {
+        return objective.into();
+    }
+    let opening: String = objective.chars().take(256).collect();
+    let id = Sha256::digest(objective.as_bytes());
+    format!(
+        "Complete the full goal in the user message beginning with the following excerpt. \
+         Follow all constraints in the original message.\n\n{opening}…\n\nBrief ID {id:x}"
+    )
+    .into()
+}
+
 /// What the conversation's first request does once the chat id is known: start the turn.
 /// A resumed chat first drops any goal Codex kept from before Patchwork ran goals itself, so
 /// it does not pursue one of its own beside Patchwork's.
 pub(super) fn begin(spec: &TurnSpec, chat_id: &str, resolved_model: Option<&str>) -> Vec<Parsed> {
     if let Some(objective) = spec.native_goal_objective {
+        // Deliver the full brief before activating a bounded reference to it. The
+        // turn/start acknowledgement resumes only a still-current, active goal.
+        if oversized_goal(objective) {
+            let text = format!(
+                "Work toward this goal until it is fully met.\n\n{}",
+                prompt(spec)
+            );
+            return vec![
+                Parsed::TemporaryGoalPause(objective.into()),
+                Parsed::Send(turn_start(spec, chat_id, &text, resolved_model)),
+            ];
+        }
         return vec![Parsed::Send(goal_line(
             chat_id,
             crate::core::provider::GoalRequest::Activate(objective),
@@ -240,7 +295,12 @@ pub(super) fn begin(spec: &TurnSpec, chat_id: &str, resolved_model: Option<&str>
 }
 
 /// The approval policy, reviewer, and sandbox for each access mode.
-fn turn_start(spec: &TurnSpec, chat_id: &str, text: &str, resolved_model: Option<&str>) -> String {
+pub(crate) fn turn_start(
+    spec: &TurnSpec,
+    chat_id: &str,
+    text: &str,
+    resolved_model: Option<&str>,
+) -> String {
     let (policy, _, _, sandbox) = access_settings(spec.mode);
     let mut params = json!({
         "threadId": chat_id,
@@ -308,7 +368,7 @@ pub fn goal_line(chat_id: &str, request: crate::core::provider::GoalRequest<'_>)
         GoalRequest::Activate(objective) => (
             GOAL_START_REQUEST,
             "thread/goal/set",
-            json!({"threadId": chat_id, "objective": objective, "status": "active", "origin": "user"}),
+            json!({"threadId": chat_id, "objective": native_objective(objective), "status": "active", "origin": "user"}),
         ),
         GoalRequest::Pause => (
             GOAL_CONTROL_REQUEST,

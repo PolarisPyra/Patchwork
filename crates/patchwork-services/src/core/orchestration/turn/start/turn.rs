@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::core::orchestration::changes::attribution::{Reach, SharedAttribution};
-use crate::core::provider::TurnSpec;
+use crate::core::provider::{TurnSpec, ProviderKind};
 use crate::core::provider;
 use crate::core::Core;
 use crate::core::chats::AccessMode;
@@ -80,8 +80,9 @@ pub(in crate::core::orchestration) struct Turn {
     pub(in crate::core::orchestration) native_goal_question_resume: Option<String>,
     /// See `TurnRequest::resumes`; kept for the turn that reruns this one in a new session.
     pub(in crate::core::orchestration) resumes: bool,
-    /// The turn's message carried the conversation so far, for an agent with no session of it.
-    pub(in crate::core::orchestration) sent_context: bool,
+    pub(in crate::core::orchestration) history: Option<crate::core::chats::continuity::History>,
+    /// Keep a new session private to this process until the first successful reply.
+    pub(in crate::core::orchestration) restoring: bool,
     /// The chat's access mode, changed live when the user switches it mid-turn.
     pub(in crate::core::orchestration) mode: Arc<Mutex<AccessMode>>,
     /// Shared with [`RunningTurn::stale`] so steers do not reuse a process that needs a restart.
@@ -114,6 +115,40 @@ pub(in crate::core::orchestration) struct Turn {
 }
 
 impl Turn {
+    pub(in crate::core::orchestration) fn commit_session(&mut self) {
+        if !self.restoring {
+            return;
+        }
+        self.history = None;
+        let Some(session) = self.session_id.as_ref() else {
+            return;
+        };
+        if self.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let forget = self
+            .agent
+            .capabilities()
+            .resume_points
+            .then(|| crate::core::chats::resume_point_key(&self.chat_id));
+        let saved = self
+            .core
+            .store
+            .change_metadata(&self.chat_id, forget.as_slice(), |chat| {
+                if chat.agent != self.agent || self.cancelled.load(Ordering::SeqCst) {
+                    return Err("The chat changed during handoff".into());
+                }
+                chat.session_id = Some(session.clone());
+                chat.context_pending = false;
+                Ok(())
+            });
+        match saved {
+            Ok(Some(())) => self.restoring = false,
+            Ok(None) => log::warn!("Discarded session for deleted chat"),
+            Err(e) => log::warn!(error:% = e; "failed to commit handoff: {{error}}"),
+        }
+    }
+
     pub(in crate::core::orchestration) fn publish(&self, event: ChatEvent) {
         // Changes that waited for a call to cover them, which this finished one does.
         let covered = match &event {
@@ -217,6 +252,7 @@ impl Turn {
             model: self.model.as_deref(),
             vision_model: self.vision_model.as_ref(),
             text: &self.text,
+            history: self.history.as_ref(),
             native_goal_objective: self.native_goal_objective.as_deref(),
             native_goal_paused: self.native_goal_paused,
             native_goal_question_resume: self.native_goal_question_resume.as_deref(),

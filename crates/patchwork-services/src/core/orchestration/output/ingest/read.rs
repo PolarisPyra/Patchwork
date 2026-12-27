@@ -144,6 +144,7 @@ pub(super) struct Reading {
     pub(super) goal: Option<Goal>,
     pub(super) goal_review_pending: Option<(Goal, Option<String>)>,
     pub(super) goal_review: Option<(Goal, Option<String>, GoalStatus, Option<String>)>,
+    pub(super) checked_plan: bool,
     pub(super) has_text: bool,
     /// Whether the last event was text, which a streaming agent's next chunk continues.
     pub(super) last_was_text: bool,
@@ -212,6 +213,7 @@ impl Reading {
             goal,
             goal_review_pending: None,
             goal_review: None,
+            checked_plan: false,
             has_text: false,
             last_was_text: false,
             steer_reply_empty: false,
@@ -249,6 +251,12 @@ impl Reading {
 
     /// Completes the replies not yet completed and leaves the agent idle.
     pub(super) fn idle(&mut self, stopped: bool, error: Option<&str>) {
+        if !stopped && error.is_none() {
+            self.turn.commit_session();
+        }
+        if self.turn.restoring {
+            self.turn.stale.store(true, Ordering::SeqCst);
+        }
         self.flush_deltas();
         go_idle(
             &self.turn,

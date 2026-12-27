@@ -73,7 +73,7 @@ pub(super) fn note(id: &str, text: String) {
 }
 
 /// The `app_state` key of where a chat's next Claude turn picks its session up.
-fn resume_point_key(chat_id: &str) -> String {
+pub(crate) fn resume_point_key(chat_id: &str) -> String {
     format!("claude-resume-point:{chat_id}")
 }
 

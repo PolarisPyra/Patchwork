@@ -174,7 +174,7 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         );
         unanswered.clear();
     }
-    if session_lost && unanswered.is_empty() {
+    if session_lost && !turn.restoring && unanswered.is_empty() {
         let core = &turn.core;
         let reset = core.store.try_update_chat_metadata(&turn.chat_id, |t| {
             t.session_id = None;
@@ -288,24 +288,6 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
             }
         })
     };
-
-    // An agent that was sent the conversation and gave nothing back before it failed never took
-    // it, and has no session that holds it: the next turn sends it again.
-    if status == MessageStatus::Error && turn.sent_context {
-        let saved = turn.core.store.update_chat(&turn.chat_id, |t| {
-            let silent = t
-                .messages
-                .iter()
-                .find(|m| m.id == turn.message_id)
-                .is_none_or(|m| m.text.is_empty() && m.tools.is_empty());
-            if t.session_id.is_none() && silent {
-                t.context_pending = true;
-            }
-        });
-        if let Err(e) = saved {
-            log::warn!(error:% = e; "could not keep the conversation for the next turn: {{error}}");
-        }
-    }
 
     // Unanswered steers have already been delivered, so clear their pending UI state
     // before continuing them in a new turn.

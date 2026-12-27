@@ -282,9 +282,10 @@ impl Reading {
                         .with_chat_as_held(&self.turn.chat_id, |chat| chat.goal.clone())
                         .flatten();
                     let wrote = if super::super::super::goal::native_keeps_up(&self.turn)
-                        && current
-                            .as_ref()
-                            .is_some_and(|goal| goal.objective == objective)
+                        && current.as_ref().is_some_and(|goal| {
+                            goal.objective == objective
+                                || provider::codex::native_objective(&goal.objective) == objective
+                        })
                         && let Some(session) = self.turn.session_id.as_deref()
                         && let Some(line) = provider::goal_line(
                             self.turn.agent,
@@ -399,6 +400,66 @@ impl Reading {
         }
     }
 
+    /// Luna can send a final answer before updating the last plan step.
+    /// Check once before `TurnCompleted` resets running steps to pending.
+    fn check_unfinished_plan(&mut self, value: &Value) -> bool {
+        if self.checked_plan
+            || self.turn.agent != provider::AgentKind::Codex
+            || self.turn.model.as_deref() != Some("gpt-6-luna")
+            || value["params"]["turn"]["status"] != "completed"
+            || self.stream_error.is_some()
+            || self.turn.cancelled.load(Ordering::SeqCst)
+            || !self.turn.queue.locked().is_empty()
+            || self.background.keeps_stdin_open()
+            || !self.turn.pending.locked().is_empty()
+            || !self.children.is_empty()
+        {
+            return false;
+        }
+        let Some(id) = self.turn.session_id.as_deref() else {
+            return false;
+        };
+        let unfinished = self
+            .turn
+            .core
+            .store
+            .with_chat_as_held(&self.turn.chat_id, |chat| {
+                chat.goal.is_none()
+                    && chat.messages.last().is_some_and(|m| {
+                        m.id == self.turn.message_id
+                            && m.approvals.is_empty()
+                            && m.refusal.is_none()
+                            && !m.text.contains('?')
+                            && !m.cut_off
+                            && m.plan.iter().any(|step| {
+                                matches!(
+                                    step.status,
+                                    crate::core::chats::StepStatus::Pending
+                                        | crate::core::chats::StepStatus::Running
+                                )
+                            })
+                    })
+            });
+        if unfinished != Some(true) {
+            return false;
+        }
+        let request = provider::codex::turn_start(
+            &provider::TurnSpec {
+                attachments: &[],
+                skills_dir: None,
+                ..self.turn.spec()
+            },
+            id,
+            "Reconcile the checklist with the original request and the work already verified. \
+             Use update_plan to mark verified steps complete. Do not repeat completed actions. \
+             Continue only remaining authorized work. Honor stops, blockers and requests for input. \
+             Leave any unverified steps open and explain what prevents completion.",
+            None,
+        );
+        self.checked_plan = true;
+        write_line(&self.turn.stdin, &request)
+    }
+
     /// The agent ended its reply: the turn goes idle, answers steers, compacts or ends.
     fn reply_finished(&mut self, value: &Value) {
         self.ended = true;
@@ -410,6 +471,10 @@ impl Reading {
         if self.turn.cancelled.load(Ordering::SeqCst) && self.turn.interrupts.waiting() {
             self.turn.compacting.store(false, Ordering::SeqCst);
             self.stopped();
+            return;
+        }
+        if self.session_lost {
+            self.turn.close_unless_steered();
             return;
         }
         let was_compacting = self.compaction.is_compacting();
@@ -472,6 +537,10 @@ impl Reading {
         // The finished turn can no longer be steered; until Codex starts the
         // next one, messages wait for the run to end.
         *self.turn.native.locked() = None;
+        if self.check_unfinished_plan(value) {
+            self.ended = false;
+            return;
+        }
         // The calls still open are what the turn left running, or commands the agent moved to
         // the background, so they are listed under the background now.
         if self.caps.lists_open_calls {
@@ -600,10 +669,19 @@ impl Reading {
 
     /// The agent named its session, which later turns resume.
     fn session_started(&mut self, id: String) {
+        if self.turn.cancelled.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.turn.restoring {
+            self.turn.session_id = Some(id);
+            return;
+        }
         let store = &self.turn.core.store;
-        if let Err(e) =
-            store.try_update_chat_metadata(&self.turn.chat_id, |t| t.session_id = Some(id.clone()))
-        {
+        if let Err(e) = store.try_update_chat_metadata(&self.turn.chat_id, |t| {
+            if t.agent == self.turn.agent && !t.context_pending {
+                t.session_id = Some(id.clone());
+            }
+        }) {
             log::warn!(error:% = e; "failed to save session id: {{error}}");
         }
         // The session has gone on from an undo's or a fork's point, and a later

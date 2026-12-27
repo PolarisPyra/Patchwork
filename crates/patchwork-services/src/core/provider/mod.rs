@@ -6,6 +6,7 @@ mod line_reader;
 mod locate;
 mod parsed;
 mod probe;
+pub(crate) use probe::known_window;
 mod turn;
 
 #[doc(inline)]

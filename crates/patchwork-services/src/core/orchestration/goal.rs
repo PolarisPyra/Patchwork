@@ -90,7 +90,7 @@ pub(crate) fn new_goal(current: Option<&Goal>, objective: &str) -> Goal {
     }
 }
 
-fn own_key(chat_id: &str) -> String {
+pub(crate) fn own_key(chat_id: &str) -> String {
     format!("claude-own-goal:{chat_id}")
 }
 
@@ -375,7 +375,9 @@ fn native_status(status: &str) -> Option<GoalStatus> {
 }
 
 fn matching_native_status(goal: &Goal, objective: &str, status: &str) -> Option<GoalStatus> {
-    (goal.objective == objective && (goal.status == GoalStatus::Active || status == "complete"))
+    ((goal.objective == objective
+        || crate::core::provider::codex::native_objective(&goal.objective) == objective)
+        && (goal.status == GoalStatus::Active || status == "complete"))
         .then(|| native_status(status))
         .flatten()
 }

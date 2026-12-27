@@ -271,3 +271,20 @@ fn read_models(kind: AgentKind) -> Vec<ModelOption> {
     super::cli_update::mark_models_needing_update(kind, &mut out);
     out
 }
+
+/// Use a catalog already in memory. Starting a turn must never spawn another
+/// provider process just to estimate the space for a handoff.
+pub(crate) fn known_window(kind: AgentKind, model: Option<&str>) -> Option<u64> {
+    let window = |models: &[ModelOption]| {
+        models
+            .iter()
+            .find(|m| m.id.as_deref() == model)?
+            .context_window
+    };
+    if kind == AgentKind::Api {
+        return window(&super::api::models());
+    }
+    let state = MODELS.locked();
+    let (_, entry) = state.cache.iter().find(|(k, _)| *k == kind)?;
+    window(&entry.models)
+}

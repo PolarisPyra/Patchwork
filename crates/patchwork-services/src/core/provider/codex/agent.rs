@@ -115,7 +115,11 @@ impl AgentProvider for Codex {
         let instructions =
             crate::core::orchestration::agent_instructions(settings, AgentKind::Codex);
         Some(format!(
-            "{instructions}\n\nWhen asking the user to choose between options, use the request_user_input tool when available so they can answer in the questionnaire."
+            "{instructions}\n\nFor implementation requests, keep progress reports in commentary. \
+             After inspection or planning, proceed directly to the next authorized action. \
+             Before sending a final answer, check the request and any unfinished plan steps. \
+             Continue through implementation and verification while useful work remains. \
+             If blocked, explain what prevents further work. Respect requests to pause or stop.\n\nWhen asking the user to choose between options, use the request_user_input tool when available so they can answer in the questionnaire."
         ))
     }
 
