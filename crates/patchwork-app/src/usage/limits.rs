@@ -236,7 +236,9 @@ impl Usage {
             return;
         }
         if !open {
-            self.close(cx);
+            self.open = false;
+            cx.emit(UsageEvent::Closed);
+            cx.notify();
             return;
         }
         self.open = true;
@@ -265,13 +267,6 @@ impl Usage {
             self.open = false;
             cx.notify();
         }
-    }
-
-    /// Closes the popover and gives the keys back to the window.
-    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
-        self.open = false;
-        cx.emit(UsageEvent::Closed);
-        cx.notify();
     }
 
     /// Draws the open popover again after `delay`: each second to count a rate limit's wait

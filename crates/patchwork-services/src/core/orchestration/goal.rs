@@ -268,21 +268,15 @@ pub(crate) fn agent_text(store: &Store, chat_id: &str, text: String) -> String {
     }
 }
 
-pub(crate) fn keeps_up(active: bool, question: bool, cancelled: bool) -> bool {
-    active && !question && !cancelled
-}
-
 pub(in crate::core::orchestration) fn native_keeps_up(turn: &Turn) -> bool {
     turn.core
         .store
         .with_chat_as_held(&turn.chat_id, |chat| {
-            keeps_up(
-                chat.goal
-                    .as_ref()
-                    .is_some_and(|g| g.status == GoalStatus::Active),
-                has_pending_question(chat),
-                turn.cancelled.load(std::sync::atomic::Ordering::SeqCst),
-            )
+            chat.goal
+                .as_ref()
+                .is_some_and(|g| g.status == GoalStatus::Active)
+                && !has_pending_question(chat)
+                && !turn.cancelled.load(std::sync::atomic::Ordering::SeqCst)
         })
         .unwrap_or(false)
 }

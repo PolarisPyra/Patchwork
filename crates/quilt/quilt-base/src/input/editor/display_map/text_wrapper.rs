@@ -363,8 +363,6 @@ pub(crate) struct LineSummary {
     buffer_rows: usize,
     /// Number of wrap rows (sum of each line's `lines_len()`).
     wrap_rows: usize,
-    /// Sum of byte lengths of the buffer lines (without the trailing `\n`).
-    bytes: usize,
     /// Byte length of the longest line in this subtree.
     max_line_len: usize,
     /// Buffer row (relative to this subtree) of the first line achieving `max_line_len`.
@@ -380,7 +378,6 @@ impl sum_tree::Summary for LineSummary {
         LineSummary {
             buffer_rows: 0,
             wrap_rows: 0,
-            bytes: 0,
             max_line_len: 0,
             longest_row: 0,
             valid_widths: WidthRange::all(),
@@ -395,7 +392,6 @@ impl sum_tree::Summary for LineSummary {
         }
         self.buffer_rows += other.buffer_rows;
         self.wrap_rows += other.wrap_rows;
-        self.bytes += other.bytes;
         self.valid_widths.intersect(other.valid_widths);
     }
 }
@@ -407,7 +403,6 @@ impl sum_tree::Item for LineItem {
         LineSummary {
             buffer_rows: 1,
             wrap_rows: self.lines_len(),
-            bytes: self.len(),
             max_line_len: self.len(),
             longest_row: 0,
             valid_widths: self.valid_widths,
@@ -472,7 +467,6 @@ pub(crate) struct TextWrapper {
     _initialized: bool,
 }
 
-#[allow(unused)]
 impl TextWrapper {
     pub(crate) fn new(font: Font, font_size: Pixels, wrap_width: Option<Pixels>) -> Self {
         Self {
@@ -548,12 +542,6 @@ impl TextWrapper {
         let mut cursor = self.lines.cursor::<BufferRows>(&());
         cursor.seek(&BufferRows(row), Bias::Right);
         cursor.item()
-    }
-
-    /// Iterate buffer lines in order.
-    #[inline]
-    pub(crate) fn iter_lines(&self) -> impl Iterator<Item = &LineItem> {
-        self.lines.iter()
     }
 
     /// First wrap row of buffer line `row`. Returns the total wrap row count if `row` is
@@ -990,9 +978,7 @@ impl TextWrapper {
                         cached,
                     );
                 }
-                let fast = true;
-                if fast
-                    && let Some(monospace) = &monospace
+                if let Some(monospace) = &monospace
                     && let Some(widths) = char_widths.line_widths(
                         line_str,
                         monospace,
@@ -1506,11 +1492,6 @@ impl TextWrapper {
     pub(crate) fn display_point_to_point(&self, point: WrapDisplayPoint) -> TreeSitterPoint {
         let offset = self.display_point_to_offset(point);
         self.text.offset_to_point(offset)
-    }
-
-    pub(crate) fn point_to_display_point(&self, point: TreeSitterPoint) -> WrapDisplayPoint {
-        let offset = self.text.point_to_offset(point);
-        self.offset_to_display_point(offset)
     }
 }
 

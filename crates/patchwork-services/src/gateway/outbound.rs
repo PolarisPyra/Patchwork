@@ -470,33 +470,22 @@ impl Core {
                 }
             }
             ChatEvent::ApprovalResolved {
-                approval_id,
-                allowed,
-                answers,
-                auto,
-                expired,
-                ..
+                ref approval_id, ..
             } => {
+                let Some(resolution) = Resolution::from_event(&envelope.event) else {
+                    return;
+                };
                 let (from, extra_notices) = {
                     let mut state = HUB.lock();
                     let from = state
                         .answered
-                        .remove(&approval_id)
+                        .remove(approval_id)
                         .map(|(platform, conversation, _)| (platform, conversation));
                     let (closed, kept) = std::mem::take(&mut state.notices)
                         .into_iter()
-                        .partition::<Vec<_>, _>(|n| n.approval_id == approval_id);
+                        .partition::<Vec<_>, _>(|n| &n.approval_id == approval_id);
                     state.notices = kept;
                     (from, closed)
-                };
-                let resolution = if expired {
-                    Resolution::Expired
-                } else if !answers.is_empty() {
-                    Resolution::Answered
-                } else if allowed {
-                    Resolution::Allowed { auto }
-                } else {
-                    Resolution::Denied { auto }
                 };
                 let notified: Vec<(Platform, String)> = conversations
                     .iter()
@@ -598,10 +587,6 @@ impl Core {
                 if let Err(error) = connector.edit(&conversation.conversation, id, &text) {
                     log::debug!(error:% = error; "could not update a reply in a chat app: {{error}}");
                 }
-            }
-            None if !connector.notes() => {
-                connector.typing(&conversation.conversation);
-                progress.notes.insert(key, String::new());
             }
             None => {
                 let id = connector

@@ -236,7 +236,7 @@ fn collect_items(cx: &App) -> Vec<AttentionItem> {
             .last()
             .map_or(chat.created_at, |m| m.created_at);
 
-        let pending_approval = chat.messages.last().and_then(|m| {
+        let pending_approval = chat.live_reply().and_then(|m| {
             m.approvals
                 .iter()
                 .find(|a| a.status == ApprovalStatus::Pending)

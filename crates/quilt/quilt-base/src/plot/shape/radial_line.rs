@@ -146,16 +146,6 @@ impl<T> RadialLine<T> {
         self
     }
 
-    #[deprecated(since = "0.7.0", note = "use `dot_fill`")]
-    pub fn dot_fill_color(self, color: impl Into<Hsla>) -> Self {
-        self.dot_fill(color.into())
-    }
-
-    #[deprecated(since = "0.7.0", note = "use `dot_stroke`")]
-    pub fn dot_stroke_color(self, color: impl Into<Hsla>) -> Self {
-        self.dot_stroke(color)
-    }
-
     /// Paint a dot on the RadialLine.
     fn paint_dot(&self, dot: Point<Pixels>) -> PaintQuad {
         quad(

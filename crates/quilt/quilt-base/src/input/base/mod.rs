@@ -1,4 +1,4 @@
-use crate::{StateStyle, StyledExt as _, TestSupportExt as _, a11y_disabled::A11yDisabledExt as _};
+use crate::{StateStyle, StyledExt as _, a11y_disabled::A11yDisabledExt as _};
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement, Interactivity, IntoElement, ParentElement,
     Refineable as _, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
@@ -125,26 +125,24 @@ impl InputContextMenuCapabilities {
 /// normal children. Applications remain responsible for all presentation.
 #[derive(IntoElement)]
 pub struct InputBase {
-    base: crate::ObservedElement<gpui::Stateful<Div>>,
+    base: gpui::Stateful<Div>,
     style: StyleRefinement,
     semantic_styles: InputStyles,
     children: Vec<AnyElement>,
     focused: bool,
     disabled: bool,
-    has_semantic_owner: bool,
     role: crate::RoleOverride,
 }
 
 impl InputBase {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
-            base: div().id(id).test_support(),
+            base: div().id(id),
             style: StyleRefinement::default(),
             semantic_styles: InputStyles::default(),
             children: Vec::new(),
             focused: false,
             disabled: false,
-            has_semantic_owner: false,
             role: crate::RoleOverride::Implicit,
         }
     }
@@ -163,35 +161,6 @@ impl InputBase {
         self
     }
 
-    /// Delegates input accessibility semantics to an inner editor and exposes
-    /// those semantics through this frame's component ID.
-    ///
-    /// Because the inner editor already owns the native text accessibility
-    /// node, setting a semantic owner downgrades an implicit role on this frame
-    /// to presentational (no native accessibility node) so assistive technology
-    /// does not see a duplicate outer `Role::TextInput`. An explicit
-    /// [`Self::role`] override still takes precedence regardless of call order.
-    ///
-    /// `editor` must identify the input, textarea or editor state rendered below
-    /// this frame, without intervening element IDs. Anonymous layout wrappers
-    /// are allowed. With `test-support`, ID queries retain the frame's path,
-    /// bounds and visibility, while role, label, value, checked/indeterminate,
-    /// selected, expanded, disabled and focus facts come from the editor's
-    /// existing native node and observed focus scope, not independently
-    /// focusable addon controls. Native snapshot enumeration is unchanged, so
-    /// role/label queries do not duplicate editors.
-    ///
-    /// Calling this method never adds a native accessibility node or registers
-    /// a focus handle. The `test-support` observation relationship follows the
-    /// frame's GPUI element-state lifetime.
-    pub fn semantic_owner(mut self, editor: gpui::EntityId) -> Self {
-        self.has_semantic_owner = true;
-        {
-            let _ = editor;
-            self
-        }
-    }
-
     pub fn styles(mut self, build: impl FnOnce(InputStyles) -> InputStyles) -> Self {
         self.semantic_styles = build(self.semantic_styles);
         self
@@ -203,10 +172,7 @@ impl InputBase {
     }
 
     fn resolved_role(&self) -> Option<Role> {
-        match self.role {
-            crate::RoleOverride::Implicit if self.has_semantic_owner => None,
-            role => role.resolve(|| Role::TextInput),
-        }
+        self.role.resolve(|| Role::TextInput)
     }
 
     fn resolved_style(&self) -> StyleRefinement {

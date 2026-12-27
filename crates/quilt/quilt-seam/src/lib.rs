@@ -18,7 +18,7 @@ pub use overlay::{
     DIALOG_FADE, DIALOG_MARGIN, DIALOG_SLIDE, DIALOG_STACK_STEP, DialogEntrance, DialogFrame,
     DialogPlacement, cubic_bezier,
 };
-pub use popover::{POPOVER_PAD, POPOVER_ROW, POPOVER_WIDTH, PopoverRoom, place_popover};
+pub use popover::{POPOVER_PAD, POPOVER_WIDTH};
 pub use scroll::{
     SCROLLBAR_ENTER, SCROLLBAR_EXIT, SCROLLBAR_EXPAND, SCROLLBAR_IDLE, ScrollWheel, ScrollbarAxis,
     ScrollbarEntrance, ScrollbarHandle, ScrollbarMode, ThumbGeometry, Visibility, VisibilitySample,

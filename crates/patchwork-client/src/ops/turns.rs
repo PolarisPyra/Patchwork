@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};
-use patchwork_protocol::chats::{Chat, ChatParams, NewChatParams};
+use patchwork_protocol::chats::{Chat, ChatParams};
 use patchwork_protocol::methods::{CreateChat, SendTurn, SteerTurn, StopTurn, UnqueueTurn};
 use patchwork_protocol::turns::{QueuedParams, SendParams, Upload};
 
@@ -54,12 +54,6 @@ impl Session {
         });
     }
 
-    /// Sends `text` to the open chat, with `files`, each a name and what it holds. While a turn
-    /// runs it steers that turn, or with `queue` waits for it to end.
-    pub fn send(text: String, files: Vec<(String, Vec<u8>)>, queue: bool, cx: &mut App) {
-        let _ = Self::send_checked(text, files, queue, cx, |_, _| {});
-    }
-
     pub fn send_checked(
         text: String,
         files: Vec<(String, Vec<u8>)>,
@@ -68,13 +62,13 @@ impl Session {
         on_fail: impl FnOnce(String, &mut App) + 'static,
     ) -> bool {
         use base64::Engine as _;
-        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+        if Self::get(cx).connection.transport.is_none() {
             cx.update_global::<Self, _>(|session, _| {
                 session.connection.error = Some("Not connected".into());
             });
             on_fail("Not connected".into(), cx);
             return false;
-        };
+        }
         let uploads = files
             .into_iter()
             .map(|(name, bytes)| Upload {
@@ -82,13 +76,47 @@ impl Session {
                 data: base64::prelude::BASE64_STANDARD.encode(bytes),
             })
             .collect();
-        let chats = &Self::get(cx).chats;
-        let Some(chat_id) = chats.open.clone() else {
-            if let Some(draft) = chats.draft.clone() {
+        let (open, draft, creating) = {
+            let session = Self::get(cx);
+            (
+                session.chats.open.clone(),
+                session.chats.draft.clone(),
+                session.drafts.creating.is_some(),
+            )
+        };
+        let Some(chat_id) = open else {
+            if let Some(draft) = draft {
                 Self::send_draft(draft, text, uploads, cx, on_fail);
                 return true;
             }
+            if creating {
+                cx.update_global::<Self, _>(|session, _| {
+                    session.drafts.pending_send = Some(crate::ops::PendingSend {
+                        text,
+                        uploads,
+                        queue,
+                        on_fail: Box::new(on_fail),
+                    });
+                });
+                return true;
+            }
             on_fail("No active chat".into(), cx);
+            return false;
+        };
+        Self::send_in_chat(chat_id, text, uploads, queue, cx, on_fail)
+    }
+
+    /// Starts a send to an existing chat, clearing its shared draft first.
+    pub(crate) fn send_in_chat(
+        chat_id: String,
+        text: String,
+        uploads: Vec<Upload>,
+        queue: bool,
+        cx: &mut App,
+        on_fail: impl FnOnce(String, &mut App) + 'static,
+    ) -> bool {
+        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            on_fail("Not connected".into(), cx);
             return false;
         };
         cx.update_global::<Self, _>(|session, _| {
@@ -187,21 +215,21 @@ impl Session {
         };
         // Taken now, so a second send while the first is on its way makes no second chat.
         cx.update_global::<Self, _>(|session, _| session.chats.draft = None);
-        let params = NewChatParams {
-            project_id: draft.project_id.clone(),
-            folder_id: draft.folder_id.clone(),
-            agent: draft.agent.clone(),
-            model: draft.model.clone(),
-            effort: draft.effort.clone(),
-            ..NewChatParams::default()
-        };
+        let params = draft.new_chat_params();
         let source = Arc::downgrade(&transport);
         let create_transport = Arc::clone(&transport);
         let task = cx.background_spawn(async move { create_transport.call::<CreateChat>(&params) });
+        let draft_for_send = draft.clone();
         cx.spawn(async move |cx| {
             let answer = task.await;
             cx.update(|cx| {
                 if !Self::get(cx).connection.is_through(&source) {
+                    cx.update_global::<Self, _>(|session, _| {
+                        if session.chats.open.is_none() && session.chats.draft.is_none() {
+                            session.chats.draft = Some(draft.clone());
+                        }
+                    });
+                    on_fail("Connection changed".into(), cx);
                     return;
                 }
                 match answer {
@@ -229,6 +257,14 @@ impl Session {
                             cx.update(|cx| {
                                 let sent = Self::sent(answer, params, cx);
                                 if !Self::get(cx).connection.is_through(&source) {
+                                    cx.update_global::<Self, _>(|session, _| {
+                                        if session.chats.open.is_none()
+                                            && session.chats.draft.is_none()
+                                        {
+                                            session.chats.draft = Some(draft_for_send);
+                                        }
+                                    });
+                                    on_fail("Connection changed".into(), cx);
                                     return;
                                 }
                                 if let Err(message) = sent {

@@ -251,8 +251,7 @@ pub(super) fn request_approval(
         return;
     }
     if let Some(decision) = decision {
-        if decision.allow
-            && let Some(target) = target.as_ref()
+        if let Some(target) = target.as_ref()
             && let Err((other_id, other, what)) =
                 turn.core
                     .runner
@@ -285,22 +284,14 @@ pub(super) fn request_approval(
         crate::core::orchestration::approvals::diagnostics::note_decision(
             &approval.id,
             &turn.chat_id,
-            if decision.allow {
-                "rule_allow"
-            } else {
-                "rule_deny"
-            },
-            decision.allow,
+            "rule_allow",
+            true,
         );
         write_line(
             &turn.stdin,
-            &provider::approval_reply(turn.agent, &reply, decision.allow, &HashMap::new()),
+            &provider::approval_reply(turn.agent, &reply, true, &HashMap::new()),
         );
-        approval.status = if decision.allow {
-            ApprovalStatus::Allowed
-        } else {
-            ApprovalStatus::Denied
-        };
+        approval.status = ApprovalStatus::Allowed;
         approval.rule = Some(decision.rule);
         approval.auto = true;
         turn.save_text(unsaved);

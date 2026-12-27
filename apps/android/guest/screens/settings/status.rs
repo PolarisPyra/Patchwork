@@ -1,9 +1,9 @@
 //! How this app and the computer's Patchwork stand: compatibility, updates and their words.
 
 use gpui::App;
-use patchwork_client::{AppRelease, Capabilities, Compatibility, Features, Session, is_newer};
+use patchwork_client::{AppRelease, Capabilities, Compatibility, Session, is_newer};
 use crate::shared::channel::{self, Offer};
-use crate::shared::compat::{self, VERSION};
+use crate::shared::compat::VERSION;
 use crate::shared::install::Progress;
 use crate::shared::time::short_ms;
 use patchwork_protocol::app::DesktopUpdateState;
@@ -225,81 +225,15 @@ pub(super) fn desktop_detail(
     }
 }
 
-/// The words of the button that updates the computer from here, when it can.
-pub(super) fn desktop_action(
-    state: &DesktopUpdateState,
-    can_install: bool,
-) -> Option<&'static str> {
-    if !can_install {
-        return None;
-    }
-    match state {
-        DesktopUpdateState::Available { .. } => Some("Update"),
-        DesktopUpdateState::Failed { .. } => Some("Try again"),
-        DesktopUpdateState::Ready { .. } => Some("Restart"),
-        DesktopUpdateState::Idle
-        | DesktopUpdateState::Checking
-        | DesktopUpdateState::UpToDate
-        | DesktopUpdateState::Downloading { .. } => None,
-    }
-}
-
-/// Why this app cannot do something against the paired Patchwork, and the release to install
-/// when the computer is newer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Gap {
-    pub(super) note: String,
-    pub(super) update: Option<AppRelease>,
-}
-
-/// Why `action`, needing `feature`, cannot run against the session's Patchwork, if it cannot.
-pub(super) fn gap(action: &str, feature: Features, cx: &App) -> Option<Gap> {
-    compat::check(action, feature, cx)?;
-    let app = VERSION;
-    let Some(server) = Session::get(cx).server.as_ref() else {
-        return Some(Gap {
-            note: format!(
-                "This app ({app}) couldn't check compatibility with Patchwork on your computer \
-                 yet. Check the computer is on and reachable, then try again."
-            ),
-            update: None,
-        });
-    };
-    let desktop = server.version.as_str();
-    Some(match Capabilities::current().check(server.capabilities) {
-        Compatibility::LocalTooOld { .. } => Gap {
-            note: format!(
-                "Patchwork on your computer ({desktop}) requires a newer Patchwork for Android. \
-                 This app is {app}. Update Patchwork for Android to {desktop} to {action}."
-            ),
-            update: is_newer(desktop, app).then(|| AppRelease::of(desktop)),
-        },
-        Compatibility::PeerTooOld { .. } => Gap {
-            note: format!(
-                "Patchwork for Android {app} requires a newer Patchwork on your computer. Your \
-                 computer has {desktop}. Update Patchwork on your computer to {action}."
-            ),
-            update: None,
-        },
-        Compatibility::Compatible => {
-            let missing = Features::from_bits(
-                feature.bits() & !server.capabilities.effective_features().bits(),
-            )
-            .names();
-            let missing = if missing.is_empty() {
-                "this feature".to_string()
-            } else {
-                missing.join(", ").to_ascii_lowercase()
-            };
-            Gap {
-                note: format!(
-                    "Patchwork on your computer ({desktop}) doesn't support {missing} yet. Update \
-                     Patchwork on your computer to {action}."
-                ),
-                update: None,
-            }
-        }
-    })
+/// Whether the computer can be updated from here.
+pub(super) fn desktop_action(state: &DesktopUpdateState, can_install: bool) -> bool {
+    can_install
+        && matches!(
+            state,
+            DesktopUpdateState::Available { .. }
+                | DesktopUpdateState::Failed { .. }
+                | DesktopUpdateState::Ready { .. }
+        )
 }
 
 /// The icon for a device on `platform`: a phone, a browser, or a computer.

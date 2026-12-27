@@ -1,9 +1,7 @@
 use quilt::Disableable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, SharedString, Task, Window, div, prelude::*, px};
-use patchwork_client::local::core::settings::{
-    ReplyVoice, VoiceCadence, VoiceEngine, VoiceGender, VoiceSettings,
-};
+use patchwork_client::local::core::settings::{ReplyVoice, VoiceEngine, VoiceSettings};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, button, fs_sm, theme};
 
@@ -12,28 +10,15 @@ use super::controls::{
     Section, described_token_row, list_box, remove_button, segmented, switch_row, token_row,
 };
 use crate::chat::composer::voice::{
-    engine::{self, Audio, Event, FRAME, Job},
+    CADENCES, GENDERS, SAMPLE,
+    engine::{self, Audio, FRAME, Job},
     level_meter,
     models::{self, Pack},
 };
 
-const SAMPLE: &str = "Hi, this is Patchwork. What would you like to work on today?";
-
 const ENGINES: [(VoiceEngine, &str); 2] = [
     (VoiceEngine::Pocket, "Pocket TTS"),
     (VoiceEngine::Kokoro, "Kokoro v1.0"),
-];
-
-const GENDERS: [(VoiceGender, &str); 3] = [
-    (VoiceGender::All, "All"),
-    (VoiceGender::Female, "Female"),
-    (VoiceGender::Male, "Male"),
-];
-
-const CADENCES: [(VoiceCadence, &str); 3] = [
-    (VoiceCadence::Natural, "Natural"),
-    (VoiceCadence::Calm, "Calm"),
-    (VoiceCadence::Crisp, "Crisp"),
 ];
 
 const SPEEDS: [(u16, &str); 5] = [
@@ -200,27 +185,12 @@ impl SettingsDialog {
             let mut phase = String::new();
             loop {
                 cx.background_executor().timer(FRAME).await;
-                let mut status = None;
-                let mut level = None;
-                let mut heard = None;
-                let done = loop {
-                    match audio.events.try_recv() {
-                        Ok(Event::Status(next)) => {
-                            next.label().clone_into(&mut phase);
-                            status = Some(phase.clone());
-                        }
-                        Ok(Event::Caption(text)) if !phase.is_empty() => {
-                            status = Some(format!("{phase} {text}"));
-                        }
-                        Ok(Event::Speaking(_)) => status = Some("Playing".to_owned()),
-                        Ok(Event::Level(next)) => level = Some(next),
-                        Ok(Event::Transcript(text)) => heard = Some(text),
-                        Ok(Event::Error(error)) => break Some(Some(error)),
-                        Ok(_) => {}
-                        Err(std::sync::mpsc::TryRecvError::Empty) => break None,
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break Some(None),
-                    }
-                };
+                let engine::FrameEvents {
+                    status,
+                    level,
+                    heard,
+                    done,
+                } = engine::drain(&audio, &mut phase);
                 if status.is_none() && done.is_none() && level.is_none() && heard.is_none() {
                     continue;
                 }

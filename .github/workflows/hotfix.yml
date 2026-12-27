@@ -82,8 +82,10 @@ jobs:
             echo "::error::base must be a Stable tag like 26.12.74 (got: $base)"
             exit 1
           fi
-          git rev-parse --verify "refs/tags/${base}^{commit}" > /dev/null 2>&1 \
-            || { echo "::error::Stable tag $base does not exist."; exit 1; }
+          if [ "$TO" != preview ]; then
+            git rev-parse --verify "refs/tags/${base}^{commit}" > /dev/null 2>&1 \
+              || { echo "::error::Stable tag $base does not exist."; exit 1; }
+          fi
 
           read -r -a tokens <<< "$COMMITS"
           if [ "${#tokens[@]}" -eq 0 ]; then

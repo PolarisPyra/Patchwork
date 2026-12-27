@@ -9,12 +9,11 @@ use base64::Engine;
 use gpui::{AnyElement, Image, ImageFormat, IntoElement, Styled, img, px};
 use lru::LruCache;
 use crate::icons::{IconName, icon, mono_svg};
-use crate::asset;
 
 /// A logo file under `logos/`; a mono one takes the text color.
 #[must_use]
 pub fn logo_file(file: &str, mono: bool, size: f32) -> AnyElement {
-    let path = asset(format!("logos/{file}"));
+    let path: gpui::SharedString = format!("logos/{file}").into();
     if mono {
         mono_svg(path, size).into_any_element()
     } else {

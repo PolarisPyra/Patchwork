@@ -6,10 +6,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Decorations, Edges, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement, Pixels, Refineable as _, RenderOnce,
-    StyleRefinement, Styled, Window, WindowControlArea, anchored, div, hsla, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, BoxShadow, ClickEvent, Edges, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement, Pixels, Refineable as _, RenderOnce, StyleRefinement, Styled,
+    Window, WindowControlArea, anchored, div, hsla, point, prelude::FluentBuilder as _, px,
 };
 use quilt_seam::{DIALOG_MARGIN, DialogEntrance, DialogPlacement};
 use quilt_swatch::{radius_lg, theme};
@@ -22,16 +21,8 @@ use crate::ScrollableElement as _;
 const DEFAULT_WIDTH: Pixels = px(448.);
 /// The padding inside a dialog's surface, on each side, unless its style sets one.
 const DEFAULT_PADDING: Pixels = px(16.);
-/// The height of the window's title bar: presses on it reach the bar, past the backdrop.
-const TITLE_BAR_HEIGHT: Pixels = px(34.);
 /// The room a control's focus ring takes outside its border, kept clear of the clip.
 const FOCUS_RING_WIDTH: Pixels = px(3.);
-/// The window's client-drawn shadow on each untiled edge, when the platform gives none.
-#[cfg(target_os = "linux")]
-const CLIENT_SHADOW: Pixels = px(20.);
-/// The window's client-drawn shadow on each untiled edge, when the platform gives none.
-#[cfg(not(target_os = "linux"))]
-const CLIENT_SHADOW: Pixels = px(0.);
 
 /// Where a dialog is in the stack that shows it, set by the stack before it draws.
 #[derive(Clone)]
@@ -257,23 +248,6 @@ impl Styled for Dialog {
     }
 }
 
-/// The room between the window's edge and its visible frame, where its shadow is drawn.
-fn window_paddings(window: &Window) -> Edges<Pixels> {
-    match window.window_decorations() {
-        Decorations::Server => Edges::all(px(0.)),
-        Decorations::Client { tiling } => {
-            let shadow = window.client_inset().unwrap_or(CLIENT_SHADOW);
-            let edge = |tiled: bool| if tiled { px(0.) } else { shadow };
-            Edges {
-                top: edge(tiling.top),
-                right: edge(tiling.right),
-                bottom: edge(tiling.bottom),
-                left: edge(tiling.left),
-            }
-        }
-    }
-}
-
 /// A dialog's shadow, faded by how far in it is.
 fn dialog_shadow(visibility: f32) -> Vec<BoxShadow> {
     let color = hsla(0., 0., 0., 0.1 * visibility);
@@ -349,12 +323,8 @@ impl RenderOnce for Dialog {
             return div().into_any_element();
         };
         let t = *theme(cx);
-        let window_paddings = window_paddings(window);
-        let view = window.viewport_size()
-            - gpui::size(
-                window_paddings.left + window_paddings.right,
-                window_paddings.top + window_paddings.bottom,
-            );
+        let window_paddings = crate::window::window_paddings(window);
+        let view = crate::window::window_inner_size(window);
         let frame = DialogPlacement {
             width: this.width,
             max_width: this.max_width,
@@ -470,14 +440,9 @@ impl RenderOnce for Dialog {
         let modal = Modal::new(cx)
             .focus_handle(this.focus)
             .layer(slot.layer)
-            // The host covers the whole viewport; keep it and its backdrop inside the frame.
-            .top(window_paddings.top)
-            .left(window_paddings.left)
-            .w(view.width)
-            .h(view.height)
             .close_on_escape(this.keyboard && !closing)
             .close_on_backdrop_press(this.overlay_closable && !closing)
-            .dismiss_below_y(TITLE_BAR_HEIGHT)
+            .dismiss_below_y(crate::window::TITLE_BAR_HEIGHT)
             .when(this.overlay && !closing, |modal| {
                 modal.backdrop(
                     div()

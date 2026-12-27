@@ -1,18 +1,13 @@
 //! The reply's own events: its text, and the calls it starts and finishes.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::read::Reading;
 use crate::core::chats::ToolCall;
 use crate::core::events::ChatEvent;
-use crate::core::orchestration::output::stream::Unsaved;
 use crate::core::orchestration::tasks::delegate::mark_call;
-use crate::core::orchestration::tasks::subagents::{
-    SubagentChat, finish_child, follow_agy_children, open_child,
-};
+use crate::core::orchestration::tasks::subagents::{finish_child, follow_agy_children, open_child};
 use crate::core::orchestration::turn::process::terminate;
-use crate::core::orchestration::turn::start::Turn;
 use crate::core::orchestration::turn::stuck::LOOP_LIMIT;
 use crate::core::provider::{ProviderKind, antigravity::SWARM_TASK_PREFIX};
 
@@ -152,49 +147,40 @@ impl Reading {
         !self.background.call_returned(tool_id, message_id, is_error)
     }
 
-    /// Publishes one event of the turn, as [`publish_event`] does.
+    /// Publishes one event of the turn. A subagent whose call finishes also closes its chat.
     pub(super) fn publish_event(&mut self, event: ChatEvent) {
-        publish_event(&self.turn, &mut self.children, &mut self.unsaved, event);
-    }
-}
-
-/// Publishes one event of the turn. A subagent whose call finishes also closes its chat.
-pub(super) fn publish_event(
-    turn: &Turn,
-    children: &mut HashMap<String, SubagentChat>,
-    unsaved: &mut Unsaved,
-    event: ChatEvent,
-) {
-    turn.save_text(unsaved);
-    let finished = match &event {
-        ChatEvent::ToolFinished {
-            tool_id, is_error, ..
-        } => Some((tool_id.clone(), *is_error)),
-        _ => None,
-    };
-    // Some agents' subagents work on after the call that starts them returns, so their chat
-    // follows their transcripts instead of ending with the call.
-    let transcripts = match &event {
-        ChatEvent::ToolFinished {
-            tool_id,
-            is_error: false,
-            output: Some(output),
-            ..
-        } if children.contains_key(tool_id)
-            && crate::core::system::ssh::split(&turn.root).is_none() =>
-        {
-            turn.agent.provider().child_transcripts(output)
-        }
-        _ => Vec::new(),
-    };
-    turn.publish(event);
-    if let Some((tool_id, failed)) = finished {
-        if !transcripts.is_empty()
-            && let Some(child) = children.remove(&tool_id)
-        {
-            follow_agy_children(turn, child, transcripts);
-        } else {
-            finish_child(turn, children, &tool_id, failed);
+        let turn = &self.turn;
+        turn.save_text(&mut self.unsaved);
+        let finished = match &event {
+            ChatEvent::ToolFinished {
+                tool_id, is_error, ..
+            } => Some((tool_id.clone(), *is_error)),
+            _ => None,
+        };
+        // Some agents' subagents work on after the call that starts them returns, so their chat
+        // follows their transcripts instead of ending with the call.
+        let transcripts = match &event {
+            ChatEvent::ToolFinished {
+                tool_id,
+                is_error: false,
+                output: Some(output),
+                ..
+            } if self.children.contains_key(tool_id)
+                && crate::core::system::ssh::split(&turn.root).is_none() =>
+            {
+                turn.agent.provider().child_transcripts(output)
+            }
+            _ => Vec::new(),
+        };
+        turn.publish(event);
+        if let Some((tool_id, failed)) = finished {
+            if !transcripts.is_empty()
+                && let Some(child) = self.children.remove(&tool_id)
+            {
+                follow_agy_children(turn, child, transcripts);
+            } else {
+                finish_child(turn, &mut self.children, &tool_id, failed);
+            }
         }
     }
 }

@@ -2,20 +2,15 @@ use std::collections::HashMap;
 
 use patchwork_client::RemoteProjectsStore;
 use patchwork_protocol::app::ProjectInfo;
-use patchwork_protocol::chats::{Chat, ChatStatus};
+use patchwork_protocol::chats::Chat;
 
 use super::UNTITLED;
 
 pub(crate) const OTHER_CHATS: &str = "Other chats";
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum GroupKey {
-    Project(Option<String>),
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Group<'a> {
-    pub(crate) key: GroupKey,
+    pub(crate) key: Option<String>,
     pub(crate) name: String,
     pub(crate) chats: Vec<&'a Chat>,
 }
@@ -32,7 +27,7 @@ pub(crate) fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<
     let mut listed: Vec<Group<'a>> = projects
         .iter()
         .map(|project| Group {
-            key: GroupKey::Project(Some(project.id.clone())),
+            key: Some(project.id.clone()),
             name: project.name.clone(),
             chats: Vec::new(),
         })
@@ -45,7 +40,7 @@ pub(crate) fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<
         let own = chat.project_id.as_deref().and_then(|id| {
             listed
                 .iter_mut()
-                .find(|group| matches!(&group.key, GroupKey::Project(Some(known)) if known == id))
+                .find(|group| group.key.as_deref() == Some(id))
         });
         if let Some(own) = own {
             own.chats.push(chat);
@@ -96,7 +91,6 @@ pub(crate) struct ProjectRow {
     pub(crate) name: String,
     pub(crate) chats: usize,
     pub(crate) ids: Vec<String>,
-    pub(crate) running: usize,
     pub(crate) latest: Option<(String, u64)>,
 }
 
@@ -110,7 +104,6 @@ pub(crate) fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Ve
             name: p.name.clone(),
             chats: 0,
             ids: Vec::new(),
-            running: 0,
             latest: None,
         })
         .collect();
@@ -123,13 +116,11 @@ pub(crate) fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Ve
         name: OTHER_CHATS.into(),
         chats: 0,
         ids: Vec::new(),
-        running: 0,
         latest: None,
     };
     let add = |row: &mut ProjectRow, chat: &Chat| {
         row.chats += 1;
         row.ids.push(chat.id.clone());
-        row.running += usize::from(chat.status == ChatStatus::Running);
         if row
             .latest
             .as_ref()

@@ -5,7 +5,6 @@
 use std::time::Instant;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};
-use patchwork_protocol::Features;
 use patchwork_protocol::chats::ChatParams;
 use patchwork_protocol::methods::{GetHandoff, GetKeptHandoff};
 
@@ -16,14 +15,6 @@ use crate::stores::HandoffState;
 const NOT_CONNECTED: &str = "Not connected to Patchwork on your computer";
 
 impl Session {
-    /// Whether the Patchwork writes handoff briefs.
-    #[must_use]
-    pub fn writes_handoffs(&self) -> bool {
-        self.server
-            .as_ref()
-            .is_some_and(|s| s.capabilities.has_feature(Features::HANDOFFS))
-    }
-
     /// Asks for the brief of chat `chat_id`, unless one is being written. The Patchwork keeps a
     /// written brief until the chat moves on, so asking again for one already ready is quick and
     /// brings a newer one when the chat has moved.

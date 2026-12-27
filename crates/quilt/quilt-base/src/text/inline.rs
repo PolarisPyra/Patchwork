@@ -1,34 +1,22 @@
 mod selection_paint;
 
 use super::state::ParagraphRows;
-#[cfg(target_family = "wasm")]
-use async_channel::bounded;
-use gpui::Corners;
-#[cfg(not(target_family = "wasm"))]
-use smol::channel::bounded;
 use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    mem,
     ops::Range,
     rc::Rc,
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, Weak},
 };
 
 use gpui::{
-    AnyTooltip, App, BorderStyle, Bounds, ClickEvent, CursorStyle, Edges, Element, ElementId,
-    ForegroundExecutor, Global, GlobalElementId, Half, HighlightStyle, Hitbox, HitboxBehavior,
-    Hsla, InspectorElementId, LayoutId, MouseButton, MouseClickEvent, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyleRefinement, StyledText, Task,
-    TextAlign, TextLayout, TextRun, TextStyle, Window, point, px, size,
+    AnyTooltip, App, Bounds, ClickEvent, CursorStyle, Edges, Element, ElementId, GlobalElementId,
+    Half, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseButton,
+    MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
+    StyleRefinement, StyledText, TextAlign, TextLayout, TextRun, TextStyle, Window, point, px,
+    size,
 };
 
 use crate::{
     GlobalState, TextSelection,
-    async_util::Sender,
     input::Selection,
     text::TextViewMultiClickKind,
     text::caret,
@@ -411,12 +399,6 @@ pub(super) struct Inline {
     reveal: Option<RevealAt>,
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
     link_tooltip: bool,
-    /// What this frame's layout was shaped with, to hand the shaped text to
-    /// the next frame (see [`RetainedLayout`]).
-    retained_key: Option<(Vec<TextRun>, TextStyle, f32)>,
-    /// The shaped text is in the table, not in `styled_text`, until paint
-    /// takes it back.
-    handed_over: bool,
     /// A fragment of an editor leaf laid out by `InlineFlow`: the leaf's key
     /// and the leaf byte offset of this text's index 0.
     editor_piece: Option<(u64, usize)>,
@@ -435,8 +417,6 @@ pub(crate) struct InlineState {
     /// the leaf reports its geometry to the collector installed by
     /// `editor_host::collect_leaf_geometry`. `None` for every plain `TextView`.
     pub(crate) editor_key: Option<u64>,
-    /// UI owners of retained layouts; cleanup metadata is not document state.
-    pub(super) cleanup_senders: Vec<Sender<()>>,
     /// The link under the pointer and the color it is laid out in, when the
     /// text view gives hovered links a color of their own. Written where the
     /// pointer is read (paint and mouse moves) and read by the next layout.
@@ -451,177 +431,8 @@ impl PartialEq for InlineState {
     }
 }
 
-/// One frame's [`StyledText`], kept for the next frame's [`Inline`] of the
-/// same [`InlineState`].
-///
-/// A [`TextLayout`] remembers the size and the shaped lines of its last
-/// measurement and answers a repeated measure at the same wrap width from
-/// them, but a fresh `StyledText` every frame throws that away, so every
-/// frame of a scroll paid for a line wrapper, a shaping-cache lookup that
-/// hashes the whole paragraph, and the allocations around them for every
-/// visible paragraph. Handing the same `StyledText` to the next frame makes
-/// those measurements hits. A layout is only reused when the text, the runs
-/// (colors, fades, fonts) and the text style (font size, line height) it was
-/// shaped with are unchanged; a different wrap width misses inside
-/// `TextLayout` and reshapes as before.
-///
-/// `StyledText` is main-thread only (an `Rc` inside), while `InlineState`
-/// travels through the background parse, so the layouts live in a
-/// thread-local table keyed by the state's address, with a `Weak` to tell a
-/// live state from a reused address.
-struct RetainedLayout {
-    state: Weak<Mutex<InlineState>>,
-    styled_text: StyledText,
-    text: SharedString,
-    runs: Vec<TextRun>,
-    text_style: TextStyle,
-    /// Line heights snap to device pixels, so text shaped at another scale
-    /// factor (the window moved to another display) is not reused.
-    scale_factor: f32,
-}
-
-/// Whether `Inline` hands its shaped text to the next frame at all.
-///
-/// Zed's GPUI (`gpui-pre`) carries a text element's measurement to the next
-/// frame by itself: a layout node measured from the same text, runs and style
-/// takes over the lines its previous frame's element measured, and Taffy keeps
-/// the node's cached sizes. That hand-over keeps the previous frame's
-/// `TextLayout` in the node, so a `StyledText` handed over by `Inline` as well
-/// is shared with it. Laid out in another node — `uniform_list` lays its first
-/// item out a second time to measure it — the other node's measurement (or a
-/// sizing probe's) is written into that shared layout, and the node that
-/// paints takes it over with sizes Taffy no longer measures again: the text
-/// is painted wrapped for another width (#4368). GPUI Fast carries a
-/// measurement over only to a node keyed by the element tree, never to one
-/// laid out during prepaint, where `uniform_list` lays out the items it
-/// paints; it still relies on this hand-over across frames.
-const HAND_OVER_SHAPED_TEXT: bool = false;
-
-thread_local! {
-    static RETAINED_LAYOUTS: RefCell<HashMap<usize, RetainedLayout>> = RefCell::new(HashMap::new());
-    /// [`DROPPED_STATES`] when this thread's table was last swept.
-    static SWEPT_AT_DROPS: Cell<usize> = const { Cell::new(0) };
-}
-
-/// How many [`InlineState`]s have been dropped. States drop on whichever
-/// thread lets go of them last (the background parse included), so this is a
-/// global count; each thread's table remembers the count it last swept at
-/// ([`SWEPT_AT_DROPS`]), so that one thread's sweep does not use up another's.
-static DROPPED_STATES: AtomicUsize = AtomicUsize::new(0);
-
-/// Owns the App's retained-layout notifications and foreground sweep task.
-struct RetainedLayoutCleanup {
-    /// Closed before teardown so late state drops cannot wake the task.
-    sender: Sender<()>,
-    /// Cancelled while its executor is still alive.
-    _task: Task<()>,
-    // App drops its executors before globals. Closing the channel can wake
-    // the task, so keep its scheduler alive until after channel/task teardown;
-    // otherwise the wake drops the receiver under the channel's event lock.
-    _executor: ForegroundExecutor,
-}
-
-impl Global for RetainedLayoutCleanup {}
-
-impl Drop for RetainedLayoutCleanup {
-    fn drop(&mut self) {
-        // Release the local task's channel waker on its owning thread before
-        // cancelling it. Another app's drops must not wake a retired executor.
-        self.sender.close();
-    }
-}
-
-pub(super) fn init(cx: &mut App) {
-    if cx.has_global::<RetainedLayoutCleanup>() {
-        return;
-    }
-    sweep_retained_layouts();
-
-    // One pending notification is enough to sweep every dead entry. In
-    // particular, closing a document must not require another Inline to draw.
-    let (sender, receiver) = bounded(1);
-    let task = cx.foreground_executor().spawn(async move {
-        while receiver.recv().await.is_ok() {
-            sweep_retained_layouts();
-        }
-    });
-    cx.set_global(RetainedLayoutCleanup {
-        sender,
-        _task: task,
-        _executor: cx.foreground_executor().clone(),
-    });
-}
-
 pub(super) fn state_key(state: &Arc<Mutex<InlineState>>) -> usize {
     Arc::as_ptr(state) as usize
-}
-
-/// Takes the layout retained for `state`, if the previous frame left one.
-fn take_retained_layout(state: &Arc<Mutex<InlineState>>) -> Option<RetainedLayout> {
-    RETAINED_LAYOUTS.with(|layouts| {
-        let retained = layouts.borrow_mut().remove(&state_key(state))?;
-        // The address may belong to a new state by now.
-        retained
-            .state
-            .upgrade()
-            .is_some_and(|live| Arc::ptr_eq(&live, state))
-            .then_some(retained)
-    })
-}
-
-/// Whether the table already holds a layout for `state`: every entry left
-/// by the previous frame is taken at layout time, so one that is present
-/// afterwards was put there this frame, by another element of the same state.
-fn has_retained_layout(state: &Arc<Mutex<InlineState>>) -> bool {
-    RETAINED_LAYOUTS.with(|layouts| layouts.borrow().contains_key(&state_key(state)))
-}
-
-fn sweep_retained_layouts() {
-    RETAINED_LAYOUTS.with(|layouts| {
-        let mut layouts = layouts.borrow_mut();
-        // Read before sweeping: a state dropped during the sweep wakes another
-        // cleanup and must not be acknowledged by this pass.
-        let dropped = DROPPED_STATES.load(Ordering::Acquire);
-        // Live layouts cannot be reclaimed, regardless of the table's size.
-        if dropped != SWEPT_AT_DROPS.get() {
-            layouts.retain(|_, retained| retained.state.strong_count() > 0);
-            SWEPT_AT_DROPS.set(dropped);
-        }
-    });
-}
-
-fn retain_layout(
-    state: &Arc<Mutex<InlineState>>,
-    retained: RetainedLayout,
-    cleanup: Option<&Sender<()>>,
-) {
-    if let Some(cleanup) = cleanup
-        && let Ok(mut state) = state.lock()
-    {
-        state.cleanup_senders.retain(|sender| !sender.is_closed());
-        if !state
-            .cleanup_senders
-            .iter()
-            .any(|sender| sender.same_channel(cleanup))
-        {
-            state.cleanup_senders.push(cleanup.clone());
-        }
-    }
-    sweep_retained_layouts();
-    RETAINED_LAYOUTS.with(|layouts| {
-        layouts.borrow_mut().insert(state_key(state), retained);
-    });
-}
-
-impl Drop for InlineState {
-    fn drop(&mut self) {
-        // A state can drop on the parser thread after its last frame. Wake
-        // the UI owners even when there will be no further layout hand-over.
-        DROPPED_STATES.fetch_add(1, Ordering::Release);
-        for sender in &self.cleanup_senders {
-            _ = sender.try_send(());
-        }
-    }
 }
 
 impl InlineState {
@@ -815,57 +626,6 @@ impl Inline {
         self.range_backgrounds.extend(sink.backgrounds(key));
     }
 
-    /// Hands the shaped text to the next frame (see [`RetainedLayout`]).
-    /// Called after prepaint, so an element that is laid out but never
-    /// painted (scrolled out of view) keeps its layout too; paint takes it
-    /// back for the duration of painting.
-    ///
-    /// When another element of the same state already handed one over this
-    /// frame (the same document shown twice), this one keeps its own: the
-    /// table holds one layout per state, and an element must never be left
-    /// to paint without its shaped text.
-    fn retain_styled_text(&mut self, cx: &App) {
-        if !HAND_OVER_SHAPED_TEXT
-            || self.handed_over
-            || self.retained_key.is_none()
-            || has_retained_layout(&self.state)
-        {
-            return;
-        }
-        let Some((runs, text_style, scale_factor)) = self.retained_key.take() else {
-            return;
-        };
-        retain_layout(
-            &self.state,
-            RetainedLayout {
-                state: Arc::downgrade(&self.state),
-                styled_text: mem::replace(&mut self.styled_text, StyledText::new("")),
-                text: self.text.clone(),
-                runs,
-                text_style,
-                scale_factor,
-            },
-            cx.try_global::<RetainedLayoutCleanup>()
-                .map(|cleanup| &cleanup.sender),
-        );
-        self.handed_over = true;
-    }
-
-    /// Takes the shaped text back from the table for painting. `false` when
-    /// it is gone, in which case there is nothing to paint with.
-    fn reclaim_styled_text(&mut self) -> bool {
-        if !self.handed_over {
-            return true;
-        }
-        let Some(retained) = take_retained_layout(&self.state) else {
-            return false;
-        };
-        self.styled_text = retained.styled_text;
-        self.retained_key = Some((retained.runs, retained.text_style, retained.scale_factor));
-        self.handed_over = false;
-        true
-    }
-
     pub(super) fn new(
         state: Arc<Mutex<InlineState>>,
         links: Vec<(Range<usize>, LinkMark)>,
@@ -891,8 +651,6 @@ impl Inline {
             reveal: None,
             link_click_handler,
             link_tooltip: false,
-            retained_key: None,
-            handed_over: false,
             editor_piece: None,
             state,
         }
@@ -1089,19 +847,6 @@ impl Inline {
             .iter()
             .find(|(range, _)| range.contains(&offset))
             .map(|(range, _)| range.clone())
-    }
-
-    /// Paint selected bounds for debug.
-    #[allow(unused)]
-    fn paint_selected_bounds(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        window.paint_quad(gpui::PaintQuad {
-            bounds,
-            background: gpui::hsla(0.58, 0.85, 0.62, 0.01).into(),
-            corner_radii: Corners::default(),
-            border_color: gpui::transparent_black(),
-            border_style: BorderStyle::default(),
-            border_widths: gpui::Edges::all(px(0.)),
-        });
     }
 
     fn layout_selections(
@@ -1320,32 +1065,10 @@ impl Element for Inline {
             None => text_runs(self.text.len(), &text_style, &self.highlights),
         };
 
-        if !HAND_OVER_SHAPED_TEXT {
-            self.styled_text = StyledText::new(self.text.clone()).with_runs(runs);
-            let (layout_id, _) =
-                self.styled_text
-                    .request_layout(global_element_id, inspector_id, window, cx);
-            return (layout_id, ());
-        }
-        // Reuse the previous frame's shaped text when it was shaped from the
-        // same text, runs, style and scale factor; `StyledText` consumes its
-        // runs on every layout, so they are handed over again either way.
-        let scale_factor = window.scale_factor();
-        let retained = take_retained_layout(&self.state).filter(|retained| {
-            retained.text == self.text
-                && retained.runs == runs
-                && retained.text_style == text_style
-                && retained.scale_factor == scale_factor
-        });
-        self.styled_text = match retained {
-            Some(retained) => retained.styled_text.with_runs(runs.clone()),
-            None => StyledText::new(self.text.clone()).with_runs(runs.clone()),
-        };
-        self.retained_key = Some((runs, text_style, scale_factor));
+        self.styled_text = StyledText::new(self.text.clone()).with_runs(runs);
         let (layout_id, _) =
             self.styled_text
                 .request_layout(global_element_id, inspector_id, window, cx);
-
         (layout_id, ())
     }
 
@@ -1384,7 +1107,6 @@ impl Element for Inline {
 
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.prepaint_link_tooltip(&hitbox, window, cx);
-        self.retain_styled_text(cx);
         hitbox
     }
 
@@ -1401,12 +1123,6 @@ impl Element for Inline {
         let bounds = Bounds::new(self.paint_origin.unwrap_or(bounds.origin), bounds.size);
         let current_view = window.current_view();
         let hitbox = prepaint;
-        if !self.reclaim_styled_text() {
-            // Cannot happen (only this element takes what it handed over,
-            // and a live state is never swept); skip the frame rather than
-            // paint an unmeasured placeholder.
-            return;
-        }
         let text_layout = self.styled_text.layout().clone();
         if !self.range_backgrounds.is_empty() {
             self.paint_range_highlights(&text_layout, window);
@@ -1748,7 +1464,6 @@ impl Element for Inline {
         }
 
         drop(state);
-        self.retain_styled_text(cx);
     }
 }
 

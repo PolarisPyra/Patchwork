@@ -3,26 +3,13 @@
 
 use patchwork_ui::icons::IconName;
 
-#[derive(Clone, Copy)]
-pub(super) enum Glyph {
-    Pool(IconName),
-}
-
-impl From<Glyph> for quilt::Icon {
-    fn from(glyph: Glyph) -> Self {
-        match glyph {
-            Glyph::Pool(name) => name.into(),
-        }
-    }
-}
-
 /// One page: its id, the group it is listed under, its name, its icons, the line under its
 /// title, and the settings on it the search can find.
 pub(super) struct Page {
     pub(super) id: &'static str,
     pub(super) group: &'static str,
     pub(super) label: &'static str,
-    pub(super) icon: Glyph,
+    pub(super) icon: IconName,
     /// The names of the rows and sections on the page. Each is a row's or heading's title as the
     /// page draws it, so a search result can scroll to it and light it.
     pub(super) words: &'static [&'static str],
@@ -34,7 +21,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "general",
         group: "App",
         label: "General",
-        icon: Glyph::Pool(IconName::GearSix),
+        icon: IconName::GearSix,
         words: &[
             "Window",
             "Close to systray",
@@ -57,7 +44,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "terminal",
         group: "App",
         label: "Terminal",
-        icon: Glyph::Pool(IconName::TerminalWindow),
+        icon: IconName::TerminalWindow,
         words: &[
             "Reset to defaults",
             "Shell",
@@ -85,7 +72,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "appearance",
         group: "App",
         label: "Appearance",
-        icon: Glyph::Pool(IconName::Palette),
+        icon: IconName::Palette,
         words: &[
             "Mode",
             "Accent",
@@ -110,14 +97,14 @@ pub(super) const PAGES: &[Page] = &[
         id: "shortcuts",
         group: "App",
         label: "Shortcuts",
-        icon: Glyph::Pool(IconName::Keyboard),
+        icon: IconName::Keyboard,
         words: &["Keyboard shortcuts", "Reset all"],
     },
     Page {
         id: "notifications",
         group: "App",
         label: "Notifications",
-        icon: Glyph::Pool(IconName::Bell),
+        icon: IconName::Bell,
         words: &[
             "Desktop previews",
             "Asks something",
@@ -136,7 +123,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "voice",
         group: "App",
         label: "Voice",
-        icon: Glyph::Pool(IconName::Microphone),
+        icon: IconName::Microphone,
         words: &[
             "Reply voice",
             "Voice",
@@ -161,7 +148,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "providers",
         group: "Agents",
         label: "Providers",
-        icon: Glyph::Pool(IconName::Sparkle),
+        icon: IconName::Sparkle,
         words: &[
             "Agent CLIs",
             "API providers",
@@ -173,14 +160,13 @@ pub(super) const PAGES: &[Page] = &[
         id: "models",
         group: "Agents",
         label: "Models",
-        icon: Glyph::Pool(IconName::Cube),
+        icon: IconName::Cube,
         words: &[
             "Defaults for new chats and tasks",
             "Default provider",
             "Default model",
             "Default effort",
             "Models per provider",
-            "Models for new tasks",
             "Titles",
             "Generate chat and task titles",
             "Write titles with",
@@ -196,7 +182,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "permissions",
         group: "Agents",
         label: "Permissions",
-        icon: Glyph::Pool(IconName::ShieldCheck),
+        icon: IconName::ShieldCheck,
         words: &[
             "Rules",
             "Let the agent use the screen",
@@ -208,35 +194,35 @@ pub(super) const PAGES: &[Page] = &[
         id: "agents",
         group: "Agents",
         label: "Agents",
-        icon: Glyph::Pool(IconName::Robot),
+        icon: IconName::Robot,
         words: &["Custom agents", "New agent"],
     },
     Page {
         id: "skills",
         group: "Agents",
         label: "Skills",
-        icon: Glyph::Pool(IconName::MagicWand),
+        icon: IconName::MagicWand,
         words: &["Skills", "SKILL.md"],
     },
     Page {
         id: "hooks",
         group: "Agents",
         label: "Hooks",
-        icon: Glyph::Pool(IconName::Wrench),
+        icon: IconName::Wrench,
         words: &["Hooks"],
     },
     Page {
         id: "mcp",
         group: "Agents",
         label: "MCP",
-        icon: Glyph::Pool(IconName::PlugsConnected),
+        icon: IconName::PlugsConnected,
         words: &["MCP servers"],
     },
     Page {
         id: "projects",
         group: "Workspace",
         label: "Projects",
-        icon: Glyph::Pool(IconName::FolderSimple),
+        icon: IconName::FolderSimple,
         words: &[
             "Imports",
             "Run checks after every task",
@@ -255,14 +241,14 @@ pub(super) const PAGES: &[Page] = &[
         id: "scheduled",
         group: "Workspace",
         label: "Scheduled",
-        icon: Glyph::Pool(IconName::Clock),
+        icon: IconName::Clock,
         words: &["Scheduled tasks", "Weekly report"],
     },
     Page {
         id: "devices",
         group: "Workspace",
         label: "Devices",
-        icon: Glyph::Pool(IconName::Devices),
+        icon: IconName::Devices,
         words: &[
             "This computer",
             "Address",
@@ -276,14 +262,14 @@ pub(super) const PAGES: &[Page] = &[
         id: "ssh",
         group: "Workspace",
         label: "SSH hosts",
-        icon: Glyph::Pool(IconName::HardDrives),
+        icon: IconName::HardDrives,
         words: &["SSH hosts"],
     },
     Page {
         id: "chat-apps",
         group: "Workspace",
         label: "Chat apps",
-        icon: Glyph::Pool(IconName::Chats),
+        icon: IconName::Chats,
         words: &[
             "Access",
             "Telegram",
@@ -300,7 +286,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "usage",
         group: "Data",
         label: "Usage",
-        icon: Glyph::Pool(IconName::ChartBar),
+        icon: IconName::ChartBar,
         words: &[
             "Saving tokens",
             "Show token counts",
@@ -328,7 +314,7 @@ pub(super) const PAGES: &[Page] = &[
         id: "vault",
         group: "Data",
         label: "Vault",
-        icon: Glyph::Pool(IconName::Fingerprint),
+        icon: IconName::Fingerprint,
         words: &[
             "Protected by",
             "New password",
@@ -340,14 +326,14 @@ pub(super) const PAGES: &[Page] = &[
         id: "logs",
         group: "Data",
         label: "Logs",
-        icon: Glyph::Pool(IconName::FileText),
+        icon: IconName::FileText,
         words: &["Log levels", "Open logs in chat menus", "Log folder"],
     },
     Page {
         id: "about",
         group: "Data",
         label: "About",
-        icon: Glyph::Pool(IconName::ArrowCircleUp),
+        icon: IconName::ArrowCircleUp,
         words: &[
             "Version",
             "Platform",
@@ -428,7 +414,7 @@ pub(super) fn search_term(query: &str) -> &str {
         "title model" | "commit message model" => "write titles with",
         "handoff" | "handoff model" | "summary model" | "chat summary" => "write handoffs with",
         "image model" | "images" => "vision model",
-        "default model" | "model for new tasks" => "models for new tasks",
+        "default model" | "model for new tasks" => "default model",
         "approvals" | "sandbox" => "permissions",
         "reasoning" | "thinking" => "show thoughts",
         "recovery" | "auto resume" => "resume interrupted replies",

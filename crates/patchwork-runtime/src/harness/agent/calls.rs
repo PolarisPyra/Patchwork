@@ -119,7 +119,12 @@ impl Agent {
                     Ok(PLAN_SHOWN.to_string())
                 }
                 "ask_user" => self.ask(&call.id, &args),
-                crate::harness::own_tools::secret::TOOL => self.request_secret(&call.id, &args),
+                crate::harness::own_tools::secret::TOOL => self.call_own(
+                    &call.id,
+                    crate::harness::own_tools::secret::TOOL,
+                    &args,
+                    "The turn ended before the user answered",
+                ),
                 // The commands Patchwork holds for this agent, which reading or stopping asks no one.
                 "job_output" | "job_kill" | "job_list" => {
                     self.call_own(&call.id, &call.name, &args, NO_RESULT)
@@ -471,7 +476,12 @@ impl Agent {
         patchwork_domain::chats::image_media_type(path)?;
         let image = crate::harness::images::attachment(path)
             .and_then(|a| crate::harness::images::load_images(&[a]))
-            .map(|mut images| images.remove(0));
+            .and_then(|images| {
+                images
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| format!("{path} is not an image file").into())
+            });
         Some(image.map(|image| {
             self.read_images.push(ImageIn {
                 media_type: image.media_type.into(),
@@ -518,28 +528,12 @@ impl Agent {
                 return Err(DENIED.into());
             }
         }
-        emit(
-            &json!({"type": "api.mcp_call", "id": id, "server": server, "tool": name, "arguments": args}),
-        );
-        let reply = self
-            .wait(id)
-            .ok_or("The turn ended before the tool finished")?;
-        let output = reply["output"].as_str().unwrap_or_default().to_string();
-        if reply["error"] == true {
-            Err(output.into())
-        } else {
-            Ok(output)
-        }
-    }
-
-    /// Has Patchwork ask the user for a secret, which is theirs to answer, so it is not approved
-    /// first, and waits for where it was saved.
-    fn request_secret(&mut self, id: &str, args: &Value) -> Result<String, Error> {
-        self.call_own(
+        self.call_tool(
             id,
-            crate::harness::own_tools::secret::TOOL,
+            &server,
+            &name,
             args,
-            "The turn ended before the user answered",
+            "The turn ended before the tool finished",
         )
     }
 
@@ -552,8 +546,21 @@ impl Agent {
         args: &Value,
         ended: &str,
     ) -> Result<String, Error> {
+        self.call_tool(id, crate::harness::mcp_proxy::OWN_SERVER, tool, args, ended)
+    }
+
+    /// Announces the tool call `id` on `server` and waits for its result; `ended` is the error
+    /// when the turn ends first.
+    fn call_tool(
+        &mut self,
+        id: &str,
+        server: &str,
+        tool: &str,
+        args: &Value,
+        ended: &str,
+    ) -> Result<String, Error> {
         emit(&json!({
-            "type": "api.mcp_call", "id": id, "server": crate::harness::mcp_proxy::OWN_SERVER,
+            "type": "api.mcp_call", "id": id, "server": server,
             "tool": tool, "arguments": args,
         }));
         let reply = self.wait(id).ok_or(ended)?;

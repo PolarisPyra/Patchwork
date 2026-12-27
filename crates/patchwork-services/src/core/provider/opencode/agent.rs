@@ -47,7 +47,6 @@ impl AgentProvider for OpenCode {
             custom_agents: true,
             skills_folder: Some("opencode"),
             checklist_tool: Some("todowrite tool"),
-            blocks_at_launch: !serve,
             runs_in_patchwork: serve,
             ..Capabilities::BASE
         }

@@ -115,10 +115,9 @@ pub enum Roles {
 fn lead_body(
     lead: &'static str,
     label: &'static str,
-    hint: Option<&'static str>,
     t: &Theme,
 ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
-    let (muted, subtle) = (t.text_muted, t.text_subtle);
+    let muted = t.text_muted;
     move |_, _| {
         div()
             .flex()
@@ -134,10 +133,6 @@ fn lead_body(
                     .child(lead),
             )
             .child(label)
-            .when_some(hint, |d, hint| {
-                d.child(div().flex_1())
-                    .child(div().text_size(px(fs_xs())).text_color(subtle).child(hint))
-            })
             .into_any_element()
     }
 }
@@ -230,7 +225,7 @@ impl Composer {
                     });
                 let sigils = SIGILS.iter().map(|&(sigil, label)| {
                     self.pick_row(Pick::Insert(sigil), label, cx)
-                        .body(lead_body(sigil, label, None, t))
+                        .body(lead_body(sigil, label, t))
                 });
                 let formats =
                     FORMATS

@@ -5,13 +5,12 @@
 // Rust guideline compliant 2026-10-09
 
 use gpui::{AnyElement, Window, div, prelude::*};
-use patchwork_client::local::core::settings::TokenSettings;
 use patchwork_domain::provider::AgentKind;
-use patchwork_ui::logos::{AGENT_KINDS, agent_label};
+use patchwork_ui::logos::agent_label;
 use patchwork_ui::theme;
 
-use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, described_token_row, switch_row, token_row};
+use crate::settings::{SettingsDialog, connected_agents, token_switch};
+use crate::settings::controls::{Section, described_token_row, token_row};
 
 /// What the empty choice of the title and handoff pickers means.
 const CHATS_MODEL: &str = "The chat's model";
@@ -24,23 +23,7 @@ pub fn render(
 ) -> AnyElement {
     let t = *theme(cx);
     let tokens = d.settings.tokens.clone();
-    let connected: Vec<AgentKind> = AGENT_KINDS
-        .into_iter()
-        .filter(|k| d.settings.agents.contains(k))
-        .collect();
-    let token_switch = |id: &'static str,
-                        title: &'static str,
-                        on: bool,
-                        flip: fn(&mut TokenSettings, bool),
-                        cx: &mut Context<SettingsDialog>| {
-        switch_row(
-            id,
-            title,
-            on,
-            move |d, on, cx| d.update(|s| flip(&mut s.tokens, on), cx),
-            cx,
-        )
-    };
+    let connected = connected_agents(d);
 
     let mut global_defaults: Vec<AnyElement> = Vec::new();
     let mut per_provider: Vec<AnyElement> = Vec::new();

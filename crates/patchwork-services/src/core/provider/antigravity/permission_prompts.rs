@@ -219,14 +219,9 @@ fn mcp_tool(tool: &Value, name: &str, args: &Value) -> Option<(String, String)> 
             .or_else(|| title.trim().strip_prefix("Use "))
             .unwrap_or(title.trim())
             .trim_end_matches('?');
-        if let Some(pair) = parse_mcp_name(candidate) {
-            return Some(pair);
+        if let Some((server, tool)) = crate::core::mcp::naming::parse_cli_name(candidate) {
+            return Some((server.into(), tool.into()));
         }
     }
     None
-}
-
-fn parse_mcp_name(name: &str) -> Option<(String, String)> {
-    crate::core::mcp::naming::parse_cli_name(name)
-        .map(|(server, tool)| (server.into(), tool.into()))
 }

@@ -215,7 +215,7 @@ impl Canvas {
                             .small()
                             .icon(IconName::X)
                             .accessibility_label("Close canvas")
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(CanvasEvent::Close))),
                     ),
             )
     }

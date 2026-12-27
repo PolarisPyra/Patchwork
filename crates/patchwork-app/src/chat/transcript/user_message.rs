@@ -30,7 +30,6 @@ use quilt::button::ButtonVariants as _;
 use patchwork_ui::text::format_clock;
 use patchwork_ui::icons::icon;
 use patchwork_ui::chat::image_markdown::without_image_markdown;
-use crate::chat::window::{is_working};
 use crate::chat::transcript::sent_brief;
 
 /// User messages longer than this show their first lines until expanded: laying out all of one
@@ -176,7 +175,7 @@ impl Workspace {
         let Some(chat) = self.chat.as_ref() else {
             return;
         };
-        let key = (chat.id.clone(), is_working(chat));
+        let key = (chat.id.clone(), chat.is_replying());
         if self.transcript.user.checked.as_ref() == Some(&key) {
             return;
         }
@@ -208,8 +207,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((chat_id, text, attachments)) =
-            self.chat.as_ref().filter(|t| !is_working(t)).and_then(|t| {
+        let Some((chat_id, text, attachments)) = self
+            .chat
+            .as_ref()
+            .filter(|t| !t.is_replying())
+            .and_then(|t| {
                 let m = t.messages.iter().find(|m| m.id == message_id)?;
                 Some((t.id.clone(), m.text.clone(), m.attachments.clone()))
             })
@@ -397,7 +399,10 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
     let expanded = w.transcript.user.expanded.contains(&m.id);
     let root = w.chat.as_ref().and_then(|c| project_root(c, cx));
     let text = shown_text(m, root.as_deref(), expanded, cx);
-    let working = w.chat.as_ref().is_some_and(is_working);
+    let working = w
+        .chat
+        .as_ref()
+        .is_some_and(patchwork_domain::chats::Chat::is_replying);
     let action = |id: String, label: SharedString, glyph: Option<IconName>| {
         patchwork_ui::button(SharedString::from(id))
             .ghost()

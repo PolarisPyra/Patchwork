@@ -132,7 +132,10 @@ impl Core {
                 let seen = seen.as_deref().filter(|_| args["all"] != true);
                 let text = text_since(&room, &chat, seen, window);
                 // One still being written is read again when it is whole.
-                let whole = chat.messages.iter().rfind(|m| m.finished_at.is_some());
+                let whole = chat
+                    .messages
+                    .iter()
+                    .rfind(|m| !m.queued && (m.finished_at.is_some() || m.role == Role::User));
                 if let Some(last) = whole {
                     self.store.set_state(&seen_key(window, chat_id), &last.id)?;
                 }

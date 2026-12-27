@@ -2,7 +2,7 @@
 
 use super::requests::slash_commands;
 use serde_json::{Value, json};
-use crate::core::chats::{Question, QuestionOption, TokenUsage};
+use crate::core::chats::{Question, QuestionOption};
 use crate::core::permissions::Target;
 use crate::core::permissions::PermissionKind;
 use crate::core::provider::Parsed;
@@ -17,7 +17,7 @@ use crate::core::provider::thinking;
 use crate::core::provider::tool_finished;
 use crate::core::provider::say_at_start;
 use crate::core::provider::tool_started;
-use crate::core::provider::opencode::{todo_plan, tool_name};
+use crate::core::provider::opencode::{request_usage, todo_plan, tool_name};
 
 /// Maps one line from the bridge: the session's `opencode serve` events, and its own
 /// `bridge.*` lines.
@@ -105,28 +105,10 @@ pub(in crate::core::provider::opencode) fn parse_serve(
             out
         }
         Some("session.step.ended") => {
-            let tokens = &data["tokens"];
-            let count = |v: &Value| v.as_u64().unwrap_or(0);
-            let input = count(&tokens["input"]);
-            let cache_read = count(&tokens["cache"]["read"]);
-            let cache_write = count(&tokens["cache"]["write"]);
             let Some(request_id) = v["id"].as_str() else {
                 return Vec::new();
             };
-            vec![Parsed::RequestUsage {
-                request_id: request_id.into(),
-                usage: TokenUsage {
-                    input,
-                    cache_read,
-                    cache_write,
-                    output: count(&tokens["output"]) + count(&tokens["reasoning"]),
-                    context: input + cache_read + cache_write,
-                    cost_micros: crate::core::costs::reported(&data["cost"]),
-                    ..Default::default()
-                },
-                top_level: true,
-                model: None,
-            }]
+            vec![request_usage(request_id, &data["tokens"], &data["cost"])]
         }
         Some("permission.asked" | "permission.v2.asked") => {
             let Some(request) = data["id"].as_str() else {

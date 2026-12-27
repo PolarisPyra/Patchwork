@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui::{App, PromptLevel, Window, prelude::*};
 use patchwork_services::core::Core;
 use patchwork_services::core::updates::RestartResult;
-use patchwork_services::lifecycle::restart::restart_path;
+use patchwork_services::lifecycle::updates::restart_path;
 
 use crate::window::Workspace;
 

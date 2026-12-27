@@ -5,7 +5,6 @@ use gpui::{Keystroke, Window, prelude::*};
 use patchwork_client::AppState;
 use patchwork_client::local::core::chats::{Approval, ApprovalStatus, MessageStatus, Role as MsgRole};
 
-use crate::chat::window::is_working;
 use crate::window::Workspace;
 
 use super::parse::{parse_choices, summarize_values};
@@ -87,7 +86,7 @@ impl Workspace {
     fn choices(&self) -> Option<(String, Vec<String>)> {
         let chat = self.chat.as_ref()?;
         let last = chat.messages.last()?;
-        if is_working(chat)
+        if chat.is_replying()
             || last.role != MsgRole::Assistant
             || last.status != MessageStatus::Complete
             || self.dismissed_choices.contains(&last.id)
@@ -132,8 +131,7 @@ impl Workspace {
     }
 
     pub(super) fn ensure_choice_form(&mut self, key: &str) -> &mut ChoiceForm {
-        let matches = self.choice_form.as_ref().is_some_and(|f| f.key == key);
-        if !matches {
+        if self.choice_form.as_ref().is_none_or(|f| f.key != key) {
             self.choice_form = Some(ChoiceForm {
                 key: key.to_string(),
                 cursor: None,
@@ -141,12 +139,9 @@ impl Workspace {
                 receipt: None,
             });
         }
-        self.choice_form.get_or_insert_with(|| ChoiceForm {
-            key: key.to_string(),
-            cursor: None,
-            selected: Vec::new(),
-            receipt: None,
-        })
+        self.choice_form
+            .as_mut()
+            .expect("the choice form was just set")
     }
 
     fn answer_question_many(&mut self, values: Vec<String>, cx: &mut Context<Self>) {

@@ -55,6 +55,7 @@ pub(super) struct Dialog {
 
 /// A question as the person sees it.
 pub(super) struct Sheet {
+    id: u64,
     alert: Retained<NSAlert>,
     field: Option<Retained<NSTextField>>,
     over: Retained<NSWindow>,
@@ -129,25 +130,37 @@ impl Tab {
             });
             (alert, field)
         };
+        let id = self.dialog_seq.get().wrapping_add(1);
+        self.dialog_seq.set(id);
         let this = Rc::downgrade(self);
         let ended = RcBlock::new(move |response: NSModalResponse| {
             if let Some(tab) = this.upgrade() {
-                tab.answered(response == NSAlertFirstButtonReturn);
+                tab.answered(id, response == NSAlertFirstButtonReturn);
             }
         });
         alert.beginSheetModalForWindow_completionHandler(&over, Some(&ended));
         if let Some(dialog) = self.dialog.borrow_mut().as_mut() {
-            dialog.sheet = Some(Sheet { alert, field, over });
+            dialog.sheet = Some(Sheet {
+                id,
+                alert,
+                field,
+                over,
+            });
         }
     }
 
-    /// Takes the person's answer. A sheet that was taken away has none.
-    fn answered(&self, accept: bool) {
-        let sheet = self
-            .dialog
-            .borrow_mut()
-            .as_mut()
-            .and_then(|dialog| dialog.sheet.take());
+    /// Takes the person's answer. A sheet that was taken away or replaced has none.
+    fn answered(&self, id: u64, accept: bool) {
+        let sheet = {
+            let mut dialog = self.dialog.borrow_mut();
+            let Some(dialog) = dialog.as_mut() else {
+                return;
+            };
+            if dialog.sheet.as_ref().is_none_or(|sheet| sheet.id != id) {
+                return;
+            }
+            dialog.sheet.take()
+        };
         if let Some(sheet) = sheet {
             let text = sheet.field.map(|field| field.stringValue().to_string());
             self.decide(accept, text);

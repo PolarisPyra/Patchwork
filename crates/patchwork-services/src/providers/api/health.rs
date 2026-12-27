@@ -153,16 +153,8 @@ pub fn discover() -> Vec<DiscoveredServer> {
             .map(|&(default_name, base)| {
                 let agent = &agent;
                 scope.spawn(move || {
-                    let mut response = agent.get(format!("{base}/models")).call().ok()?;
-                    if !response.status().is_success() {
-                        return None;
-                    }
-                    let text = response.body_mut().read_to_string().unwrap_or_default();
-                    let body = serde_json::from_str::<Value>(&text).ok()?;
-                    let list = body["data"]
-                        .as_array()
-                        .or_else(|| body["models"].as_array())?;
-                    let name = identify_server(agent, default_name, base, list);
+                    let list = servers::listed(agent, None, base)?;
+                    let name = identify_server(agent, default_name, base, &list);
                     let ids: Vec<&str> = list
                         .iter()
                         .filter(|m| is_chat_model(m))
@@ -198,11 +190,5 @@ pub fn discover() -> Vec<DiscoveredServer> {
             .map(|h| h.join().ok().flatten())
             .collect()
     });
-    let mut found: Vec<DiscoveredServer> = Vec::new();
-    for server in probed.into_iter().flatten() {
-        if !found.iter().any(|d| d.base_url == server.base_url) {
-            found.push(server);
-        }
-    }
-    found
+    probed.into_iter().flatten().collect()
 }

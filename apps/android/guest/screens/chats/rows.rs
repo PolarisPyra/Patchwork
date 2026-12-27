@@ -7,7 +7,7 @@ use loom_core::Element;
 use patchwork_client::PendingApproval;
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_sm, theme};
 use crate::shared::time::ago_ms;
-use crate::shared::{MARK, RowStatus, TOUCH, model_name, title_of};
+use crate::shared::{CHECK, MARK, RowStatus, TOUCH, model_name, title_of};
 use patchwork_protocol::chats::{Chat, ChatStatus};
 
 use crate::shell::Shell;
@@ -165,6 +165,38 @@ pub(crate) fn list_item(key: String, content: Element, t: &Theme) -> Element {
         .pad_v(10.0)
         .press(t.bg_hover)
         .with_child(content)
+}
+
+/// A list item for picking: a check circle in front of `content`, tapped or held to toggle.
+#[must_use]
+pub(crate) fn picked_item(
+    key: String,
+    id: &str,
+    on: bool,
+    content: Element,
+    t: &Theme,
+    toggle: fn(&mut Shell, &str, &App),
+) -> Element {
+    let (glyph, tint) = if on {
+        ("check-circle-fill", t.accent)
+    } else {
+        ("circle", t.text_subtle)
+    };
+    let (tap, hold) = (id.to_string(), id.to_string());
+    list_item(
+        key,
+        row()
+            .gap(12.0)
+            .with_child(icon(glyph, CHECK, tint).prop("appear", true).label(if on {
+                "Selected"
+            } else {
+                "Not selected"
+            }))
+            .with_child(content.grow(1.0)),
+        t,
+    )
+    .tap(move |shell, cx| toggle(shell, &tap, cx))
+    .long_press(move |shell, cx| toggle(shell, &hold, cx))
 }
 
 /// Why a list has nothing in it.

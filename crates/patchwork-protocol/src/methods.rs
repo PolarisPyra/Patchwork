@@ -211,13 +211,6 @@ method!(
     ()
 );
 method!(
-    /// `providers.list`: API providers; the app lists none to clients yet.
-    ListProviders,
-    "providers.list",
-    NoParams,
-    Vec<serde_json::Value>
-);
-method!(
     /// `usage.list`: subscription usage limits for connected agents.
     GetUsage,
     "usage.list",

@@ -73,7 +73,7 @@ impl SettingsDialog {
     }
 
     /// Opens `dir` in the file manager, making it first.
-    pub(super) fn open_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn open_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         self.extensions.error = None;
         self.run(
             move || {

@@ -29,7 +29,6 @@ pub struct SshState {
     /// The last result of each host's test, by name.
     tests: HashMap<String, Test>,
     testing: HashSet<String>,
-    error: Option<String>,
     /// The device being added, while its form is open.
     adding: Option<NewDevice>,
 }
@@ -319,9 +318,8 @@ pub fn render(
             )
     });
     let rows: Vec<_> = rows.collect();
-    let loading = state.hosts.is_none() && state.error.is_none();
+    let loading = state.hosts.is_none();
     let none = state.hosts.as_ref().is_some_and(std::vec::Vec::is_empty);
-    let error = state.error.clone();
     let adding = d.ssh.adding.is_some();
     let add = add_device(d, window, cx);
     let (button, form) = if adding {
@@ -342,7 +340,6 @@ pub fn render(
     div()
         .flex()
         .flex_col()
-        .children(error.map(|e| alert("ssh-error", e).pt_0().pb_3()))
         .child(hosts)
         .children(form.map(|form| Section::new("Add a host").child(form)))
         .into_any_element()

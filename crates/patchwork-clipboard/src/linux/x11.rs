@@ -604,7 +604,13 @@ impl X11 {
             .convert_selection(window, selection, target, property, CURRENT_TIME)?;
         self.connection.flush()?;
         let notified = self.wait_for(IDLE, |event| {
-            matches!(event, Event::SelectionNotify(notify) if notify.requestor == window && notify.selection == selection)
+            matches!(
+                event,
+                Event::SelectionNotify(notify)
+                    if notify.requestor == window
+                        && notify.selection == selection
+                        && notify.target == target
+            )
         })?;
         let Some(Event::SelectionNotify(notify)) = notified else {
             return Ok(None);

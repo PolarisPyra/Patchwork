@@ -776,7 +776,7 @@ impl Reading {
             };
             let model = self.fallback_model();
             usage.cost_micros = crate::core::costs::priced(model.as_deref(), &usage);
-            let id = format!("{TURN_OUTPUT}{}", self.requests.len());
+            let id = format!("{TURN_OUTPUT}{}", uuid::Uuid::new_v4());
             let message_id =
                 record_request(&mut self.requests, id, usage, false, &self.turn.message_id);
             self.turn.publish(ChatEvent::Usage {

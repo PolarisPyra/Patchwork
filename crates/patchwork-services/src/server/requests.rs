@@ -21,8 +21,8 @@ use patchwork_protocol::messages::{AttachmentData, AttachmentParams};
 use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetHandoff, GetKeptHandoff,
     GetServerInfo, GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals,
-    ListChats, ListMessages, ListModels, ListProjects, ListProviders, RemoveProject, SendTurn,
-    SetDefaultEffort, SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    ListChats, ListMessages, ListModels, ListProjects, RemoveProject, SendTurn, SetDefaultEffort,
+    SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -341,7 +341,6 @@ impl Core {
                 core.reload_window_settings();
                 Ok(())
             }),
-            ListProviders::NAME => answer::<ListProviders>(params, |_| Ok(Vec::new())),
             GetUsage::NAME => answer::<GetUsage>(params, |p: UsageParams| Ok(usage(core, &p))),
             GetUpdate::NAME => answer::<GetUpdate>(params, |_| {
                 let status = core.update_status();

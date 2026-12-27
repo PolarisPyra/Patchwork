@@ -42,7 +42,7 @@ impl Session {
         Self::load::<ListApprovals>(NoParams {}, Loaded::Approvals, cx, |session, answer| {
             match answer {
                 Ok((snapshot, _)) => session.approvals.replace(snapshot),
-                Err(e) => session.connection.error = Some(e.to_string()),
+                Err(e) => session.connection.error = Some(e.short()),
             }
         });
     }

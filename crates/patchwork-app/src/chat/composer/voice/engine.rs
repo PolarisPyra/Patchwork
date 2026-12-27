@@ -105,6 +105,50 @@ pub(crate) enum Event {
     Error(String),
 }
 
+/// What one frame of `audio`'s events carried: what to show and whether playback ended.
+pub(crate) struct FrameEvents {
+    pub(crate) status: Option<String>,
+    pub(crate) level: Option<f32>,
+    pub(crate) heard: Option<String>,
+    /// `Some(Some(error))` when playback failed, `Some(None)` when it disconnected.
+    #[expect(
+        clippy::option_option,
+        reason = "the outer None is still running; Some(None) is a disconnect with no error"
+    )]
+    pub(crate) done: Option<Option<String>>,
+}
+
+/// Drains the events `audio` sent since the last frame, folding captions into `phase`.
+pub(crate) fn drain(audio: &Audio, phase: &mut String) -> FrameEvents {
+    let mut status = None;
+    let mut level = None;
+    let mut heard = None;
+    let done = loop {
+        match audio.events.try_recv() {
+            Ok(Event::Status(next)) => {
+                next.label().clone_into(phase);
+                status = Some(phase.clone());
+            }
+            Ok(Event::Caption(text)) if !phase.is_empty() => {
+                status = Some(format!("{phase} {text}"));
+            }
+            Ok(Event::Speaking(_)) => status = Some("Playing".to_owned()),
+            Ok(Event::Level(next)) => level = Some(next),
+            Ok(Event::Transcript(text)) => heard = Some(text),
+            Ok(Event::Error(error)) => break Some(Some(error)),
+            Ok(_) => {}
+            Err(mpsc::TryRecvError::Empty) => break None,
+            Err(mpsc::TryRecvError::Disconnected) => break Some(None),
+        }
+    };
+    FrameEvents {
+        status,
+        level,
+        heard,
+        done,
+    }
+}
+
 /// The microphone a session listens on, which can be changed while it runs.
 #[derive(Clone)]
 pub(crate) struct MicChoice {
@@ -1149,7 +1193,7 @@ impl Worker {
         }
         drop(self.microphone()?);
         let voice = Speaker::load(self)?;
-        let recognizer = super::models::recognizer(self.settings.pause_ms, &self.stop, &self.tx)?;
+        let recognizer = super::models::recognizer(self.settings.pause_ms, &self.tx)?;
         while !self.stop.load(Ordering::Relaxed) {
             self.skip.store(false, Ordering::Relaxed);
             match self.listen(&recognizer, self.microphone()?, None, true)? {
@@ -1174,10 +1218,10 @@ impl Worker {
     /// English uses live streaming recognition directly (with capitalization and punctuation);
     /// other languages use streaming pause detection and decode the utterance with Whisper.
     fn transcribe(&self, language: Option<&str>) -> Result<()> {
-        let recognizer = super::models::recognizer(self.settings.pause_ms, &self.stop, &self.tx)?;
+        let recognizer = super::models::recognizer(self.settings.pause_ms, &self.tx)?;
         let whisper = language
             .filter(|language| *language != "en")
-            .map(|language| super::models::whisper(language, &self.stop, &self.tx))
+            .map(|language| super::models::whisper(language, &self.tx))
             .transpose()?;
         let show_captions = whisper.is_none();
         let mut said = Vec::new();
@@ -1683,7 +1727,7 @@ impl Speaker {
         match worker.settings.engine {
             VoiceEngine::Pocket => {
                 let (tts, reference_audio, reference_sample_rate) =
-                    super::models::pocket(chosen.voice, &worker.stop, &worker.tx)?;
+                    super::models::pocket(chosen.voice, &worker.tx)?;
                 Ok(Self {
                     tts,
                     backend: SpeakerBackend::Pocket {
@@ -1693,7 +1737,7 @@ impl Speaker {
                 })
             }
             VoiceEngine::Kokoro => Ok(Self {
-                tts: super::models::kokoro(&worker.stop, &worker.tx)?,
+                tts: super::models::kokoro(&worker.tx)?,
                 backend: SpeakerBackend::Kokoro {
                     sid: super::models::kokoro_sid(chosen.voice),
                 },

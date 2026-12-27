@@ -197,7 +197,7 @@ fn answer(
         (&local_scope, local),
         (&PermissionScope::Everywhere, &settings.everywhere),
     ];
-    let (units, mut allowable, writes) = units(target, root);
+    let (units, allowable, writes) = units(target, root);
     let found = |scope: &PermissionScope, rule: &PermissionRule| RuleRef {
         scope: scope.clone(),
         rule_id: Some(rule.id.clone()),
@@ -233,11 +233,8 @@ fn answer(
         let edit = Target::new(PermissionKind::Edit, writes);
         match answer(settings, project, root, &edit, skills) {
             Answer::Given(decision) if decision.allow => {}
-            Answer::Given(decision) if decision.rule.rule_id.is_some() => {
-                return Answer::Given(decision);
-            }
-            Answer::AskRule => return Answer::AskRule,
-            Answer::Given(_) | Answer::Open => allowable = false,
+            Answer::Given(decision) => return Answer::Given(decision),
+            Answer::AskRule | Answer::Open => return Answer::AskRule,
         }
     }
 
@@ -366,11 +363,6 @@ pub fn same_request(a: &Target, b: &Target, root: &Path) -> bool {
             let (a, b) = (units(a, root), units(b, root));
             a.0 == b.0 && a.2 == b.2
         })
-}
-
-#[must_use]
-pub fn opencode_name(name: &str) -> String {
-    crate::core::mcp::naming::opencode_name(name)
 }
 
 fn is_own_mcp_resource(tool: &str) -> bool {

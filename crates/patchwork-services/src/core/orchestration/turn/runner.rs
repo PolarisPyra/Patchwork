@@ -475,24 +475,13 @@ impl Runner {
                     turn.queue.locked().push(follow_up);
                     return Delivery::Queued;
                 }
-                let line =
-                    provider::resume_input(turn.agent, prompt, session_id, turn_id.as_deref()).map(
-                        |line| {
-                            let mode = *turn.mode.locked();
-                            turn.settings
-                                .locked()
-                                .first_line(turn.agent, mode, session_id, line)
-                        },
-                    );
                 // The agent's last reply is over; this message starts the next one, and if the
                 // agent can no longer take it, or was started with settings changed since, a new
                 // turn replaces the idle process.
-                if !turn.stale.load(Ordering::SeqCst)
-                    && line.is_some_and(|line| write_to(&mut stdin, &line))
+                if turn
+                    .resume_idle(follow_up, session_id, turn_id.as_deref(), &mut stdin)
+                    .is_ok()
                 {
-                    turn.idle.store(false, Ordering::SeqCst);
-                    turn.steers.locked().push_back(follow_up);
-                    turn.wake.reply_due();
                     return Delivery::Resumed;
                 }
                 drop(stdin);

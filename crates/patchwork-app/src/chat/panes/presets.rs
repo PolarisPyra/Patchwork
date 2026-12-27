@@ -137,6 +137,7 @@ impl Workspace {
                 }
                 if let Some(into) = layout.pane_mut(last) {
                     into.tabs.extend(pane.tabs);
+                    into.pinned.extend(pane.pinned);
                 }
             }
         }

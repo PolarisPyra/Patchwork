@@ -548,14 +548,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Reset incomplete sherpa-onnx prebuilt cache
-        run: |
-          found=false
-          for lib in target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api.*; do
-            [ -f "$lib" ] && found=true && break
-          done
-          if [ "$found" = false ]; then
-            rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
-          fi
+        run: .github/scripts/reset-sherpa-cache.sh
 
       - name: Set the prerelease build version
         if: needs.notes.outputs.prerelease != ''
@@ -621,14 +614,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Reset incomplete sherpa-onnx prebuilt cache
-        run: |
-          found=false
-          for lib in target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api.*; do
-            [ -f "$lib" ] && found=true && break
-          done
-          if [ "$found" = false ]; then
-            rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
-          fi
+        run: .github/scripts/reset-sherpa-cache.sh
 
       - name: Set the prerelease build version
         if: needs.notes.outputs.prerelease != ''
@@ -913,6 +899,7 @@ jobs:
           sign() {
             ../.github/signer/node_modules/.bin/tauri signer sign --app-version "$VERSION" "$1" >/dev/null
             base64 -d "$1.sig" > "$1.minisig"
+            rm "$1.sig"
             minisign -Vq -P "$key" -m "$1" -x "$1.minisig"
           }
           # A preview's files stay in its own release; a nightly's are replaced each night.
@@ -944,6 +931,7 @@ jobs:
             helper_assets=$(jq -c --arg name "$name" --rawfile sig "$name.minisig" \
               --arg hash "sha256:$(sha256sum < "$name" | cut -d' ' -f1)" \
               '. + [{name:$name,signature:$sig,digest:$hash}]' <<< "$helper_assets")
+            rm "$name.minisig"
           done
           jq -n --arg tag "$VERSION" --arg channel "$CHANNEL" --argjson assets "$assets" \
             --argjson helpers "$helper_assets" --rawfile body "$RUNNER_TEMP/notes/notes.md" \
@@ -1030,37 +1018,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          gh release view nightly --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
-            || { echo "There is no Nightly channel yet."; exit 0; }
-          mkdir -p "$RUNNER_TEMP/nightly"
-          current=$(gh release download nightly --repo "$GITHUB_REPOSITORY" -p latest.json -O - | jq -r .tag_name)
-          git -C main fetch -q origin "$SHA" 2> /dev/null || true
-          git -C main fetch -q origin tag nightly 2> /dev/null || true
-          nightly_sha=$(git -C main rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
-          if [ -n "$nightly_sha" ] && ! git -C main merge-base --is-ancestor "$nightly_sha" "$SHA"; then
-            echo "Nightly is on $current ($nightly_sha), which has commits not in $VERSION ($SHA)."
-            exit 0
-          fi
-          newest=$(printf '%s\n' "$VERSION" "$current" | sed 's/-/~/g' | sort -V | sed 's/~/-/g' | tail -n 1)
-          if [ "$newest" != "$VERSION" ]; then
-            echo "Nightly is on $current, ahead of $VERSION."
-            exit 0
-          fi
-          key=$(sed -n "s/^key='\(.*\)'$/\1/p" site/install.sh)
-          jq '.channel = "nightly"' release/latest.json > "$RUNNER_TEMP/nightly/latest.json"
-          (
-            cd "$RUNNER_TEMP/nightly"
-            "$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" latest.json > /dev/null
-            base64 -d latest.json.sig > latest.json.minisig
-            minisign -Vq -P "$key" -m latest.json -x latest.json.minisig
-          )
-          gh release upload nightly --repo "$GITHUB_REPOSITORY" --clobber \
-            "$RUNNER_TEMP/nightly/latest.json" "$RUNNER_TEMP/nightly/latest.json.minisig"
-          gh release edit nightly --repo "$GITHUB_REPOSITORY" \
-            --title "Nightly ($VERSION)" \
-            --notes-file <(printf 'Nightly currently tracks Preview %s (%s, %s UTC). Settings → About → Updates → Nightly follows these builds.\n\n' "$VERSION" "$SHA" "$(date -u +'%Y-%m-%d %H:%M')"; cat "$RUNNER_TEMP/notes/notes.md")
-          git -C main push --force origin "$SHA:refs/tags/nightly"
+        run: .github/scripts/point-channel.sh nightly Preview
 
   windows:
     needs: notes
@@ -1097,14 +1055,7 @@ jobs:
 
       - name: Reset incomplete sherpa-onnx prebuilt cache
         shell: bash
-        run: |
-          found=false
-          for lib in target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api.*; do
-            [ -f "$lib" ] && found=true && break
-          done
-          if [ "$found" = false ]; then
-            rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
-          fi
+        run: .github/scripts/reset-sherpa-cache.sh
 
       - name: Set the prerelease build version
         if: needs.notes.outputs.prerelease != ''
@@ -1181,14 +1132,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Reset incomplete sherpa-onnx prebuilt cache
-        run: |
-          found=false
-          for lib in target/sherpa-onnx-prebuilt/*/lib/*sherpa-onnx-c-api.*; do
-            [ -f "$lib" ] && found=true && break
-          done
-          if [ "$found" = false ]; then
-            rm -rf target/sherpa-onnx-prebuilt target/release/build/sherpa-onnx-sys-* target/release/.fingerprint/sherpa-onnx-sys-*
-          fi
+        run: .github/scripts/reset-sherpa-cache.sh
 
       - name: Set the prerelease build version
         if: needs.notes.outputs.prerelease != ''
@@ -1619,37 +1563,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          gh release view preview --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
-            || { echo "There is no Preview channel yet."; exit 0; }
-          mkdir -p "$RUNNER_TEMP/preview"
-          current=$(gh release download preview --repo "$GITHUB_REPOSITORY" -p latest.json -O - | jq -r .tag_name)
-          git -C main fetch -q origin "$SHA" 2> /dev/null || true
-          git -C main fetch -q origin tag preview 2> /dev/null || true
-          preview_sha=$(git -C main rev-parse -q --verify 'refs/tags/preview^{commit}' || true)
-          if [ -n "$preview_sha" ] && ! git -C main merge-base --is-ancestor "$preview_sha" "$SHA"; then
-            echo "Preview is on $current ($preview_sha), which has commits not in $VERSION ($SHA)."
-            exit 0
-          fi
-          if [ "$(printf '%s\n' "$VERSION" "${current%%-*}" | sort -V | tail -n 1)" != "$VERSION" ]; then
-            echo "Preview is on $current, ahead of $VERSION."
-            exit 0
-          fi
-          key=$(sed -n 's/^const SIGNING_KEY: &str = "\(.*\)";$/\1/p' \
-            "$GITHUB_WORKSPACE/crates/patchwork-services/src/lifecycle/updates/release.rs")
-          jq '.channel = "preview"' "$GITHUB_WORKSPACE/release/latest.json" > "$RUNNER_TEMP/preview/latest.json"
-          (
-            cd "$RUNNER_TEMP/preview"
-            "$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" latest.json > /dev/null
-            base64 -d latest.json.sig > latest.json.minisig
-            minisign -Vq -P "$key" -m latest.json -x latest.json.minisig
-          )
-          gh release upload preview --repo "$GITHUB_REPOSITORY" --clobber \
-            "$RUNNER_TEMP/preview/latest.json" "$RUNNER_TEMP/preview/latest.json.minisig"
-          gh release edit preview --repo "$GITHUB_REPOSITORY" \
-            --title "Preview ($VERSION)" \
-            --notes-file <(printf 'Preview currently tracks Stable %s (%s, %s UTC). Settings → About → Updates → Preview follows these builds.\n\n' "$VERSION" "$SHA" "$(date -u +'%Y-%m-%d %H:%M')"; cat "$RUNNER_TEMP/notes/notes.md")
-          git -C main push --force origin "$SHA:refs/tags/preview"
+        run: .github/scripts/point-channel.sh preview Stable
 
       # Nightly users move to a Stable release only when it contains everything already in Nightly.
       - name: Point the Nightly channel at the release
@@ -1659,41 +1573,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          gh release view nightly --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
-            || { echo "There is no Nightly channel yet."; exit 0; }
-          mkdir -p "$RUNNER_TEMP/nightly"
-          current=$(gh release download nightly --repo "$GITHUB_REPOSITORY" -p latest.json -O - | jq -r .tag_name)
-          git -C main fetch -q origin "$SHA" 2> /dev/null || true
-          git -C main fetch -q origin tag nightly 2> /dev/null || true
-          nightly_sha=$(git -C main rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
-          if [ -n "$nightly_sha" ] && ! git -C main merge-base --is-ancestor "$nightly_sha" "$SHA"; then
-            echo "Nightly is on $current ($nightly_sha), which has commits not in $VERSION ($SHA)."
-            if [ "${current%%-*}" = "$VERSION" ]; then
-              echo "Nightly's base version collides with $VERSION; dispatching a fresh Nightly from main."
-              gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=nightly || true
-            fi
-            exit 0
-          fi
-          if [ "$(printf '%s\n' "$VERSION" "${current%%-*}" | sort -V | tail -n 1)" != "$VERSION" ]; then
-            echo "Nightly is on $current, ahead of $VERSION."
-            exit 0
-          fi
-          key=$(sed -n 's/^const SIGNING_KEY: &str = "\(.*\)";$/\1/p' \
-            "$GITHUB_WORKSPACE/crates/patchwork-services/src/lifecycle/updates/release.rs")
-          jq '.channel = "nightly"' "$GITHUB_WORKSPACE/release/latest.json" > "$RUNNER_TEMP/nightly/latest.json"
-          (
-            cd "$RUNNER_TEMP/nightly"
-            "$GITHUB_WORKSPACE/.github/signer/node_modules/.bin/tauri" signer sign --app-version "$VERSION" latest.json > /dev/null
-            base64 -d latest.json.sig > latest.json.minisig
-            minisign -Vq -P "$key" -m latest.json -x latest.json.minisig
-          )
-          gh release upload nightly --repo "$GITHUB_REPOSITORY" --clobber \
-            "$RUNNER_TEMP/nightly/latest.json" "$RUNNER_TEMP/nightly/latest.json.minisig"
-          gh release edit nightly --repo "$GITHUB_REPOSITORY" \
-            --title "Nightly ($VERSION)" \
-            --notes-file <(printf 'Nightly currently tracks Stable %s (%s, %s UTC). Settings → About → Updates → Nightly follows these builds.\n\n' "$VERSION" "$SHA" "$(date -u +'%Y-%m-%d %H:%M')"; cat "$RUNNER_TEMP/notes/notes.md")
-          git -C main push --force origin "$SHA:refs/tags/nightly"
+        run: .github/scripts/point-channel.sh nightly Stable dispatch
 
       - name: Refresh the website's release tag
         if: steps.release.outputs.latest == 'true'
@@ -1780,38 +1660,6 @@ jobs:
   prune-caches:
     needs: [notes, linux-app, linux-app-arm64, linux-helpers, windows, macos, android]
     if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'withdraw' && needs.notes.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
     permissions:
       actions: write
-    steps:
-      - name: Prune superseded caches
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          caches=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s '.')
-          ids=$(jq -r '
-            (now - 86400) as $cutoff |
-            [
-              (
-                [.[] | select(.ref == "refs/heads/main")]
-                | group_by(
-                    if (.key | startswith("v0-rust-")) then (.key | sub("-[0-9a-f]{8}-[0-9a-f]{8}$"; ""))
-                    elif (.key | startswith("setup-java-")) then (.key | sub("-[0-9a-f]{32,}$"; ""))
-                    elif (.key | startswith("gradle-home-")) then (.key | split("|")[0])
-                    elif (.key | startswith("setup-gradle-")) then (.key | split("|")[0])
-                    else .key
-                    end
-                  )
-                | .[]
-                | sort_by(.created_at) | reverse | .[1:] | .[].id
-              ),
-              (
-                [.[] | select(.ref != "refs/heads/main" and ((.last_accessed_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) < $cutoff))]
-                | .[].id
-              )
-            ] | unique[]
-          ' <<< "$caches")
-          for id in $ids; do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
-          done
+    uses: ./.github/workflows/prune-caches.yml

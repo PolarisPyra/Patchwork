@@ -13,6 +13,7 @@ use patchwork_protocol::capability::{
     CAP_HEADER, CAP_PARAM, Capabilities, FEATURES_HEADER, FEATURES_PARAM, MIN_CAP_HEADER,
     MIN_CAP_PARAM,
 };
+use patchwork_protocol::Method;
 use patchwork_protocol::devices::{Claimed, DeviceAbout};
 use patchwork_protocol::frames::{Answer, ErrorMessage, Failure, Rejected};
 use patchwork_protocol::pushes::Push;
@@ -25,7 +26,7 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Bytes, HandshakeError, Message, WebSocket};
 use url::Url;
 
-use super::{Answered, Arrival, ClientError, CloseSink, Ended, PushSink, Transport};
+use super::{Answered, Arrival, ClientError, CloseSink, Ended, PushSink};
 
 /// The longest answer or push taken from a Patchwork. It is the paired computer, so this only
 /// guards against a broken frame: a long chat's messages are megabytes.
@@ -42,6 +43,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_secs(30);
 /// How long the Patchwork has to answer that before the connection counts as lost.
 const SILENT: Duration = Duration::from_secs(10);
+/// How long a liveness probe may wait for the Patchwork's pong before the socket counts as lost.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The method a new device claims a pairing code with, the one a request without a token may
 /// call.
 const CLAIM: &str = "auth.pair.claim";
@@ -51,12 +54,17 @@ type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 /// The calls sent and not yet answered, by the id each was sent with.
 type Waiting = HashMap<u64, (Sender<Result<Answered, ClientError>>, u64)>;
 
-/// A call waiting to be sent, and where its answer goes.
-struct Call {
-    method: String,
-    /// The params as JSON text.
-    params: String,
-    reply: Sender<Result<Answered, ClientError>>,
+/// A call waiting to be sent, or a liveness probe, and where its answer goes.
+enum Call {
+    Request {
+        method: String,
+        /// The params as JSON text.
+        params: String,
+        reply: Sender<Result<Answered, ClientError>>,
+    },
+    Probe {
+        reply: Sender<Result<(), ClientError>>,
+    },
 }
 
 /// What the transport and its socket's thread share.
@@ -227,14 +235,33 @@ impl RemoteTransport {
     }
 }
 
-impl Transport for RemoteTransport {
-    fn call_json(&self, method: &str, params: String) -> Result<Answered, ClientError> {
+impl RemoteTransport {
+    /// Calls `method` with `params`, as JSON text, and waits for its answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error the Patchwork answered with, or why it could not be reached.
+    pub fn call_json(&self, method: &str, params: String) -> Result<Answered, ClientError> {
         let (reply, answer) = mpsc::channel();
-        let call = Call {
+        let call = Call::Request {
             method: method.to_string(),
             params,
             reply,
         };
+        self.send_call(call)?;
+        answer.recv().map_err(|_closed| ClientError::Closed(None))?
+    }
+
+    /// Asks the Patchwork whether the socket is still alive with a ping/pong round trip. A
+    /// socket that does not answer within a couple of seconds counts as lost, so the session
+    /// reconnects instead of waiting for the usual idle timeout.
+    pub fn probe(&self) -> Result<(), ClientError> {
+        let (reply, answer) = mpsc::channel();
+        self.send_call(Call::Probe { reply })?;
+        answer.recv().map_err(|_closed| ClientError::Closed(None))?
+    }
+
+    fn send_call(&self, call: Call) -> Result<(), ClientError> {
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -243,10 +270,11 @@ impl Transport for RemoteTransport {
             .send(call)
             .map_err(|_closed| ClientError::Closed(None))?;
         self.waker.wake();
-        answer.recv().map_err(|_closed| ClientError::Closed(None))?
+        Ok(())
     }
 
-    fn subscribe(&self, sink: PushSink) {
+    /// Hands `sink` every push from now on, for as long as the transport lives.
+    pub fn subscribe(&self, sink: PushSink) {
         self.shared
             .sinks
             .lock()
@@ -254,7 +282,8 @@ impl Transport for RemoteTransport {
             .push(sink);
     }
 
-    fn on_close(&self, told: CloseSink) {
+    /// Tells `told` how the connection ended, at once when it already has.
+    pub fn on_close(&self, told: CloseSink) {
         let ended = {
             let mut ending = self
                 .shared
@@ -268,6 +297,31 @@ impl Transport for RemoteTransport {
             how
         };
         told(ended);
+    }
+
+    /// Calls the typed method `M`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error the Patchwork answered with, why it could not be reached, or that its
+    /// answer is not `M`'s.
+    pub fn call<M: Method>(&self, params: &M::Params) -> Result<M::Output, ClientError> {
+        self.call_at::<M>(params).map(|(output, _)| output)
+    }
+
+    /// Calls the typed method `M`, and says when it was asked, as [`Answered::at`] has it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error the Patchwork answered with, why it could not be reached, or that its
+    /// answer is not `M`'s.
+    pub fn call_at<M: Method>(&self, params: &M::Params) -> Result<(M::Output, u64), ClientError> {
+        let params =
+            patchwork_protocol::encode_params_json::<M>(params).map_err(ClientError::Rpc)?;
+        let answered = self.call_json(M::NAME, params)?;
+        patchwork_protocol::decode_output_json::<M>(&answered.result)
+            .map(|output| (output, answered.at))
+            .map_err(ClientError::Rpc)
     }
 }
 
@@ -366,27 +420,51 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
     // When the Patchwork last said anything, or was last asked whether it is there.
     let mut heard = Instant::now();
     let mut asked = false;
+    // A liveness probe waiting for its pong, and when it gives up.
+    let mut probe: Option<(Instant, Sender<Result<(), ClientError>>)> = None;
     // What came with the handshake is read already, and the socket will not say it is there.
     let mut unread = true;
     let how = loop {
         let mut wrote = false;
         loop {
             match calls.try_recv() {
-                Ok(call) => {
+                Ok(Call::Request {
+                    method,
+                    params,
+                    reply,
+                }) => {
                     let id = next_id;
                     next_id += 1;
-                    match socket.write(Message::text(request(id, &call))) {
+                    match socket.write(Message::text(request(id, &method, &params))) {
                         Ok(()) => {
-                            taking.waiting.insert(id, (call.reply, taking.at));
+                            taking.waiting.insert(id, (reply, taking.at));
                             wrote = true;
                         }
                         Err(e) => {
-                            let _ = call.reply.send(Err(e.into()));
+                            let _ = reply.send(Err(e.into()));
+                        }
+                    }
+                }
+                Ok(Call::Probe { reply }) => {
+                    if probe.is_some() {
+                        let _ = reply.send(Err(ClientError::Closed(None)));
+                        continue;
+                    }
+                    match socket.write(Message::Ping(Bytes::from_static(b"patchwork-probe"))) {
+                        Ok(()) => {
+                            probe = Some((Instant::now() + PROBE_TIMEOUT, reply));
+                            wrote = true;
+                        }
+                        Err(e) => {
+                            let _ = reply.send(Err(e.into()));
                         }
                     }
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
+                    if let Some((_, reply)) = probe.take() {
+                        let _ = reply.send(Err(ClientError::Closed(None)));
+                    }
                     let _ = socket.close(None);
                     let _ = socket.flush();
                     return Ended::Lost;
@@ -397,8 +475,19 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
             break Ended::Lost;
         }
         let allowed = if asked { SILENT } else { QUIET };
-        let left = (heard + allowed).saturating_duration_since(Instant::now());
+        let quiet_left = (heard + allowed).saturating_duration_since(Instant::now());
+        let probe_left = probe
+            .as_ref()
+            .map(|(deadline, _)| deadline.saturating_duration_since(Instant::now()));
+        let left = probe_left.map_or(quiet_left, |probe| quiet_left.min(probe));
         if left.is_zero() {
+            if probe_left.is_some_and(|left| left.is_zero())
+                && let Some((_, reply)) = probe.take()
+            {
+                log::info!("the Patchwork did not answer a liveness probe");
+                let _ = reply.send(Err(ClientError::Closed(None)));
+                break Ended::Lost;
+            }
             if asked {
                 log::info!("the Patchwork stopped answering, so the connection counts as lost");
                 break Ended::Lost;
@@ -427,6 +516,12 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
                 taking.frame(text.as_str());
                 ControlFlow::Continue(())
             }
+            Message::Pong(_) => {
+                if let Some((_, reply)) = probe.take() {
+                    let _ = reply.send(Ok(()));
+                }
+                ControlFlow::Continue(())
+            }
             Message::Close(frame) => {
                 closed = Some(match frame {
                     Some(f) if u16::from(f.code) == UNAUTHORIZED => Ended::Unauthorized,
@@ -450,19 +545,18 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
     for (_, (reply, _)) in taking.waiting.drain() {
         let _ = reply.send(Err(ClientError::Closed(None)));
     }
+    if let Some((_, reply)) = probe.take() {
+        let _ = reply.send(Err(ClientError::Closed(None)));
+    }
     how
 }
 
 /// A call's frame as the text sent.
-fn request(id: u64, call: &Call) -> String {
+fn request(id: u64, method: &str, params: &str) -> String {
     // A method's name is a JSON string once quoted; names with a quote or a backslash in them
     // are written escaped.
-    let method = serde_json::to_string(&call.method).unwrap_or_else(|_| "\"\"".into());
-    let params = if call.params.is_empty() {
-        "{}"
-    } else {
-        call.params.as_str()
-    };
+    let method = serde_json::to_string(method).unwrap_or_else(|_| "\"\"".into());
+    let params = if params.is_empty() { "{}" } else { params };
     format!(r#"{{"id":{id},"method":{method},"params":{params}}}"#)
 }
 

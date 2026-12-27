@@ -91,7 +91,7 @@ impl ModelSwitcherDialog {
                     row.item.label,
                     row.item.id.as_deref().unwrap_or_default(),
                     agent_label(row.kind),
-                    provider_detail(row).unwrap_or_default()
+                    provider_detail(row)
                 )
                 .to_lowercase();
                 terms.iter().all(|term| haystack.contains(term))
@@ -164,7 +164,7 @@ fn format_context_window(tokens: u64) -> String {
     }
 }
 
-fn provider_detail(row: &ModelRow) -> Option<String> {
+fn provider_detail(row: &ModelRow) -> String {
     let mut parts = Vec::new();
     if row.kind == AgentKind::Api {
         if let Some(id) = row.item.id.as_deref() {
@@ -184,11 +184,7 @@ fn provider_detail(row: &ModelRow) -> Option<String> {
     if row.item.is_legacy {
         parts.push("Legacy".to_string());
     }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join(" · "))
-    }
+    parts.join(" · ")
 }
 
 impl Render for ModelSwitcherDialog {
@@ -279,12 +275,12 @@ impl Render for ModelSwitcherDialog {
                                 .items_center()
                                 .gap(px(10.))
                                 .flex_none()
-                                .when_some(detail, |d, text| {
+                                .when(!detail.is_empty(), |d| {
                                     d.child(
                                         div()
                                             .text_size(px(fs_xs()))
                                             .text_color(t.text_muted)
-                                            .child(text),
+                                            .child(detail),
                                     )
                                 })
                                 .child(

@@ -186,10 +186,16 @@ pub(super) fn bare_chat_request(spec: &TurnSpec, resume: Option<&str>) -> String
 /// Handshake, then start or resume the chat. `turn/start` follows once the chat id is known.
 #[must_use]
 pub fn turn_input(spec: &TurnSpec) -> Vec<String> {
-    let chat = chat_params(spec, spec.session_id);
-    let method = match spec.session_id {
-        Some(_) => "thread/resume",
-        None => "thread/start",
+    let chat = match spec.session_id {
+        Some(id) if spec.native_goal_paused.is_some() || spec.native_goal_objective.is_some() => {
+            json!({"id": GOAL_PRE_GET_REQUEST, "method": "thread/goal/get", "params": {"threadId": id}})
+        }
+        Some(id) => {
+            json!({"id": GOAL_PRE_CLEAR_REQUEST, "method": "thread/goal/clear", "params": {"threadId": id}})
+        }
+        None => {
+            json!({"id": CHAT_REQUEST, "method": "thread/start", "params": chat_params(spec, None)})
+        }
     };
     [
         json!({"id": 1, "method": "initialize", "params": {
@@ -202,13 +208,7 @@ pub fn turn_input(spec: &TurnSpec) -> Vec<String> {
         json!({"id": SKILLS_REQUEST, "method": "skills/extraRoots/set", "params": {
             "extraRoots": spec.skills_dir.into_iter().collect::<Vec<_>>(),
         }}),
-        if let Some(id) = spec.session_id.filter(|_| spec.native_goal_paused.is_some() || spec.native_goal_objective.is_some()) {
-            json!({"id": GOAL_PRE_GET_REQUEST, "method": "thread/goal/get", "params": {"threadId": id}})
-        } else if let Some(id) = spec.session_id.filter(|_| spec.native_goal_paused.is_none() && spec.native_goal_objective.is_none()) {
-            json!({"id": GOAL_PRE_CLEAR_REQUEST, "method": "thread/goal/clear", "params": {"threadId": id}})
-        } else {
-            json!({"id": CHAT_REQUEST, "method": method, "params": chat})
-        },
+        chat,
     ]
     .map(|v| v.to_string())
     .into()

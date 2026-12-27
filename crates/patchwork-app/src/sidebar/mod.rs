@@ -24,7 +24,6 @@ mod task_list;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::PathBuf;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -170,10 +169,6 @@ impl Sidebar {
         cx.emit(SidebarEvent::OpenChat(id.to_owned()));
     }
 
-    fn archive(&mut self, id: &str, cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::Archive(id.to_owned()));
-    }
-
     fn new_chat_in(
         &mut self,
         project: Option<String>,
@@ -181,14 +176,6 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         cx.emit(SidebarEvent::NewChat { project, folder });
-    }
-
-    fn open_folder(&mut self, cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::OpenFolder);
-    }
-
-    fn add_dropped_folders(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::AddFolders(paths.to_vec()));
     }
 
     /// Opens the project and folder chat `id` is in, so its row shows in the task tree.

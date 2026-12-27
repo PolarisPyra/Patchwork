@@ -152,7 +152,7 @@ fn collect_entries(current_chat_id: Option<&str>, cx: &gpui::App) -> Vec<History
             .cmp(&a_cur)
             .then_with(|| b.created_at.cmp(&a.created_at))
     });
-    for chat in chats {
+    'chats: for chat in chats {
         let in_current = current_chat_id == Some(chat.id.as_str());
         let title = display_title(chat.title.trim());
         for message in chat.messages.iter().rev() {
@@ -176,7 +176,7 @@ fn collect_entries(current_chat_id: Option<&str>, cx: &gpui::App) -> Vec<History
                 created_at: message.created_at,
             });
             if entries.len() >= 200 {
-                return entries;
+                break 'chats;
             }
         }
     }

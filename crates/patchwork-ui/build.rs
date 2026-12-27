@@ -16,7 +16,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const FLAG_COMPRESSED: u32 = 1 << 0;
-const FLAG_HAS_SECONDARY: u32 = 1 << 1;
 
 struct PackedEntry {
     asset_path: String,
@@ -107,30 +106,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Pack all SVG payloads in sorted asset_path order so `PATHS` supports binary search.
     let mut pack_bytes: Vec<u8> = Vec::new();
     let mut entries: Vec<PackedEntry> = Vec::with_capacity(svg_files.len());
-    let mut stem_to_entry_idx: BTreeMap<String, usize> = BTreeMap::new();
 
     for (filename, raw) in &svg_files {
         let asset_path = format!("icons/{filename}");
-        let is_secondary = filename.ends_with(".secondary.svg");
-        let primary_stem = filename.strip_suffix(".svg").filter(|_| !is_secondary);
-        let has_secondary = primary_stem.is_some_and(|stem| secondaries.contains(stem));
-
         let compressed = miniz_oxide::deflate::compress_to_vec(raw, 8);
-        let (payload, mut flags) = if compressed.len() < raw.len() {
+        let (payload, flags) = if compressed.len() < raw.len() {
             (compressed.as_slice(), FLAG_COMPRESSED)
         } else {
             (raw.as_slice(), 0)
         };
-        if has_secondary {
-            flags |= FLAG_HAS_SECONDARY;
-        }
 
         let start_off = u32::try_from(pack_bytes.len())?;
         pack_bytes.extend_from_slice(payload);
         let end_off = u32::try_from(pack_bytes.len())?;
         let uncompressed_len = u32::try_from(raw.len())?;
 
-        let idx = entries.len();
         entries.push(PackedEntry {
             asset_path,
             start_off,
@@ -138,9 +128,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             uncompressed_len,
             flags,
         });
-        if let Some(stem) = primary_stem {
-            stem_to_entry_idx.insert(stem.to_owned(), idx);
-        }
     }
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
@@ -161,10 +148,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _ = writeln!(
         code,
         "pub(crate) const FLAG_COMPRESSED: u32 = {FLAG_COMPRESSED};"
-    );
-    let _ = writeln!(
-        code,
-        "pub(crate) const FLAG_HAS_SECONDARY: u32 = {FLAG_HAS_SECONDARY};\n"
     );
 
     code.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\n");
@@ -193,7 +176,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     code.push_str("];\n\n");
 
-    let mut variants: Vec<(String, String, bool, usize)> = Vec::with_capacity(primaries.len());
+    let mut variants: Vec<(String, String, bool)> = Vec::with_capacity(primaries.len());
     let mut seen_variants = BTreeSet::new();
     for stem in &primaries {
         let variant = kebab_to_pascal(stem);
@@ -201,44 +184,26 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err(format!("duplicate IconName variant `{variant}` for `{stem}`").into());
         }
         let has_sec = secondaries.contains(stem);
-        let entry_idx = stem_to_entry_idx[stem];
-        variants.push((variant, stem.clone(), has_sec, entry_idx));
+        variants.push((variant, stem.clone(), has_sec));
     }
 
     code.push_str("/// Compile-time typed identifier for every SVG icon in `assets/icons/`.\n");
     code.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]\n");
     code.push_str("pub enum IconName {\n");
-    for (variant, stem, _, _) in &variants {
+    for (variant, stem, _) in &variants {
         let _ = writeln!(code, "    /// `assets/icons/{stem}.svg`");
         let _ = writeln!(code, "    {variant},");
     }
     code.push_str("}\n\n");
 
     code.push_str("impl IconName {\n");
-    code.push_str("    /// Every icon compiled into the packed asset table.\n");
-    code.push_str("    pub const ALL: &'static [Self] = &[\n");
-    for (variant, _, _, _) in &variants {
-        let _ = writeln!(code, "        Self::{variant},");
-    }
-    code.push_str("    ];\n\n");
-
-    code.push_str("    /// Kebab-case stem of the icon (without `.svg`).\n");
-    code.push_str("    #[must_use]\n");
-    code.push_str("    pub const fn kebab_name(self) -> &'static str {\n");
-    code.push_str("        match self {\n");
-    for (variant, stem, _, _) in &variants {
-        let _ = writeln!(code, "            Self::{variant} => {stem:?},");
-    }
-    code.push_str("        }\n");
-    code.push_str("    }\n\n");
-
     code.push_str(
         "    /// Asset path served through GPUI's `AssetSource` (`icons/<kebab>.svg`).\n",
     );
     code.push_str("    #[must_use]\n");
     code.push_str("    pub const fn asset_path(self) -> &'static str {\n");
     code.push_str("        match self {\n");
-    for (variant, stem, _, _) in &variants {
+    for (variant, stem, _) in &variants {
         let path = format!("icons/{stem}.svg");
         let _ = writeln!(code, "            Self::{variant} => {path:?},");
     }
@@ -255,7 +220,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         code.push_str("        None\n");
     } else {
         code.push_str("        match self {\n");
-        for (variant, stem, has_sec, _) in &variants {
+        for (variant, stem, has_sec) in &variants {
             if *has_sec {
                 let path = format!("icons/{stem}.secondary.svg");
                 let _ = writeln!(code, "            Self::{variant} => Some({path:?}),");
@@ -266,21 +231,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     code.push_str("    }\n\n");
 
-    code.push_str("    /// Index of this icon's primary payload in the packed entry table.\n");
-    code.push_str("    #[must_use]\n");
-    code.push_str("    pub(crate) const fn entry_index(self) -> usize {\n");
-    code.push_str("        match self {\n");
-    for (variant, _, _, idx) in &variants {
-        let _ = writeln!(code, "            Self::{variant} => {idx},");
-    }
-    code.push_str("        }\n");
-    code.push_str("    }\n\n");
-
     code.push_str("    /// Resolves a kebab-case icon name at runtime.\n");
     code.push_str("    #[must_use]\n");
     code.push_str("    pub fn from_kebab(name: &str) -> Option<Self> {\n");
     code.push_str("        match name {\n");
-    for (variant, stem, _, _) in &variants {
+    for (variant, stem, _) in &variants {
         let _ = writeln!(code, "            {stem:?} => Some(Self::{variant}),");
     }
     code.push_str("            _ => None,\n");

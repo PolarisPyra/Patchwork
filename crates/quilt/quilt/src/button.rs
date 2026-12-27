@@ -659,7 +659,6 @@ impl RenderOnce for Button {
             .flex_shrink_0()
             .items_center()
             .justify_center()
-            .when(interactive && variant.no_padding(), Styled::cursor_pointer)
             .when(!variant.no_padding(), |this| {
                 if icon_only {
                     match size {
@@ -922,11 +921,7 @@ struct Kit<'a>(&'a Theme);
 
 impl Kit<'_> {
     fn input_background(&self) -> Hsla {
-        if self.0.is_dark() {
-            self.0.border_strong.opacity(0.3)
-        } else {
-            self.0.bg_app
-        }
+        crate::input_background(self.0.is_dark(), self.0.border_strong, self.0.bg_app)
     }
 
     fn success_hover(&self) -> Hsla {

@@ -1,13 +1,12 @@
-//! How a client reaches a Patchwork: a [`Transport`].
+//! How a client reaches a Patchwork: a [`RemoteTransport`].
 //!
-//! A transport speaks `patchwork-protocol`. [`RemoteTransport`] reaches a Patchwork over its
-//! socket, as the phone does. The desktop holds its `Core` in the same process and calls it
-//! directly, through the stores in [`crate::local`], so it has no transport.
+//! It speaks `patchwork-protocol`. [`RemoteTransport`] reaches a Patchwork over its socket, as
+//! the phone does. The desktop holds its `Core` in the same process and calls it directly,
+//! through the stores in [`crate::local`], so it has no transport.
 
 mod error;
 mod remote;
 
-use patchwork_protocol::Method;
 use patchwork_protocol::pushes::Push;
 
 pub use error::ClientError;
@@ -51,46 +50,3 @@ pub type PushSink = Box<dyn Fn(Arrival) + Send + Sync>;
 
 /// What a transport tells that its connection ended, once, on a thread of its own.
 pub type CloseSink = Box<dyn FnOnce(Ended) + Send>;
-
-/// A Patchwork a client calls methods on and takes pushes from.
-pub trait Transport: Send + Sync + 'static {
-    /// Calls `method` with `params`, as JSON text, and waits for its answer.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error the Patchwork answered with, or why it could not be reached.
-    fn call_json(&self, method: &str, params: String) -> Result<Answered, ClientError>;
-
-    /// Hands `sink` every push from now on, for as long as the transport lives.
-    fn subscribe(&self, sink: PushSink);
-
-    /// Tells `told` how the connection ended, at once when it already has.
-    fn on_close(&self, told: CloseSink);
-}
-
-impl dyn Transport {
-    /// Calls the typed method `M`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error the Patchwork answered with, why it could not be reached, or that its
-    /// answer is not `M`'s.
-    pub fn call<M: Method>(&self, params: &M::Params) -> Result<M::Output, ClientError> {
-        self.call_at::<M>(params).map(|(output, _)| output)
-    }
-
-    /// Calls the typed method `M`, and says when it was asked, as [`Answered::at`] has it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error the Patchwork answered with, why it could not be reached, or that its
-    /// answer is not `M`'s.
-    pub fn call_at<M: Method>(&self, params: &M::Params) -> Result<(M::Output, u64), ClientError> {
-        let params =
-            patchwork_protocol::encode_params_json::<M>(params).map_err(ClientError::Rpc)?;
-        let answered = self.call_json(M::NAME, params)?;
-        patchwork_protocol::decode_output_json::<M>(&answered.result)
-            .map(|output| (output, answered.at))
-            .map_err(ClientError::Rpc)
-    }
-}

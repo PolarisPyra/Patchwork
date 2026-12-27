@@ -510,11 +510,7 @@ impl Workspace {
     }
 
     /// The status bar: the project and its branch at the left, and the terminal toggle at the right.
-    pub(crate) fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_status_bar(window, cx)
-    }
-
-    fn render_status_bar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(crate) fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = *theme(cx);
         let radii = quilt::window::window_corner_radii(window);
         let project = self.project(cx);

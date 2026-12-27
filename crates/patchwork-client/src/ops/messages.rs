@@ -50,7 +50,7 @@ impl Session {
             let (messages, at) = match answer {
                 Ok(answer) => answer,
                 Err(e) => {
-                    session.connection.error = Some(e.to_string());
+                    session.connection.error = Some(e.short());
                     return;
                 }
             };

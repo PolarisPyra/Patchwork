@@ -6,7 +6,7 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Features, Session};
 use patchwork_ui::{Theme, fs_md, fs_sm, radius, radius_lg, theme};
-use crate::shared::lists::{self, GroupKey, groups, search_chats};
+use crate::shared::lists::{self, groups, search_chats};
 use crate::shared::time::{ago_ms, now_ms};
 use crate::shared::{CHECK, DEV_BUILD, RowStatus, TOUCH, matches, title_of};
 use patchwork_protocol::chats::Chat;
@@ -124,18 +124,25 @@ fn heading(words: &str, t: &Theme) -> Element {
         .pad_bottom(4.0)
 }
 
-fn chats_heading(folded: bool, t: &Theme) -> Element {
+fn section_heading(
+    key: &str,
+    title: &str,
+    toggle: fn(&mut Shell),
+    folded: bool,
+    t: &Theme,
+) -> Element {
+    let word = title.to_lowercase();
     let label = if folded {
-        "Expand chats"
+        format!("Expand {word}")
     } else {
-        "Collapse chats"
+        format!("Collapse {word}")
     };
     row()
-        .with_key("chats-heading")
+        .with_key(key)
         .h(HEADING)
         .pad_h(12.0)
         .gap(4.0)
-        .label(label)
+        .label(&label)
         .with_child(
             icon(
                 if folded { "caret-right" } else { "caret-down" },
@@ -145,51 +152,40 @@ fn chats_heading(folded: bool, t: &Theme) -> Element {
             .label(if folded { "Collapsed" } else { "Expanded" }),
         )
         .with_child(
-            text("CHATS")
+            text(title.to_uppercase())
                 .size(fs_sm())
                 .bold()
                 .fg(t.text_subtle)
                 .lines(1)
                 .grow(1.0),
         )
-        .tap(|shell, _| {
+        .tap(move |shell, _| toggle(shell))
+}
+
+fn chats_heading(folded: bool, t: &Theme) -> Element {
+    section_heading(
+        "chats-heading",
+        "CHATS",
+        |shell| {
             shell.screens.drawer.chats_folded = !shell.screens.drawer.chats_folded;
             shell.refresh();
-        })
+        },
+        folded,
+        t,
+    )
 }
 
 fn projects_heading(folded: bool, t: &Theme) -> Element {
-    let label = if folded {
-        "Expand projects"
-    } else {
-        "Collapse projects"
-    };
-    row()
-        .with_key("projects-heading")
-        .h(HEADING)
-        .pad_h(12.0)
-        .gap(4.0)
-        .label(label)
-        .with_child(
-            icon(
-                if folded { "caret-right" } else { "caret-down" },
-                12.0,
-                t.text_muted,
-            )
-            .label(if folded { "Collapsed" } else { "Expanded" }),
-        )
-        .with_child(
-            text("PROJECTS")
-                .size(fs_sm())
-                .bold()
-                .fg(t.text_subtle)
-                .lines(1)
-                .grow(1.0),
-        )
-        .tap(|shell, _| {
+    section_heading(
+        "projects-heading",
+        "PROJECTS",
+        |shell| {
             shell.screens.drawer.projects_folded = !shell.screens.drawer.projects_folded;
             shell.refresh();
-        })
+        },
+        folded,
+        t,
+    )
 }
 
 /// A row of the menu, `ROW` tall with rounded corners.
@@ -327,7 +323,7 @@ fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
     };
     if !state.projects_folded {
         for group in &parts.projects {
-            let GroupKey::Project(id) = &group.key;
+            let id = &group.key;
             if !state.folded.contains(id) {
                 let folder_ids: HashSet<&str> = id
                     .as_deref()
@@ -698,7 +694,7 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
         body.push(projects_heading(state.projects_folded, t));
         if !state.projects_folded {
             for (group_ix, group) in parts.projects.iter().enumerate() {
-                let GroupKey::Project(id) = &group.key;
+                let id = &group.key;
                 let folded = state.folded.contains(id);
                 let on = id
                     .as_deref()

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use patchwork_protocol::devices::Device;
 
-use crate::transport::Transport;
+use crate::transport::RemoteTransport;
 
 /// How far the client is with reaching a Patchwork.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub enum Pairing {
 /// The transport a client calls through, how pairing stands, and the last call that failed.
 #[derive(Default)]
 pub struct ConnectionState {
-    pub(crate) transport: Option<Arc<dyn Transport>>,
+    pub(crate) transport: Option<Arc<RemoteTransport>>,
     /// The paired device's token, which connects again without a new code.
     pub(crate) token: Option<String>,
     /// How pairing stands.
@@ -33,6 +33,9 @@ pub struct ConnectionState {
     pub error: Option<String>,
     /// How long the last connection that closed early was made to wait for the next.
     pub(crate) retry: Duration,
+    /// Identifies the current connection attempt, so an old socket's watcher or a call on it
+    /// cannot act on the session after a newer connection replaces it.
+    pub(crate) connection_id: u64,
 }
 
 /// How long a connection lasts before it counts as one that held.
@@ -50,13 +53,14 @@ impl std::fmt::Debug for ConnectionState {
             .field("pairing", &self.pairing)
             .field("error", &self.error)
             .field("retry", &self.retry)
+            .field("connection_id", &self.connection_id)
             .finish()
     }
 }
 
 impl ConnectionState {
     /// Whether the client calls through `transport`, so what it answers still counts.
-    pub(crate) fn is_through(&self, transport: &Weak<dyn Transport>) -> bool {
+    pub(crate) fn is_through(&self, transport: &Weak<RemoteTransport>) -> bool {
         // A transport that is gone may share its address with a newer one.
         transport.strong_count() > 0
             && self
@@ -99,5 +103,11 @@ impl ConnectionState {
             (Pairing::Connected(address), Some(token)) => Some((address, token)),
             _ => None,
         }
+    }
+
+    /// The address and token to connect with again, when `id` is still the current connection.
+    #[must_use]
+    pub(crate) fn saved_for(&self, id: u64) -> Option<(&str, &str)> {
+        (self.connection_id == id).then(|| self.saved()).flatten()
     }
 }

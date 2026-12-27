@@ -113,16 +113,6 @@ impl<T> Line<T> {
         self
     }
 
-    #[deprecated(since = "0.7.0", note = "use `dot_fill`")]
-    pub fn dot_fill_color(self, color: impl Into<Hsla>) -> Self {
-        self.dot_fill(color.into())
-    }
-
-    #[deprecated(since = "0.7.0", note = "use `dot_stroke`")]
-    pub fn dot_stroke_color(self, color: impl Into<Hsla>) -> Self {
-        self.dot_stroke(color)
-    }
-
     /// Paint the dots on the Line.
     fn paint_dot(&self, dot: Point<Pixels>) -> PaintQuad {
         quad(
@@ -185,10 +175,7 @@ impl<T> Line<T> {
                     let p2 = dots[i + 1];
                     let p3 = if i + 2 < n { dots[i + 2] } else { dots[n - 1] };
 
-                    // Catmull-Rom to Bezier
-                    let c1 = Point::new(p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0);
-                    let c2 = Point::new(p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0);
-
+                    let (c1, c2) = super::natural_controls(p0, p1, p2, p3);
                     builder.cubic_bezier_to(p2, c1, c2);
                 }
             }

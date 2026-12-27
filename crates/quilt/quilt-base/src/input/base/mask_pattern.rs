@@ -18,13 +18,7 @@ pub enum MaskToken {
     Any,
 }
 
-#[allow(unused)]
 impl MaskToken {
-    /// Check if the token is any character.
-    pub fn is_any(&self) -> bool {
-        matches!(self, MaskToken::Any)
-    }
-
     /// Check if the token is a match for the given character.
     ///
     /// The separator is always a match any input character.
@@ -41,11 +35,6 @@ impl MaskToken {
     /// Is the token a separator (Can be ignored)
     fn is_sep(&self) -> bool {
         matches!(self, MaskToken::Sep(_))
-    }
-
-    /// Check if the token is a number.
-    pub fn is_number(&self) -> bool {
-        matches!(self, MaskToken::Digit)
     }
 
     pub fn placeholder(&self) -> char {
@@ -127,15 +116,6 @@ impl MaskPattern {
         Self::Pattern {
             pattern: pattern.to_owned().into(),
             tokens,
-        }
-    }
-
-    #[allow(unused)]
-    fn tokens(&self) -> Option<&Vec<MaskToken>> {
-        match self {
-            Self::Pattern { tokens, .. } => Some(tokens),
-            Self::Number { .. } => None,
-            Self::None => None,
         }
     }
 

@@ -15,25 +15,10 @@ use gpui::{Modifiers, Window};
 /// While it is inactive, the current keyboard state is read from the platform
 /// where it can be read (macOS); elsewhere the event's modifiers are kept.
 pub(crate) fn pointer_modifiers(event_modifiers: Modifiers, window: &Window) -> Modifiers {
-    resolve_pointer_modifiers(
-        event_modifiers,
-        window.is_window_active(),
-        current_modifiers,
-    )
-}
-
-/// Picks the event's modifiers for an active window and the platform's
-/// current modifiers (when known) for an inactive one. `current` is only
-/// asked for an inactive window.
-fn resolve_pointer_modifiers(
-    event_modifiers: Modifiers,
-    window_active: bool,
-    current: impl FnOnce() -> Option<Modifiers>,
-) -> Modifiers {
-    if window_active {
+    if window.is_window_active() {
         return event_modifiers;
     }
-    current().unwrap_or(event_modifiers)
+    current_modifiers().unwrap_or(event_modifiers)
 }
 
 #[cfg(target_os = "macos")]

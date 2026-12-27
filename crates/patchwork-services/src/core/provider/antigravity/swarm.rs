@@ -254,6 +254,7 @@ impl Swarm {
         };
         let mut out = Vec::new();
         for (id, worker) in &mut self.workers {
+            worker.killed.store(true, Ordering::SeqCst);
             let Some(card) = &mut worker.card else {
                 continue;
             };
@@ -317,6 +318,9 @@ impl Swarm {
             "a swarm's roster went away while its workers held the reply open: {{missing}} reads in a row"
         );
         self.running = false;
+        for worker in self.workers.values() {
+            worker.killed.store(true, Ordering::SeqCst);
+        }
         self.hold(&[])
     }
 }
@@ -324,6 +328,7 @@ impl Swarm {
 impl Worker {
     /// Ends its card because the swarm's roster no longer names it, and returns nothing more.
     fn left(&mut self, id: &str, message_id: &str) -> Vec<Parsed> {
+        self.killed.store(true, Ordering::SeqCst);
         let Some(card) = &mut self.card else {
             return Vec::new();
         };

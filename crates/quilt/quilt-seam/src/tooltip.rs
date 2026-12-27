@@ -39,12 +39,6 @@ impl TooltipState {
         )
     }
 
-    /// Whether the tooltip is showing.
-    #[must_use]
-    pub fn is_shown(&self) -> bool {
-        self.shown
-    }
-
     /// Whether the tooltip shows or is about to, and so needs to know where the control is.
     #[must_use]
     pub fn needs_place(&self) -> bool {

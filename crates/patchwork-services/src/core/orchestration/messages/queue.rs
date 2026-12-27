@@ -142,12 +142,13 @@ impl Runner {
         &self,
         chat_id: &str,
         message_id: &str,
+        text: &str,
         session_id: Option<&str>,
         subagents: &[String],
     ) -> bool {
         self.background_subagents(chat_id, subagents);
         let (promoted, resumed) = self
-            .with_turn(chat_id, |turn| promote(turn, message_id, session_id))
+            .with_turn(chat_id, |turn| promote(turn, message_id, text, session_id))
             .unwrap_or((false, false));
         if resumed {
             self.notify_reply_started();
@@ -158,7 +159,12 @@ impl Runner {
 
 /// Writes the queued message `message_id` to `turn`'s agent, as `promote_queued` does.
 /// Returns `(promoted, resumed_from_idle)`.
-fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> (bool, bool) {
+fn promote(
+    turn: &RunningTurn,
+    message_id: &str,
+    text: &str,
+    session_id: Option<&str>,
+) -> (bool, bool) {
     let mut queue = turn.queue.locked();
     let Some(index) = queue.iter().position(|f| f.message_id == message_id) else {
         return (false, false);
@@ -166,7 +172,10 @@ fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> (b
     if turn.cancelled.load(Ordering::SeqCst) {
         return (false, false);
     }
-    let follow_up = queue.remove(index);
+    let mut follow_up = queue.remove(index);
+    if follow_up.text != text {
+        follow_up.text = text.to_string();
+    }
     let turn_id = turn.native.locked().clone();
     let prompt = provider::Prompt {
         text: &follow_up.text,
@@ -175,24 +184,13 @@ fn promote(turn: &RunningTurn, message_id: &str, session_id: Option<&str>) -> (b
     };
     let mut stdin = turn.stdin.locked();
     if turn.idle.load(Ordering::SeqCst) {
-        let line = provider::resume_input(turn.agent, prompt, session_id, turn_id.as_deref()).map(
-            |line| {
-                let mode = *turn.mode.locked();
-                turn.settings
-                    .locked()
-                    .first_line(turn.agent, mode, session_id, line)
-            },
-        );
-        if !turn.stale.load(Ordering::SeqCst)
-            && line.is_some_and(|line| write_to(&mut stdin, &line))
-        {
-            turn.idle.store(false, Ordering::SeqCst);
-            turn.steers.locked().push_back(follow_up);
-            turn.wake.reply_due();
-            return (true, true);
+        match turn.resume_idle(follow_up, session_id, turn_id.as_deref(), &mut stdin) {
+            Ok(()) => return (true, true),
+            Err(back) => {
+                queue.insert(index, *back);
+                return (false, false);
+            }
         }
-        queue.insert(index, follow_up);
-        return (false, false);
     }
     let line = provider::steer_input(turn.agent, prompt, session_id, turn_id.as_deref());
     // As in `steer`: during Patchwork's compaction, or when the agent is already stopping its
@@ -406,13 +404,16 @@ impl Core {
         }
         let queued = [current];
         let next = &queued[0];
-        self.activate_queued_goal(chat_id, &next.text)?;
+        let activated = self.activate_queued_goal(chat_id, &next.text)?;
         // A queued `/goal` reaches the agent as the goal's brief.
         let text = orchestration::goal::agent_text(&self.store, chat_id, next.text.clone());
         let text = self.chat_app_context(chat_id, text);
         let attachments = next.attachments.clone();
         let images = provider::load_images(&attachments)?;
         self.set_queued(chat_id, &queued, false)?;
+        if activated {
+            return Ok(());
+        }
         let input = FollowUpInput {
             message_id: &next.id,
             text: &text,
@@ -466,12 +467,24 @@ impl Core {
         let Some(message) = chat.messages.iter().find(|m| m.id == message_id) else {
             return Err("Message not found".into());
         };
-        if message.queued {
-            self.activate_queued_goal(chat_id, &message.text)?;
-        }
+        let activated = if message.queued {
+            self.activate_queued_goal(chat_id, &message.text)?
+        } else {
+            false
+        };
         // Moved below the replies so far before the agent has it, as its answer may start at once.
         if message.queued {
             self.set_queued(chat_id, std::slice::from_ref(message), false)?;
+        }
+        if activated {
+            orchestration::publish(
+                self,
+                chat_id,
+                ChatEvent::MessageSteered {
+                    message_id: message_id.into(),
+                },
+            );
+            return Ok(());
         }
         let steered = self.hand_over_queued(&chat, message);
         if message.queued && !matches!(steered, Ok(true)) {
@@ -502,9 +515,15 @@ impl Core {
             })
             .map(|c| c.id.clone())
             .collect();
-        let promoted =
-            self.runner
-                .promote_queued(chat_id, message_id, chat.session_id.as_deref(), &subagents);
+        let text = orchestration::goal::agent_text(&self.store, chat_id, message.text.clone());
+        let text = self.chat_app_context(chat_id, text);
+        let promoted = self.runner.promote_queued(
+            chat_id,
+            message_id,
+            &text,
+            chat.session_id.as_deref(),
+            &subagents,
+        );
         // A message queued before the running turn started is not in its queue, so it goes to
         // the agent as a new steer would.
         if promoted {
@@ -514,7 +533,6 @@ impl Core {
             return Ok(false);
         }
         let images = provider::load_images(&message.attachments)?;
-        let text = self.chat_app_context(chat_id, message.text.clone());
         let input = FollowUpInput {
             message_id,
             text: &text,

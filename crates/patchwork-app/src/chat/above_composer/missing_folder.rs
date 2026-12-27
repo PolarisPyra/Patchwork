@@ -5,12 +5,12 @@ use crate::window::Workspace;
 use patchwork_client::AppState;
 use std::sync::Arc;
 
-use gpui::{Div, FontWeight, div, prelude::*, px};
+use gpui::{Div, div, prelude::*, px};
 
 use super::goal_bar::strip_action;
+use super::notice_strip;
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{fs_sm, fs_xs, radius_sm, Theme};
-use patchwork_ui::icons::icon;
+use patchwork_ui::{Theme, fs_xs};
 
 /// How often a missing folder is looked for again.
 const RECHECK: std::time::Duration = std::time::Duration::from_secs(3);
@@ -112,59 +112,20 @@ pub fn missing_folder(w: &mut Workspace, t: &Theme, cx: &mut Context<Workspace>)
         return None;
     }
     let path = w.project(cx)?.path.clone();
-    Some(
+    Some(notice_strip(
+        "missing-folder",
+        IconName::Folder,
+        "Folder not found".to_string(),
         div()
-            .mb_1p5()
-            .overflow_hidden()
-            .rounded(px(radius_sm()))
-            .border_1()
-            .border_color(t.border)
-            .bg(t.bg_panel)
-            .text_size(px(fs_sm()))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .min_h_9()
-                    .py_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap_x_2()
-                    .gap_y_1()
-                    // The strip's `overflow_hidden` clips to a rectangle, so the row rounds its
-                    // own corners to match the strip's.
-                    .rounded(px(radius_sm()))
-                    .bg(t.bg_app)
-                    .px_2p5()
-                    .child(
-                        icon(IconName::Folder, 13.)
-                            .flex_none()
-                            .text_color(t.text_subtle),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text)
-                            .child("Folder not found"),
-                    )
-                    .child(
-                        div()
-                            .id("missing-folder-path")
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(fs_xs()))
-                            .text_color(t.text_muted)
-                            .child(path),
-                    )
-                    .child(
-                        div().ml_auto().flex_none().child(
-                            strip_action("change-folder", "Change folder", t)
-                                .on_click(cx.listener(|w, _, _, cx| w.relocate_project(cx))),
-                        ),
-                    ),
-            ),
-    )
+            .id("missing-folder-path")
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(px(fs_xs()))
+            .text_color(t.text_muted)
+            .child(path),
+        strip_action("change-folder", "Change folder", t)
+            .on_click(cx.listener(|w, _, _, cx| w.relocate_project(cx))),
+        t,
+    ))
 }

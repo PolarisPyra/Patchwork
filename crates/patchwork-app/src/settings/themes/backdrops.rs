@@ -8,7 +8,7 @@ use patchwork_ui::{fs_sm, theme};
 use patchwork_domain::backgrounds::ChatBackground;
 use patchwork_domain::themes::{BackdropChoice, Scheme};
 
-use super::cards::{DELETE, Extras, Tool, add_card, card, grid};
+use super::cards::{DELETE, Extras, Tool, card, grid};
 use super::files::{Filed, file_tools};
 use crate::background_picker::{BackgroundPicker, PickerEvent, no_background_fill};
 use crate::settings::controls::RadioItem;
@@ -270,7 +270,7 @@ pub(crate) fn orchestrator_background_pane(
                 Scheme::Dark => "In dark windows",
             })
     });
-    let add_picture = add_card("add-backdrop", "Add background", &t)
+    let add_picture = crate::background_picker::add_tile("add-backdrop", "Add background", &t)
         .on_click(cx.listener(|d, _, _, cx| d.add_backdrop_picture(cx)))
         .into_any_element();
     let scenes_dir = d.core.scenes_dir();

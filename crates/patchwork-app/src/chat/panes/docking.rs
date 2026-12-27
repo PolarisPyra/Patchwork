@@ -51,7 +51,7 @@ impl Workspace {
 
     /// Opens chat `id` in a new pane at `zone`'s edge of the focused one.
     pub(crate) fn open_in_split(&mut self, id: &str, zone: Zone, cx: &mut Context<Self>) {
-        let target = self.shown_layout(cx).focused;
+        let target = self.layout_mut().focused;
         self.dock_tab(id, target, zone, cx);
     }
 
@@ -80,10 +80,12 @@ impl Workspace {
         layout.focused_pane().view = kept;
         // Out of its pane, with its transcript.
         let mut moving = None;
+        let mut moving_pinned = false;
         if let Some(pane) = from.and_then(|f| layout.pane_mut(f))
             && let Some(at) = pane.tabs.iter().position(|t| t == id)
         {
             pane.tabs.remove(at);
+            moving_pinned = pane.pinned.remove(id);
             if pane.view.as_ref().and_then(|v| v.chat_id()) == Some(id) {
                 moving = pane.view.take();
             }
@@ -112,6 +114,9 @@ impl Workspace {
         };
         if let Some(pane) = layout.pane_mut(dest) {
             pane.tabs.push(id.to_owned());
+            if moving_pinned {
+                pane.pinned.insert(id.to_owned());
+            }
             pane.shown = Some(id.to_owned());
             pane.view = moving;
         }

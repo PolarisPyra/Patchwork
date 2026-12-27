@@ -30,7 +30,7 @@ pub(crate) use granular::{project_key, sub_agent_of};
 pub(crate) use lifecycle::resume_point_key;
 pub use lifecycle::{ForkLineage, NewChat};
 #[doc(inline)]
-pub use patchwork_domain::chats::{Ask, AskKind, Standing, asks};
+pub use patchwork_domain::chats::{Ask, AskKind, Standing};
 #[doc(inline)]
 pub use attachments::is_long_paste;
 pub use title::{title_from, without_leading_attachments};

@@ -91,7 +91,9 @@ impl Composer {
         let has_messages = chat.is_some_and(|chat| !chat.messages.is_empty());
         let goal_pending = chat
             .and_then(|chat| chat.goal.as_ref())
-            .is_some_and(|goal| goal_runs(goal.status));
+            .is_some_and(|goal| {
+                goal.status == patchwork_client::local::core::chats::GoalStatus::Active
+            });
         let agent = picks.agent;
         let (model_label, effort) =
             self.model_caption(agent, picks.model.as_deref(), picks.effort.as_deref());
@@ -153,7 +155,7 @@ impl Composer {
         let compacting =
             chat.is_some_and(|c| c.is_compacting() || AppState::get(cx).core().compacting(&c.id));
         let turn_plan = chat.and_then(TurnPlan::of);
-        let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
+        let project = host.project(cx).map(|p| p.name.clone());
         let (task_button, checklist) = self.plan_parts(turn_plan, &t, cx);
         let inner = quilt::window::window_inner_size(window);
         let (inner_w, inner_h) = (f32::from(inner.width), f32::from(inner.height));
@@ -651,12 +653,6 @@ impl Composer {
             .child(frame)
             .into_any_element()
     }
-}
-
-/// Whether a goal is running, which the Stop button shows. A paused,
-/// stalled or blocked goal keeps only its frozen timer.
-fn goal_runs(status: patchwork_client::local::core::chats::GoalStatus) -> bool {
-    status == patchwork_client::local::core::chats::GoalStatus::Active
 }
 
 impl Composer {

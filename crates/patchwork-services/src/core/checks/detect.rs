@@ -147,12 +147,6 @@ fn make(root: &dyn Probe) -> Option<Command> {
         .map(|target| Command::new(format!("make {target}")))
 }
 
-/// Whether `program` is on the PATH, so a lockfile naming a package manager that is not installed
-/// does not decide what runs.
-fn installed(program: &str) -> bool {
-    crate::core::system::find_program(program).is_some()
-}
-
 /// What detection asks of a project's folder.
 trait Probe {
     /// The text of the file `name` in the folder.
@@ -180,7 +174,7 @@ impl Probe for Local<'_> {
     }
 
     fn installed(&self, program: &str) -> bool {
-        installed(program)
+        crate::core::system::find_program(program).is_some()
     }
 }
 
