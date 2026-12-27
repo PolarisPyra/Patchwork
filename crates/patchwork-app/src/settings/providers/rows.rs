@@ -470,7 +470,7 @@ impl SettingsDialog {
             .child(provider_title(view))
             .children(provider_actions(
                 view,
-                "",
+                "api-",
                 prompting,
                 self.movable(p),
                 &t,
