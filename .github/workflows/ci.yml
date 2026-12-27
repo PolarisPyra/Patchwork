@@ -315,4 +315,4 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     permissions:
       actions: write
-    uses: ./.github/workflows/prune-caches.yml
+    uses: $/.github/workflows/prune-caches.yml

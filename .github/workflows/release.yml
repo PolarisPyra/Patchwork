@@ -1662,4 +1662,4 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && inputs.mode != 'withdraw' && needs.notes.outputs.skip != 'true'
     permissions:
       actions: write
-    uses: ./.github/workflows/prune-caches.yml
+    uses: $/.github/workflows/prune-caches.yml

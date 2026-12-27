@@ -266,7 +266,9 @@ impl BrowserPane {
     }
 
     /// Takes what the browser has to say: the page and anything that was copied from it.
-    fn pull(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        let _ = window;
         let Some(view) = self.live.clone() else {
             return;
         };
