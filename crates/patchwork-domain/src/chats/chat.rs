@@ -142,8 +142,8 @@ pub struct Chat {
     /// The OpenCode session this chat was imported from, so a re-import does not add it again.
     #[serde(default)]
     pub imported_from: Option<String>,
-    /// An imported chat whose transcript the next turn sends as context, since no agent session
-    /// holds it yet. Cleared once a turn has started.
+    /// Rebuild from saved messages or a native fork point. Cleared together with
+    /// the receiving session ID after a successful reply.
     #[serde(default)]
     pub context_pending: bool,
     /// The primary custom agent the chat is in the role of (see `agents`).

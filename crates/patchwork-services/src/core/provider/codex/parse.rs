@@ -307,6 +307,21 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                 .and_then(|id| id.strip_prefix(SUBAGENT_READ)?.trim_start().split_once(' '));
             if let Some((chat, name)) = subagent {
                 out.push(subagent_started(chat, name, v, spec, message_id));
+            } else if spec.session_id.is_some()
+                && matches!(
+                    id.as_u64(),
+                    Some(
+                        CHAT_REQUEST
+                            | BARE_CHAT_REQUEST
+                            | GOAL_PRE_CLEAR_REQUEST
+                            | GOAL_PRE_GET_REQUEST
+                    )
+                )
+                && error.is_some_and(|m| {
+                    m.starts_with("no rollout found") || m.starts_with("thread not found")
+                })
+            {
+                out.extend([Parsed::SessionLost, Parsed::Finished]);
             } else if id == GOAL_PRE_GET_REQUEST {
                 if let Some(message) = error {
                     out.extend([Parsed::Error(message.into()), Parsed::Finished]);
@@ -344,7 +359,10 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                                 spec.native_goal_question_resume.filter(|objective| {
                                     goal.is_null()
                                         || (goal["status"] == "paused"
-                                            && goal["objective"].as_str() == Some(*objective))
+                                            && goal["objective"].as_str()
+                                                == Some(
+                                                    super::native_objective(objective).as_ref(),
+                                                ))
                                 });
                             if let Some(objective) = resume_question {
                                 out.push(Parsed::TemporaryGoalPause(objective.into()));
@@ -401,18 +419,39 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                     Some(message) => Parsed::SteerRejected(message.into()),
                     None => Parsed::Steered,
                 });
-            } else if (id == CHAT_REQUEST || id == BARE_CHAT_REQUEST)
-                && spec.session_id.is_some()
-                && error.is_some_and(|m| m.starts_with("no rollout found"))
-            {
-                // Codex saves a chat with its first turn, so one whose first turn failed cannot
-                // be resumed. It holds nothing, so a new chat takes its place.
-                out.push(Parsed::Send(if id == BARE_CHAT_REQUEST {
-                    bare_chat_request(spec, None)
+            } else if id == super::input::HISTORY_REQUEST {
+                if let (Some(thread), Some(history)) = (spec.session_id, spec.history) {
+                    if error.is_none() {
+                        out.extend(begin(
+                            &TurnSpec {
+                                session_id: None,
+                                ..*spec
+                            },
+                            thread,
+                            None,
+                        ));
+                    } else if v["error"]["code"] == -32601 {
+                        log::info!("Codex lacks thread/inject_items, sending quoted history");
+                        let text = history.prepend(spec.text);
+                        let fallback = TurnSpec {
+                            text: &text,
+                            history: None,
+                            session_id: None,
+                            ..*spec
+                        };
+                        out.extend(begin(&fallback, thread, None));
+                    } else {
+                        out.extend([
+                            Parsed::Error(error.unwrap_or("History injection failed").into()),
+                            Parsed::Finished,
+                        ]);
+                    }
                 } else {
-                    json!({"id": CHAT_REQUEST, "method": "thread/start", "params": chat_params(spec, None)})
-                        .to_string()
-                }));
+                    out.extend([
+                        Parsed::Error("Missing history or thread for Codex handoff".into()),
+                        Parsed::Finished,
+                    ]);
+                }
             } else if id == CHAT_REQUEST && error.is_some_and(|m| m.contains("approvals_reviewer"))
             {
                 out.push(Parsed::Send(bare_chat_request(spec, spec.session_id)));
@@ -422,11 +461,15 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                 && let Some(chat_id) = v["result"]["thread"]["id"].as_str()
             {
                 out.push(Parsed::SessionId(chat_id.into()));
-                out.extend(begin(
-                    spec,
-                    chat_id,
-                    v["result"]["thread"]["model"].as_str(),
-                ));
+                if let Some(history) = spec.history {
+                    out.push(Parsed::Send(super::input::inject(history, chat_id)));
+                } else {
+                    out.extend(begin(
+                        spec,
+                        chat_id,
+                        v["result"]["thread"]["model"].as_str(),
+                    ));
+                }
             }
         }
         (Some(_), Some(_)) => out.push(codex_server_request(v)),

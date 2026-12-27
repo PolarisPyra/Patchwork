@@ -409,6 +409,26 @@ impl Core {
         }
         // In a shared chat, whoever the message addresses answers it.
         self.address_room(chat_id, &text)?;
+        // A live goal RPC cannot carry the full text of an oversized goal.
+        // Give it its own turn so the complete message precedes activation.
+        let queue = queue
+            || (provider::is_goal_command(&text)
+                && self
+                    .store
+                    .with_chat_as_held(chat_id, |chat| {
+                        chat.agent == provider::AgentKind::Codex
+                            && match provider::goal_command(&text) {
+                                Some(provider::GoalCommand::Set(goal)) => {
+                                    provider::codex::oversized_goal(goal)
+                                }
+                                Some(provider::GoalCommand::Resume) => chat
+                                    .goal
+                                    .as_ref()
+                                    .is_some_and(|g| provider::codex::oversized_goal(&g.objective)),
+                                _ => false,
+                            }
+                    })
+                    .unwrap_or(false));
         let defer_goal_command =
             queue && self.runner.is_running(chat_id) && provider::is_goal_command(&text);
         // A chat waiting for its usage limit to reset holds the message for after the reply it

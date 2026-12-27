@@ -41,7 +41,7 @@ pub fn bridge_request(spec: &TurnSpec) -> String {
 /// A message that is only `/name` and its arguments, as `{name, text}`. The bridge runs it as
 /// one of OpenCode's commands when the session has one by that name, else sends it as a prompt.
 pub(super) fn command_of(spec: &TurnSpec) -> Option<Value> {
-    if !spec.attachments.is_empty() {
+    if spec.history.is_some() || !spec.attachments.is_empty() {
         return None;
     }
     let rest = spec.text.trim().strip_prefix('/')?;

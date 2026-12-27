@@ -25,5 +25,5 @@ mod sessions;
 
 pub(crate) use sessions::ilog;
 #[doc(inline)]
-pub use sessions::{Session, SessionMessage, is_chat_folder, sessions, to_chat, transcript};
+pub use sessions::{Session, SessionMessage, is_chat_folder, sessions, to_chat};
 use sessions::push_merged;

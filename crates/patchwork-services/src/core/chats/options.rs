@@ -2,7 +2,7 @@
 
 use crate::core::Error;
 use crate::core::provider::AgentKind;
-use crate::core::chats::{AccessMode, Chat};
+use crate::core::chats::AccessMode;
 use patchwork_domain::chats::ModelChoice;
 use crate::core::Core;
 use std::sync::Arc;
@@ -125,29 +125,54 @@ impl Core {
         );
         let switched = current_agent != agent;
         let model_changed = switched || current_model != model.as_deref();
-        if switched {
-            self.set_resume_point(id, None)?;
-            self.cancel_limit_resume(id)?;
-        }
         let to = ModelChoice {
             agent,
             model: model.clone(),
             effort: effort.clone(),
         };
-        let (has_messages, last_sent_at) = self.chat_message_recency(id);
-        self.store.try_update_chat_metadata(id, |t| {
-            t.note_model_change_since(to, crate::core::system::now_ms(), last_sent_at);
-            t.agent = agent;
-            t.model = model;
-            t.effort = effort;
-            if model_changed {
-                t.compact_window = None;
-            }
-            if switched {
-                t.session_id = None;
-                t.context_pending = t.context_pending || has_messages;
-            }
-        })?;
+        let save = |forget: &[String]| -> Result<(), Error> {
+            let (has_messages, last_sent_at) = self.chat_message_recency(id);
+            self.store
+                .change_metadata(id, forget, |t| {
+                    if t.agent != current_agent || t.model.as_deref() != current_model {
+                        return Err(
+                            "The chat model changed during this request. Choose the model again."
+                                .into(),
+                        );
+                    }
+                    t.note_model_change_since(to, crate::core::system::now_ms(), last_sent_at);
+                    t.agent = agent;
+                    t.model = model;
+                    t.effort = effort;
+                    if model_changed {
+                        t.compact_window = None;
+                    }
+                    if switched {
+                        t.session_id = None;
+                        t.context_pending = t.context_pending || has_messages;
+                    }
+                    Ok(())
+                })?
+                .ok_or(super::NOT_FOUND)?;
+            Ok(())
+        };
+        if switched {
+            self.runner.between_turns(id, || {
+                if self.in_cli(id) {
+                    self.bring_back_from_cli(id)?;
+                }
+                self.runner.replace_idle(id);
+                self.replace_limit_wait(id, |limit| {
+                    save(&[
+                        limit,
+                        super::resume_point_key(id),
+                        crate::core::orchestration::goal::own_key(id),
+                    ])
+                })
+            })?;
+        } else {
+            save(&[])?;
+        }
         note(id, shown);
         Ok(())
     }
@@ -171,7 +196,7 @@ impl Core {
         if previous != mode {
             note(id, format!("{mode:?} access"));
             if !self.runner.set_access_mode(self, id, mode) {
-                if access_rank(mode) < access_rank(previous) && self.runner.is_running(id) {
+                if mode.rank() < previous.rank() && self.runner.is_running(id) {
                     self.runner.interrupt(id, session_id.as_deref());
                 } else {
                     self.runner.retire_idle(id);
@@ -232,27 +257,5 @@ impl Core {
                 .set_compact_window(id, window.unwrap_or_else(|| tokens.compact_window(agent)));
         }
         Ok(())
-    }
-}
-
-/// Refuses a change of agent once the conversation has started, since its session belongs to
-/// one CLI. An imported chat has no session yet, so it can take any agent until its first turn.
-///
-/// # Errors
-///
-/// Returns an error when `agent` differs from the chat's and the conversation has started.
-pub(super) fn can_switch(chat: &Chat, agent: AgentKind) -> Result<(), Error> {
-    if chat.agent != agent && !chat.messages.is_empty() && !chat.context_pending {
-        return Err("The agent can't change after the conversation has started".into());
-    }
-    Ok(())
-}
-
-fn access_rank(mode: AccessMode) -> u8 {
-    match mode {
-        AccessMode::Supervised => 0,
-        AccessMode::AutoAcceptEdits => 1,
-        AccessMode::Auto => 2,
-        AccessMode::FullAccess => 3,
     }
 }

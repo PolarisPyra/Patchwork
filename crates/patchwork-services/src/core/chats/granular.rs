@@ -11,8 +11,6 @@ use crate::core::provider::AgentKind;
 use crate::core::chats::Chat;
 use crate::core::{Error, Core};
 
-use super::options::can_switch;
-
 /// An agent with the model and effort it runs at. None leaves either to the agent's CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,18 +117,16 @@ impl Core {
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown, its agent would change after the conversation
-    /// has started, or the change cannot be saved.
+    /// Returns an error when the chat is unknown, its agent would change during a reply, or the change cannot be saved.
     pub fn set_chat_granular(&self, id: &str, mut granular: Granular) -> Result<(), Error> {
         granular.tidy();
         let Granular { main, reserves } = granular;
         let (chat_agent, chat_model, chat_effort) = self
             .store
             .with_chat_as_held(id, |chat| {
-                can_switch(chat, main.agent)?;
-                Ok::<_, Error>((chat.agent, chat.model.clone(), chat.effort.clone()))
+                (chat.agent, chat.model.clone(), chat.effort.clone())
             })
-            .ok_or(super::NOT_FOUND)??;
+            .ok_or(super::NOT_FOUND)?;
         let same_main =
             chat_agent == main.agent && chat_model == main.model && chat_effort == main.effort;
         let same_reserves = saved(&self.store, id) == reserves;

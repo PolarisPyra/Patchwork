@@ -29,6 +29,17 @@ impl Store {
         id: &str,
         edit: impl FnOnce(&mut Chat) -> R,
     ) -> Result<Option<R>, Error> {
+        self.change_metadata(id, &[], |chat| Ok(edit(chat)))
+    }
+
+    /// Invalidate provider-specific state in the same SQLite transaction as the
+    /// corresponding session change. Reject stale writers before touching either.
+    pub(crate) fn change_metadata<R>(
+        &self,
+        id: &str,
+        forget: &[String],
+        edit: impl FnOnce(&mut Chat) -> Result<R, Error>,
+    ) -> Result<Option<R>, Error> {
         let mut db = self.writer();
         let (before, index) = {
             let inner = self.lock();
@@ -38,20 +49,27 @@ impl Store {
             (inner.chats[index].with_messages(Vec::new()), index)
         };
         let mut next = before.clone();
-        let result = edit(&mut next);
+        let result = edit(&mut next)?;
         if next.id != id || !next.messages.is_empty() {
             return Err("A metadata update cannot replace the chat or its messages".into());
         }
         let diff = ChatRowDiff::between(&before, &next);
-        if !diff.any_metadata() {
+        if !diff.any_metadata() && forget.is_empty() {
             return Ok(Some(result));
         }
-        if diff.any_persisted() {
+        if diff.any_persisted() || !forget.is_empty() {
             let tx = db.transaction().map_err(err)?;
             save_chat_row(&tx, &next, Some(&before)).map_err(err)?;
+            for key in forget {
+                forget_state(&tx, key).map_err(err)?;
+            }
             tx.commit().map_err(err)?;
         }
-        let held = &mut self.lock().chats[index];
+        let mut inner = self.lock();
+        for key in forget {
+            inner.remove_state_value(key);
+        }
+        let held = &mut inner.chats[index];
         next.messages = std::mem::take(&mut held.chat.messages);
         held.chat = next;
         held.summary.take();

@@ -61,6 +61,8 @@ pub(super) struct Request {
     pub(super) root: String,
     pub(super) sessions_dir: String,
     pub(super) session_id: Option<String>,
+    #[serde(default)]
+    history: Vec<Value>,
     pub(super) text: String,
     #[serde(default)]
     pub(super) images: Vec<ImageIn>,
@@ -220,6 +222,7 @@ pub(super) struct Agent {
     pub(super) root: PathBuf,
     pub(super) session_id: String,
     pub(super) session_file: PathBuf,
+    session_lost: bool,
     pub(super) messages: Vec<Value>,
     /// How many of `messages` the session's file already holds, so a save adds only the rest.
     /// None makes the next save write the file whole, as after changing a message in it.
@@ -273,14 +276,15 @@ pub(super) struct Agent {
 }
 
 impl Agent {
-    fn new(request: Request, input: Receiver<Value>, stop: Arc<AtomicBool>) -> Self {
+    fn new(mut request: Request, input: Receiver<Value>, stop: Arc<AtomicBool>) -> Self {
         let root = PathBuf::from(&request.root);
         let (session_id, existing) = match &request.session_id {
             Some(id) => (id.clone(), true),
             None => (uuid::Uuid::new_v4().to_string(), false),
         };
         let session_file = Path::new(&request.sessions_dir).join(format!("{session_id}.json"));
-        let session_lost = existing && !session_file.is_file();
+        let saved = existing.then(|| load(&session_file)).flatten();
+        let session_lost = existing && saved.is_none();
         let http: ureq::Agent = ureq::Agent::config_builder()
             // Generous for a remote endpoint; a slower connect means it is unreachable.
             .timeout_connect(Some(Duration::from_secs(30)))
@@ -310,11 +314,10 @@ impl Agent {
             messages,
             context,
             on_disk,
-        } = if existing {
-            load(&session_file).unwrap_or_default()
-        } else {
-            Saved::default()
-        };
+        } = saved.unwrap_or_else(|| Saved {
+            messages: std::mem::take(&mut request.history),
+            ..Saved::default()
+        });
         let mut tools = if request.dispatcher {
             json!([])
         } else {
@@ -328,6 +331,7 @@ impl Agent {
             root,
             session_id,
             session_file,
+            session_lost,
             messages,
             on_disk,
             context,
@@ -356,7 +360,7 @@ impl Agent {
     }
 
     fn turn(&mut self) -> Result<(), Error> {
-        if self.request.session_id.is_some() && !self.session_file.is_file() {
+        if self.session_lost {
             emit(&json!({"type": "api.session_lost"}));
             return Ok(());
         }
