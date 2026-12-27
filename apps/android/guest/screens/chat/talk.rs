@@ -32,13 +32,11 @@ pub(crate) enum Talk {
     Muted,
     Thinking {
         after: Option<String>,
-        prompt: String,
     },
     Speaking {
         reply_id: String,
         spoken_len: usize,
         done: bool,
-        caption: String,
         /// How far into the reply's prose the phone has read aloud, in bytes.
         said: usize,
     },
@@ -236,7 +234,6 @@ pub(super) fn heard(shell: &mut Shell, words: &str, cx: &mut Cx<'_>) {
     let after = last_reply_id(cx);
     let queuing = running(cx);
     let weak = cx.entity().downgrade();
-    let prompt = text.clone();
     let sent = Session::send_checked(text, Vec::new(), queuing, cx, move |err, cx| {
         let _ = weak.update(cx, |shell, cx| {
             shell.toast(format!("Couldn't send: {err}"), None, cx);
@@ -251,7 +248,7 @@ pub(super) fn heard(shell: &mut Shell, words: &str, cx: &mut Cx<'_>) {
         return;
     }
     let state = &mut shell.screens.chat;
-    think(state, after, prompt);
+    think(state, after);
     state.show_newest();
     shell.refresh();
 }
@@ -356,7 +353,6 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
                         reply_id: reply.id,
                         spoken_len: full.len(),
                         done: true,
-                        caption: latest_caption(clean),
                         said: 0,
                     });
                     call("speak_chunk", clean);
@@ -368,7 +364,6 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
                     reply_id: reply.id,
                     spoken_len: next_len,
                     done: false,
-                    caption: latest_caption(&chunk),
                     said: 0,
                 });
                 call("speak_chunk", &chunk);
@@ -381,7 +376,6 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
             reply_id,
             spoken_len,
             done: false,
-            caption,
             said,
         }) => {
             let Some(reply) = Session::get(cx)
@@ -401,18 +395,14 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
             );
             if finished {
                 let tail = slice_from(&full, spoken_len).trim();
-                let next_caption = if tail.is_empty() {
-                    caption
-                } else {
+                if !tail.is_empty() {
                     call("speak_chunk", tail);
-                    latest_caption(tail)
-                };
+                }
                 call("speak_done", "");
                 shell.screens.chat.talk = Some(Talk::Speaking {
                     reply_id,
                     spoken_len: full.len(),
                     done: true,
-                    caption: next_caption,
                     said,
                 });
                 shell.refresh();
@@ -422,7 +412,6 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
                     reply_id,
                     spoken_len: next_len,
                     done: false,
-                    caption: latest_caption(&chunk),
                     said,
                 });
                 shell.refresh();
@@ -818,17 +807,16 @@ pub(super) fn last_reply_id(cx: &App) -> Option<String> {
     last_reply(&Session::get(cx).messages.list).map(|reply| reply.id.clone())
 }
 
-/// Hands the agent the turn after the person sent `prompt`, its reply to come after `after`.
-fn think(state: &mut State, after: Option<String>, prompt: String) {
-    state.talk = Some(Talk::Thinking { after, prompt });
+/// Hands the agent the turn after the person sent a message, its reply to come after `after`.
+fn think(state: &mut State, after: Option<String>) {
+    state.talk = Some(Talk::Thinking { after });
     state.live.since = Some(Instant::now());
     state.live.doing = None;
     state.live.narrated = None;
 }
 
-/// Hands the agent the turn after the person typed `prompt` during a call, cutting off whoever
-/// had it.
-pub(super) fn typed(state: &mut State, after: Option<String>, prompt: String, cx: &mut App) {
+/// Hands the agent the turn after the person typed during a call, cutting off whoever had it.
+pub(super) fn typed(state: &mut State, after: Option<String>, cx: &mut App) {
     match state.talk {
         Some(Talk::Listening { .. }) => {
             call("speech_cancel", "");
@@ -846,7 +834,7 @@ pub(super) fn typed(state: &mut State, after: Option<String>, prompt: String, cx
     live.pressed = None;
     live.heard.clear();
     live.silent = false;
-    think(state, after, prompt);
+    think(state, after);
 }
 
 /// Turns reading replies aloud on or off for this call, from the microphone picker.
@@ -867,7 +855,7 @@ pub(super) fn set_speak(shell: &mut Shell, on: bool) {
                 listen(state);
             } else {
                 // Shown as text from here, and the person's turn comes once it ends.
-                think(state, None, String::new());
+                think(state, None);
             }
         }
     }
@@ -994,22 +982,6 @@ fn take_ready_sentences(full: &str, spoken_len: usize) -> Option<(String, usize)
         return None;
     }
     Some((chunk, start + cut))
-}
-
-fn latest_caption(text: &str) -> String {
-    let clean = text
-        .lines()
-        .map(str::trim)
-        .rfind(|line| !line.is_empty())
-        .unwrap_or("")
-        .trim();
-    let chars: Vec<char> = clean.chars().collect();
-    if chars.len() <= 140 {
-        clean.to_string()
-    } else {
-        let tail: String = chars[chars.len() - 137..].iter().collect();
-        format!("...{}", tail.trim_start())
-    }
 }
 
 fn prose(reply: &Message) -> String {

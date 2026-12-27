@@ -119,10 +119,7 @@ impl<T> Area<T> {
                         points[n - 1]
                     };
 
-                    // Catmull-Rom to Bezier
-                    let c1 = Point::new(p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0);
-                    let c2 = Point::new(p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0);
-
+                    let (c1, c2) = super::natural_controls(p0, p1, p2, p3);
                     area_builder.cubic_bezier_to(p2, c1, c2);
                     line_builder.cubic_bezier_to(p2, c1, c2);
                 }

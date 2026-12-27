@@ -153,6 +153,11 @@ impl Composer {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        self.insert_block(&quoted, window, cx);
+    }
+
+    /// Puts `block` after what is written, a blank line between, then focuses the editor.
+    fn insert_block(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
         let content = self.editor.read(cx).content.clone();
         let (range, gap) = if content.trim().is_empty() {
             (0..content.len(), "")
@@ -163,7 +168,7 @@ impl Composer {
         } else {
             (content.len()..content.len(), "\n\n")
         };
-        let insert = format!("{gap}{quoted}\n\n");
+        let insert = format!("{gap}{block}\n\n");
         self.editor
             .update(cx, |e, cx| e.replace(range, &insert, window, cx));
         self.focus(window, cx);
@@ -207,21 +212,7 @@ impl Composer {
             .unwrap_or_default();
         let code = code.strip_suffix('\n').unwrap_or(code);
         let block = format!("{fence}{lang}\n{code}\n{fence}");
-        let content = self.editor.read(cx).content.clone();
-        let (range, gap) = if content.trim().is_empty() {
-            (0..content.len(), "")
-        } else if content.ends_with("\n\n") {
-            (content.len()..content.len(), "")
-        } else if content.ends_with('\n') {
-            (content.len()..content.len(), "\n")
-        } else {
-            (content.len()..content.len(), "\n\n")
-        };
-        let insert = format!("{gap}{block}\n\n");
-        self.editor
-            .update(cx, |e, cx| e.replace(range, &insert, window, cx));
-        self.focus(window, cx);
-        cx.notify();
+        self.insert_block(&block, window, cx);
     }
 
     /// Puts a restored message back to edit or send again, ahead of anything written since.

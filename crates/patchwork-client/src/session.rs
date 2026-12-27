@@ -1,5 +1,6 @@
 //! The client store: a Patchwork's projects and chats, the open chat's messages, the approvals
-//! waiting, the paired devices, and how the connection stands, kept current from a [`Transport`].
+//! waiting, the paired devices, and how the connection stands, kept current from a
+//! [`RemoteTransport`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
-use patchwork_protocol::{Capabilities, Compatibility, Method, NoParams};
+use patchwork_protocol::{Capabilities, Method, NoParams};
 use patchwork_protocol::app::{DesktopUpdate, ServerInfo};
 use patchwork_protocol::devices::{DeviceAbout, DeviceParams};
 use patchwork_protocol::methods::{
@@ -22,19 +23,21 @@ use crate::stores::{
     AgentsStore, ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,
     RemoteProjectsStore, UsageStore,
 };
-use crate::transport::{Arrival, ClientError, Ended, RemoteTransport, Transport};
+use crate::transport::{Arrival, ClientError, Ended, RemoteTransport};
 
 /// How long the session waits before its second try to open a lost socket again. The first try
 /// is made at once, and each wait after is twice the one before.
 const RECONNECT_FIRST: Duration = Duration::from_millis(250);
 /// The longest it waits between tries.
 const RECONNECT_MOST: Duration = Duration::from_secs(5);
+/// How long the app may stay in the background before returning replaces its socket.
+const RESUME_RECONNECT_AFTER: Duration = Duration::from_secs(3);
 
 /// What the pairing screen says once the Patchwork unpaired this device from its side.
 const UNPAIRED_THERE: &str =
     "This phone was unpaired on the computer. To use it again, pair with a new code";
 
-/// A Patchwork as a client sees it, reached through a [`Transport`]. A GPUI global: screens
+/// A Patchwork as a client sees it, reached through a [`RemoteTransport`]. A GPUI global: screens
 /// observe it with `cx.observe_global::<Session>`.
 #[derive(Debug, Default)]
 pub struct Session {
@@ -174,20 +177,11 @@ impl Session {
         cx.update_global::<Self, _>(|session, _| session.about = about);
     }
 
-    /// Whether this build and the connected Patchwork speak a common capability version, once
-    /// [`Self::server`] has loaded.
-    #[must_use]
-    pub fn compatibility(&self) -> Option<Compatibility> {
-        self.server
-            .as_ref()
-            .map(|server| Capabilities::current().check(server.capabilities))
-    }
-
     /// Takes answers and pushes from `transport`, reached at `address`, and loads its projects,
     /// its chats and the open chat's messages. With the device's `token`, it connects again
     /// whenever the socket closes.
     pub fn connect(
-        transport: Arc<dyn Transport>,
+        transport: Arc<RemoteTransport>,
         address: String,
         token: Option<String>,
         cx: &mut App,
@@ -227,13 +221,13 @@ impl Session {
             }
         })
         .detach();
-        if token.is_some() {
-            Self::watch(&transport, cx);
-        }
-        cx.update_global::<Self, _>(|session, _| {
+        let watchable = token.is_some().then(|| Arc::clone(&transport));
+        let id = cx.update_global::<Self, _>(|session, _| {
             // What was kept came over another connection, and may have changed since.
             session.order = Order::default();
             session.approvals.version = 0;
+            session.connection.connection_id = session.connection.connection_id.wrapping_add(1);
+            let id = session.connection.connection_id;
             session.connection.transport = Some(transport);
             session.connection.token = token;
             session
@@ -241,7 +235,11 @@ impl Session {
                 .note(now_ms(), format!("connected to {address}"));
             session.connection.pairing = Pairing::Connected(address);
             session.connection.error = None;
+            id
         });
+        if let Some(transport) = watchable {
+            Self::watch(&transport, id, cx);
+        }
         Self::describe(cx);
         Self::reload(cx);
     }
@@ -386,7 +384,7 @@ impl Session {
                             session
                                 .log
                                 .note(now_ms(), format!("loading server info failed: {e}"));
-                            session.connection.error = Some(e.to_string());
+                            session.connection.error = Some(e.short());
                         });
                     }
                 }
@@ -412,12 +410,11 @@ impl Session {
 
     /// Opens `transport`'s socket again once it closes, while it is the session's transport.
     /// A refused token ends the session: the device has to pair again.
-    fn watch(transport: &Arc<dyn Transport>, cx: &mut App) {
+    fn watch(transport: &Arc<RemoteTransport>, id: u64, cx: &mut App) {
         let (ended, closed) = oneshot::channel();
         transport.on_close(Box::new(move |how| {
             let _ = ended.send(how);
         }));
-        let source = Arc::downgrade(transport);
         let opened = Instant::now();
         cx.spawn(async move |cx| {
             let Ok(how) = closed.await else {
@@ -425,11 +422,9 @@ impl Session {
             };
             let lasted = opened.elapsed();
             let saved = |cx: &mut App| {
-                let connection = &Self::get(cx).connection;
-                connection
-                    .is_through(&source)
-                    .then(|| connection.saved())
-                    .flatten()
+                Self::get(cx)
+                    .connection
+                    .saved_for(id)
                     .map(|(address, token)| (address.to_string(), token.to_string()))
             };
             let Some((address, token)) = cx.update(saved) else {
@@ -439,23 +434,44 @@ impl Session {
                 cx.update(Self::unpaired_there);
                 return;
             }
-            cx.update(|cx| {
-                cx.update_global::<Self, _>(|session, _| {
-                    session
-                        .log
-                        .note(now_ms(), format!("the connection closed after {lasted:?}"));
-                    session.connection.error = Some("Reconnecting".into());
-                });
-            });
             let early = cx.update(|cx| {
-                cx.update_global::<Self, _>(|session, _| session.connection.wait_after(lasted))
+                cx.update_global::<Self, _>(|session, _| {
+                    if session.connection.connection_id == id {
+                        session.connection.transport = None;
+                        session.connection.error = Some("Reconnecting".into());
+                        session
+                            .log
+                            .note(now_ms(), format!("the connection closed after {lasted:?}"));
+                    }
+                    session.connection.wait_after(lasted)
+                })
             });
             if !early.is_zero() {
                 log::info!("the connection closed after {lasted:?}; waiting {early:?}");
+            }
+            cx.update(|cx| Self::reconnect_loop(address, token, id, early, cx));
+        })
+        .detach();
+    }
+
+    /// Keeps trying to open a socket at `address` with `token` while `id` is the current
+    /// connection. Each failed try waits longer, up to [`RECONNECT_MOST`].
+    fn reconnect_loop(address: String, token: String, id: u64, early: Duration, cx: &mut App) {
+        cx.spawn(async move |cx| {
+            let saved = |cx: &mut App| {
+                Self::get(cx)
+                    .connection
+                    .saved_for(id)
+                    .map(|(address, token)| (address.to_string(), token.to_string()))
+            };
+            if !early.is_zero() {
                 cx.background_executor().timer(early).await;
             }
             let mut wait = RECONNECT_FIRST;
             loop {
+                if cx.update(saved).is_none() {
+                    return;
+                }
                 let task = cx.background_spawn({
                     let address = address.clone();
                     let token = token.clone();
@@ -491,6 +507,60 @@ impl Session {
                     }
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Called when the app returns to the foreground after `away`. A socket left stale by the
+    /// OS is probed and replaced at once, and the lists and open chat are refreshed so the
+    /// screen catches up with what changed while it was in the background.
+    pub fn on_resume(away: Duration, cx: &mut App) {
+        let (saved, transport) = {
+            let connection = &Self::get(cx).connection;
+            (
+                connection
+                    .saved()
+                    .map(|(address, token)| (address.to_string(), token.to_string())),
+                connection.transport.clone(),
+            )
+        };
+        let Some((address, token)) = saved else {
+            return;
+        };
+        let Some(transport) = transport else {
+            // Already reconnecting: try now rather than waiting out the reconnect backoff.
+            let (id, old) = cx.update_global::<Self, _>(|session, _| {
+                session.connection.connection_id = session.connection.connection_id.wrapping_add(1);
+                let id = session.connection.connection_id;
+                let old = session.connection.transport.take();
+                session.connection.error = Some("Reconnecting".into());
+                session.log.note(
+                    now_ms(),
+                    "returned to the foreground; retrying the connection",
+                );
+                (id, old)
+            });
+            drop(old);
+            Self::reconnect_loop(address, token, id, Duration::ZERO, cx);
+            return;
+        };
+        if away < RESUME_RECONNECT_AFTER {
+            Self::reload(cx);
+            return;
+        }
+        let source = Arc::downgrade(&transport);
+        cx.spawn(async move |cx| {
+            let alive = cx
+                .background_spawn(async move { transport.probe().is_ok() })
+                .await;
+            cx.update(|cx| {
+                if !Self::get(cx).connection.is_through(&source) {
+                    return;
+                }
+                if alive {
+                    Self::reload(cx);
+                }
+            });
         })
         .detach();
     }
@@ -563,7 +633,7 @@ impl Session {
     {
         Self::call_then::<M>(params, cx, |session, answer| match answer {
             Ok(output) => done(session, output),
-            Err(e) => session.connection.error = Some(e.to_string()),
+            Err(e) => session.connection.error = Some(e.short()),
         });
     }
 
@@ -585,7 +655,7 @@ impl Session {
             cx.update(|cx| {
                 if Self::get(cx).connection.is_through(&source) {
                     cx.update_global::<Self, _>(|session, _| {
-                        session.connection.error = Some(e.to_string());
+                        session.connection.error = Some(e.short());
                     });
                     Self::reload(cx);
                 }

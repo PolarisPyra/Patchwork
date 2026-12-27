@@ -29,22 +29,6 @@ pub enum InfoCommand {
 }
 
 impl InfoCommand {
-    /// The command a Settings pane names.
-    ///
-    /// Recognizes `doctor`, `mcp`, `plugins`, `paths`, `agents`, or `changelog`.
-    #[must_use]
-    pub fn named(name: &str) -> Option<Self> {
-        match name {
-            "doctor" => Some(InfoCommand::Doctor),
-            "mcp" => Some(InfoCommand::McpList),
-            "plugins" => Some(InfoCommand::PluginList),
-            "paths" => Some(InfoCommand::Paths),
-            "agents" => Some(InfoCommand::Agents),
-            "changelog" => Some(InfoCommand::Changelog),
-            _ => None,
-        }
-    }
-
     fn args(self) -> &'static [&'static str] {
         match self {
             InfoCommand::Doctor => &["doctor"],

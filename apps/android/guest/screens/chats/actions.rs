@@ -6,29 +6,11 @@ use std::rc::Rc;
 use gpui::App;
 use patchwork_client::{Features, Session};
 use patchwork_protocol::chats::ChatStatus;
-use crate::shared::{Haptic, compat, count, haptic};
+use crate::shared::{Haptic, count, haptic};
 
+use crate::screens::chat::gate;
 use crate::shell::{Confirm, Menu, MenuItem, Shell};
 use crate::ui::{Action, Cx};
-
-/// Whether `action` can run against the paired Patchwork. Says why not at the bottom when it
-/// cannot.
-fn gate(shell: &mut Shell, action: &str, cx: &mut Cx<'_>) -> bool {
-    if compat::check(action, Features::CHATS, cx).is_none() {
-        return true;
-    }
-    if Session::get(cx).server.is_none() {
-        Session::load_server_info(cx);
-        shell.toast(
-            "Couldn't check Patchwork on your computer yet. Try again.",
-            None,
-            cx,
-        );
-    } else {
-        shell.toast(format!("Update Patchwork to {action}"), None, cx);
-    }
-    false
-}
 
 /// Whether chats `ids` are all pinned, and there is one at least.
 pub(crate) fn all_pinned(ids: &[String], cx: &App) -> bool {
@@ -42,7 +24,7 @@ pub(crate) fn all_pinned(ids: &[String], cx: &App) -> bool {
 /// Pins chats `ids`, or unpins them when `pin` is false.
 pub(crate) fn pin_many(shell: &mut Shell, ids: &[String], pin: bool, cx: &mut Cx<'_>) {
     let action = if pin { "pin chats" } else { "unpin chats" };
-    if ids.is_empty() || !gate(shell, action, cx) {
+    if ids.is_empty() || !gate(shell, action, Features::CHATS, cx) {
         return;
     }
     for id in ids {
@@ -58,7 +40,7 @@ fn chats_word(n: usize) -> String {
 /// Archives idle chats in `ids` and says so, with Undo bringing them back. Working chats are
 /// left alone.
 pub(crate) fn archive_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>) {
-    if ids.is_empty() || !gate(shell, "archive chats", cx) {
+    if ids.is_empty() || !gate(shell, "archive chats", Features::CHATS, cx) {
         return;
     }
     let ids: Vec<String> = {
@@ -82,7 +64,7 @@ pub(crate) fn archive_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>)
     haptic(Haptic::Confirm, cx);
     let words = format!("{} archived", chats_word(ids.len()));
     let undo: Action = Rc::new(move |shell, cx| {
-        if gate(shell, "restore chats", cx) {
+        if gate(shell, "restore chats", Features::CHATS, cx) {
             for id in &ids {
                 Session::unarchive_chat(id.clone(), cx);
             }
@@ -93,7 +75,7 @@ pub(crate) fn archive_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>)
 
 /// Brings archived chats `ids` back and says so, with Undo archiving them again.
 pub(crate) fn restore_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>) {
-    if ids.is_empty() || !gate(shell, "restore chats", cx) {
+    if ids.is_empty() || !gate(shell, "restore chats", Features::CHATS, cx) {
         return;
     }
     for id in &ids {
@@ -102,7 +84,7 @@ pub(crate) fn restore_many(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<'_>)
     haptic(Haptic::Confirm, cx);
     let words = format!("{} restored", chats_word(ids.len()));
     let undo: Action = Rc::new(move |shell, cx| {
-        if gate(shell, "archive chats", cx) {
+        if gate(shell, "archive chats", Features::CHATS, cx) {
             for id in &ids {
                 Session::archive_chat(id.clone(), cx);
             }
@@ -118,7 +100,7 @@ pub(crate) fn confirm_delete_many(
     cx: &mut Cx<'_>,
     done: impl Fn(&mut Shell) + 'static,
 ) {
-    if ids.is_empty() || !gate(shell, "delete chats", cx) {
+    if ids.is_empty() || !gate(shell, "delete chats", Features::CHATS, cx) {
         return;
     }
     let words = chats_word(ids.len());
@@ -129,7 +111,7 @@ pub(crate) fn confirm_delete_many(
             action: "Delete".to_string(),
             danger: true,
             act: Rc::new(move |shell, cx| {
-                if gate(shell, "delete chats", cx) {
+                if gate(shell, "delete chats", Features::CHATS, cx) {
                     for id in &ids {
                         Session::delete_chat(id.clone(), cx);
                     }
@@ -175,7 +157,7 @@ pub(crate) fn confirm_remove_many(
     cx: &mut Cx<'_>,
     done: impl Fn(&mut Shell) + 'static,
 ) {
-    if ids.is_empty() || !gate(shell, "remove projects", cx) {
+    if ids.is_empty() || !gate(shell, "remove projects", Features::CHATS, cx) {
         return;
     }
     let words = count(ids.len(), "project", "projects");
@@ -191,7 +173,7 @@ pub(crate) fn confirm_remove_many(
             action: "Remove".to_string(),
             danger: true,
             act: Rc::new(move |shell, cx| {
-                if gate(shell, "remove projects", cx) {
+                if gate(shell, "remove projects", Features::CHATS, cx) {
                     for id in &ids {
                         Session::remove_project(id.clone(), cx);
                     }

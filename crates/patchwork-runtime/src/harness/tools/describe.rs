@@ -222,7 +222,14 @@ pub fn approval(
     mode: AccessMode,
     root: &Path,
 ) -> Option<(String, String, Target, bool)> {
-    let path = args["path"].as_str().map(|p| resolve(root, p));
+    let path_tool = matches!(
+        name,
+        "read_file" | "write_file" | "edit_file" | "list_dir" | "glob" | "grep"
+    );
+    let path = path_tool
+        .then(|| args["path"].as_str())
+        .flatten()
+        .map(|p| resolve(root, p));
     // Where the path really is: a link in the project can lead out of it.
     let outside = path
         .as_deref()

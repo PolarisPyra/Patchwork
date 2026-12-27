@@ -1,15 +1,15 @@
 //! Settings → Usage: ways to spend fewer tokens. What is shown, and when to flag or compact a
 //! long context. The models themselves are picked on the Models page (`models.rs`).
 
-use patchwork_ui::logos::{AGENT_KINDS, agent_label};
+use patchwork_ui::logos::agent_label;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{AnyElement, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::{Settings, TokenSettings};
 
-use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, segmented, switch_row, token_row};
+use crate::settings::{SettingsDialog, connected_agents, token_switch};
+use crate::settings::controls::{Section, segmented, token_row};
 use patchwork_ui::{Theme, theme};
 use patchwork_ui::text::format_tokens;
 
@@ -185,24 +185,7 @@ impl SettingsDialog {
 pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let t = *theme(cx);
     let tokens = d.settings.tokens.clone();
-    let connected: Vec<AgentKind> = AGENT_KINDS
-        .into_iter()
-        .filter(|k| d.settings.agents.contains(k))
-        .collect();
-
-    let token_switch = |id: &'static str,
-                        title: &'static str,
-                        on: bool,
-                        flip: fn(&mut TokenSettings, bool),
-                        cx: &mut Context<SettingsDialog>| {
-        switch_row(
-            id,
-            title,
-            on,
-            move |d, on, cx| d.update(|s| flip(&mut s.tokens, on), cx),
-            cx,
-        )
-    };
+    let connected = connected_agents(d);
 
     let rows: Vec<AnyElement> = vec![
         token_switch(

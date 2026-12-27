@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::chats::chat;
 use crate::core::orchestration::tasks::chats::text;
-use super::service::{changed, project};
+use super::service::project;
 use super::types::Ctx;
 use crate::core::Error;
 use crate::core::events::{Place, WindowCommand};
@@ -446,6 +446,6 @@ pub(super) fn import_chats(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error>
         }
     };
     let imported = ctx.core.import_chats(&sources)?;
-    changed(ctx);
+    ctx.core.reload_window_settings();
     Ok(json!({"imported": imported}).to_string())
 }

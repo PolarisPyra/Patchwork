@@ -174,12 +174,6 @@ impl Canvas {
         .detach();
     }
 
-    /// Scrolls to the next or previous change.
-    pub(super) fn jump_to_change(&mut self, step: isize, cx: &mut Context<Self>) {
-        self.diff_state.jump(step > 0);
-        cx.notify();
-    }
-
     pub(super) fn send_review(&mut self, cx: &mut Context<Self>) {
         let notes = cx
             .try_global::<Review>()

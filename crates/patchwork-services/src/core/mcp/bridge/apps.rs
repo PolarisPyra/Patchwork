@@ -114,8 +114,10 @@ pub(crate) fn host_page(template: &str, input: &Value, result: &Value) -> String
             .replace("<!--", "<\\!--")
     };
     let host = HOST
-        .replace("__INPUT__", &safe(input))
-        .replace("__RESULT__", &safe(result));
+        .replace("__INPUT__", "\u{0}")
+        .replace("__RESULT__", "\u{1}")
+        .replace('\u{0}', &safe(input))
+        .replace('\u{1}', &safe(result));
     let script = format!("<script>{host}</script>");
     match template.find("<head>") {
         Some(at) => {

@@ -74,7 +74,8 @@ pub(super) fn tool_card(
         );
     }
     if (tool.name == "MCP" || tool.name.starts_with("mcp__"))
-        && let Some(page) = patchwork_domain::chats::app_view(output).and_then(verified_app_view)
+        && let Some(page) = patchwork_domain::chats::app_view(output)
+            .and_then(patchwork_client::local::core::mcp::verified_app_view)
     {
         let key = format!("{}-card-{i}", m.id);
         // The view follows Patchwork's scheme, not the browser's.
@@ -179,11 +180,6 @@ fn app_card(tool: &ToolCall, output: &str) -> ToolCard {
     ToolCard::new(CardKind::Preview, name.replace('_', " ")).body(said)
 }
 
-/// Verifies that `page` is an `.html` file strictly inside Patchwork's `mcp-apps` directory.
-fn verified_app_view(page: &str) -> Option<PathBuf> {
-    patchwork_client::local::core::mcp::verified_app_view(page)
-}
-
 /// Whether `url` is a safe HTTP(S) page for the embedded browser canvas.
 fn is_http_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
@@ -221,13 +217,7 @@ fn web_card(
         })
         .cloned()
         .collect();
-    let shown_url = if url.starts_with("data:") {
-        "Page written by the agent".to_string()
-    } else if let Some(said) = said {
-        said
-    } else {
-        url
-    };
+    let shown_url = said.unwrap_or(url);
     let thumb = div()
         .relative()
         .flex_none()

@@ -45,6 +45,7 @@ pub(super) struct X11 {
     layers: HashMap<u64, Layer>,
     next: u64,
     events: Vec<Event>,
+    gone: bool,
 }
 
 /// A browser's GPU picture, as a pixmap for each depth of window it was shown in.
@@ -62,7 +63,7 @@ struct Layer {
     visual: xproto::Visualid,
     /// Whether the window is this one's own, and not one of Patchwork's.
     own: bool,
-    at: Option<Rectangle<i32, Logical>>,
+    at: Option<(Rectangle<i32, Logical>, f64)>,
     gc: Option<xproto::Gcontext>,
     copies: Vec<Copy>,
     /// The GPU pictures the display may still be reading for this window.
@@ -112,6 +113,7 @@ impl X11 {
             layers: HashMap::new(),
             next: 0,
             events: Vec::new(),
+            gone: false,
         })
     }
 
@@ -275,11 +277,11 @@ impl X11 {
         let Some(layer) = self.layers.get_mut(&layer) else {
             return;
         };
-        if !layer.own || layer.at == Some(at) {
+        if !layer.own || layer.at == Some((at, scale)) {
             return;
         }
         let pixels = at.to_f64().to_physical(scale).to_i32_round::<i32>();
-        let new = layer.at.replace(at).is_none();
+        let new = layer.at.replace((at, scale)).is_none();
         let _ = self.connection.configure_window(
             layer.window,
             &xproto::ConfigureWindowAux::new()
@@ -464,28 +466,37 @@ impl X11 {
     }
 
     pub(super) fn events(&mut self) -> Vec<Event> {
-        while let Ok(Some(event)) = self.connection.poll_for_event() {
-            match event {
-                XEvent::PresentCompleteNotify(done) => {
-                    self.events.push(Event::Frame(done.serial));
-                    if done.kind == CompleteKind::PIXMAP {
-                        if let Some(rate) =
-                            self.clock.observe(done.msc, done.ust, self.screen.refresh)
-                        {
-                            self.screen.refresh = rate;
+        loop {
+            match self.connection.poll_for_event() {
+                Ok(Some(event)) => match event {
+                    XEvent::PresentCompleteNotify(done) => {
+                        self.events.push(Event::Frame(done.serial));
+                        if done.kind == CompleteKind::PIXMAP {
+                            if let Some(rate) =
+                                self.clock.observe(done.msc, done.ust, self.screen.refresh)
+                            {
+                                self.screen.refresh = rate;
+                            }
+                            self.events.push(Event::Shown {
+                                tag: done.serial,
+                                time: Duration::from_micros(done.ust),
+                                refresh: Some(period(self.screen.refresh)),
+                                sequence: done.msc,
+                                flags: 0,
+                            });
                         }
-                        self.events.push(Event::Shown {
-                            tag: done.serial,
-                            time: Duration::from_micros(done.ust),
-                            refresh: Some(period(self.screen.refresh)),
-                            sequence: done.msc,
-                            flags: 0,
-                        });
                     }
+                    XEvent::PresentIdleNotify(idle) => self.idle(idle.pixmap),
+                    XEvent::Error(error) => {
+                        log::debug!("X11 refused a page's request: {error:?}");
+                    }
+                    _ => {}
+                },
+                Ok(None) => break,
+                Err(_) => {
+                    self.gone = true;
+                    break;
                 }
-                XEvent::PresentIdleNotify(idle) => self.idle(idle.pixmap),
-                XEvent::Error(error) => log::debug!("X11 refused a page's request: {error:?}"),
-                _ => {}
             }
         }
         std::mem::take(&mut self.events)
@@ -517,16 +528,32 @@ impl X11 {
     }
 
     pub(super) fn wait(&mut self, wait: impl FnOnce(Option<BorrowedFd<'_>>) -> bool) -> bool {
-        let sent = self.connection.flush().is_ok();
+        if self.gone {
+            return false;
+        }
+        if self.connection.flush().is_err() {
+            self.gone = true;
+            return false;
+        }
         // Replies read along the way may have left events behind that no longer wake the file.
         let left = self.events();
+        if self.gone {
+            return false;
+        }
         if left.is_empty() {
             wait(Some(self.connection.stream().as_fd()));
+            let arrived = self.events();
+            if self.gone {
+                return false;
+            }
+            if !arrived.is_empty() {
+                self.events = arrived;
+            }
         } else {
             self.events = left;
             wait(None);
         }
-        sent
+        true
     }
 }
 

@@ -25,7 +25,6 @@ pub(super) enum AntigravityAuth {
         session: Arc<antigravity::LoginSession>,
         url: String,
         code: String,
-        error: Option<String>,
     },
     /// Code submitted; waiting for `agy acp --login` to store credentials.
     Verifying {
@@ -63,7 +62,6 @@ impl SettingsDialog {
                             session: Arc::new(session),
                             url,
                             code: String::new(),
-                            error: None,
                         });
                     }
                     Err(e) => {
@@ -174,7 +172,7 @@ impl SettingsDialog {
             | AntigravityAuth::Failed(_) => None,
         };
         let field = state_code.map(|draft| {
-            let f = self.field(
+            self.field(
                 AUTH_CODE_FIELD,
                 "Google authorization code or callback URL",
                 &draft,
@@ -184,23 +182,15 @@ impl SettingsDialog {
                     ..Default::default()
                 },
                 |d, text, _| {
-                    if let Some(AntigravityAuth::WaitingCode { code, error, .. }) =
+                    if let Some(AntigravityAuth::WaitingCode { code, .. }) =
                         &mut d.providers.antigravity_auth
                     {
                         *code = text;
-                        *error = None;
                     }
                 },
                 window,
                 cx,
-            );
-            if draft.is_empty()
-                && let Some(focus) = self.field_focus(AUTH_CODE_FIELD, cx)
-                && !focus.is_focused(window)
-            {
-                focus.focus(window, cx);
-            }
-            f
+            )
         });
 
         let panel = div()
@@ -231,9 +221,7 @@ impl SettingsDialog {
                             })),
                     ),
             ),
-            AntigravityAuth::WaitingCode {
-                url, code, error, ..
-            } => {
+            AntigravityAuth::WaitingCode { url, code, .. } => {
                 let open_url = url.clone();
                 let empty = code.trim().is_empty();
                 panel
@@ -244,7 +232,6 @@ impl SettingsDialog {
                             .child("Complete sign-in in your browser, then paste the authorization code or callback URL from Google below."),
                     )
                     .children(field)
-                    .children(error.clone().map(|e| alert("agy-auth-error", e)))
                     .child(
                         div()
                             .flex()

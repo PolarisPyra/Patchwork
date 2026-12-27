@@ -7,16 +7,14 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_ui::theme;
-use crate::shared::CHECK;
 use crate::shared::lists::archived;
 use crate::shared::time::now_ms;
 
 use crate::screens::chats::actions;
-use crate::screens::chats::rows::{chat_row, empty_state, list_item, placeholder_rows};
+use crate::screens::chats::rows::{chat_row, empty_state, list_item, picked_item, placeholder_rows};
 use crate::shell::Shell;
 use crate::ui::{
-    Cx, Ui as _, col, connection_banner, icon, icon_button, picked_haptic, row, scroll,
-    selection_bar, top_bar,
+    Cx, Ui as _, col, connection_notice, icon_button, picked_haptic, scroll, selection_bar, top_bar,
 };
 
 /// What the archive keeps between frames.
@@ -110,18 +108,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let chats: Vec<_> = archived(&session.chats.list).into_iter().cloned().collect();
     let picked = shell.screens.archived.picked.as_ref();
     let mut list = col().prop("animate_rows", true);
-    if let Some(notice) = session
-        .connection
-        .error
-        .as_ref()
-        .filter(|notice| !notice.trim().is_empty())
-    {
-        list = list.with_child(
-            col()
-                .pad_h(16.0)
-                .pad_top(8.0)
-                .with_child(connection_banner(notice.clone(), cx)),
-        );
+    if let Some(notice) = connection_notice(session, cx) {
+        list = list.with_child(notice);
     }
     if chats.is_empty() && !session.projects.loaded {
         list = list.with_child(placeholder_rows(t));
@@ -141,27 +129,14 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         let id = chat.id.clone();
         let content = chat_row(chat, 0, now, t);
         let item = if let Some(picked) = picked {
-            let on = picked.contains(&chat.id);
-            let (glyph, tint) = if on {
-                ("check-circle-fill", t.accent)
-            } else {
-                ("circle", t.text_subtle)
-            };
-            let (tap, hold) = (id.clone(), id);
-            list_item(
-                format!("chat:{tap}"),
-                row()
-                    .gap(12.0)
-                    .with_child(icon(glyph, CHECK, tint).prop("appear", true).label(if on {
-                        "Selected"
-                    } else {
-                        "Not selected"
-                    }))
-                    .with_child(content.grow(1.0)),
+            picked_item(
+                format!("chat:{id}"),
+                &id,
+                picked.contains(&chat.id),
+                content,
                 t,
+                toggle,
             )
-            .tap(move |shell, cx| toggle(shell, &tap, cx))
-            .long_press(move |shell, cx| toggle(shell, &hold, cx))
         } else {
             let (open, hold) = (id.clone(), id.clone());
             list_item(format!("chat:{id}"), content, t)

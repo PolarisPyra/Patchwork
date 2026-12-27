@@ -49,11 +49,6 @@ pub(super) fn project(ctx: &Ctx<'_>, args: &Value) -> Result<Project, Error> {
         .ok_or_else(|| "That project is no longer here".into())
 }
 
-/// Tells the window that the settings changed, so it draws them.
-pub(super) fn changed(ctx: &Ctx<'_>) {
-    ctx.core.command(WindowCommand::ReloadSettings);
-}
-
 /// Adds a folder on the computer as a project.
 pub(super) fn add_project(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
     let path = text(args, "path");
@@ -61,7 +56,7 @@ pub(super) fn add_project(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> 
     // person agrees to every folder that becomes one.
     ctx.escalate("Patchwork: add a folder as a project", path)?;
     let added = ctx.core.add_project(path)?;
-    changed(ctx);
+    ctx.core.reload_window_settings();
     Ok(json!({"added": added.name, "folder": added.path}).to_string())
 }
 
@@ -70,7 +65,7 @@ pub(super) fn rename_project(ctx: &Ctx<'_>, args: &Value) -> Result<String, Erro
     let found = project(ctx, args)?;
     let name = text(args, "name");
     ctx.core.rename_project(&found.id, name)?;
-    changed(ctx);
+    ctx.core.reload_window_settings();
     Ok(format!("Renamed {} to {name}.", found.name))
 }
 
@@ -78,7 +73,7 @@ pub(super) fn rename_project(ctx: &Ctx<'_>, args: &Value) -> Result<String, Erro
 pub(super) fn remove_project(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
     let found = project(ctx, args)?;
     ctx.core.remove_project(&found.id)?;
-    changed(ctx);
+    ctx.core.reload_window_settings();
     Ok(format!(
         "Removed {} and its chats from Patchwork.",
         found.name
@@ -228,16 +223,17 @@ pub(super) fn skills(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> {
 pub(super) fn set_skill(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
     let name = text(args, "name");
     let on = args["on"].as_bool().unwrap_or(true);
-    let mut settings = ctx.core.settings();
+    let settings = ctx.core.settings();
     if !skills::all(&settings).iter().any(|s| s.name == name) {
         return Err("No skill is called that; list_skills lists them".into());
     }
-    settings.disabled_skills.retain(|s| s != name);
-    if !on {
-        settings.disabled_skills.push(name.to_string());
-    }
-    ctx.core.update_settings(|s| *s = settings)?;
-    changed(ctx);
+    ctx.core.update_settings(|s| {
+        s.disabled_skills.retain(|s| s != name);
+        if !on {
+            s.disabled_skills.push(name.to_string());
+        }
+    })?;
+    ctx.core.reload_window_settings();
     Ok(format!("{name} is {} now.", if on { "on" } else { "off" }))
 }
 

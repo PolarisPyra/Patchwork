@@ -5,6 +5,8 @@ use patchwork_ui::logos::platform_logo;
 use std::collections::HashSet;
 
 use gpui::{AnyElement, Window, div, prelude::*, px};
+use patchwork_ui::fs_xs;
+use patchwork_ui::icons::{IconName, icon};
 use patchwork_client::local::core::gateway::{Platform, Status};
 
 use super::general::general;
@@ -103,7 +105,26 @@ pub fn render(
         .child(Section::new("Chats from chat apps").children(rows))
         .child(Section::new("Chat apps").bare().child(apps))
         .child(Section::new("Pairings").bare().child(people))
-        .child(Section::new("Personalities").child(token_row("Folder", &t)))
+        .child(Section::new("Personalities").child({
+            let dir = d.core.personalities_dir().clone();
+            let open = dir.clone();
+            token_row("Folder", &t)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(fs_xs()))
+                        .text_color(t.text_muted)
+                        .child(dir.display().to_string()),
+                )
+                .child(
+                    patchwork_ui::action_button("personalities-open")
+                        .accessibility_label("Open folder")
+                        .child(icon(IconName::FolderSimple, 16.))
+                        .child("Open")
+                        .on_click(cx.listener(move |d, _, _, cx| d.open_folder(open.clone(), cx))),
+                )
+        }))
         .child(example(PERSONALITIES_EXAMPLE, &t).mt(px(-20.)))
         .into_any_element()
 }

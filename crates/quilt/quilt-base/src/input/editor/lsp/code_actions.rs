@@ -94,12 +94,7 @@ impl InputBaseState<EditorMode> {
                     }
 
                     editor.extras.context_menu_content.code_action.items = code_actions;
-                    editor.extras.context_menu_content.code_action.open = !editor
-                        .extras
-                        .context_menu_content
-                        .code_action
-                        .items
-                        .is_empty();
+                    editor.extras.context_menu_content.code_action.open = true;
                     // The overlay rebuilds on a new revision, so a refresh
                     // while the menu is already open must bump it too.
                     editor.extras.context_menu_content.code_action.bump();

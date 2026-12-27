@@ -66,11 +66,6 @@ impl Shown {
         Ok(())
     }
 
-    /// Takes the page off the window.
-    pub(super) fn remove(self, _: &Window) {
-        drop(self);
-    }
-
     /// Shows the page that is in front now, when it is another one.
     pub(super) fn renew(&mut self, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
         if self.display.target().as_ref() == self.view.as_ref().map(|(target, _)| target) {

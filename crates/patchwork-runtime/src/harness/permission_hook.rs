@@ -100,28 +100,10 @@ fn unmapped_tool_name(agent: AgentKind, call: &Value) -> Option<&str> {
 }
 
 fn report_diagnostic(agent: AgentKind, event: &str, detail: &str) {
-    let Some(context) = std::env::var(ENV)
-        .ok()
-        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
-    else {
+    let Some(context) = hook_context() else {
         return;
     };
-    let relay = match context["port"].as_u64() {
-        Some(_) => context,
-        None => match context["relay"]
-            .as_str()
-            .and_then(|file| std::fs::read_to_string(file).ok())
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        {
-            Some(relay) => relay,
-            None => return,
-        },
-    };
-    let Some(port) = relay["port"]
-        .as_u64()
-        .and_then(|p| u16::try_from(p).ok())
-        .filter(|&p| p != 0)
-    else {
+    let Some(port) = relay_port(&context) else {
         return;
     };
     let Ok(mut stream) = std::net::TcpStream::connect_timeout(
@@ -133,7 +115,7 @@ fn report_diagnostic(agent: AgentKind, event: &str, detail: &str) {
     let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
     let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
     let payload = json!({
-        "token": relay["token"],
+        "token": context["token"],
         "hook_diagnostic": {
             "event": event,
             "agent": format!("{agent:?}"),
@@ -148,32 +130,15 @@ fn report_diagnostic(agent: AgentKind, event: &str, detail: &str) {
 fn ask(title: &str, detail: &str, target: &Target) -> Result<Option<String>, Error> {
     const UNREACHABLE: &str = "Patchwork's permission relay did not answer, so this call was not \
                                checked against its rules";
-    let context: Value = match std::env::var(ENV)
-        .ok()
-        .and_then(|v| serde_json::from_str(&v).ok())
-    {
-        Some(context) => context,
-        // No context: Patchwork did not set this process up to run a hook, so there are no
-        // rules to check the call against. Refusing every call instead would end the turn.
-        None => return Ok(None),
+    // No context: Patchwork did not set this process up to run a hook, so there are no rules to
+    // check the call against. Refusing every call instead would end the turn.
+    let Some(context) = hook_context() else {
+        return Ok(None);
     };
-    // A turn names the relay outright; one started before this version names only its file.
-    let relay = match context["port"].as_u64() {
-        Some(_) => context.clone(),
-        None => context["relay"]
-            .as_str()
-            .and_then(|file| std::fs::read_to_string(file).ok())
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .ok_or(UNREACHABLE)?,
-    };
-    let port = relay["port"]
-        .as_u64()
-        .and_then(|p| u16::try_from(p).ok())
-        .filter(|&p| p != 0)
-        .ok_or(UNREACHABLE)?;
+    let port = relay_port(&context).ok_or(UNREACHABLE)?;
     let mut stream = connect(port).map_err(|_discarded| UNREACHABLE)?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let hello = json!({"token": relay["token"], "hook": {
+    let hello = json!({"token": context["token"], "hook": {
         "chat": context["chat"], "root": context["root"],
         "title": title, "detail": detail, "kind": target.kind, "resources": target.resources,
     }});
@@ -194,6 +159,21 @@ fn ask(title: &str, detail: &str, target: &Target) -> Result<Option<String>, Err
         }
         return Ok(answer["deny"].as_str().map(String::from));
     }
+}
+
+/// The context Patchwork set for this hook process, when it set one.
+fn hook_context() -> Option<Value> {
+    std::env::var(ENV)
+        .ok()
+        .and_then(|v| serde_json::from_str(&v).ok())
+}
+
+/// The port of Patchwork's permission relay, as the hook's `context` names it.
+fn relay_port(context: &Value) -> Option<u16> {
+    context["port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p != 0)
 }
 
 fn connect(port: u16) -> std::io::Result<std::net::TcpStream> {

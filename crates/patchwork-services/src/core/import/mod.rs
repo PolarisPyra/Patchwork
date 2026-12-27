@@ -9,9 +9,6 @@ mod scan;
 mod types;
 
 #[doc(inline)]
-pub use handoff::{CliHandoff, hands_off};
-
-#[doc(inline)]
 pub use types::{ImportScan, ImportSource};
 
 mod agy;

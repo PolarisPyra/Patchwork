@@ -20,6 +20,7 @@ pub use parts::{
 };
 pub use popover::{Popover, PopoverTrigger};
 pub use popup::{POPUP_PRIORITY, Popup};
+pub(crate) use popup::hang_over;
 pub use quilt_seam::DialogEntrance;
 pub use stack::{DialogExt, DialogLayer};
 pub use tooltip::text_tooltip;

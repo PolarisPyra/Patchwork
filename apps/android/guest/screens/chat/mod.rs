@@ -970,6 +970,7 @@ fn connection_banner(cx: &App) -> Option<Element> {
     let online = session.connection.is_online();
     let t = theme(cx);
     let (message, tint) = match session.connection.error.as_deref() {
+        Some(err) if err == "Reconnecting" => (err.to_string(), t.text_muted),
         Some(err) if !err.trim().is_empty() => (err.to_string(), t.danger),
         _ if !online => ("Reconnecting".to_string(), t.text_muted),
         _ => return None,

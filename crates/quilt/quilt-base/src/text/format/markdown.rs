@@ -489,7 +489,7 @@ fn trim_leading_white_space(node: &mut InlineNode, count: usize) {
             // Straddling the cut. Linear segments map byte for byte, so the
             // dropped bytes also drop from the source; a merged run keeps
             // drawing the survivors from the bytes they came from.
-            segment.source.start += count;
+            segment.source.start += count - segment.rendered.start;
             segment.rendered = 0..rendered_end;
         } else {
             // A non-linear segment straddling the cut has no exact mapping
@@ -613,11 +613,9 @@ fn parse_table_cell(
 ) {
     let mut paragraph = Paragraph::default();
     parse_inline_children(source, &mut paragraph, &node.children, cx);
-    let table_cell = node::TableCell {
+    row.children.push(node::TableCell {
         children: paragraph,
-        ..Default::default()
-    };
-    row.children.push(table_cell);
+    });
 }
 
 /// Push a text run with its existing `marks` plus `new_mark` across the full
@@ -1008,6 +1006,7 @@ fn code_source_segments(
     code: &str,
     span: Option<Span>,
     source_offset: usize,
+    inline: bool,
 ) -> Vec<SourceSegment> {
     let Some(span) = span else {
         return Vec::new();
@@ -1031,12 +1030,27 @@ fn code_source_segments(
         })
         .filter(|(_, len)| *len >= 3);
     let (body_start, body_end) = if let Some((fence, fence_len)) = fence {
-        let start = raw.find('\n').map_or(raw.len(), |newline| newline + 1);
-        let last_line = raw.rfind('\n').map_or(start, |newline| newline + 1);
-        let closing = raw[last_line..].trim();
-        let is_closing = closing.chars().count() >= fence_len
-            && closing.chars().all(|character| character == fence);
-        (start, if is_closing { last_line } else { raw.len() })
+        if inline {
+            let closing = raw
+                .trim_end()
+                .chars()
+                .rev()
+                .take_while(|character| *character == fence)
+                .count();
+            let end = if closing >= fence_len && raw.len() >= fence_len + closing {
+                raw.len() - closing
+            } else {
+                raw.len()
+            };
+            (fence_len, end)
+        } else {
+            let start = raw.find('\n').map_or(raw.len(), |newline| newline + 1);
+            let last_line = raw.rfind('\n').map_or(start, |newline| newline + 1);
+            let closing = raw[last_line..].trim();
+            let is_closing = closing.chars().count() >= fence_len
+                && closing.chars().all(|character| character == fence);
+            (start, if is_closing { last_line } else { raw.len() })
+        }
     } else {
         (0, raw.len())
     };
@@ -1186,7 +1200,7 @@ fn parse_paragraph(
             });
             paragraph.push(
                 InlineNode::new(text.clone())
-                    .source_segments(code_source_segments(source, &text, span, cx.offset))
+                    .source_segments(code_source_segments(source, &text, span, cx.offset, true))
                     .marks(vec![(0..text.len(), TextMark::default().code())]),
             );
         }
@@ -1259,7 +1273,7 @@ fn parse_paragraph(
             });
             paragraph.push(
                 InlineNode::new(text.clone())
-                    .source_segments(code_source_segments(source, &text, span, cx.offset))
+                    .source_segments(code_source_segments(source, &text, span, cx.offset, false))
                     .marks(vec![(0..text.len(), TextMark::default())]),
             );
         }
@@ -1889,7 +1903,7 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
         },
         Node::Code(raw) => {
             let span = new_span(raw.position, cx);
-            let segments = code_source_segments(source, &raw.value, span, cx.offset);
+            let segments = code_source_segments(source, &raw.value, span, cx.offset, false);
             BlockNode::CodeBlock(
                 CodeBlock::new(raw.value.into(), raw.lang.map(Into::into), span)
                     .with_meta(raw.meta.map(Into::into))
@@ -1908,7 +1922,7 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
         }
         Node::Math(val) => {
             let span = new_span(val.position, cx);
-            let segments = code_source_segments(source, &val.value, span, cx.offset);
+            let segments = code_source_segments(source, &val.value, span, cx.offset, false);
             BlockNode::CodeBlock(
                 CodeBlock::new(val.value.into(), None, span).source_segments(segments),
             )
@@ -1930,7 +1944,7 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
         },
         Node::MdxFlowExpression(val) => {
             let span = new_span(val.position, cx);
-            let segments = code_source_segments(source, &val.value, span, cx.offset);
+            let segments = code_source_segments(source, &val.value, span, cx.offset, false);
             BlockNode::CodeBlock(
                 CodeBlock::new(val.value.into(), Some("mdx".into()), span)
                     .source_segments(segments),

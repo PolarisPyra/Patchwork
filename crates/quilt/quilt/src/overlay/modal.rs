@@ -196,28 +196,7 @@ impl Styled for Modal {
     }
 }
 
-/// Moves focus with `advance`, round again to stay inside `container` when it holds focus.
-pub(crate) fn advance_within(
-    container: &FocusHandle,
-    advance: fn(&mut Window, &mut App),
-    window: &mut Window,
-    cx: &mut App,
-) {
-    advance(window, cx);
-    // The tab order can cycle short of the whole window, so the walk ends at the first stop it
-    // has seen before, not only on a return to the one it began with.
-    let mut visited = Vec::new();
-    while !container.contains_focused(window, cx) {
-        let focused = window.focused(cx);
-        if visited.contains(&focused) {
-            // Nothing inside takes Tab: the container itself keeps focus.
-            container.focus(window, cx);
-            break;
-        }
-        visited.push(focused);
-        advance(window, cx);
-    }
-}
+pub(crate) use quilt_base::advance_within;
 
 /// Closes the modal when `guard` lets it: asks for it to go, then says that it has.
 fn close_if(

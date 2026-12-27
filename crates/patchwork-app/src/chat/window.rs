@@ -228,7 +228,11 @@ impl Workspace {
 
     /// Keeps the time a running reply shows counting, in the chat now in place.
     pub(crate) fn count_reply_time(&mut self, cx: &mut Context<Self>) {
-        if self.chat.as_ref().is_some_and(is_working) {
+        if self
+            .chat
+            .as_ref()
+            .is_some_and(patchwork_domain::chats::Chat::is_replying)
+        {
             self.tick_each_second(cx);
         }
     }
@@ -249,10 +253,4 @@ pub fn end_thinking(parts: &mut Parts) {
     {
         *ended_at = Some(patchwork_services::platform::now_ms());
     }
-}
-
-/// A reply is streaming.
-#[must_use]
-pub fn is_working(chat: &Chat) -> bool {
-    chat.is_replying()
 }

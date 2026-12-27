@@ -115,8 +115,8 @@ pub struct Onboarding {
     pub(super) agents: Option<Vec<AgentKind>>,
     /// The agent new tasks start with; saved first in `settings.agents`, which is what marks it.
     pub(super) default_kind: Option<AgentKind>,
-    /// Each source's scan once it answers; `None` marks a failed one.
-    pub(super) scans: Vec<(ImportSource, Option<ImportScan>)>,
+    /// Each source's scan once it answers.
+    pub(super) scans: Vec<(ImportSource, ImportScan)>,
     /// Counts the scans started, so an older run's answers are dropped.
     pub(super) scan_run: usize,
     /// Providers to import from; defaults to every one with something new.

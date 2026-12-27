@@ -1,6 +1,5 @@
 use gpui::App;
 use patchwork_client::{AppRelease, Capabilities, Compatibility, Features, Session, is_newer};
-use patchwork_protocol::app::ServerInfo;
 
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -13,29 +12,12 @@ pub(crate) struct Gap {
 
 #[must_use]
 pub(crate) fn check(action: &str, feature: Features, cx: &App) -> Option<Gap> {
-    compat_gap(
-        VERSION,
-        Session::get(cx).server.as_ref(),
-        Capabilities::current(),
-        super::DEV_BUILD,
-        action,
-        feature,
-    )
-}
-
-#[must_use]
-fn compat_gap(
-    app: &str,
-    server: Option<&ServerInfo>,
-    local: Capabilities,
-    dev: bool,
-    action: &str,
-    feature: Features,
-) -> Option<Gap> {
-    if dev {
+    if super::DEV_BUILD {
         return None;
     }
-    let Some(server) = server else {
+    let app = VERSION;
+    let local = Capabilities::current();
+    let Some(server) = Session::get(cx).server.as_ref() else {
         return Some(Gap {
             title: "Couldn't check Patchwork on your computer".into(),
             note: format!(

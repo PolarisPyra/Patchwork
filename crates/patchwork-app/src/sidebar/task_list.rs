@@ -7,25 +7,111 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    ClickEvent, DragMoveEvent, FontWeight, KeyDownEvent, Role, SharedString, div, prelude::*, px,
+    AnyElement, ClickEvent, DragMoveEvent, FontWeight, KeyDownEvent, Role, SharedString, div,
+    prelude::*, px,
 };
 use patchwork_domain::chats::Chat;
 use patchwork_client::local::core::projects::Project;
 use patchwork_client::AppState;
 use patchwork_ui::chat::chat_drag::{ChatDrag, ChatGhost};
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{fs_md, theme};
+use patchwork_ui::{Theme, fs_md, theme};
 
 use crate::sidebar::chats_section::chats_section;
 use crate::sidebar::chat_row::{
-    RowStatus, TREE_GUTTER, TREE_ROW_H, TREE_SECTION_H, chat_row, needs_attention, plain_tree_row,
-    plus_button, reveal_button, tree_row, working_shimmer,
+    RowStatus, TREE_GUTTER, TREE_ROW_H, chat_row, needs_attention, plain_tree_row, plus_button,
+    reveal_button, tree_row, working_shimmer,
 };
-use crate::sidebar::frame::{empty_row, fold_caret, group_icon, section_label};
+use crate::sidebar::frame::{empty_row, fold_caret, group_icon, section_heading, section_label};
 use crate::sidebar::reorder::ProjectDrag;
-use crate::sidebar::{Row, Sidebar};
+use crate::sidebar::{Row, Sidebar, SidebarEvent};
 
 pub(crate) const PROJECTS_SECTION: &str = "section:projects";
+
+/// The label a row reads out for its name in `status`.
+fn status_label(name: &str, status: RowStatus) -> String {
+    match status {
+        RowStatus::Waiting => format!("{name}, a task needs input"),
+        RowStatus::Working => format!("{name}, working"),
+        RowStatus::Failed => format!("{name}, a task failed"),
+        RowStatus::Unread => format!("{name}, unread tasks"),
+        RowStatus::Idle => name.to_owned(),
+    }
+}
+
+/// How a project or folder row's name is laid out.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate layout difference between project and folder rows"
+)]
+struct NameStyle {
+    shimmer_id: String,
+    bold_working: bool,
+    flex_1: bool,
+    offset: bool,
+    bold_idle: bool,
+    idle_color: Option<gpui::Hsla>,
+}
+
+/// `name` drawn in the color and weight of `status`, shimmering while it works.
+fn status_name(
+    style: NameStyle,
+    name: String,
+    status: RowStatus,
+    t: &Theme,
+    cx: &mut Context<Sidebar>,
+) -> AnyElement {
+    let styled = |color: Option<gpui::Hsla>, bold: bool| {
+        let el = div().min_w_0().truncate().text_size(px(fs_md()));
+        let el = if style.flex_1 {
+            el.flex_1()
+        } else {
+            el.flex_shrink_1()
+        };
+        let el = if style.offset {
+            el.relative().top(px(1.))
+        } else {
+            el
+        };
+        let el = if bold {
+            el.font_weight(FontWeight::BOLD)
+        } else {
+            el
+        };
+        let el = match color {
+            Some(color) => el.text_color(color),
+            None => el,
+        };
+        el.child(name.clone()).into_any_element()
+    };
+    match status {
+        RowStatus::Working => {
+            let el = working_shimmer(
+                SharedString::from(style.shimmer_id),
+                name,
+                t.text_muted,
+                style.bold_working,
+                t,
+                cx,
+            );
+            let el = if style.flex_1 {
+                el.flex_1()
+            } else {
+                el.flex_shrink_1()
+            };
+            let el = if style.offset {
+                el.relative().top(px(1.))
+            } else {
+                el
+            };
+            el.text_size(px(fs_md())).into_any_element()
+        }
+        RowStatus::Waiting => styled(Some(t.warning), true),
+        RowStatus::Failed => styled(Some(t.danger), true),
+        RowStatus::Unread => styled(Some(t.success), true),
+        RowStatus::Idle => styled(style.idle_color, style.bold_idle),
+    }
+}
 
 /// The Tasks view: the favorites, the chats, and the projects with their folders and tasks.
 pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl IntoElement {
@@ -141,75 +227,25 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                 .p_0()
                 .icon(IconName::FolderPlus)
                 .accessibility_label("Open folder")
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|_, _, _, cx| {
                     cx.stop_propagation();
-                    this.open_folder(cx);
+                    cx.emit(SidebarEvent::OpenFolder);
                 })),
         )
         .into_any_element();
     let projects_open = !w.collapsed.contains(PROJECTS_SECTION);
-    let projects_heading = div()
-        .id("projects-section-heading")
-        .role(Role::TreeItem)
-        .aria_level(1)
-        .aria_label("Projects")
-        .aria_expanded(projects_open)
-        .flex_none()
-        .mr(px(-patchwork_ui::roomy(4.)))
-        .flex()
-        .items_center()
-        .justify_between()
-        .mt(px(if host.is_some() && favorites.is_empty() {
-            4.
-        } else {
-            10.
-        }))
-        .h(px(patchwork_ui::roomy(TREE_SECTION_H)))
-        .mb_0p5()
-        .pl_0p5()
-        .pr_2()
-        .text_size(px(patchwork_ui::fs_sm()))
-        .font_weight(FontWeight::BOLD)
-        .text_color(t.text_subtle)
-        .cursor_pointer()
-        .hover(move |s| s.text_color(t.text))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_collapsed(PROJECTS_SECTION, cx);
-        }))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap_1()
-                .child(
-                    patchwork_ui::button("toggle-projects-section")
-                        .ghost()
-                        .small()
-                        .w_4()
-                        .h_5()
-                        .p_0()
-                        .flex_none()
-                        .icon(if projects_open {
-                            IconName::CaretDown
-                        } else {
-                            IconName::CaretRight
-                        })
-                        .accessibility_label(if projects_open {
-                            "Collapse projects"
-                        } else {
-                            "Expand projects"
-                        })
-                        .aria_expanded(projects_open)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.toggle_collapsed(PROJECTS_SECTION, cx);
-                        })),
-                )
-                .child(div().min_w_0().truncate().child("PROJECTS")),
-        )
-        .child(projects_action);
+    let projects_heading = section_heading(
+        "projects-section-heading",
+        "toggle-projects-section",
+        PROJECTS_SECTION,
+        "projects",
+        "PROJECTS",
+        projects_open,
+        host.is_some() && favorites.is_empty(),
+        projects_action,
+        &t,
+        cx,
+    );
     tree = tree.child(projects_heading);
     if projects_open && here.is_empty() {
         tree = tree.child(empty_row(
@@ -267,67 +303,28 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                     .map(|th| RowStatus::of(th, selected.as_deref() == Some(th.id.as_str()))),
             )
         };
-        let row_label = match collapsed_status {
-            RowStatus::Waiting => format!("{}, a task needs input", p.name),
-            RowStatus::Working => format!("{}, working", p.name),
-            RowStatus::Failed => format!("{}, a task failed", p.name),
-            RowStatus::Unread => format!("{}, unread tasks", p.name),
-            RowStatus::Idle => p.name.clone(),
-        };
+        let row_label = status_label(&p.name, collapsed_status);
         let renaming = w.rename_field(&target, cx);
         let is_renaming = renaming.is_some();
-        let name = renaming.unwrap_or_else(|| match collapsed_status {
-            RowStatus::Working => working_shimmer(
-                SharedString::from(format!("sidebar-project-working:{}", p.id)),
+        let name = renaming.unwrap_or_else(|| {
+            status_name(
+                NameStyle {
+                    shimmer_id: format!("sidebar-project-working:{}", p.id),
+                    bold_working: true,
+                    flex_1: false,
+                    offset: false,
+                    bold_idle: true,
+                    idle_color: Some(if open || hovered {
+                        t.text
+                    } else {
+                        t.text_muted
+                    }),
+                },
                 p.name.clone(),
-                t.text_muted,
-                true,
+                collapsed_status,
                 &t,
                 cx,
             )
-            .flex_shrink_1()
-            .text_size(px(fs_md()))
-            .into_any_element(),
-            RowStatus::Waiting => div()
-                .flex_shrink_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(fs_md()))
-                .font_weight(FontWeight::BOLD)
-                .text_color(t.warning)
-                .child(p.name.clone())
-                .into_any_element(),
-            RowStatus::Failed => div()
-                .flex_shrink_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(fs_md()))
-                .font_weight(FontWeight::BOLD)
-                .text_color(t.danger)
-                .child(p.name.clone())
-                .into_any_element(),
-            RowStatus::Unread => div()
-                .flex_shrink_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(fs_md()))
-                .font_weight(FontWeight::BOLD)
-                .text_color(t.success)
-                .child(p.name.clone())
-                .into_any_element(),
-            RowStatus::Idle => div()
-                .flex_shrink_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(fs_md()))
-                .font_weight(FontWeight::BOLD)
-                .text_color(if open || hovered {
-                    t.text
-                } else {
-                    t.text_muted
-                })
-                .child(p.name.clone())
-                .into_any_element(),
         });
         let sorted = folders.iter().any(|f| f.sorted_by.is_some());
         let task_id = p.id.clone();
@@ -486,72 +483,23 @@ pub(crate) fn tasks_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl Int
                             }),
                     )
                 };
-                let row_label = match collapsed_status {
-                    RowStatus::Waiting => format!("{}, a task needs input", f.name),
-                    RowStatus::Working => format!("{}, working", f.name),
-                    RowStatus::Failed => format!("{}, a task failed", f.name),
-                    RowStatus::Unread => format!("{}, unread tasks", f.name),
-                    RowStatus::Idle => f.name.clone(),
-                };
-                let name = w
-                    .rename_field(&target, cx)
-                    .unwrap_or_else(|| match collapsed_status {
-                        RowStatus::Working => working_shimmer(
-                            SharedString::from(format!("sidebar-folder-working:{}", f.id)),
-                            f.name.clone(),
-                            t.text_muted,
-                            false,
-                            &t,
-                            cx,
-                        )
-                        .flex_1()
-                        .relative()
-                        .top(px(1.))
-                        .text_size(px(fs_md()))
-                        .into_any_element(),
-                        RowStatus::Waiting => div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .relative()
-                            .top(px(1.))
-                            .text_size(px(fs_md()))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.warning)
-                            .child(f.name.clone())
-                            .into_any_element(),
-                        RowStatus::Failed => div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .relative()
-                            .top(px(1.))
-                            .text_size(px(fs_md()))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.danger)
-                            .child(f.name.clone())
-                            .into_any_element(),
-                        RowStatus::Unread => div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .relative()
-                            .top(px(1.))
-                            .text_size(px(fs_md()))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(t.success)
-                            .child(f.name.clone())
-                            .into_any_element(),
-                        RowStatus::Idle => div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .relative()
-                            .top(px(1.))
-                            .text_size(px(fs_md()))
-                            .child(f.name.clone())
-                            .into_any_element(),
-                    });
+                let row_label = status_label(&f.name, collapsed_status);
+                let name = w.rename_field(&target, cx).unwrap_or_else(|| {
+                    status_name(
+                        NameStyle {
+                            shimmer_id: format!("sidebar-folder-working:{}", f.id),
+                            bold_working: false,
+                            flex_1: true,
+                            offset: true,
+                            bold_idle: false,
+                            idle_color: None,
+                        },
+                        f.name.clone(),
+                        collapsed_status,
+                        &t,
+                        cx,
+                    )
+                });
                 let (project_id, folder_id) = (p.id.clone(), f.id.clone());
                 let (drop_project, drop_folder) = (p.id.clone(), f.id.clone());
                 let drop_bg = t.bg_hover;

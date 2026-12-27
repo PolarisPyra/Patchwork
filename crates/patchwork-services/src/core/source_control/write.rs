@@ -52,7 +52,7 @@ impl Core {
         let (base, summary) = source_control::branch_summary(&root)?;
         let text = self
             .write(chat_id, PR_PROMPT, PR_SCHEMA, &summary)
-            .and_then(|answer| pull_request_text(&answer));
+            .and_then(|answer| split_answer(&answer, "title"));
         let text = text.as_ref().map(|(t, b)| (t.as_str(), b.as_str()));
         source_control::create_pull_request(&root, &base, text)
     }
@@ -143,8 +143,4 @@ fn commit_message(answer: &Value) -> Option<String> {
     } else {
         format!("{subject}\n\n{body}")
     })
-}
-
-fn pull_request_text(answer: &Value) -> Option<(String, String)> {
-    split_answer(answer, "title")
 }

@@ -23,9 +23,6 @@ use gpui::{
 
 use super::{ScrollbarHandle, max_scroll};
 
-/// Called after a wheel turn moved the area.
-type OnScroll = Rc<dyn Fn(&mut Window, &mut App)>;
-
 thread_local! {
     /// When a wheel turn last moved one of these areas.
     static LAST_TURN: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -52,7 +49,6 @@ pub struct ScrollWheel {
     handle: Rc<dyn ScrollbarHandle>,
     child: AnyElement,
     vertical_wheel: bool,
-    on_scroll: Option<OnScroll>,
 }
 
 impl fmt::Debug for ScrollWheel {
@@ -76,7 +72,6 @@ impl ScrollWheel {
             handle: Rc::new(handle.clone()),
             child: child.into_any_element(),
             vertical_wheel: false,
-            on_scroll: None,
         }
     }
 
@@ -87,13 +82,6 @@ impl ScrollWheel {
     #[must_use]
     pub fn vertical_wheel(mut self, enabled: bool) -> Self {
         self.vertical_wheel = enabled;
-        self
-    }
-
-    /// Calls `handler` after a wheel turn moved the area.
-    #[must_use]
-    pub fn on_scroll(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_scroll = Some(Rc::new(handler));
         self
     }
 }
@@ -183,7 +171,6 @@ impl Element for ScrollWheel {
         let ongoing = Rc::clone(ongoing);
         let handle = Rc::clone(&self.handle);
         let vertical_wheel = self.vertical_wheel;
-        let on_scroll = self.on_scroll.clone();
         let view = window.current_view();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
@@ -219,9 +206,6 @@ impl Element for ScrollWheel {
                 LAST_TURN.with(|turn| turn.set(Some(Instant::now())));
                 handle.set_offset(next);
                 cx.notify(view);
-                if let Some(handler) = &on_scroll {
-                    handler(window, cx);
-                }
             }
         });
     }

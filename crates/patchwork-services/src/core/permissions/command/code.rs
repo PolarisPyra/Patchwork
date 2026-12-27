@@ -1,5 +1,3 @@
-use super::expand::flag_value;
-
 /// The flags that hand each interpreter its code on the command line, by the interpreter's name
 /// without a version: `python3.12 -c`, `node --eval`. The shells are here with none: `sh -c` is
 /// read as the commands it runs, and what is left is a shell fed its script on its input.
@@ -31,6 +29,31 @@ const INTERPRETERS: [(&str, &[&str]); 22] = [
     ("fish", &[]),
 ];
 
+/// Every inline code option for `short`/`long`, preserving order and attached forms.
+fn inline_codes<'a>(arguments: &'a [String], short: &str, long: &str) -> Vec<&'a str> {
+    let long_eq = format!("{long}=");
+    let mut codes = Vec::new();
+    let mut i = 0;
+    while i < arguments.len() {
+        let word = arguments[i].as_str();
+        if word == short || word == long {
+            if let Some(code) = arguments.get(i + 1) {
+                codes.push(code.as_str());
+            }
+            i += 2;
+        } else if let Some(code) = word.strip_prefix(&long_eq) {
+            codes.push(code);
+            i += 1;
+        } else if word.starts_with(short) && word.len() > short.len() {
+            codes.push(&word[short.len()..]);
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    codes
+}
+
 /// The code a command hands an interpreter, which runs it in place of a program a rule could
 /// name: what follows `python -c` or `node -e`, or all of `line` when the code comes on the
 /// interpreter's input, from a here-document or a pipe. None for a command that is no
@@ -40,11 +63,12 @@ pub(in super::super) fn handed_code(words: &[String], line: &str) -> Option<Stri
     let name = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     let arguments = &words[1..];
     if matches!(name, "awk" | "gawk" | "mawk" | "nawk") {
+        let inline = inline_codes(arguments, "-e", "--source");
+        if !inline.is_empty() {
+            return Some(inline.join("\n"));
+        }
         if arguments.iter().any(|w| w == "-f" || w == "--file") {
             return None;
-        }
-        if let Some(code) = flag_value(arguments, "-e", "--source") {
-            return Some(code.to_string());
         }
         let mut i = 0;
         while i < arguments.len() {
@@ -62,11 +86,12 @@ pub(in super::super) fn handed_code(words: &[String], line: &str) -> Option<Stri
         return None;
     }
     if name == "sed" {
+        let inline = inline_codes(arguments, "-e", "--expression");
+        if !inline.is_empty() {
+            return Some(inline.join("\n"));
+        }
         if arguments.iter().any(|w| w == "-f" || w == "--file") {
             return None;
-        }
-        if let Some(code) = flag_value(arguments, "-e", "--expression") {
-            return Some(code.to_string());
         }
         let prog = arguments.iter().find(|w| !w.starts_with('-'))?;
         return Some(prog.clone());

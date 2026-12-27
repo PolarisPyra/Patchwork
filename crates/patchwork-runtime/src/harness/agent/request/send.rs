@@ -316,16 +316,21 @@ impl Agent {
         tools: Option<&Value>,
         last_user: Option<usize>,
     ) -> Result<Reply, Failure> {
-        let has_images = self.messages.iter().any(|m| {
+        let holds_images = self.messages.iter().any(|m| {
             m["content"]
                 .as_array()
                 .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
         });
-        let history: Cow<[Value]> = if self.request.images_ok || !has_images {
+        let history: Cow<[Value]> = if self.request.images_ok || !holds_images {
             Cow::Borrowed(&*self.messages)
         } else {
             Cow::Owned(self.without_images())
         };
+        let has_images = history.iter().any(|m| {
+            m["content"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
+        });
         let sent_images = self.request.images_ok && has_images;
         let last_user = last_user.unwrap_or_else(|| {
             self.messages

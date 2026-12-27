@@ -60,7 +60,7 @@ impl Token {
 /// One coloured run of a line or a code block.
 pub type Run = (Range<usize>, Token);
 
-/// The grammars, read once. Loading them takes a moment, so [`warm`] starts it off the UI thread.
+/// The grammars, read once. Loading them takes a moment.
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 
 /// Which scopes take which token. Of the selectors that match, the most specific wins, so
@@ -100,12 +100,6 @@ static SCOPES: LazyLock<Vec<(ScopeSelectors, Option<Token>)>> = LazyLock::new(||
     .filter_map(|(selector, token)| Some((ScopeSelectors::from_str(selector).ok()?, token)))
     .collect()
 });
-
-/// Loads the grammars, so the first file or code block shown does not wait on them.
-pub fn warm() {
-    LazyLock::force(&SYNTAXES);
-    LazyLock::force(&SCOPES);
-}
 
 /// Labels for common extensions; any other is shown in capitals.
 const LABELS: &[(&str, &str)] = &[
@@ -170,19 +164,6 @@ pub fn file_label(path: &str) -> String {
         .iter()
         .find(|(e, _)| *e == ext)
         .map_or_else(|| ext.to_uppercase(), |(_, label)| (*label).to_string())
-}
-
-/// Lines of a file; a single trailing newline does not start a new line.
-#[must_use]
-pub fn split_lines(content: &str) -> Vec<&str> {
-    if content.is_empty() {
-        return Vec::new();
-    }
-    content
-        .strip_suffix('\n')
-        .unwrap_or(content)
-        .split('\n')
-        .collect()
 }
 
 /// Colours a file's `lines` by the grammar its path names, one list of runs per line. A file no

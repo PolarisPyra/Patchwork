@@ -1,7 +1,5 @@
 //! Restart coordination and relaunch target resolution.
 
-use std::path::PathBuf;
-
 /// Whether the app may restart into an installed update right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartResult {
@@ -30,13 +28,4 @@ pub fn evaluate(
         running if running > 0 && !force && !resumes_at_launch => RestartResult::Busy { running },
         _ => RestartResult::Restart,
     }
-}
-
-/// What to start after an update, where the system's name for the running executable won't do.
-///
-/// That is the AppImage, whose running copy is a file inside its mount, or the standalone launcher
-/// that supervises the first start of an updated version.
-#[must_use]
-pub fn restart_path() -> Option<PathBuf> {
-    crate::lifecycle::updates::install_path()
 }

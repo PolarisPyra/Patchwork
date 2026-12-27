@@ -80,12 +80,21 @@ fn answer_questions_and_resume(
 }
 
 impl Core {
-    pub(super) fn activate_queued_goal(&self, chat_id: &str, text: &str) -> Result<(), Error> {
+    pub(super) fn activate_queued_goal(&self, chat_id: &str, text: &str) -> Result<bool, Error> {
         let Some(command @ (provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)) =
             provider::goal_command(text)
         else {
-            return Ok(());
+            return Ok(false);
         };
+        self.activate_goal(chat_id, &command)
+    }
+
+    /// Sets or resumes the chat's goal from `command`, and says whether the agent took it itself.
+    fn activate_goal(
+        &self,
+        chat_id: &str,
+        command: &provider::GoalCommand<'_>,
+    ) -> Result<bool, Error> {
         orchestration::goal::clear_question_pause(&self.store, chat_id)?;
         orchestration::goal::reset_stall(&self.store, chat_id)?;
         let current = self
@@ -99,13 +108,18 @@ impl Core {
                 .ok_or("There is no goal to resume")?
                 .with_status(GoalStatus::Active, crate::core::system::now_ms())
         };
+        // Only an explicit new goal or resume reopens a dismissed goal.
         orchestration::goal::clear_dismissal(&self.store, chat_id)?;
-        if self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective)) == Some(false)
-        {
-            return Err("The agent did not take the goal, so it was not set".into());
-        }
+        let accepted =
+            match self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective)) {
+                Some(false) => {
+                    return Err("The agent did not take the goal, so it was not set".into());
+                }
+                Some(true) => true,
+                None => false,
+            };
         orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
-        Ok(())
+        Ok(accepted)
     }
 
     fn record_goal_message(
@@ -429,8 +443,12 @@ impl Core {
                             }
                     })
                     .unwrap_or(false));
-        let defer_goal_command =
-            queue && self.runner.is_running(chat_id) && provider::is_goal_command(&text);
+        let defer_goal_command = queue
+            && self.runner.is_running(chat_id)
+            && matches!(
+                provider::goal_command(&text),
+                Some(provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)
+            );
         // A chat waiting for its usage limit to reset holds the message for after the reply it
         // is waiting to resume. Sent now it would start a turn of its own, the chat would move
         // past that reply, and the wait would be dropped.
@@ -472,31 +490,12 @@ impl Core {
         }
         // A goal set or resumed while a turn runs is pursued from now: its brief steers the turn,
         // or waits in the queue, and the turn's end carries it on.
-        if !defer_goal_command && let Some(command) = provider::goal_command(&text) {
-            orchestration::goal::clear_question_pause(&self.store, chat_id)?;
-            orchestration::goal::reset_stall(&self.store, chat_id)?;
-            let current = self
-                .store
-                .with_chat_as_held(chat_id, |t| t.goal.clone())
-                .flatten();
-            let goal = if let provider::GoalCommand::Set(objective) = command {
-                orchestration::goal::new_goal(current.as_ref(), objective)
-            } else {
-                let goal = current.ok_or("There is no goal to resume")?;
-                goal.with_status(GoalStatus::Active, crate::core::system::now_ms())
-            };
-            // Only an explicit new goal or resume reopens a dismissed goal.
-            orchestration::goal::clear_dismissal(&self.store, chat_id)?;
-            if let Some(sent) =
-                self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective))
-            {
-                if !sent {
-                    return Err("The agent did not take the goal, so it was not set".into());
-                }
-                orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
-                return self.record_goal_message(chat_id, &text, attachments);
-            }
-            orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
+        if !defer_goal_command
+            && let Some(command @ (provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)) =
+                provider::goal_command(&text)
+            && self.activate_goal(chat_id, &command)?
+        {
+            return self.record_goal_message(chat_id, &text, attachments);
         }
         if !orchestration::is_goal_continuation(&text)
             && self

@@ -275,7 +275,9 @@ impl UsageCache {
         let previous = entries.remove(&kind);
         let mut usage = previous.as_ref().map_or_else(
             || ProviderUsage {
-                plan: claude::stored_plan(),
+                plan: (kind == AgentKind::Claude)
+                    .then(claude::stored_plan)
+                    .flatten(),
                 ..empty(kind)
             },
             |e| e.usage.clone(),

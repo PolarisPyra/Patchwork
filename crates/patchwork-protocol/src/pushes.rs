@@ -38,22 +38,6 @@ impl Push {
         }
     }
 
-    /// The push's `data`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the serializer's message; these types always serialize.
-    pub fn data(&self) -> Result<serde_json::Value, serde_json::Error> {
-        match self {
-            Self::ChatUpserted(chat) => serde_json::to_value(chat),
-            Self::MessageUpserted(message) => serde_json::to_value(message),
-            Self::MessageAppended(appended) => serde_json::to_value(appended),
-            Self::MessageDeleted(gone) => serde_json::to_value(gone),
-            Self::ChatDeleted(gone) => serde_json::to_value(gone),
-            Self::UpdateChanged(update) => serde_json::to_value(update),
-        }
-    }
-
     /// The push's `data` as the JSON text a frame carries.
     ///
     /// # Errors

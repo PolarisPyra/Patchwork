@@ -2103,7 +2103,9 @@ impl TicketEditor {
     fn open_chat(&self, chat: &str, window: &mut Window, cx: &mut Context<Self>) {
         window.close_dialog(cx);
         let chat = chat.to_string();
-        let _ = self.page.update(cx, |page, cx| page.open(&chat, cx));
+        let _ = self.page.update(cx, |_, cx| {
+            cx.emit(OrchestratorEvent::PeekChat(chat.clone()));
+        });
     }
 
     fn section(label: &str) -> gpui::Div {

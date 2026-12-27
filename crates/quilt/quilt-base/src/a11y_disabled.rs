@@ -29,17 +29,6 @@ pub trait A11yDisabledExt: Sized {
     type Output: IntoElement;
 
     fn a11y_disabled(self, disabled: bool) -> Self::Output;
-
-    // Composites without a disabled state bind focus on the same transparent
-    // root as controls that can be disabled. Bind before wrapping so test
-    // observation sees the native focus handle too.
-    #[doc(hidden)]
-    fn track_control_focus(self, focus: &gpui::FocusHandle) -> Self::Output
-    where
-        Self: InteractiveElement,
-    {
-        self.track_focus(focus).a11y_disabled(false)
-    }
 }
 
 impl<E: Element + InteractiveElement> A11yDisabledExt for E {

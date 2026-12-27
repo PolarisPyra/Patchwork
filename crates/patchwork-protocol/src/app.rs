@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::capability::{Capabilities, CapabilityVersion, Features};
+use crate::capability::{Capabilities, Features};
 use crate::chats::{AccessMode, wire_access_mode};
 
 /// The answer to `server.info`.
@@ -25,12 +25,6 @@ pub struct ServerInfo {
 }
 
 impl ServerInfo {
-    /// Whether this Patchwork speaks at least `capability`.
-    #[must_use]
-    pub const fn supports(&self, capability: CapabilityVersion) -> bool {
-        self.capabilities.supports(capability)
-    }
-
     /// Whether this Patchwork advertises every feature bit in `feature`.
     #[must_use]
     pub const fn has_feature(&self, feature: Features) -> bool {

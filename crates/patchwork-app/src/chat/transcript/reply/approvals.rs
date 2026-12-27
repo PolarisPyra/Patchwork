@@ -222,19 +222,19 @@ pub fn rule_menu(
     let where_ = a
         .rule
         .as_ref()
-        .map(|r| Workspace::scope_name(&r.scope, &AppState::get(cx).settings.projects))
+        .map(|r| crate::settings::scope_name(&r.scope, &AppState::get(cx).settings.projects))
         .unwrap_or_default();
     let this = cx.entity().downgrade();
     let info = a.rule.as_ref().map(|r| match (&r.rule_id, &found) {
         (Some(_), Some(rule)) => format!(
             "{}: {} · {where_}",
-            Workspace::permission_label(rule.kind),
+            crate::settings::kind_label(rule.kind),
             shown_pattern(&rule.pattern)
         ),
         (Some(_), None) => format!("The rule was removed · {where_}"),
         (None, _) => format!(
             "Default for {} · {where_}",
-            a.kind.map_or("this kind", Workspace::permission_label)
+            a.kind.map_or("this kind", crate::settings::kind_label)
         ),
     });
     let mut items = Vec::new();

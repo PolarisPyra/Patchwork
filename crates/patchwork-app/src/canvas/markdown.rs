@@ -90,9 +90,10 @@ impl Canvas {
                 });
             }
         }
-        let Some(editor) = &self.markdown else {
-            return gpui::Empty.into_any_element();
-        };
+        let editor = self
+            .markdown
+            .as_ref()
+            .expect("the Markdown editor was made above");
         editor.state.update(cx, |s, cx| s.set_readonly(remote, cx));
         gpui::div()
             .id("markdown-editor")

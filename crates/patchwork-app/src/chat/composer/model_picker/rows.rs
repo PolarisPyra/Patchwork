@@ -132,10 +132,7 @@ impl Composer {
         cx: &gpui::App,
     ) -> (Vec<ModelRow>, Vec<String>, AgentKind, Option<String>) {
         let picks = self.picks(cx);
-        let agents = picker_agents(
-            &crate::chat::composer::draft::offered(picks.agent, cx),
-            picks.agent,
-        );
+        let agents = crate::chat::composer::draft::offered(picks.agent, cx);
         let rows = agents
             .into_iter()
             .flat_map(|kind| self.rows_of(kind))
@@ -161,16 +158,4 @@ pub fn ordered(agents: &[AgentKind]) -> Vec<AgentKind> {
         .into_iter()
         .filter(|k| agents.contains(k))
         .collect()
-}
-
-/// The agents the menu lists: `agents`, or the chat's own agent when none is set up.
-pub(in crate::chat::composer) fn picker_agents(
-    agents: &[AgentKind],
-    own: AgentKind,
-) -> Vec<AgentKind> {
-    if agents.is_empty() {
-        vec![own]
-    } else {
-        agents.to_vec()
-    }
 }

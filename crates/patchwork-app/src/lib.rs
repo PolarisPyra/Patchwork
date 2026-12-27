@@ -549,9 +549,17 @@ fn mount_workspace(
     workspace
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "the logger needs the folders that are missing"
+)]
+fn report_missing_dirs() {
+    eprintln!("Patchwork could not find the folders to keep its data in");
+}
+
 pub fn run() -> i32 {
     // Before anything holds a key: the app, and the helpers that are handed one.
-    let dumps = patchwork_services::lifecycle::crash::harden_process();
+    let dumps = patchwork_services::platform::machine::memory::deny_dumps();
     // Agents start this binary as a helper, without the window: a hook, a relay or a bridge.
     if let Some(code) = run_helper() {
         return code;
@@ -563,8 +571,8 @@ pub fn run() -> i32 {
         dirs::data_local_dir(),
         dirs::cache_dir(),
     ) else {
-        log::error!("Patchwork could not find the folders to keep its data in");
-        return 0;
+        report_missing_dirs();
+        return 1;
     };
     let dirs = Dirs::new(&config, &data, &cache);
     // `--standby` starts the app minimized, as at login, ready for the first launch to raise.
@@ -596,7 +604,6 @@ pub fn run() -> i32 {
     let look_path = dirs.cache.join(LOOK_FILE);
     let look = Look::load(&look_path);
     let first_frame = first_frame(look);
-    patchwork_startup::assume_system_dark(first_frame.look.system_dark);
     // Before the platform starts, so a failure there is logged too.
     patchwork_services::lifecycle::logging::start_main_log(&dirs.logs);
     if let Err(e) = dumps {

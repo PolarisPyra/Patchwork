@@ -5,17 +5,6 @@ pub(crate) struct Picture {
     pub(crate) luma: Vec<u8>,
 }
 
-impl Picture {
-    #[must_use]
-    pub(crate) fn gray(width: usize, height: usize, luma: Vec<u8>) -> Self {
-        Self {
-            width,
-            height,
-            luma,
-        }
-    }
-}
-
 #[must_use]
 pub(crate) fn read_code(frame: &Picture) -> Option<String> {
     if frame.luma.len() < frame.width * frame.height {

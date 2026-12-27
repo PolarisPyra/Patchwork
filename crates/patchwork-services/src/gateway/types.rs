@@ -111,10 +111,4 @@ pub(crate) trait Connector: Send + Sync {
 
     /// Shows that Patchwork is writing in `chat`, where the platform can.
     fn typing(&self, _conversation: &str) {}
-
-    /// Whether a reply is shown here while it is written, in a message of its own; where it is
-    /// not, as where each message is mail or a paid text, the chat only shows typing.
-    fn notes(&self) -> bool {
-        true
-    }
 }

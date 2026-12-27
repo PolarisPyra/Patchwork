@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use patchwork_protocol::chats::{Chat, ChatStatus};
+use patchwork_protocol::chats::{Chat, ChatStatus, NewChatParams};
 
 /// Every chat a person started, in the Patchwork's order, and the one whose messages are loaded.
 #[derive(Debug, Clone, Default)]
@@ -28,6 +28,21 @@ pub struct Draft {
     pub model: Option<String>,
     /// The thinking level the chat is made with; the model's default when `None`.
     pub effort: Option<String>,
+}
+
+impl Draft {
+    /// The parameters that make this draft's chat.
+    #[must_use]
+    pub(crate) fn new_chat_params(&self) -> NewChatParams {
+        NewChatParams {
+            project_id: self.project_id.clone(),
+            folder_id: self.folder_id.clone(),
+            agent: self.agent.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            ..NewChatParams::default()
+        }
+    }
 }
 
 impl ChatsStore {

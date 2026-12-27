@@ -158,6 +158,8 @@ struct Tab {
     going: RefCell<Option<Going>>,
     files: RefCell<Option<Files>>,
     dialog: RefCell<Option<Dialog>>,
+    /// Identifies each presented sheet so a stale completion handler is ignored.
+    dialog_seq: Cell<u64>,
     /// The size its agent gave it.
     size: Cell<Option<NSSize>>,
     /// The documents it asked for so far.
@@ -258,6 +260,7 @@ impl Engine {
             going: RefCell::default(),
             files: RefCell::default(),
             dialog: RefCell::default(),
+            dialog_seq: Cell::default(),
             size: Cell::default(),
             documents: Cell::default(),
             explaining: Cell::default(),

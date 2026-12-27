@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::nav::View;
 use crate::window::Workspace;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::Sizable as _;
@@ -239,7 +240,17 @@ impl Workspace {
             .map(|m| Message::clone(m));
         let diff = message.as_ref().is_some_and(|m| m.turn.is_some())
             || GitModel::read(cx).changes.iter().any(|c| c.path == path);
-        self.open_file(path, message, diff, window, cx);
+        self.open_canvas(
+            path,
+            message,
+            if diff {
+                crate::canvas::CanvasTab::Diff
+            } else {
+                crate::canvas::CanvasTab::Code
+            },
+            window,
+            cx,
+        );
     }
 
     /// "Show changes": the reply's files lead the Changes view.
@@ -248,7 +259,7 @@ impl Workspace {
             let focus = Some((chat.id.clone(), message_id.to_string()));
             GitModel::update(cx, |git, _| git.change_focus = focus);
         }
-        self.show_changes_view();
+        self.view = Some(View::Changes);
         cx.notify();
     }
 }

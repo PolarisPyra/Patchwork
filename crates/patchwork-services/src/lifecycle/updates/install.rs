@@ -41,7 +41,8 @@ pub(super) fn asset_kind() -> &'static str {
 
 /// The file an update replaces and Patchwork restarts into, where that is not the running
 /// executable as the system reports it.
-pub(crate) fn restart_path() -> Option<PathBuf> {
+#[must_use]
+pub fn restart_path() -> Option<PathBuf> {
     if cfg!(windows) {
         // An MSI update moves the running exe out of the install folder, so the installed one is
         // named outright.

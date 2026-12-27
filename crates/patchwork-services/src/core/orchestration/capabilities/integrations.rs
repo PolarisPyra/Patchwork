@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::core::orchestration::tasks::chats::text;
-use super::service::{agent, changed};
+use super::service::agent;
 use super::types::Ctx;
 use crate::core::Error;
 use crate::core::extensions::hooks;
@@ -63,7 +63,7 @@ pub(super) fn set_chat_app(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error>
         let entry = s.gateway.platforms.entry(platform).or_default();
         std::mem::replace(&mut entry.enabled, on) != on
     })?;
-    changed(ctx);
+    ctx.core.reload_window_settings();
     if !moved {
         reconnect(ctx)?;
     }
@@ -266,7 +266,7 @@ pub(super) fn set_hook(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
             s.disabled_hooks.push(id);
         }
     })?;
-    changed(ctx);
+    ctx.core.reload_window_settings();
     Ok(format!(
         "{} is {}.",
         bundle.name,

@@ -38,7 +38,7 @@ impl Onboarding {
                     if this.scan_run != run {
                         return;
                     }
-                    this.scans.push((kind, Some(scan)));
+                    this.scans.push((kind, scan));
                     if this.step == IMPORTS_STEP && !this.scanning() && this.import_kinds.is_none()
                     {
                         let kinds = this
@@ -55,7 +55,7 @@ impl Onboarding {
     }
 
     /// `kind`'s scan, once it answered.
-    pub(super) fn scan_of(&self, kind: ImportSource) -> Option<&Option<ImportScan>> {
+    pub(super) fn scan_of(&self, kind: ImportSource) -> Option<&ImportScan> {
         self.scans
             .iter()
             .find(|(k, _)| *k == kind)
@@ -64,9 +64,7 @@ impl Onboarding {
 
     /// How many of `kind`'s conversations are not imported yet.
     pub(super) fn new_in(&self, kind: ImportSource) -> u32 {
-        self.scan_of(kind)
-            .and_then(|s| s.as_ref())
-            .map_or(0, |s| s.new)
+        self.scan_of(kind).map_or(0, |s| s.new)
     }
 
     pub(super) fn toggle_import(&mut self, kind: ImportSource, cx: &mut Context<Self>) {
@@ -149,15 +147,14 @@ impl Onboarding {
     }
 }
 
-fn describe_scan(scan: Option<&Option<ImportScan>>) -> String {
+fn describe_scan(scan: Option<&ImportScan>) -> String {
     match scan {
         None => "Looking for saved conversations…".into(),
-        Some(None) => "Couldn't read saved conversations".into(),
-        Some(Some(s)) if s.found == 0 => "No saved conversations".into(),
-        Some(Some(s)) if s.new == 0 => {
+        Some(s) if s.found == 0 => "No saved conversations".into(),
+        Some(s) if s.new == 0 => {
             format!("All {} conversations are already imported", s.found)
         }
-        Some(Some(s)) => {
+        Some(s) => {
             let plural = if s.new == 1 {
                 "conversation"
             } else {
@@ -204,16 +201,6 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
                     .into_any_element(),
             );
         }
-        // A scan that failed can be run again from here, without leaving the step.
-        if matches!(scan, Some(None)) && this.importing.is_none() {
-            end.push(
-                patchwork_ui::action_button(key_id("setup-rescan", kind))
-                    .outline()
-                    .label("Scan again")
-                    .on_click(cx.listener(|this, _, _, cx| this.scan(cx)))
-                    .into_any_element(),
-            );
-        }
         let logo = match kind.agent() {
             Some(agent) => agent_logo(agent, None, 26.),
             None => div().into_any_element(),
@@ -235,7 +222,7 @@ pub fn imports_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>) 
         }
     });
     let progress = this.importing.map(|p| {
-        let scan = this.scan_of(p.kind).and_then(|s| s.as_ref());
+        let scan = this.scan_of(p.kind);
         (
             Spinner::new().with_size(gpui::px(12.)).color(t.text_muted),
             describe_progress(p, scan),

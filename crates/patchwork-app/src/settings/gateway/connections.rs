@@ -39,9 +39,8 @@ pub struct GatewayState {
     /// The last rendered whole minutes left on `code`, so the countdown redraws only when it
     /// ticks down or expires.
     pub(super) code_minutes_left: Option<u64>,
-    /// The personalities a chat app's chats can talk in, and the folder they are in.
+    /// The personalities a chat app's chats can talk in.
     pub(super) personalities: Vec<Personality>,
-    pub(super) personalities_dir: String,
     /// Why the last credential or removal failed.
     pub(super) error: Option<String>,
 }
@@ -161,12 +160,7 @@ impl SettingsDialog {
                 let core = Arc::clone(&core);
                 let (statuses, pairing, paired, personalities) = cx
                     .background_spawn(async move {
-                        let personalities = scan_personalities.then(|| {
-                            (
-                                core.personalities(),
-                                core.personalities_dir().to_string_lossy().into_owned(),
-                            )
-                        });
+                        let personalities = scan_personalities.then(|| core.personalities());
                         (
                             core.gateway_status(),
                             core.pairing_code(),
@@ -195,15 +189,11 @@ impl SettingsDialog {
                         d.gateway.pairings = paired;
                         changed = true;
                     }
-                    if let Some((personalities, dir)) = personalities {
-                        if d.gateway.personalities != personalities {
-                            d.gateway.personalities = personalities;
-                            changed = true;
-                        }
-                        if d.gateway.personalities_dir != dir {
-                            d.gateway.personalities_dir = dir;
-                            changed = true;
-                        }
+                    if let Some(personalities) = personalities
+                        && d.gateway.personalities != personalities
+                    {
+                        d.gateway.personalities = personalities;
+                        changed = true;
                     }
                     if changed {
                         cx.notify();

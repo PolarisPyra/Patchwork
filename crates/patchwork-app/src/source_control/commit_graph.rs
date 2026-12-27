@@ -78,20 +78,18 @@ fn layout<'a>(commits: &'a [GitCommit], t: &Theme) -> Vec<GraphRow<'a>> {
         let mut output = Vec::new();
         let pending = !commit.pushed;
         let mut first_parent_added = false;
-        if !commit.parents.is_empty() {
-            for lane in &input {
-                if lane.id != commit.hash {
-                    output.push(lane.clone());
-                } else if !first_parent_added {
-                    // The first lane reaching this commit carries on to its first parent.
-                    let color = if is_head(commit) { head } else { lane.color };
-                    output.push(Lane {
-                        id: commit.parents[0].clone(),
-                        color,
-                        pending,
-                    });
-                    first_parent_added = true;
-                }
+        for lane in &input {
+            if lane.id != commit.hash {
+                output.push(lane.clone());
+            } else if !first_parent_added && let Some(parent) = commit.parents.first() {
+                // The first lane reaching this commit carries on to its first parent.
+                let color = if is_head(commit) { head } else { lane.color };
+                output.push(Lane {
+                    id: parent.clone(),
+                    color,
+                    pending,
+                });
+                first_parent_added = true;
             }
         }
         // A branch tip no lane reached yet, and each further parent of a merge, opens a lane.
@@ -333,26 +331,6 @@ fn open_change(
     }
 }
 
-/// What the Graph pane shows for the history read so far.
-#[derive(Debug, PartialEq, Eq)]
-enum LogShown {
-    Error,
-    /// Nothing read yet for this folder.
-    Loading,
-    Empty,
-    /// The commits, kept while they are read again.
-    Rows,
-}
-
-fn log_shown(error: bool, loaded: bool, empty: bool) -> LogShown {
-    match (error, loaded, empty) {
-        (true, _, _) => LogShown::Error,
-        (false, _, false) => LogShown::Rows,
-        (false, false, true) => LogShown::Loading,
-        (false, true, true) => LogShown::Empty,
-    }
-}
-
 pub fn section(
     view: &ChangesView,
     live: &[Arc<Chat>],
@@ -386,7 +364,7 @@ pub fn section(
     } else {
         layout(&view.commits, t)
     };
-    if log_shown(false, view.log_loaded, view.commits.is_empty()) == LogShown::Loading {
+    if !view.log_loaded && view.commits.is_empty() {
         return div()
             .id("graph-loading")
             .role(Role::Status)

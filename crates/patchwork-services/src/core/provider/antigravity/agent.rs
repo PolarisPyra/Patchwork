@@ -71,7 +71,6 @@ impl AgentProvider for Antigravity {
             subagent_chats: true,
             restates_calls: true,
             patchwork_compacts: true,
-            takes_persona: false,
             runs_permission_hook: true,
             ..ACP
         }

@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde_json::Value;
 
@@ -11,11 +11,12 @@ use crate::core::permissions::Target;
 use crate::core::{provider, Error};
 use crate::core::provider::{antigravity, AgentKind, Parsed};
 use crate::core::chats::{AccessMode, Attachment};
-use crate::core::orchestration::turn::process::{Interrupts, Stdin};
-use crate::core::orchestration::messages::queue::{Queue, Steers};
+use crate::core::orchestration::turn::process::{AgentStdin, Interrupts, Stdin, write_to};
+use crate::core::orchestration::messages::queue::{FollowUp, Queue, Steers};
 use crate::core::orchestration::output::ingest::Wake;
 use crate::core::orchestration::tasks::subagents::Controls;
 use crate::core::orchestration::Runner;
+use crate::core::system::Locked;
 
 /// An approval waiting for the user.
 pub(in crate::core::orchestration) struct PendingApproval {
@@ -126,6 +127,37 @@ impl LiveSettings {
         };
         self.chain = lines.chain([prompt]).map(Parsed::Send).collect();
         first
+    }
+}
+
+impl RunningTurn {
+    /// Resumes the idle agent with `follow_up`, which joins the steers waiting for its reply.
+    /// Gives `follow_up` back when the turn is stale or the line could not be written.
+    pub(in crate::core::orchestration) fn resume_idle(
+        &self,
+        follow_up: FollowUp,
+        session_id: Option<&str>,
+        turn_id: Option<&str>,
+        stdin: &mut Option<AgentStdin>,
+    ) -> Result<(), Box<FollowUp>> {
+        let prompt = provider::Prompt {
+            text: &follow_up.text,
+            attachments: &follow_up.attachments,
+            images: &follow_up.images,
+        };
+        let line = provider::resume_input(self.agent, prompt, session_id, turn_id).map(|line| {
+            let mode = *self.mode.locked();
+            self.settings
+                .locked()
+                .first_line(self.agent, mode, session_id, line)
+        });
+        if self.stale.load(Ordering::SeqCst) || !line.is_some_and(|line| write_to(stdin, &line)) {
+            return Err(Box::new(follow_up));
+        }
+        self.idle.store(false, Ordering::SeqCst);
+        self.steers.locked().push_back(follow_up);
+        self.wake.reply_due();
+        Ok(())
     }
 }
 

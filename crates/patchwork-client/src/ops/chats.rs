@@ -24,7 +24,7 @@ impl Session {
                         session.chats.replace(chats);
                     }
                 }
-                Err(e) => session.connection.error = Some(e.to_string()),
+                Err(e) => session.connection.error = Some(e.short()),
             },
         );
     }

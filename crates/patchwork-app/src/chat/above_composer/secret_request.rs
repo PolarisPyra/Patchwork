@@ -112,6 +112,7 @@ impl Workspace {
                 match answered {
                     Ok(()) => {
                         // The field goes with what was typed in it.
+                        this.secrets.busy.remove(&id);
                         this.secrets.fields.remove(&id);
                     }
                     Err(e) => {

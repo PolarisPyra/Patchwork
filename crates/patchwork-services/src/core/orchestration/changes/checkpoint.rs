@@ -224,7 +224,8 @@ fn touched_tree(root: &str, before: &str, paths: &[String]) -> Result<String, Er
             &["update-index", "--add", "--remove", "-z", "--stdin"],
             Some(names.as_bytes()),
         )?;
-        git_with_index(root, &temp, &["write-tree"])
+        let out = run(root, Some(&temp), &["write-tree"], None)?;
+        Ok::<_, Error>(String::from_utf8_lossy(&out.stdout).trim().to_string())
     })();
     let _ = std::fs::remove_file(&temp);
     tree
@@ -235,12 +236,6 @@ fn touched_tree(root: &str, before: &str, paths: &[String]) -> Result<String, Er
 /// sets off would write another one.
 fn temp_index() -> PathBuf {
     std::env::temp_dir().join(format!("patchwork-index-{}", new_id()))
-}
-
-/// [`git`] against the index at `index`.
-fn git_with_index(root: &str, index: &Path, args: &[&str]) -> Result<String, Error> {
-    let out = run(root, Some(index), args, None)?;
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// The messages of the chat that have a snapshot from before their turn.

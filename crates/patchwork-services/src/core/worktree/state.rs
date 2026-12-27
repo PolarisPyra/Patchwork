@@ -112,8 +112,7 @@ impl Core {
         serde_json::from_str(&self.store.state(&key(chat_id))?).ok()
     }
 
-    /// Why task `chat_id` works in its project's own folder although it was to get a worktree:
-    /// the error making it gave.
+    /// Why task `chat_id` has no worktree: the error making it gave.
     #[must_use]
     pub fn worktree_failure(&self, chat_id: &str) -> Option<String> {
         self.store.state(&failed_key(chat_id))

@@ -127,13 +127,6 @@ fn strip_line(path: &str) -> &str {
     path
 }
 
-/// Whether a click on `url` can open something in standard Markdown (web/mail, file, or chat).
-/// System-open links (`patchwork-open:`) are excluded unless `allow_system` is explicitly true.
-#[must_use]
-pub fn clickable(url: &str) -> bool {
-    clickable_with_system(url, false)
-}
-
 /// Whether a click on `url` can open something, optionally permitting [`SYSTEM_SCHEME`] links
 /// for trusted internal user-attachment chips.
 #[must_use]

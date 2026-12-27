@@ -184,32 +184,6 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub(crate) fn set_token_presentation(&mut self, presentation: InlineTokenPresentation) {
         self.token_presentation = presentation;
     }
-    /// Install a styled control's renderer, click listener and secrecy without
-    /// editing or notifying the document. Not part of the supported API.
-    #[doc(hidden)]
-    pub fn install_token_presentation(
-        &mut self,
-        renderer: Option<InlineTokenRenderer>,
-        listener: Option<InlineTokenClickListener>,
-        secret: bool,
-    ) {
-        self.token_presentation = InlineTokenPresentation {
-            renderer,
-            listener,
-            hover_listener: self.token_presentation.hover_listener.clone(),
-            secret,
-        };
-    }
-    /// Install a styled control's token hover listener without editing or
-    /// notifying the document. Kept separate so the original installer keeps
-    /// compiling for existing consumers. Not part of the supported API.
-    #[doc(hidden)]
-    pub fn install_token_hover_presentation(
-        &mut self,
-        hover_listener: Option<InlineTokenHoverListener>,
-    ) {
-        self.token_presentation.hover_listener = hover_listener;
-    }
     pub(super) fn tokens_visible(&self) -> bool {
         !self.masked
             && !self.token_presentation.secret

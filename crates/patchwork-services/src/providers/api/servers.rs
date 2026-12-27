@@ -44,14 +44,21 @@ pub(super) fn on_this_computer(base: &str) -> bool {
     split(base).is_some_and(|(_, host, ..)| is_this_computer(host))
 }
 
-/// The model ids the server at `base` serves, when it answers its model list.
-fn served(agent: &ureq::Agent, provider: &ApiProvider, base: &str) -> Option<Vec<String>> {
+/// The entries of the model list at `base`, with `provider`'s key and headers when there is one,
+/// when the server answers its model list.
+pub(super) fn listed(
+    agent: &ureq::Agent,
+    provider: Option<&ApiProvider>,
+    base: &str,
+) -> Option<Vec<Value>> {
     let mut request = agent.get(format!("{base}/models"));
-    if let Some(key) = key(provider) {
-        request = request.header("Authorization", &format!("Bearer {key}"));
-    }
-    for h in &provider.headers {
-        request = request.header(h.name.trim(), h.value.trim());
+    if let Some(provider) = provider {
+        if let Some(key) = key(provider) {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        for h in &provider.headers {
+            request = request.header(h.name.trim(), h.value.trim());
+        }
     }
     let mut response = request.call().ok()?;
     if !response.status().is_success() {
@@ -61,6 +68,12 @@ fn served(agent: &ureq::Agent, provider: &ApiProvider, base: &str) -> Option<Vec
     let list = body["data"]
         .as_array()
         .or_else(|| body["models"].as_array())?;
+    Some(list.clone())
+}
+
+/// The model ids the server at `base` serves, when it answers its model list.
+fn served(agent: &ureq::Agent, provider: &ApiProvider, base: &str) -> Option<Vec<String>> {
+    let list = listed(agent, Some(provider), base)?;
     Some(
         list.iter()
             .filter_map(|m| m["id"].as_str().or_else(|| m["name"].as_str()))

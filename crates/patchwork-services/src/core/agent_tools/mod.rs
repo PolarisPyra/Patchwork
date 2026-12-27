@@ -547,15 +547,6 @@ pub(crate) fn stop_all() {
     });
 }
 
-/// The names of every tool, in the order they are listed.
-#[must_use]
-pub fn names() -> Vec<String> {
-    all_tools()
-        .iter()
-        .filter_map(|t| t["name"].as_str().map(str::to_string))
-        .collect()
-}
-
 /// Runs `tool` for `cx`.
 fn dispatch(cx: &Cx<'_>, tool: &str, args: &Value) -> Result<String, Error> {
     delivery::call(cx, tool, args)

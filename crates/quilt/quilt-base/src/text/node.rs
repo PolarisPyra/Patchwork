@@ -33,7 +33,6 @@ use crate::{
         stream_fade::{StreamFadeFrame, TextLeafKey},
         text_view::linked_image,
     },
-    theme::ActiveTheme as _,
 };
 
 use super::{
@@ -1216,7 +1215,6 @@ fn set_leaf_key(state: &mut Arc<Mutex<InlineState>>, key: u64) {
         text,
         editor_key: Some(key),
         selection_rows: None,
-        cleanup_senders: Vec::new(),
         hovered_link: None,
         ..Default::default()
     }));
@@ -1224,7 +1222,7 @@ fn set_leaf_key(state: &mut Arc<Mutex<InlineState>>, key: u64) {
 
 /// Wrap `text` with the Markdown syntax implied by `mark`.
 ///
-/// This mirrors the per-mark formatting in [`Paragraph::to_markdown`] but
+/// This mirrors the per-mark formatting a paragraph's Markdown source uses, but
 /// operates on an already-sliced run, so it can reconstruct the Markdown
 /// source for a *partial* text selection. Applied inside-out (innermost markup
 /// first) so nested emphasis like `**_x_**` round-trips.
@@ -1522,6 +1520,22 @@ fn image_markdown(image: &ImageNode) -> String {
 /// table round-trips as a Markdown table. A selection in one cell (a drag that
 /// started in a cell stays in it) is that cell's source alone. Returns an empty
 /// string when no cell is selected.
+/// The GFM delimiter row carrying the column alignments, which must follow the
+/// header row.
+fn table_delimiter_row(columns: usize, align: impl Fn(usize) -> ColumnumnAlign) -> String {
+    let aligns: Vec<String> = (0..columns)
+        .map(|ix| {
+            match align(ix) {
+                ColumnumnAlign::None | ColumnumnAlign::Left => ":--",
+                ColumnumnAlign::Center => ":-:",
+                ColumnumnAlign::Right => "--:",
+            }
+            .to_string()
+        })
+        .collect();
+    format!("| {} |", aligns.join(" | "))
+}
+
 fn table_selected_source(table: &Table) -> String {
     let cell_source = |cell: &TableCell| cell.children.selected_source().replace('\n', " ");
 
@@ -1546,20 +1560,10 @@ fn table_selected_source(table: &Table) -> String {
             .collect();
         lines.push(format!("| {} |", cells.join(" | ")));
 
-        // The Markdown delimiter row carries the column alignments and must
-        // follow the header row.
         if row_ix == 0 {
-            let aligns: Vec<String> = (0..row.children.len())
-                .map(|ix| {
-                    match table.column_align(ix) {
-                        ColumnumnAlign::None | ColumnumnAlign::Left => ":--",
-                        ColumnumnAlign::Center => ":-:",
-                        ColumnumnAlign::Right => "--:",
-                    }
-                    .to_string()
-                })
-                .collect();
-            lines.push(format!("| {} |", aligns.join(" | ")));
+            lines.push(table_delimiter_row(row.children.len(), |ix| {
+                table.column_align(ix)
+            }));
         }
     }
 
@@ -1900,7 +1904,7 @@ struct RenderStyle {
 
 impl RenderStyle {
     fn new(node_cx: &NodeContext, cx: &App) -> Self {
-        let theme = cx.theme();
+        let theme = crate::Theme::global(cx);
         Self {
             style: node_cx.style.clone(),
             mono_font: theme.tokens.typography.mono,
@@ -1911,7 +1915,7 @@ impl RenderStyle {
     /// Whether what was rendered under this style can be drawn under
     /// `node_cx` as it is.
     fn is_current(&self, node_cx: &NodeContext, cx: &App) -> bool {
-        let theme = cx.theme();
+        let theme = crate::Theme::global(cx);
         (Arc::ptr_eq(&self.style, &node_cx.style) || *self.style == *node_cx.style)
             && self.mono_font == theme.tokens.typography.mono
             && self.background == theme.tokens.colors.background
@@ -2473,10 +2477,7 @@ impl Table {
                 .map(|row| TableRow {
                     children: row
                         .into_iter()
-                        .map(|children| TableCell {
-                            children,
-                            width: None,
-                        })
+                        .map(|children| TableCell { children })
                         .collect(),
                 })
                 .collect(),
@@ -2524,20 +2525,10 @@ impl Table {
                 .collect();
             lines.push(format!("| {} |", cells.join(" | ")));
 
-            // The Markdown delimiter row carries the column alignments and must
-            // follow the header row.
             if row_ix == 0 {
-                let aligns: Vec<String> = (0..row.children.len())
-                    .map(|ix| {
-                        match self.column_align(ix) {
-                            ColumnumnAlign::None | ColumnumnAlign::Left => ":--",
-                            ColumnumnAlign::Center => ":-:",
-                            ColumnumnAlign::Right => "--:",
-                        }
-                        .to_string()
-                    })
-                    .collect();
-                lines.push(format!("| {} |", aligns.join(" | ")));
+                lines.push(table_delimiter_row(row.children.len(), |ix| {
+                    self.column_align(ix)
+                }));
             }
         }
 
@@ -2611,7 +2602,6 @@ pub(crate) struct TableRow {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TableCell {
     pub children: Paragraph,
-    pub width: Option<DefiniteLength>,
 }
 
 impl Paragraph {
@@ -2626,10 +2616,6 @@ impl Paragraph {
                 render_cache: ParagraphRenderCache::default(),
             },
         )
-    }
-
-    pub(crate) fn is_image(&self) -> bool {
-        false
     }
 
     pub(crate) fn set_span(&mut self, span: Span) {
@@ -2913,8 +2899,8 @@ impl CodeBlock {
                     .absolute()
                     .top(px(7.))
                     .right_3()
-                    .font_family(cx.theme().tokens.typography.sans)
-                    .text_size(cx.theme().tokens.typography.xs.size)
+                    .font_family(crate::Theme::global(cx).tokens.typography.sans)
+                    .text_size(crate::Theme::global(cx).tokens.typography.xs.size)
                     .line_height(px(16.))
                     .text_color(style.muted_foreground())
                     .child(lang)
@@ -2933,8 +2919,8 @@ impl CodeBlock {
             .bg(style.code_background())
             .border_1()
             .border_color(style.border())
-            .font_family(cx.theme().tokens.typography.mono)
-            .text_size(cx.theme().tokens.typography.mono_md.size)
+            .font_family(crate::Theme::global(cx).tokens.typography.mono)
+            .text_size(crate::Theme::global(cx).tokens.typography.mono_md.size)
             .line_height(relative(1.6))
             .relative()
             .refine_style(&style.code_block())
@@ -2965,7 +2951,7 @@ impl CodeBlock {
                 .top_2()
                 .right_2()
                 .bg(style.code_background())
-                .rounded(cx.theme().tokens.radius.md)
+                .rounded(crate::Theme::global(cx).tokens.radius.md)
                 .child(actions(&self, window, cx))
         });
         // The id scopes the caller's action ids per code block, so plain ids
@@ -3192,7 +3178,7 @@ pub(crate) fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -
                 .text
                 .font_family
                 .clone()
-                .unwrap_or_else(|| cx.theme().tokens.typography.mono),
+                .unwrap_or_else(|| crate::Theme::global(cx).tokens.typography.mono),
         );
     }
     if let Some(color) = mark.highlight {
@@ -3203,7 +3189,10 @@ pub(crate) fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -
         // A transparent mark leaves the underlying surface unchanged. Keep
         // its inherited foreground, including on custom-colored surfaces.
         if color.a > 0.0 {
-            highlight.color = Some(mark_text_color(color, cx.theme().tokens.colors.background));
+            highlight.color = Some(mark_text_color(
+                color,
+                crate::Theme::global(cx).tokens.colors.background,
+            ));
         }
     }
     let font_size_scale = match (mark.code, mark.script) {
@@ -3428,15 +3417,8 @@ impl Paragraph {
             );
         }
 
-        // Text alone is one `Inline`, which needs no box of its own. Images
-        // keep an identified box: an image's element state is its animation,
-        // and the box scopes that state per paragraph.
-        if !has_image {
-            return child_nodes
-                .pop()
-                .unwrap_or_else(|| div().into_any_element());
-        }
-
+        // Images keep an identified box: an image's element state is its
+        // animation, and the box scopes that state per paragraph.
         div()
             .id(self.element_id(fade_key))
             .children(child_nodes)
@@ -3569,7 +3551,6 @@ impl Paragraph {
                 items.push(InlineFlowItem::Image {
                     source: node_cx.image_source(image),
                     link: image.link.as_ref().and_then(|link| node_cx.link(link, cx)),
-                    title: image.title(),
                     alt: image.alt.clone().unwrap_or_default(),
                     width: image.width,
                     height: image.height,
@@ -3838,7 +3819,7 @@ fn measure_table_columns(
 ) -> Vec<f32> {
     let text_styles = TableTextStyles::new(&node_cx.style, window);
     let rem_size = window.rem_size();
-    let mono_family = cx.theme().tokens.typography.mono;
+    let mono_family = crate::Theme::global(cx).tokens.typography.mono;
     let inline_code = node_cx.style.inline_code_highlight();
     let cached = table.column_widths_cache.0.lock().ok().and_then(|cache| {
         cache
@@ -3980,180 +3961,20 @@ fn measure_table_text_columns(
 
 impl Paragraph {
     fn to_markdown(&self) -> String {
-        if self.children.iter().any(|node| node.custom.is_some()) {
-            let mut source = MarkdownSource::default();
-            for node in &self.children {
-                if node.custom.is_some() {
-                    source.push_object(node);
-                } else {
-                    source.push_text(&node.text, &node.marks, 0..node.text.len());
-                    if let Some(image) = &node.image {
-                        source.push_str(&image_markdown(image));
-                    }
+        let mut source = MarkdownSource::default();
+        for node in &self.children {
+            if node.custom.is_some() {
+                source.push_object(node);
+            } else {
+                source.push_text(&node.text, &node.marks, 0..node.text.len());
+                if let Some(image) = &node.image {
+                    source.push_str(&image_markdown(image));
                 }
             }
-            let mut text = source.finish();
-            text.push_str("\n\n");
-            return text;
         }
-        let mut text = self
-            .children
-            .iter()
-            .map(|text_node| {
-                let mut text = text_node.text.to_string();
-                for (range, style) in &text_node.marks {
-                    if style.bold {
-                        text = format!("**{}**", &text_node.text[range.clone()]);
-                    }
-                    if style.italic {
-                        text = format!("*{}*", &text_node.text[range.clone()]);
-                    }
-                    if style.strikethrough {
-                        text = format!("~~{}~~", &text_node.text[range.clone()]);
-                    }
-                    if style.code {
-                        text = format!("`{}`", &text_node.text[range.clone()]);
-                    }
-                    if style.highlight.is_some() {
-                        text = format!("=={}==", &text_node.text[range.clone()]);
-                    }
-                    if style.script.is_some() {
-                        text = wrap_with_mark(&text_node.text[range.clone()], style);
-                        continue;
-                    }
-                    if let Some(link) = &style.link {
-                        text = format!("[{}]({})", &text_node.text[range.clone()], link.url);
-                    }
-                }
-
-                if let Some(image) = &text_node.image {
-                    let alt = image.alt.clone().unwrap_or_default();
-                    let title = image
-                        .title
-                        .clone()
-                        .map_or(String::new(), |t| format!(" \"{}\"", t));
-                    text.push_str(&format!("![{}]({}{})", alt, image.url, title))
-                }
-
-                text
-            })
-            .collect::<Vec<_>>()
-            .join("");
-
+        let mut text = source.finish();
         text.push_str("\n\n");
         text
-    }
-}
-
-impl BlockNode {
-    /// Converts the node to markdown format.
-    ///
-    /// This is used to generate markdown for test.
-    #[allow(dead_code)]
-    pub(crate) fn to_markdown(&self) -> String {
-        match self {
-            BlockNode::Root { children, .. } => children
-                .iter()
-                .map(|child| child.to_markdown())
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-            BlockNode::Paragraph(paragraph) => paragraph.to_markdown(),
-            BlockNode::Heading {
-                level, children, ..
-            } => {
-                let hashes = "#".repeat(*level as usize);
-                format!("{} {}", hashes, children.to_markdown())
-            }
-            BlockNode::Blockquote { children, .. } => {
-                let content = children
-                    .iter()
-                    .map(|child| child.to_markdown())
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-
-                content
-                    .lines()
-                    .map(|line| format!("> {}", line))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-            BlockNode::Surface { name, children, .. } => {
-                let content = children
-                    .iter()
-                    .map(|child| child.to_markdown())
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                quoted_source(Some(name), &content)
-            }
-            BlockNode::List {
-                children,
-                ordered,
-                start,
-                ..
-            } => children
-                .iter()
-                .enumerate()
-                .map(|(i, child)| {
-                    let prefix = if *ordered {
-                        format!("{}. ", ordered_list_ordinal(*start, i))
-                    } else {
-                        "- ".to_string()
-                    };
-                    format!("{}{}", prefix, child.to_markdown())
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            BlockNode::ListItem {
-                children, checked, ..
-            } => {
-                let checkbox = if let Some(checked) = checked {
-                    if *checked { "[x] " } else { "[ ] " }
-                } else {
-                    ""
-                };
-                format!(
-                    "{}{}",
-                    checkbox,
-                    children
-                        .iter()
-                        .map(|child| child.to_markdown())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                )
-            }
-            BlockNode::CodeBlock(code_block) => {
-                format!(
-                    "```{}\n{}\n```",
-                    code_block.lang.clone().unwrap_or_default(),
-                    code_block.code()
-                )
-            }
-            BlockNode::Table(table) => table.to_markdown(),
-            BlockNode::Break { html, .. } => {
-                if *html {
-                    "<br>".to_string()
-                } else {
-                    "\n".to_string()
-                }
-            }
-            BlockNode::HorizontalRule { .. } => "---".to_string(),
-            BlockNode::Custom { node, .. } => node.to_markdown(),
-            BlockNode::Definition {
-                identifier,
-                url,
-                title,
-                ..
-            } => {
-                if let Some(title) = title {
-                    format!("[{}]: {} \"{}\"", identifier, url, title)
-                } else {
-                    format!("[{}]: {}", identifier, url)
-                }
-            }
-            BlockNode::Unknown { .. } => "".to_string(),
-        }
-        .trim()
-        .to_string()
     }
 }
 
@@ -4541,7 +4362,7 @@ impl BlockNode {
             .text_size(text_size)
             .bg(style
                 .table_background()
-                .unwrap_or(cx.theme().tokens.colors.surface))
+                .unwrap_or(crate::Theme::global(cx).tokens.colors.surface))
             .border_1()
             .border_color(style.border())
             .refine_style(style.table());

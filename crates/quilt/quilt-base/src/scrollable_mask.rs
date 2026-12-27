@@ -4,11 +4,10 @@ use std::rc::Rc;
 use web_time::Instant;
 
 use gpui::{
-    App, Axis, BorderStyle, Bounds, ContentMask, Edges, Element, ElementId, GlobalElementId,
-    Hitbox, Hsla, InteractiveElement as _, IntoElement, IsZero as _, LayoutId, OngoingScroll,
-    PaintQuad, ParentElement as _, Point, Position, ScrollDelta, ScrollEvent, ScrollHandle,
-    StatefulInteractiveElement as _, Style, StyleRefinement, Styled as _, Window, div, px,
-    relative,
+    App, Axis, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, Hsla,
+    InteractiveElement as _, IntoElement, IsZero as _, LayoutId, OngoingScroll, ParentElement as _,
+    Point, Position, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement as _,
+    Style, StyleRefinement, Styled as _, Window, div, px, relative,
 };
 use gpui::{Corners, Pixels};
 
@@ -188,9 +187,11 @@ impl Element for RoundedFrameCover {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        // Same layout trick as `ScrollableMask`: absolute and parent-sized.
+        // Same layout trick as `ScrollableMask`: pinned to the parent's top-left and parent-sized.
         let mut style = Style::default();
         style.position = Position::Absolute;
+        style.inset.top = px(0.).into();
+        style.inset.left = px(0.).into();
         style.flex_grow = 1.0;
         style.flex_shrink = 1.0;
         style.size.width = relative(1.).into();
@@ -208,14 +209,7 @@ impl Element for RoundedFrameCover {
         _: &mut Window,
         _: &mut App,
     ) -> Self::PrepaintState {
-        // Shift up by one height to cover the viewport, like `ScrollableMask`.
-        Bounds {
-            origin: Point {
-                x: bounds.origin.x,
-                y: bounds.origin.y - bounds.size.height,
-            },
-            size: bounds.size,
-        }
+        bounds
     }
 
     fn paint(
@@ -228,8 +222,6 @@ impl Element for RoundedFrameCover {
         window: &mut Window,
         cx: &mut App,
     ) {
-        use crate::theme::ActiveTheme as _;
-
         let mut bounds = *cover_bounds;
         if !self.frame_border.is_zero() {
             bounds.origin.x -= self.frame_border;
@@ -257,7 +249,9 @@ impl Element for RoundedFrameCover {
             return;
         }
 
-        let backdrop = self.backdrop.unwrap_or(cx.theme().tokens.colors.background);
+        let backdrop = self
+            .backdrop
+            .unwrap_or(crate::Theme::global(cx).tokens.colors.background);
         let corners = [
             (bounds.origin, 1., 1., radii.top_left),
             (bounds.top_right(), -1., 1., radii.top_right),
@@ -346,7 +340,6 @@ pub struct ScrollableMask<H: ScrollbarHandle + Clone = ScrollHandle> {
     /// Only turn a plain wheel's vertical lines into horizontal scrolling,
     /// leaving every other event to the scroller below.
     vertical_wheel: bool,
-    debug: Option<Hsla>,
 }
 
 impl<H: ScrollbarHandle + Clone> ScrollableMask<H> {
@@ -358,7 +351,6 @@ impl<H: ScrollbarHandle + Clone> ScrollableMask<H> {
             axis,
             id: caller_id(),
             vertical_wheel: false,
-            debug: None,
         }
     }
 
@@ -385,13 +377,6 @@ impl<H: ScrollbarHandle + Clone> ScrollableMask<H> {
     /// which would otherwise share their gesture axis lock.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
-        self
-    }
-
-    /// Enable the debug border, to show the mask bounds.
-    #[allow(dead_code)]
-    pub fn debug(mut self) -> Self {
-        self.debug = Some(gpui::yellow());
         self
     }
 }
@@ -473,17 +458,6 @@ impl<H: ScrollbarHandle + Clone> Element for ScrollableMask<H> {
             .unwrap_or_default();
 
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            if let Some(color) = self.debug {
-                window.paint_quad(PaintQuad {
-                    bounds,
-                    border_widths: Edges::all(px(1.0)),
-                    border_color: color,
-                    background: gpui::transparent_white().into(),
-                    corner_radii: Corners::all(px(0.)),
-                    border_style: BorderStyle::default(),
-                });
-            }
-
             window.on_mouse_event({
                 let view_id = window.current_view();
                 let scroll_handle = self.scroll_handle.clone();

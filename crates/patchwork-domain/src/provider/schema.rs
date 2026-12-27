@@ -54,17 +54,6 @@ impl AgentKind {
         self != AgentKind::Antigravity
     }
 
-    /// Whether the agent talks to the user in its thoughts rather than in text between calls.
-    ///
-    /// None currently do: Antigravity streams its internal thoughts via `agent_thought_chunk`
-    /// separately from conversational text in `agent_message_chunk`, so its thoughts stay in
-    /// collapsible thinking blocks like every other agent.
-    #[must_use]
-    pub fn narrates_in_thoughts(self) -> bool {
-        let _ = self;
-        false
-    }
-
     /// The thinking levels the agent falls back to when a model does not report its own.
     ///
     /// CLI and ACP agents report per-model efforts from their official catalogs and session

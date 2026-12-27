@@ -15,7 +15,7 @@ use gpui::{
 };
 use quilt_swatch::{border_focus, radius, theme};
 
-use crate::checkbox::{A11yDisabled, Spring, spring};
+use crate::checkbox::{Spring, spring};
 use crate::{Disableable, FocusableExt, Sizable, Size, StyledExt as _};
 
 type ClickHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
@@ -234,6 +234,8 @@ impl RenderOnce for Switch {
 
         div()
             .refine_style(&self.style)
-            .child(A11yDisabled::new(control, disabled))
+            .child(quilt_base::A11yDisabledExt::a11y_disabled(
+                control, disabled,
+            ))
     }
 }

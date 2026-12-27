@@ -286,18 +286,7 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
 /// Waits briefly for a freshly started server to finish initializing its provider catalog, and
 /// returns the selected model's official variants when the catalog includes that model.
 fn wait_for_model_variants(api: &Api, model: Option<&str>) -> Option<Vec<String>> {
-    let started = std::time::Instant::now();
-    let models = loop {
-        let list = api
-            .get("/api/model")
-            .ok()
-            .map(|body| crate::providers::opencode::config::parse_api_models(&body))
-            .unwrap_or_default();
-        if !list.is_empty() || started.elapsed() >= MODELS_READY_TIMEOUT {
-            break list;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let models = crate::providers::opencode::config::wait_for_models(api, MODELS_READY_TIMEOUT);
     let wanted = model?;
     models
         .into_iter()

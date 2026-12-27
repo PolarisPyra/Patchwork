@@ -53,14 +53,8 @@ pub fn next_after(schedule: &Schedule, from: NaiveDateTime) -> Option<NaiveDateT
             if today > from && day_allowed(schedule, from.date()) {
                 return Some(today);
             }
-            let mut day = from.date();
-            for _ in 0..8 {
-                day = next_day(day, schedule);
-                if day_allowed(schedule, day) {
-                    return Some(day.and_time(at));
-                }
-            }
-            None
+            let day = next_day(from.date(), schedule);
+            day_allowed(schedule, day).then_some(day.and_time(at))
         }
     }
 }

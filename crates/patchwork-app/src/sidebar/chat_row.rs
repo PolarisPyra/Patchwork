@@ -18,7 +18,7 @@ use patchwork_ui::text::{display_title, format_relative};
 use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, fs_sm, radius_sm, tabular_figures, theme};
 
-use crate::sidebar::{Row, Sidebar};
+use crate::sidebar::{Row, Sidebar, SidebarEvent};
 
 /// The scrollbar's gutter at the tree's right edge, which its thumb sits in.
 pub(crate) const TREE_GUTTER: f32 = 6.;
@@ -329,6 +329,16 @@ fn built_chat_row(
         chat: th.id.clone(),
         title: title.clone().into(),
     });
+    let plain_title = |color: gpui::Hsla, bold: bool| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(color)
+            .when(bold, |d| d.font_weight(FontWeight::BOLD))
+            .child(title.clone())
+            .into_any_element()
+    };
     let name = renaming.unwrap_or_else(|| match status {
         RowStatus::Working => working_shimmer(
             SharedString::from(format!("sidebar-working:{}", th.id)),
@@ -344,41 +354,17 @@ fn built_chat_row(
         )
         .flex_1()
         .into_any_element(),
-        RowStatus::Waiting => div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(t.warning)
-            .font_weight(FontWeight::BOLD)
-            .child(title.clone())
-            .into_any_element(),
-        RowStatus::Failed => div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(t.danger)
-            .font_weight(FontWeight::BOLD)
-            .child(title.clone())
-            .into_any_element(),
-        RowStatus::Unread => div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(t.success)
-            .font_weight(FontWeight::BOLD)
-            .child(title.clone())
-            .into_any_element(),
-        RowStatus::Idle => div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_color(if picked || hovered {
+        RowStatus::Waiting => plain_title(t.warning, true),
+        RowStatus::Failed => plain_title(t.danger, true),
+        RowStatus::Unread => plain_title(t.success, true),
+        RowStatus::Idle => plain_title(
+            if picked || hovered {
                 t.text
             } else {
                 t.text_muted
-            })
-            .child(title.clone())
-            .into_any_element(),
+            },
+            false,
+        ),
     });
     let drop_here = w
         .task_drop
@@ -416,9 +402,9 @@ fn built_chat_row(
         label: format!("Archive {title}").into(),
         row: group.clone(),
         resting: !show_actions,
-        on_click: Box::new(cx.listener(move |this, _, _, cx| {
+        on_click: Box::new(cx.listener(move |_, _, _, cx| {
             cx.stop_propagation();
-            this.archive(&archive_id, cx);
+            cx.emit(SidebarEvent::Archive(archive_id.clone()));
         })),
     });
     let row = div()

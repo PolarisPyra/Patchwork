@@ -8,13 +8,13 @@ use patchwork_client::Session;
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::lists::project_rows;
 use crate::shared::time::{ago_ms, now_ms};
-use crate::shared::{CHECK, RowStatus, TOUCH, count};
+use crate::shared::{RowStatus, TOUCH, count};
 use patchwork_protocol::chats::Chat;
 
 use crate::screens::chats::{self, actions, rows};
 use crate::shell::{Screen, Shell};
 use crate::ui::{
-    Cx, Ui as _, col, compat_banner, connection_banner, icon, icon_button, picked_haptic, scroll,
+    Cx, Ui as _, col, compat_banner, connection_notice, icon_button, picked_haptic, scroll,
     selection_bar, text, top_bar,
 };
 
@@ -96,18 +96,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     if let Some(banner) = compat_banner(cx) {
         list = list.with_child(col().pad_h(16.0).pad_top(8.0).with_child(banner));
     }
-    if let Some(notice) = session
-        .connection
-        .error
-        .as_ref()
-        .filter(|notice| !notice.trim().is_empty())
-    {
-        list = list.with_child(
-            col()
-                .pad_h(16.0)
-                .pad_top(8.0)
-                .with_child(connection_banner(notice.clone(), cx)),
-        );
+    if let Some(notice) = connection_notice(session, cx) {
+        list = list.with_child(notice);
     }
     let picked = shell.screens.projects.picked.as_ref();
     let listed = project_rows(&session.projects, &session.chats.list);
@@ -151,27 +141,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         let key = format!("project:{}", row.id.as_deref().unwrap_or_default());
         let item = match (picked, row.id) {
             (Some(picked), Some(id)) => {
-                let on = picked.contains(&id);
-                let (glyph, tint) = if on {
-                    ("check-circle-fill", t.accent)
-                } else {
-                    ("circle", t.text_subtle)
-                };
-                let (tap, hold) = (id.clone(), id);
-                rows::list_item(
-                    key,
-                    crate::ui::row()
-                        .gap(12.0)
-                        .with_child(icon(glyph, CHECK, tint).prop("appear", true).label(if on {
-                            "Selected"
-                        } else {
-                            "Not selected"
-                        }))
-                        .with_child(content.grow(1.0)),
-                    t,
-                )
-                .tap(move |shell, cx| toggle(shell, &tap, cx))
-                .long_press(move |shell, cx| toggle(shell, &hold, cx))
+                rows::picked_item(key, &id, picked.contains(&id), content, t, toggle)
             }
             (Some(_), None) => col().with_key(key).pad_h(16.0).pad_v(10.0).with_child(
                 crate::ui::row()

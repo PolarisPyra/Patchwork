@@ -87,6 +87,8 @@ impl CursorSelection {
     pub(super) fn clear(&mut self) {
         self.start = 0;
         self.end = 0;
+        self.reversed = false;
+        self.column_anchor = None;
     }
 
     pub(super) fn contains(&self, offset: usize) -> bool {
@@ -102,10 +104,6 @@ impl CursorSelection {
         self.end = offset;
         self.reversed = false;
         self.column_anchor = column_anchor;
-    }
-
-    pub(super) fn is_collapsed(&self) -> bool {
-        self.is_empty()
     }
 }
 

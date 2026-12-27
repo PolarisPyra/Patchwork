@@ -14,8 +14,8 @@ use super::menus::Menu;
 
 /// What the row shows, read from the workspace before it is built.
 pub(super) struct WorkspaceState {
-    /// The project's name and folder, or none for a chat in no project.
-    pub project: Option<(String, String)>,
+    /// The project's name, or none for a chat in no project.
+    pub project: Option<String>,
     /// The worktree picker and the worktree's status, which the web's row lacks.
     pub worktree_pick: AnyElement,
     pub worktree: Option<AnyElement>,
@@ -42,10 +42,7 @@ impl Composer {
         let tight = s.tight;
         let compact = tight || s.compact_layout;
         let row_h = if compact { 26. } else { TRIGGER_H };
-        let name = match &s.project {
-            Some((name, _)) => name.clone(),
-            None => "No project".to_owned(),
-        };
+        let name = s.project.clone().unwrap_or_else(|| "No project".to_owned());
         let project = patchwork_ui::button("project")
             .custom(ButtonCustomVariant::new(cx).foreground(fg))
             .accessibility_label(format!("Select project, current: {name}"))

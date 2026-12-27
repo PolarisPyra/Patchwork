@@ -178,11 +178,7 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
     // While the phone reads this reply aloud, its words show plain and light up as they are read.
     let mut reading = talk::reading(&shell.screens.chat, m).map(Vec::into_iter);
     // An agent that talks in its thoughts shows them as its words, as on the desktop.
-    let thoughts = Session::get(cx)
-        .chats
-        .find(&m.chat_id)
-        .and_then(|chat| crate::shared::agent_kind(&chat.agent))
-        .is_some_and(patchwork_domain::provider::AgentKind::narrates_in_thoughts);
+    let thoughts = false;
     for (ix, block) in rich_blocks(&m.parts, m.status == MessageStatus::Streaming, thoughts)
         .into_iter()
         .enumerate()

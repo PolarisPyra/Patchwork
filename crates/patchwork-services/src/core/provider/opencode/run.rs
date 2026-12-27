@@ -197,22 +197,27 @@ pub(super) fn tool_name(name: &str) -> &str {
 /// The token counts of one model request, from its `step_finish` part.
 fn step_usage(part: &Value) -> Option<Parsed> {
     let tokens = part.get("tokens")?;
+    Some(request_usage(part["id"].as_str()?, tokens, &part["cost"]))
+}
+
+/// The usage of one model request, from its id, `tokens` and `cost`.
+pub(super) fn request_usage(request_id: &str, tokens: &Value, cost: &Value) -> Parsed {
     let count = |v: &Value| v.as_u64().unwrap_or(0);
     let input = count(&tokens["input"]);
     let cache_read = count(&tokens["cache"]["read"]);
     let cache_write = count(&tokens["cache"]["write"]);
-    Some(Parsed::RequestUsage {
-        request_id: part["id"].as_str()?.into(),
+    Parsed::RequestUsage {
+        request_id: request_id.into(),
         usage: TokenUsage {
             input,
             cache_read,
             cache_write,
             output: count(&tokens["output"]) + count(&tokens["reasoning"]),
             context: input + cache_read + cache_write,
-            cost_micros: crate::core::costs::reported(&part["cost"]),
+            cost_micros: crate::core::costs::reported(cost),
             ..Default::default()
         },
         top_level: true,
         model: None,
-    })
+    }
 }
