@@ -101,7 +101,7 @@ miniz_oxide = { version = "0.8", default-features = false }
 minisign-verify = { version = "0.3", default-features = false }
 nix = { version = "0.31", default-features = false }
 # The Secret Service client GPUI builds on Linux, at the same release so it is built once.
-oo7 = { version = "0.6", default-features = false }
+oo7 = { version = "0.7", default-features = false }
 nnnoiseless = { version = "0.5.2", default-features = false }
 notify = { version = "8", default-features = false }
 objc2 = "0.6"
@@ -155,7 +155,7 @@ win32job = { version = "2", default-features = false }
 windows = { version = "0.62", default-features = false }
 winreg = { version = "0.56", default-features = false }
 x11rb = { version = "0.13", default-features = false }
-zbus = { version = "5", default-features = false }
+zbus = { version = "6", default-features = false }
 zeroize = { version = "1", default-features = false }
 zip = { version = "9", default-features = false }
 

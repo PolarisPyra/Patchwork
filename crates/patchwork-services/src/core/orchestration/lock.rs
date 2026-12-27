@@ -107,13 +107,13 @@ enum Bus {
 
 /// This session's object at the login manager, as `method` finds it from `arg`.
 #[cfg(target_os = "linux")]
-fn session_by<A>(
-    conn: &zbus::blocking::Connection,
+async fn session_by<A>(
+    conn: &zbus::Connection,
     method: &str,
     arg: &A,
-) -> Option<zbus::zvariant::OwnedObjectPath>
+) -> Option<zbus::OwnedObjectPath>
 where
-    A: serde::Serialize + zbus::zvariant::DynamicType,
+    A: serde::Serialize + zbus::DynamicType,
 {
     conn.call_method(
         Some(LOGIN),
@@ -122,7 +122,10 @@ where
         method,
         arg,
     )
-    .and_then(|reply| reply.body().deserialize())
+    .await
+    .ok()?
+    .body()
+    .deserialize()
     .ok()
 }
 
@@ -131,52 +134,66 @@ where
 /// once the reply ends, unless the screen was unlocked by then.
 #[cfg(target_os = "linux")]
 fn watch(bus: Bus, core: &std::sync::Weak<Core>, left: &AtomicBool) -> zbus::Result<()> {
-    use zbus::blocking::{Connection, MessageIterator};
+    use futures::StreamExt;
 
-    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal);
-    let (conn, rule, session) = match bus {
-        Bus::Login => {
-            let conn = Connection::system()?;
-            // This session's object, whose `Lock` and `Unlock` are the only ones to follow.
-            // A desktop that starts apps outside the session still names it to them.
-            let session = session_by(&conn, "GetSessionByPID", &std::process::id()).or_else(|| {
-                session_by(&conn, "GetSession", &std::env::var("XDG_SESSION_ID").ok()?)
-            });
-            (conn, rule.sender(LOGIN)?, session)
-        }
-        Bus::Desktop => (Connection::session()?, rule.member("ActiveChanged")?, None),
-    };
-    for message in MessageIterator::for_match_rule(rule.build(), &conn, Some(16))? {
-        let message = message?;
-        let header = message.header();
-        let (interface, member) = (
-            header.interface().map_or("", |i| i.as_str()),
-            header.member().map_or("", |m| m.as_str()),
-        );
-        let ours = header.path().map(zbus::zvariant::ObjectPath::as_str)
-            == session.as_deref().map(zbus::zvariant::ObjectPath::as_str);
-        let gone = match (interface, member) {
-            ("org.freedesktop.login1.Manager", "PrepareForSleep") => {
-                // On waking, the vault stays as the sleep left it.
-                if !message.body().deserialize::<bool>()? {
-                    continue;
+    async_io::block_on(async {
+        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal);
+        let (conn, rule, session) = match bus {
+            Bus::Login => {
+                let conn = zbus::Connection::system().await?;
+                // This session's object, whose `Lock` and `Unlock` are the only ones to follow.
+                // A desktop that starts apps outside the session still names it to them.
+                let session = match session_by(&conn, "GetSessionByPID", &std::process::id()).await
+                {
+                    Some(session) => Some(session),
+                    None => match std::env::var("XDG_SESSION_ID") {
+                        Ok(id) => session_by(&conn, "GetSession", &id).await,
+                        Err(_) => None,
+                    },
+                };
+                (conn, rule.sender(LOGIN), session)
+            }
+            Bus::Desktop => (
+                zbus::Connection::session().await?,
+                rule.member("ActiveChanged"),
+                None,
+            ),
+        };
+        let max_queued = std::num::NonZeroUsize::new(16);
+        let mut messages =
+            zbus::MessageStream::for_match_rule(rule.build()?, &conn, max_queued).await?;
+        while let Some(message) = messages.next().await {
+            let message = message?;
+            let header = message.header();
+            let (interface, member) = (
+                header.interface().map_or("", |i| i.as_str()),
+                header.member().map_or("", |m| m.as_str()),
+            );
+            let ours = header.path().map(zbus::ObjectPath::as_str)
+                == session.as_deref().map(zbus::ObjectPath::as_str);
+            let gone = match (interface, member) {
+                ("org.freedesktop.login1.Manager", "PrepareForSleep") => {
+                    // On waking, the vault stays as the sleep left it.
+                    if !message.body().deserialize::<bool>()? {
+                        continue;
+                    }
+                    true
                 }
-                true
-            }
-            ("org.freedesktop.login1.Session", "Lock") if ours => true,
-            ("org.freedesktop.login1.Session", "Unlock") if ours => false,
-            (locker, "ActiveChanged") if locker.ends_with(".ScreenSaver") => {
-                message.body().deserialize::<bool>()?
-            }
-            _ => continue,
-        };
-        let Some(core) = core.upgrade() else {
-            return Ok(());
-        };
-        let held_off = gone
-            && core.store.settings().vault.timeout == VaultTimeout::SystemLock
-            && !core.lock_left("the screen was locked or the computer went to sleep");
-        left.store(held_off, Ordering::Relaxed);
-    }
-    Ok(())
+                ("org.freedesktop.login1.Session", "Lock") if ours => true,
+                ("org.freedesktop.login1.Session", "Unlock") if ours => false,
+                (locker, "ActiveChanged") if locker.ends_with(".ScreenSaver") => {
+                    message.body().deserialize::<bool>()?
+                }
+                _ => continue,
+            };
+            let Some(core) = core.upgrade() else {
+                return Ok(());
+            };
+            let held_off = gone
+                && core.store.settings().vault.timeout == VaultTimeout::SystemLock
+                && !core.lock_left("the screen was locked or the computer went to sleep");
+            left.store(held_off, Ordering::Relaxed);
+        }
+        Ok(())
+    })
 }
