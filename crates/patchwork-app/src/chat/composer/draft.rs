@@ -629,6 +629,7 @@ impl Composer {
         self.inline.clear();
         self.adopt_inline(cx);
         self.recalled = None;
+        self.release_held(cx);
         self.draft_swapped(cx);
         cx.notify();
         (editor, attachments)

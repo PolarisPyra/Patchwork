@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _};
 use patchwork_protocol::chats::ChatParams;
-use patchwork_protocol::methods::{GetHandoff, GetKeptHandoff};
+use patchwork_protocol::methods::GetHandoff;
 
 use crate::session::Session;
 use crate::stores::HandoffState;
@@ -24,7 +24,6 @@ impl Session {
         }
         let Some(transport) = Self::get(cx).connection.transport.clone() else {
             cx.update_global::<Self, _>(|session, _| {
-                session.handoffs.end_check(&chat_id);
                 session
                     .handoffs
                     .set(chat_id, HandoffState::Failed(NOT_CONNECTED.into()));
@@ -49,16 +48,8 @@ impl Session {
             // the row waiting on it must not wait for good.
             cx.update(|cx| {
                 cx.update_global::<Self, _>(|session, _| {
-                    // A brief written because a check found the last one no longer held is
-                    // as new as the send waiting on it.
-                    let checked = session.handoffs.end_check(&chat_id);
                     let state = match answer {
-                        Ok(handoff) => {
-                            if checked {
-                                session.handoffs.mark_checked(chat_id.clone());
-                            }
-                            HandoffState::Ready(handoff)
-                        }
+                        Ok(handoff) => HandoffState::Ready(handoff),
                         Err(e) => HandoffState::Failed(e.to_string()),
                     };
                     session.handoffs.set(chat_id, state);
@@ -66,68 +57,5 @@ impl Session {
             });
         })
         .detach();
-    }
-
-    /// Checks, for the send waiting on it, that the written brief of chat `chat_id` still holds:
-    /// the chat has not moved on and the settings choose the same writer. When it does not, a
-    /// new one is written, and the row shows it being written.
-    pub fn check_handoff(chat_id: String, cx: &mut App) {
-        let handoffs = &Self::get(cx).handoffs;
-        if handoffs.is_checking(&chat_id)
-            || !matches!(handoffs.get(&chat_id), Some(HandoffState::Ready(_)))
-        {
-            return;
-        }
-        let Some(transport) = Self::get(cx).connection.transport.clone() else {
-            cx.update_global::<Self, _>(|session, _| {
-                session
-                    .handoffs
-                    .set(chat_id, HandoffState::Failed(NOT_CONNECTED.into()));
-            });
-            return;
-        };
-        cx.update_global::<Self, _>(|session, _| session.handoffs.start_check(chat_id.clone()));
-        let params = ChatParams {
-            chat_id: chat_id.clone(),
-        };
-        let task = cx.background_spawn(async move { transport.call::<GetKeptHandoff>(&params) });
-        cx.spawn(async move |cx| {
-            let answer = task.await;
-            cx.update(|cx| {
-                let rewrite = cx.update_global::<Self, _>(|session, _| {
-                    let handoffs = &mut session.handoffs;
-                    // A send given back, or a chat taken out, no longer wants the check.
-                    let ready = matches!(handoffs.get(&chat_id), Some(HandoffState::Ready(_)));
-                    if !handoffs.is_checking(&chat_id) || !ready {
-                        handoffs.end_check(&chat_id);
-                        return false;
-                    }
-                    match answer {
-                        Ok(Some(handoff)) => {
-                            handoffs.end_check(&chat_id);
-                            handoffs.set(chat_id.clone(), HandoffState::Ready(handoff));
-                            handoffs.mark_checked(chat_id.clone());
-                            false
-                        }
-                        // The check stays open, so the brief written now counts as checked.
-                        Ok(None) => true,
-                        Err(e) => {
-                            handoffs.end_check(&chat_id);
-                            handoffs.set(chat_id.clone(), HandoffState::Failed(e.to_string()));
-                            false
-                        }
-                    }
-                });
-                if rewrite {
-                    Self::load_handoff(chat_id, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Forgets the checks made for a send, once it went out or was given back to edit.
-    pub fn forget_handoff_checks(cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| session.handoffs.forget_checks());
     }
 }
