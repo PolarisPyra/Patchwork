@@ -101,8 +101,8 @@ fn msi_installed(exe: &Path) -> bool {
     else {
         return false;
     };
-    let installed = Path::new(&folder).canonicalize();
-    let running = exe.canonicalize();
+    let installed = crate::platform::files::paths::canonicalize(&folder);
+    let running = crate::platform::files::paths::canonicalize(exe);
     matches!(
         (installed, running),
         (Ok(installed), Ok(running)) if running.parent() == Some(installed.as_path())
@@ -284,12 +284,13 @@ fn replace_exe(file: &Path) -> Result<(), Error> {
     let exe = std::env::current_exe().map_err(|e| format!("Failed to find Patchwork: {e}"))?;
     let old = replaced(&exe);
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(&exe, &old).map_err(|e| format!("Could not replace {}: {e}", exe.display()))?;
+    crate::platform::files::paths::replace(&exe, &old)
+        .map_err(|e| format!("Could not replace {}: {e}", exe.display()))?;
     let result = std::fs::copy(file, &exe)
         .map(|_| ())
         .map_err(|e| format!("Could not replace {}: {e}", exe.display()));
     if result.is_err() {
-        let _ = std::fs::rename(&old, &exe);
+        let _ = crate::platform::files::paths::replace(&old, &exe);
     }
     result.map_err(Error::from)
 }
@@ -302,10 +303,24 @@ fn replace_exe(file: &Path) -> Result<(), Error> {
 /// Patchwork or leave the new exe for after a reboot. It is put back when the install fails.
 #[cfg(windows)]
 fn install_msi(msi: &Path, exe: &Path) -> Result<(), Error> {
-    let aside = moved_aside();
+    let mut aside = moved_aside();
+    if let Some(parent) = aside.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let _ = std::fs::remove_file(&aside);
-    std::fs::rename(exe, &aside)
-        .map_err(|e| format!("Could not replace {}: {e}", exe.display()))?;
+    if let Err(err) = crate::platform::files::paths::replace(exe, &aside) {
+        // If the install folder is on a different drive from the cache folder, rename beside the
+        // exe on the same volume instead so MSI can still write the new executable cleanly.
+        let fallback = replaced(exe);
+        let _ = std::fs::remove_file(&fallback);
+        crate::platform::files::paths::replace(exe, &fallback).map_err(|fallback_err| {
+            format!(
+                "Could not replace {}: {err} ({fallback_err})",
+                exe.display()
+            )
+        })?;
+        aside = fallback;
+    }
     let log = msi.with_extension("log");
     let system =
         std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
@@ -337,7 +352,7 @@ fn install_msi(msi: &Path, exe: &Path) -> Result<(), Error> {
         Err(e) => Err(format!("Could not start the installer: {e}")),
     };
     if result.is_err() && !exe.exists() {
-        let _ = std::fs::rename(&aside, exe);
+        let _ = crate::platform::files::paths::replace(&aside, exe);
     }
     result.map_err(Error::from)
 }

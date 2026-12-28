@@ -486,7 +486,7 @@ fn produced_file(
                     .text_color(t.text_muted)
                     .on_click(move |_, _, cx| {
                         match patchwork_client::local::core::projects::resolve_inside(&root, &rel) {
-                            Ok(file) => cx.open_with_system(&file),
+                            Ok(file) => patchwork_ui::open_with_system(&file, cx),
                             Err(e) => {
                                 log::warn!(rel:%, error:% = e; "could not open {{rel}}: {{error}}");
                             }

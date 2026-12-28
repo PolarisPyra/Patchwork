@@ -31,7 +31,7 @@ impl Canvas {
                     .small()
                     .accessibility_label(format!("Open {name} in the default app"))
                     .child("Open in default app")
-                    .on_click(move |_, _, cx| cx.open_with_system(&file))
+                    .on_click(move |_, _, cx| patchwork_ui::open_with_system(&file, cx))
             });
         match &self.pdf {
             None => centered(div())
@@ -185,7 +185,7 @@ impl Canvas {
                             .accessibility_label("Play")
                             .child(icon(IconName::Play, 14.))
                             .child("Play")
-                            .on_click(move |_, _, cx| cx.open_with_system(&file)),
+                            .on_click(move |_, _, cx| patchwork_ui::open_with_system(&file, cx)),
                     )
                     .into_any_element();
             }

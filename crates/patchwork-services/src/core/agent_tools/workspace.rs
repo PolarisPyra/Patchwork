@@ -547,28 +547,6 @@ fn open_editor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     )
 }
 
-/// The command that shows `path` in the system's file manager.
-fn file_manager(path: &Path) -> std::process::Command {
-    if cfg!(target_os = "macos") {
-        let mut cmd = patchwork_runtime::platform::host_command("open");
-        cmd.arg("-R").arg(path);
-        cmd
-    } else if cfg!(windows) {
-        let mut cmd = patchwork_runtime::platform::host_command("explorer");
-        cmd.arg(format!("/select,{}", path.display()));
-        cmd
-    } else {
-        let folder = if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        };
-        let mut cmd = patchwork_runtime::platform::host_command("xdg-open");
-        cmd.arg(folder);
-        cmd
-    }
-}
-
 fn reveal(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let path = existing(cx, args)?;
     cx.authorize_path(
@@ -577,15 +555,8 @@ fn reveal(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         "Reveal path in file manager?",
         &path.display().to_string(),
     )?;
-    let mut child = file_manager(&path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+    patchwork_runtime::platform::reveal_path_blocking(&path)
         .map_err(|e| format!("Could not open the file manager: {e}"))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
     Ok(ToolCard::new(CardKind::File, "Shown in the file manager")
         .row(file_row(&path))
         .to_json())

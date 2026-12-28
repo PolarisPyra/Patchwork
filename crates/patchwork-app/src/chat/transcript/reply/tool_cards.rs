@@ -526,10 +526,10 @@ fn run_action(
 ) {
     match action {
         CardAction::OpenPath { path, .. } => w.open_linked_file(path, window, cx),
-        CardAction::Reveal { path, .. } => cx.reveal_path(Path::new(path)),
+        CardAction::Reveal { path, .. } => patchwork_ui::reveal_path(Path::new(path), cx),
         CardAction::OpenUrl { url, .. } => {
             if patchwork_ui::text::links::is_web(url) {
-                cx.open_url(url);
+                patchwork_ui::open_url(url, cx);
             }
         }
         CardAction::OpenBrowser { url, .. } => {

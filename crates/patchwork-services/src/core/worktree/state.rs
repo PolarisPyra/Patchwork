@@ -122,10 +122,11 @@ impl Core {
     /// app's data folder, and its root inside it, so a value changed in the database can't point
     /// a removal or a reset somewhere else.
     pub(super) fn owns(&self, worktree: &Worktree) -> bool {
-        let Ok(top) = std::fs::canonicalize(&worktree.top) else {
+        let Ok(top) = crate::core::system::files::paths::canonicalize(&worktree.top) else {
             return false;
         };
-        let root_inside = std::fs::canonicalize(&worktree.root).is_ok_and(|r| r.starts_with(&top));
+        let root_inside = crate::core::system::files::paths::canonicalize(&worktree.root)
+            .is_ok_and(|r| r.starts_with(&top));
         top.parent()
             .is_some_and(|dir| is_home(dir) || self.is_old_home(dir))
             && root_inside
@@ -155,7 +156,8 @@ impl Core {
     /// Whether `path` is a worktree Patchwork made as a project of its own, which needs no
     /// second worktree.
     pub(super) fn is_worktree_project(&self, path: &str) -> bool {
-        std::fs::canonicalize(path).is_ok_and(|path| self.worktree_top_of(&path).is_some())
+        crate::core::system::files::paths::canonicalize(path)
+            .is_ok_and(|path| self.worktree_top_of(&path).is_some())
     }
 
     /// The folder task `chat_id` works in: its worktree, its project's folder, or its chat's
@@ -201,7 +203,7 @@ impl Core {
     /// Rust project: a Cargo build folder of the worktree's own, outside it, which goes when the
     /// worktree does. None when the user or the project set their own.
     pub(crate) fn worktree_env(&self, root: &str) -> Vec<(&'static str, String)> {
-        let Some(top) = std::fs::canonicalize(root)
+        let Some(top) = crate::core::system::files::paths::canonicalize(root)
             .ok()
             .and_then(|root| self.worktree_top_of(&root))
         else {

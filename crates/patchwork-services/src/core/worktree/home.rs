@@ -106,21 +106,22 @@ fn rebased(path: &str, from: &Path, to: &Path) -> String {
     let rest = Path::new(path).strip_prefix(from).unwrap_or(Path::new(""));
     to.join(rest)
         .to_string_lossy()
-        .trim_end_matches('/')
+        .trim_end_matches(['/', '\\'])
         .to_owned()
 }
 
 impl Core {
     /// Whether `dir` is the worktrees folder an earlier version kept in the app's data folder.
     pub(super) fn is_old_home(&self, dir: &Path) -> bool {
-        std::fs::canonicalize(&self.worktrees_dir).is_ok_and(|old| old == dir)
-            || dir == self.worktrees_dir
+        let old = crate::core::system::files::paths::canonicalize(&self.worktrees_dir);
+        let dir_real = crate::core::system::files::paths::canonicalize(dir);
+        matches!((old, dir_real), (Ok(a), Ok(b)) if a == b) || dir == self.worktrees_dir
     }
 
     /// The top folder of the worktree `path` is in, wherever Patchwork keeps worktrees.
     pub(crate) fn worktree_top_of(&self, path: &Path) -> Option<PathBuf> {
         top_of(path).or_else(|| {
-            let old = std::fs::canonicalize(&self.worktrees_dir).ok()?;
+            let old = crate::core::system::files::paths::canonicalize(&self.worktrees_dir).ok()?;
             let folder = path.strip_prefix(&old).ok()?.components().next()?;
             Some(old.join(folder))
         })

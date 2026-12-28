@@ -19,6 +19,7 @@ mod navigation;
 mod overlays;
 mod rows;
 mod sheets;
+mod system;
 pub mod tasks;
 pub mod text;
 mod theme;
@@ -44,6 +45,7 @@ pub use toasts::{Toast, ToastDismiss, init_toasts, push_toast, remove_toast, und
 pub use quilt::popover_card;
 pub use quilt_seam::{POPOVER_PAD, POPOVER_WIDTH};
 pub use sheets::scrim;
+pub use system::{SystemOpeners, open_url, open_with_system, reveal_path, set_system_openers};
 pub use measured_list::{MeasuredList, RenderRow, frame_began};
 pub use theme::{apply, follow};
 // The design tokens live in Quilt's `quilt-swatch`; they stay reachable here while the app moves over.

@@ -186,7 +186,7 @@ fn read_more(id: impl Into<ElementId>, url: &str, cx: &App) -> Button {
                 .group_hover("read-more", gpui::Styled::underline)
                 .child("Read more"),
         )
-        .on_click(move |_, _, cx| cx.open_url(&url))
+        .on_click(move |_, _, cx| patchwork_ui::open_url(&url, cx))
 }
 
 /// The newest three releases in CHANGELOG.md as it was when this copy was built, newest first.
@@ -366,7 +366,9 @@ pub fn render(
             }
             UpdateState::Available { .. } => patchwork_ui::action_button("update-action")
                 .label("Download")
-                .on_click(cx.listener(|d, _, _, cx| cx.open_url(d.core.update_download_url()))),
+                .on_click(cx.listener(|d, _, _, cx| {
+                    patchwork_ui::open_url(d.core.update_download_url(), cx);
+                })),
             UpdateState::Idle
             | UpdateState::Checking
             | UpdateState::UpToDate
@@ -447,7 +449,9 @@ pub fn render(
                             cx,
                         )
                         .tooltip("Open data folder")
-                        .on_click(move |_, _, cx| cx.open_with_system(open_data.as_ref())),
+                        .on_click(move |_, _, cx| {
+                            patchwork_ui::open_with_system(open_data.as_ref(), cx);
+                        }),
                     )
                     .into_any_element(),
                 1,

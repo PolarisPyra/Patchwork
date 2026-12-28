@@ -45,8 +45,8 @@ pub(crate) fn make_project(path: &str) -> Result<Project, Error> {
 
 pub(crate) fn create_project_dir(parent: &str, name: &str) -> Result<Project, Error> {
     let name = name.trim();
-    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-        return Err("Project name must be a single folder name".into());
+    if !crate::core::system::files::paths::is_valid_entry_name(name) {
+        return Err("Project name must be a valid single folder name".into());
     }
     if let Some(at) = ssh::split(parent) {
         let dir = ssh::fs::create_dir(at.host, at.path, name)?;

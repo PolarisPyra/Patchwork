@@ -714,7 +714,7 @@ impl Workspace {
                 let (core, id) = (Arc::clone(&self.core), id.clone());
                 let report = cx.background_spawn(async move { core.chat_report(&id) });
                 cx.spawn(async move |_, cx| match report.await {
-                    Ok(path) => cx.update(|cx| cx.reveal_path(&path)),
+                    Ok(path) => cx.update(|cx| patchwork_ui::reveal_path(&path, cx)),
                     Err(e) => {
                         log::warn!(error:% = e; "could not show the logs of the chat: {{error}}");
                     }
@@ -744,7 +744,7 @@ impl Workspace {
                 else {
                     return;
                 };
-                cx.reveal_path(std::path::Path::new(&project.path));
+                patchwork_ui::reveal_path(std::path::Path::new(&project.path), cx);
             }
             (Target::Project(_) | Target::Folder(_), Act::Remove) => {
                 return self.remove_targets(&[target], window, cx);

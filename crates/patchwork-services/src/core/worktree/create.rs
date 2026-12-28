@@ -243,7 +243,7 @@ impl Core {
             root: Path::new(&dir)
                 .join(prefix)
                 .to_string_lossy()
-                .trim_end_matches('/')
+                .trim_end_matches(['/', '\\'])
                 .to_owned(),
             top: dir.clone(),
             branch: branch.clone(),
@@ -351,6 +351,9 @@ impl Core {
     /// with the original: a new task then doesn't build from cold, and the copy takes no room
     /// until one of them changes. Elsewhere the worktree builds from cold.
     fn seed_build(&self, top: &str, worktree_top: &str) {
+        if cfg!(windows) {
+            return;
+        }
         let Some((_, target)) = self.worktree_env(worktree_top).into_iter().next() else {
             return;
         };

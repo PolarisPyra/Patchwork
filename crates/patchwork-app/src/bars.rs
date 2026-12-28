@@ -351,7 +351,9 @@ impl Workspace {
                         crate::updates::restart_to_update(&this.core, window, cx);
                     }
                     UpdateStep::Download => std::sync::Arc::clone(&this.core).download_update(),
-                    UpdateStep::OpenPage => cx.open_url(this.core.update_download_url()),
+                    UpdateStep::OpenPage => {
+                        patchwork_ui::open_url(this.core.update_download_url(), cx);
+                    }
                 })),
             // Lumina's spinner: the circle-notch glyph turning once a second.
             None => button.child(icon(IconName::CircleNotch, TITLE_ICON).with_animation(
@@ -630,7 +632,7 @@ fn open_about(window: &mut Window, cx: &mut App) {
                 .cursor_pointer()
                 .hover(Styled::underline)
                 .child(label)
-                .on_click(move |_, _, cx| cx.open_url(url))
+                .on_click(move |_, _, cx| patchwork_ui::open_url(url, cx))
         };
         let row = |label: &'static str| {
             div()

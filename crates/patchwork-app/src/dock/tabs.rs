@@ -237,7 +237,7 @@ impl Dock {
                     tool("output-folder", "Open logs folder", IconName::FolderOpen)
                         .on_click(|_, _, cx| {
                             match patchwork_client::local::core::logging::logs_folder() {
-                                Ok(logs) => cx.open_with_system(&logs),
+                                Ok(logs) => patchwork_ui::open_with_system(&logs, cx),
                                 Err(e) => {
                                     log::warn!(error:% = e; "could not open the logs folder: {{error}}");
                                     patchwork_client::AppState::set_error(

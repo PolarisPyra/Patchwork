@@ -85,11 +85,13 @@ fn same_folder(a: &str, b: &str) -> bool {
 /// The real path of `printed`, or of its parent with its name when it is gone.
 fn resolve(printed: &str) -> Option<PathBuf> {
     let path = Path::new(printed.trim());
-    std::fs::canonicalize(path).ok().or_else(|| {
-        Some(
-            std::fs::canonicalize(path.parent()?)
-                .ok()?
-                .join(path.file_name()?),
-        )
-    })
+    crate::core::system::files::paths::canonicalize(path)
+        .ok()
+        .or_else(|| {
+            Some(
+                crate::core::system::files::paths::canonicalize(path.parent()?)
+                    .ok()?
+                    .join(path.file_name()?),
+            )
+        })
 }

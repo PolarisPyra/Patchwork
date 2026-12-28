@@ -87,8 +87,8 @@ pub fn bash_command(command: &str, root: &Path, file: &Path, keep: bool) -> Resu
 fn last_dir(file: &Path, root: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(file).ok()?;
     let dir = text.lines().next()?.strip_prefix("# ")?;
-    let dir = std::fs::canonicalize(dir).ok()?;
-    let root = std::fs::canonicalize(root).ok()?;
+    let dir = crate::platform::files::paths::canonicalize(dir).ok()?;
+    let root = crate::platform::files::paths::canonicalize(root).ok()?;
     (dir.starts_with(&root) && dir.is_dir()).then_some(dir)
 }
 
