@@ -29,8 +29,9 @@ fn open(code: SharedString, language: SharedString, window: &mut Window, cx: &mu
     let focus = state.focus_handle(cx);
     let wrap = Rc::new(Cell::new(false));
     let numbers = Rc::new(Cell::new(true));
-    window.open_dialog(cx, move |dialog, window, _| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let size = window.viewport_size();
+        let t = *crate::theme(cx);
         let wrap = Rc::clone(&wrap);
         let numbers = Rc::clone(&numbers);
         let editor = state.clone();
@@ -96,6 +97,8 @@ fn open(code: SharedString, language: SharedString, window: &mut Window, cx: &mu
                 div()
                     .id("inspector-source")
                     .font_family(crate::font_mono())
+                    .text_size(gpui::px(crate::fs_md()))
+                    .text_color(t.text)
                     .child(Editor::new(&state))
                     .aria_label("Code preview")
                     .h(size.height * 0.68),
