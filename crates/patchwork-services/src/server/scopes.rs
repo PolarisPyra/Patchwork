@@ -27,6 +27,7 @@ const MUTATING: &[&str] = &[
     "projects.add",
     "projects.remove",
     "projects.reorder",
+    "projects.update",
     "settings.set",
     "models.defaultEffort",
     "models.default",

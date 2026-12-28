@@ -1,11 +1,11 @@
-//! Removing projects.
+//! Listing, pinning, archiving, and removing projects.
 
 use gpui::{App, BorrowAppContext as _};
 use patchwork_protocol::NoParams;
-use patchwork_protocol::app::ProjectParams;
-use patchwork_protocol::methods::{ListProjects, RemoveProject};
+use patchwork_protocol::app::{ProjectParams, UpdateProjectParams};
+use patchwork_protocol::methods::{ListProjects, RemoveProject, UpdateProject};
 
-use crate::session::Session;
+use crate::session::{Session, now_ms};
 
 impl Session {
     pub fn load_projects(cx: &mut App) {
@@ -13,6 +13,51 @@ impl Session {
             session.projects.list = projects;
             session.projects.loaded = true;
         });
+    }
+
+    /// Pins or unpins project `project_id` at the top of the project list.
+    pub fn pin_project(project_id: String, pinned: bool, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            if let Some(p) = session
+                .projects
+                .list
+                .iter_mut()
+                .find(|p| p.id == project_id)
+            {
+                p.pinned = pinned;
+            }
+        });
+        Self::change::<UpdateProject>(
+            UpdateProjectParams {
+                project_id,
+                pinned: Some(pinned),
+                archived: None,
+            },
+            cx,
+        );
+    }
+
+    /// Archives or restores project `project_id`.
+    pub fn archive_project(project_id: String, archived: bool, cx: &mut App) {
+        let at = archived.then(now_ms);
+        cx.update_global::<Self, _>(|session, _| {
+            if let Some(p) = session
+                .projects
+                .list
+                .iter_mut()
+                .find(|p| p.id == project_id)
+            {
+                p.archived_at = at;
+            }
+        });
+        Self::change::<UpdateProject>(
+            UpdateProjectParams {
+                project_id,
+                pinned: None,
+                archived: Some(archived),
+            },
+            cx,
+        );
     }
 
     /// Removes project `project_id` and its chats from the Patchwork; the folder stays on the

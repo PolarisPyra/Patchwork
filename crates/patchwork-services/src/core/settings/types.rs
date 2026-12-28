@@ -11,6 +11,7 @@ use crate::core::permissions::PermissionSettings;
 use crate::core::projects::Project;
 use crate::core::provider::AgentKind;
 use crate::core::themes::{Follow, ProjectLook};
+use patchwork_domain::projects::ProjectSort;
 use patchwork_domain::themes::{BackdropChoice, Color, Density, TextSize};
 use crate::core::chats::AgentPick;
 
@@ -68,6 +69,8 @@ pub struct Settings {
     pub agent_env: HashMap<AgentKind, Vec<AgentVar>>,
     pub integrations: Integrations,
     pub projects: Vec<Project>,
+    /// How the sidebar orders projects.
+    pub project_sort: ProjectSort,
     /// Where the window was left. Flattened, so it is saved among the other settings' keys.
     #[serde(flatten)]
     pub window: WindowState,
@@ -201,6 +204,7 @@ impl Default for Settings {
             agent_env: HashMap::new(),
             integrations: Integrations::default(),
             projects: Vec::new(),
+            project_sort: ProjectSort::default(),
             window: WindowState::default(),
             tokens: TokenSettings::default(),
             vision: None,

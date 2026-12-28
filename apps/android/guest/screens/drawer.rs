@@ -5,9 +5,11 @@ use std::collections::{HashMap, HashSet};
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Features, Session};
+use patchwork_domain::projects::ProjectSort;
 use patchwork_ui::{Theme, fs_md, fs_sm, radius, radius_lg, theme};
 use crate::shared::lists::{self, groups, search_chats};
 use crate::shared::time::{ago_ms, now_ms};
+use crate::shared::prefs::MobilePrefs;
 use crate::shared::{CHECK, DEV_BUILD, RowStatus, TOUCH, matches, title_of};
 use patchwork_protocol::chats::Chat;
 
@@ -175,17 +177,66 @@ fn chats_heading(folded: bool, t: &Theme) -> Element {
     )
 }
 
-fn projects_heading(folded: bool, t: &Theme) -> Element {
-    section_heading(
-        "projects-heading",
-        "PROJECTS",
-        |shell| {
+fn projects_heading(
+    folded: bool,
+    picking: bool,
+    sort: ProjectSort,
+    t: &Theme,
+    cx: &App,
+) -> Element {
+    let label = if folded {
+        "Expand projects"
+    } else {
+        "Collapse projects"
+    };
+    let left = row()
+        .h(HEADING)
+        .pad_left(12.0)
+        .pad_right(8.0)
+        .gap(4.0)
+        .grow(1.0)
+        .label(label)
+        .with_child(
+            icon(
+                if folded { "caret-right" } else { "caret-down" },
+                12.0,
+                t.text_muted,
+            )
+            .label(if folded { "Collapsed" } else { "Expanded" }),
+        )
+        .with_child(
+            text("PROJECTS")
+                .size(fs_sm())
+                .bold()
+                .fg(t.text_subtle)
+                .lines(1)
+                .grow(1.0),
+        )
+        .tap(|shell, _| {
             shell.screens.drawer.projects_folded = !shell.screens.drawer.projects_folded;
             shell.refresh();
-        },
-        folded,
-        t,
-    )
+        });
+    let mut item = row()
+        .with_key("projects-heading")
+        .h(HEADING)
+        .with_child(left);
+    if !picking {
+        let tint = if sort == ProjectSort::Manual {
+            t.text_muted
+        } else {
+            t.text
+        };
+        item = item.with_child(icon_button(
+            "sort-ascending",
+            "Sort projects",
+            tint,
+            cx,
+            |shell, cx| {
+                actions::project_sort_menu(shell, cx);
+            },
+        ));
+    }
+    item
 }
 
 /// A row of the menu, `ROW` tall with rounded corners.
@@ -305,7 +356,9 @@ fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
             .projects
             .list
             .iter()
-            .filter(|project| query.is_empty() || matches(&project.name, query))
+            .filter(|project| {
+                project.archived_at.is_none() && (query.is_empty() || matches(&project.name, query))
+            })
             .map(|project| project.id.clone())
             .collect();
     }
@@ -315,7 +368,11 @@ fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
             .map(|chat| chat.id.clone())
             .collect();
     }
-    let parts = groups(&session.chats.list, &session.projects.list);
+    let parts = groups(
+        &session.chats.list,
+        &session.projects.list,
+        MobilePrefs::get(cx).project_sort,
+    );
     let mut ids: Vec<String> = if state.chats_folded {
         Vec::new()
     } else {
@@ -364,7 +421,7 @@ fn picked_ids(state: &State, cx: &App) -> Vec<String> {
             .projects
             .list
             .iter()
-            .filter(|project| state.picked.contains(&project.id))
+            .filter(|project| project.archived_at.is_none() && state.picked.contains(&project.id))
             .map(|project| project.id.clone())
             .collect(),
     }
@@ -383,7 +440,12 @@ fn toggle(shell: &mut Shell, pick: Pick, id: &str, cx: &App) {
         state.stop_picking();
         state.picking = Some(pick);
         if pick == Pick::Projects {
-            let projects = Session::get(cx).projects.list.iter().map(|p| p.id.clone());
+            let projects = Session::get(cx)
+                .projects
+                .list
+                .iter()
+                .filter(|p| p.archived_at.is_none())
+                .map(|p| p.id.clone());
             state.fold_all(projects);
         }
     }
@@ -429,10 +491,32 @@ fn picking_bar(pick: Pick, all: bool, pinned: bool, cx: &App) -> Element {
                 actions::confirm_delete_many(shell, ids, cx, stop);
             }),
         ],
-        Pick::Projects => vec![icon_button("trash", "Remove", t.danger, cx, |shell, cx| {
-            let ids = picked_ids(&shell.screens.drawer, cx);
-            actions::confirm_remove_many(shell, ids, cx, stop);
-        })],
+        Pick::Projects => vec![
+            icon_button(
+                if pinned { "push-pin-slash" } else { "push-pin" },
+                if pinned { "Unpin" } else { "Pin" },
+                t.text,
+                cx,
+                move |shell, cx| {
+                    let ids = picked_ids(&shell.screens.drawer, cx);
+                    if !ids.is_empty() {
+                        actions::pin_projects(shell, &ids, !pinned, cx);
+                        stop(shell);
+                    }
+                },
+            ),
+            icon_button("archive", "Archive", t.text, cx, |shell, cx| {
+                let ids = picked_ids(&shell.screens.drawer, cx);
+                if !ids.is_empty() {
+                    actions::archive_projects(shell, ids, cx);
+                    stop(shell);
+                }
+            }),
+            icon_button("trash", "Remove", t.danger, cx, |shell, cx| {
+                let ids = picked_ids(&shell.screens.drawer, cx);
+                actions::confirm_remove_many(shell, ids, cx, stop);
+            }),
+        ],
     };
     selection_bar(
         TOUCH,
@@ -455,13 +539,18 @@ fn picking_bar(pick: Pick, all: bool, pinned: bool, cx: &App) -> Element {
 
 /// Project `project`'s heading over its threads, `folded` or not, with its check while
 /// `picked`; a tap folds them away or lists them again, or while picking ticks it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument controls one visual aspect of the heading"
+)]
 fn project_heading(
     project: Option<String>,
     name: &str,
+    pinned: bool,
     folded: bool,
     status: RowStatus,
     picked: Option<bool>,
-    spaced: bool,
+    gap_top: f32,
     t: &Theme,
 ) -> Element {
     let slug = project.as_deref().unwrap_or_default().to_string();
@@ -484,7 +573,7 @@ fn project_heading(
         true,
         t,
     );
-    let left = row()
+    let mut left = row()
         .h(HEADING)
         .pad_left(12.0)
         .pad_right(8.0)
@@ -492,8 +581,11 @@ fn project_heading(
         .press(t.bg_hover)
         .gap(4.0)
         .grow(1.0)
-        .with_child(mark)
-        .with_child(title);
+        .with_child(mark);
+    if pinned && picked.is_none() {
+        left = left.with_child(icon("push-pin-fill", 13.0, t.text_muted));
+    }
+    let left = left.with_child(title);
     let left = if let Some(id) = project.clone() {
         if picked.is_some() {
             let tap = id.clone();
@@ -530,10 +622,10 @@ fn project_heading(
                 .tap(move |shell, cx| shell.go_to(Place::NewChat(Some(id.clone()), None), cx)),
         );
     }
-    if spaced {
+    if gap_top > 0.0 {
         col()
             .with_key(format!("project-gap:{slug}"))
-            .pad_top(8.0)
+            .pad_top(gap_top)
             .with_child(item)
     } else {
         item
@@ -647,7 +739,13 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
         .list
         .iter()
         .filter(|chat| chat.archived_at.is_some())
-        .count();
+        .count()
+        + session
+            .projects
+            .list
+            .iter()
+            .filter(|project| project.archived_at.is_some())
+            .count();
     let now = now_ms();
     let mut body = vec![
         place(
@@ -676,7 +774,8 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
             actions::archive_menu(shell, &ids, cx);
         }),
     ];
-    let parts = groups(&session.chats.list, &session.projects.list);
+    let project_sort = MobilePrefs::get(cx).project_sort;
+    let parts = groups(&session.chats.list, &session.projects.list, project_sort);
     let row_of = |chat: &Chat| {
         let count = pending.get(&chat.id).copied().unwrap_or(0);
         let lit = open == Some(chat.id.as_str());
@@ -691,8 +790,15 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
         }
     }
     if !parts.projects.is_empty() {
-        body.push(projects_heading(state.projects_folded, t));
+        body.push(projects_heading(
+            state.projects_folded,
+            state.picking.is_some(),
+            project_sort,
+            t,
+            cx,
+        ));
         if !state.projects_folded {
+            let has_pinned = parts.projects.iter().any(|g| g.pinned);
             for (group_ix, group) in parts.projects.iter().enumerate() {
                 let id = &group.key;
                 let folded = state.folded.contains(id);
@@ -707,13 +813,25 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
                 } else {
                     RowStatus::Idle
                 };
+                let first_unpinned = has_pinned
+                    && !group.pinned
+                    && group_ix > 0
+                    && parts.projects[group_ix - 1].pinned;
+                let gap_top = if first_unpinned {
+                    12.0
+                } else if group_ix > 0 {
+                    8.0
+                } else {
+                    0.0
+                };
                 body.push(project_heading(
                     id.clone(),
                     &group.name,
+                    group.pinned,
                     folded,
                     group_status,
                     on,
-                    group_ix > 0,
+                    gap_top,
                     t,
                 ));
                 if !folded {
@@ -804,7 +922,7 @@ fn found(state: &State, query: &str, t: &Theme, cx: &App) -> Vec<Element> {
         .projects
         .list
         .iter()
-        .filter(|project| matches(&project.name, query))
+        .filter(|project| project.archived_at.is_none() && matches(&project.name, query))
         .collect();
     if !projects.is_empty() {
         body.push(heading("Projects", t).with_key("projects-heading"));
@@ -838,7 +956,10 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         let shown = shown_ids(state, pick, cx);
         let all = !shown.is_empty() && shown.iter().all(|id| state.picked.contains(id));
         let picked = picked_ids(state, cx);
-        let pinned = pick == Pick::Chats && actions::all_pinned(&picked, cx);
+        let pinned = match pick {
+            Pick::Chats => actions::all_pinned(&picked, cx),
+            Pick::Projects => actions::all_projects_pinned(&picked, cx),
+        };
         picking_bar(pick, all, pinned, cx)
     } else {
         crate::screens::chats::rows::search_field(

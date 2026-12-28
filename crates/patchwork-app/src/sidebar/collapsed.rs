@@ -9,9 +9,12 @@ use crate::sidebar::Sidebar;
 impl Sidebar {
     /// Opens the project or folder `id` if it is folded away, else folds it away.
     pub(crate) fn toggle_collapsed(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.collapsed.remove(id) {
+        let now_open = self.collapsed.remove(id);
+        if !now_open {
             self.collapsed.insert(id.to_owned());
         }
+        self.motion
+            .toggle_disclosure(id, now_open, cx.reduce_motion());
         self.save_collapsed(cx);
         cx.notify();
     }

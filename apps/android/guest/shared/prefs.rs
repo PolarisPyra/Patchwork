@@ -1,4 +1,5 @@
 use gpui::{App, Global};
+use patchwork_domain::projects::ProjectSort;
 use patchwork_domain::themes::{Applied, Paint, Palette, TextSize};
 use patchwork_domain::update_channel::UpdateChannel;
 
@@ -48,6 +49,8 @@ pub(crate) struct MobilePrefs {
     pub(crate) hold_to_record: bool,
     /// The channel the person picked; until they pick one, the app follows the one it was built for.
     pub(crate) update_channel: Option<UpdateChannel>,
+    /// How the projects list and drawer sort active projects.
+    pub(crate) project_sort: ProjectSort,
 }
 
 impl Default for MobilePrefs {
@@ -59,6 +62,7 @@ impl Default for MobilePrefs {
             haptics: true,
             hold_to_record: false,
             update_channel: None,
+            project_sort: ProjectSort::Manual,
         }
     }
 }
@@ -105,11 +109,12 @@ impl MobilePrefs {
             TextSize::Large => "large",
         };
         let mut text = format!(
-            "color_mode={}\noled={}\ntext_size={size}\nhaptics={}\nhold_to_record={}\n",
+            "color_mode={}\noled={}\ntext_size={size}\nhaptics={}\nhold_to_record={}\nproject_sort={}\n",
             self.color_mode.as_str(),
             self.oled,
             self.haptics,
             self.hold_to_record,
+            self.project_sort.as_str(),
         );
         if let Some(channel) = self.update_channel {
             text.push_str("update_channel=");
@@ -153,6 +158,11 @@ impl MobilePrefs {
                 "hold_to_record" => {
                     if let Ok(hold) = value.parse::<bool>() {
                         prefs.hold_to_record = hold;
+                    }
+                }
+                "project_sort" => {
+                    if let Some(sort) = ProjectSort::parse(value) {
+                        prefs.project_sort = sort;
                     }
                 }
                 _ => {}

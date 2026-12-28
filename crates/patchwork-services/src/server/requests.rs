@@ -12,7 +12,7 @@ use base64::prelude::BASE64_STANDARD;
 use patchwork_protocol::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate,
     DesktopUpdateState, ModelInfo, ProjectFolderInfo, ProjectInfo, ProjectParams, ServerInfo,
-    Settings,
+    Settings, UpdateProjectParams,
 };
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
@@ -22,7 +22,7 @@ use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetHandoff, GetKeptHandoff,
     GetServerInfo, GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals,
     ListChats, ListMessages, ListModels, ListProjects, RemoveProject, SendTurn, SetDefaultEffort,
-    SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat, UpdateProject,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -161,6 +161,16 @@ impl Core {
                     Ok(())
                 })
             }
+            UpdateProject::NAME => answer::<UpdateProject>(params, |p: UpdateProjectParams| {
+                if let Some(pinned) = p.pinned {
+                    core.set_project_pinned(&p.project_id, pinned)?;
+                }
+                if let Some(archived) = p.archived {
+                    core.archive_project(&p.project_id, archived)?;
+                }
+                core.reload_window_settings();
+                Ok(())
+            }),
             SendTurn::NAME => answer::<SendTurn>(params, |p: SendParams| {
                 let SendParams {
                     chat_id,
@@ -426,6 +436,8 @@ fn projects(core: &Core) -> Vec<ProjectInfo> {
                 position,
                 created_at: 0,
                 exists: p.host().is_some() || Path::new(&p.path).is_dir(),
+                pinned: p.pinned,
+                archived_at: p.archived_at,
                 folders: project_folders,
             }
         })

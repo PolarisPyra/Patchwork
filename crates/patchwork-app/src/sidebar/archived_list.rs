@@ -1,11 +1,13 @@
 //! `ArchivedView`: chats and tasks moved out of the task list, under the project and
 //! folder each came from, in their task-list order. Restoring one puts it back where it was.
 
+use std::cmp::Reverse;
 use std::sync::Arc;
 
 use quilt::ScrollableElement as _;
 use gpui::{AnyElement, Div, FontWeight, Role, SharedString, div, prelude::*, px};
 use patchwork_domain::chats::Chat;
+use patchwork_client::local::core::projects::Project;
 use patchwork_client::AppState;
 use quilt::button::ButtonVariants as _;
 use quilt::Sizable as _;
@@ -35,7 +37,14 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         .map(Arc::as_ref)
         .filter(|th| th.project_id.is_none())
         .collect();
-    let empty = archived.is_empty();
+    let mut archived_projects: Vec<&Project> = state
+        .settings
+        .projects
+        .iter()
+        .filter(|p| p.archived_at.is_some())
+        .collect();
+    archived_projects.sort_by_key(|p| Reverse(p.archived_at));
+    let empty = archived.is_empty() && archived_projects.is_empty();
 
     let muted = t.text_muted;
     let heading = div()
@@ -63,6 +72,7 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
                             .projects
                             .iter()
                             .map(|p| p.id.clone());
+                        this.archived_collapsed.insert("projects".into());
                         this.archived_collapsed.insert("chats".into());
                         this.archived_collapsed.extend(projects);
                         cx.notify();
@@ -71,6 +81,13 @@ pub(crate) fn archived_view(w: &mut Sidebar, cx: &mut Context<Sidebar>) -> impl 
         });
 
     let mut groups = div().mx(px(-patchwork_ui::roomy(4.))).flex_none();
+    if !archived_projects.is_empty() {
+        let rows: Vec<AnyElement> = archived_projects
+            .iter()
+            .map(|p| archived_project_row(w, p, cx))
+            .collect();
+        groups = groups.child(archived_projects_group(w, rows, cx));
+    }
     if !chats.is_empty() {
         let mut rows = Vec::new();
         for th in &chats {
@@ -343,6 +360,160 @@ fn archived_row(
         .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
             if matches!(event.keystroke.key.as_str(), "enter" | "space") {
                 this.open_chat(&key_id, cx);
+                cx.stop_propagation();
+            }
+        }));
+    w.with_menu(row, target, false, cx).into_any_element()
+}
+
+/// The collapsible header for archived projects.
+fn archived_projects_group(w: &Sidebar, rows: Vec<AnyElement>, cx: &mut Context<Sidebar>) -> Div {
+    let t = *theme(cx);
+    let key = "projects";
+    let open = !w.archived_collapsed.contains(key);
+    let header = tree_row(
+        SharedString::from("archived:projects"),
+        "Projects".to_string(),
+        1,
+        open,
+        false,
+        &t,
+    )
+    .pl(px(4.))
+    .child(twistie(open))
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::BOLD)
+            .child("Projects"),
+    )
+    .on_click(cx.listener(|this, _, _, cx| {
+        if !this.archived_collapsed.remove("projects") {
+            this.archived_collapsed.insert("projects".to_string());
+        }
+        cx.notify();
+    }))
+    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+        match event.keystroke.key.as_str() {
+            "enter" | "space" => {
+                if !this.archived_collapsed.remove("projects") {
+                    this.archived_collapsed.insert("projects".to_string());
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }
+            "left" => {
+                if this.archived_collapsed.insert("projects".to_string()) {
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }
+            "right" => {
+                if this.archived_collapsed.remove("projects") {
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }));
+    div().flex_none().child(header).when(open, |s| {
+        s.child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .py(px(1.))
+                .child(indent_guide(16., &t))
+                .children(rows),
+        )
+    })
+}
+
+/// An archived project row: its folder icon, name, and hover/click restore action.
+fn archived_project_row(w: &Sidebar, project: &Project, cx: &mut Context<Sidebar>) -> AnyElement {
+    let t = *theme(cx);
+    let group = SharedString::from(format!("archived-project-row:{}", project.id));
+    let (id, key_id, restore_id) = (project.id.clone(), project.id.clone(), project.id.clone());
+    let name = project.name.clone();
+    let target = Row::Project(project.id.clone());
+    let row = div()
+        .id(SharedString::from(format!(
+            "archived-project:{}",
+            project.id
+        )))
+        .group(group.clone())
+        .role(Role::TreeItem)
+        .aria_level(2)
+        .aria_label(format!("Restore {name}"))
+        .tab_index(0)
+        .h(px(patchwork_ui::roomy(TREE_ROW_H)))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .ml(px(18.))
+        .mr_1()
+        .pl_1p5()
+        .pr_1p5()
+        .mb_0p5()
+        .rounded(px(radius_sm()))
+        .text_color(t.text)
+        .hover(move |s| s.bg(t.tree_hover))
+        .focus(move |s| s.bg(t.tree_hover))
+        .cursor_pointer()
+        .child(icon(IconName::FolderSimple, 15.).text_color(t.text_muted))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::BOLD)
+                .child(name.clone()),
+        )
+        .child(
+            patchwork_ui::button(SharedString::from(format!(
+                "restore-project:{}",
+                project.id
+            )))
+            .ghost()
+            .accessibility_label(format!("Restore {name}"))
+            .size_5()
+            .p_0()
+            .rounded(px(radius_sm()))
+            .text_color(t.text_muted)
+            .opacity(0.)
+            .group_hover(group, |s| s.opacity(1.))
+            .focus(|s| s.opacity(1.))
+            .child(icon(IconName::ArrowCounterClockwise, 16.))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let id = restore_id.clone();
+                this.change(
+                    "restore the project",
+                    move |core| core.archive_project(&id, false),
+                    cx,
+                );
+            })),
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let id = id.clone();
+            this.change(
+                "restore the project",
+                move |core| core.archive_project(&id, false),
+                cx,
+            );
+        }))
+        .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                let id = key_id.clone();
+                this.change(
+                    "restore the project",
+                    move |core| core.archive_project(&id, false),
+                    cx,
+                );
                 cx.stop_propagation();
             }
         }));

@@ -6,7 +6,7 @@
 use crate::{Method, NoParams};
 use crate::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate, ModelInfo,
-    ProjectInfo, ProjectParams, ServerInfo, Settings,
+    ProjectInfo, ProjectParams, ServerInfo, Settings, UpdateProjectParams,
 };
 use crate::chats::{ArchiveParams, Chat, ChatParams, Handoff, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
@@ -114,6 +114,13 @@ method!(
     RemoveProject,
     "projects.remove",
     ProjectParams,
+    ()
+);
+method!(
+    /// `projects.update`: pins or unpins a project, or archives or restores it.
+    UpdateProject,
+    "projects.update",
+    UpdateProjectParams,
     ()
 );
 method!(

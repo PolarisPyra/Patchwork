@@ -57,6 +57,12 @@ pub struct ProjectInfo {
     /// Whether its folder is there, or it is on another machine.
     #[serde(default)]
     pub exists: bool,
+    /// Whether the project is pinned at the top of the project list.
+    #[serde(default)]
+    pub pinned: bool,
+    /// When the project was archived, in Unix milliseconds; none while active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<ProjectFolderInfo>,
 }
@@ -66,6 +72,17 @@ pub struct ProjectInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectParams {
     pub project_id: String,
+}
+
+/// Params for `projects.update`: pins or archives a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProjectParams {
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
 }
 
 /// The settings `settings.get` gives a client.
