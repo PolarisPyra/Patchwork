@@ -120,7 +120,7 @@ pub fn attachment_chip(
         chip.on_click(preview_image(a))
     } else {
         let path = PathBuf::from(&a.path);
-        chip.on_click(move |_, _, cx| cx.open_with_system(&path))
+        chip.on_click(move |_, _, cx| crate::open_with_system(&path, cx))
     }
 }
 
@@ -446,7 +446,7 @@ impl ImagePreview {
                                 )
                                 .on_click({
                                     let path = path.clone();
-                                    move |_, _, cx| cx.open_url(&file_url(&path))
+                                    move |_, _, cx| crate::open_url(&file_url(&path), cx)
                                 }),
                             ),
                     )
@@ -510,9 +510,19 @@ fn tool_button(id: &'static str, glyph: IconName, label: &'static str) -> quilt:
 }
 
 fn file_url(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
+    let raw = path.to_string_lossy();
+    let (unc, body) = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        (true, rest)
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        (false, rest)
+    } else if let Some(rest) = raw.strip_prefix(r"\\") {
+        (true, rest)
+    } else {
+        (false, raw.as_ref())
+    };
+    let text = body.replace('\\', "/");
     let mut url = String::from("file://");
-    if !text.starts_with('/') {
+    if !unc && !text.starts_with('/') {
         url.push('/');
     }
     for byte in text.bytes() {

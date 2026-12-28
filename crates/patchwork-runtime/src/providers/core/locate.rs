@@ -48,28 +48,35 @@ pub fn located_or(kind: AgentKind, search: impl FnOnce() -> Option<PathBuf>) -> 
 /// Directories searched when `which` cannot find the agent CLI on PATH.
 fn fallback_dirs() -> Vec<PathBuf> {
     let home = home_dir().unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = [".local/bin", ".cargo/bin", ".bun/bin"]
+    let mut dirs: Vec<PathBuf> = [(".local", "bin"), (".cargo", "bin"), (".bun", "bin")]
         .iter()
-        .map(|d| home.join(d))
+        .map(|(a, b)| home.join(a).join(b))
         .collect();
-    dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    if !cfg!(windows) {
+        dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         dirs.push(PathBuf::from(appdata).join("npm"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push(PathBuf::from(local).join(r"Programs\OpenAI\Codex\bin"));
+        let local = PathBuf::from(local);
+        dirs.push(
+            local
+                .join("Programs")
+                .join("OpenAI")
+                .join("Codex")
+                .join("bin"),
+        );
+        if let Ok(entries) = std::fs::read_dir(local.join("OpenAI").join("Codex").join("bin")) {
+            let mut bins: Vec<_> = entries
+                .flatten()
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                .collect();
+            bins.sort_by_key(|a| std::cmp::Reverse(a.0));
+            dirs.extend(bins.into_iter().map(|(_, path)| path));
+        }
     }
-    if let Some(entries) = std::env::var_os("LOCALAPPDATA")
-        .and_then(|local| std::fs::read_dir(PathBuf::from(local).join("OpenAI/Codex/bin")).ok())
-    {
-        let mut bins: Vec<_> = entries
-            .flatten()
-            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-            .collect();
-        bins.sort_by_key(|a| std::cmp::Reverse(a.0));
-        dirs.extend(bins.into_iter().map(|(_, path)| path));
-    }
-    if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+    if let Ok(entries) = std::fs::read_dir(home.join(".nvm").join("versions").join("node")) {
         let mut nvm: Vec<PathBuf> = entries.flatten().map(|e| e.path().join("bin")).collect();
         nvm.sort();
         dirs.extend(nvm);
@@ -81,15 +88,20 @@ fn fallback_dirs() -> Vec<PathBuf> {
 #[must_use]
 pub fn find_binary(name: &str) -> Option<PathBuf> {
     crate::platform::find_program(name).or_else(|| {
-        let names: &[&str] = if cfg!(windows) {
+        let exts: &[&str] = if cfg!(windows) {
             &["exe", "cmd", "bat"]
         } else {
             &[""]
         };
         fallback_dirs().into_iter().find_map(|d| {
-            names
-                .iter()
-                .map(|ext| d.join(name).with_extension(ext))
+            exts.iter()
+                .map(|ext| {
+                    if ext.is_empty() {
+                        d.join(name)
+                    } else {
+                        d.join(format!("{name}.{ext}"))
+                    }
+                })
                 .find(|p| p.is_file())
         })
     })

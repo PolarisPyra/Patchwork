@@ -381,7 +381,7 @@ impl BrowserPane {
                     "Open in your browser",
                     url.starts_with("http"),
                 )
-                .on_click(move |_, _, cx| cx.open_url(&url)),
+                .on_click(move |_, _, cx| patchwork_ui::open_url(&url, cx)),
             )
     }
 

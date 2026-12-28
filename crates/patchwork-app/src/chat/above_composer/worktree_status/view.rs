@@ -396,7 +396,7 @@ fn worktree_menu(root: &str, cx: &Context<Workspace>) -> Vec<Choice> {
         );
         items.push(
             Choice::new("Open in file manager", move |_, cx| {
-                cx.open_with_system(std::path::Path::new(&folder));
+                patchwork_ui::open_with_system(std::path::Path::new(&folder), cx);
             })
             .icon(IconName::FolderOpen),
         );

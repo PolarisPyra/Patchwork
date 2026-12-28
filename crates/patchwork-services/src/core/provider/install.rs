@@ -258,7 +258,9 @@ fn plan(kind: AgentKind, home: &Path) -> Result<(Installer, Option<PathBuf>), Er
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let real = |p: &Path| {
+        crate::core::system::files::paths::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    };
     real(a) == real(b)
 }
 

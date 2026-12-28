@@ -823,7 +823,7 @@ impl SettingsDialog {
                         .on_click(cx.listener(|d, _, _, cx| match Pack::folder() {
                             Ok(folder) => {
                                 let _ = std::fs::create_dir_all(&folder);
-                                cx.open_with_system(&folder);
+                                patchwork_ui::open_with_system(&folder, cx);
                             }
                             Err(error) => {
                                 d.error = Some(format!("{error:#}"));

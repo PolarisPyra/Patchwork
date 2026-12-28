@@ -236,7 +236,7 @@ impl SettingsDialog {
                 }
             })
             .await;
-            cx.update(|cx| cx.open_with_system(&folder));
+            cx.update(|cx| patchwork_ui::open_with_system(&folder, cx));
         })
         .detach();
     }

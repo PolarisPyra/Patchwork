@@ -82,7 +82,7 @@ impl SettingsDialog {
                     .map_err(|e| e.to_string())
             },
             |d, made, cx| match made {
-                Ok(dir) => cx.open_with_system(&dir),
+                Ok(dir) => patchwork_ui::open_with_system(&dir, cx),
                 Err(e) => d.extensions.error = Some(e),
             },
             cx,

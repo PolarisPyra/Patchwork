@@ -560,8 +560,8 @@ impl LinkedGit {
         )
         .ok()?;
         let mut lines = shown.lines();
-        let own = Path::new(lines.next()?).canonicalize().ok()?;
-        let common = Path::new(lines.next()?).canonicalize().ok()?;
+        let own = crate::core::system::files::paths::canonicalize(lines.next()?).ok()?;
+        let common = crate::core::system::files::paths::canonicalize(lines.next()?).ok()?;
         Some(Self { own, common })
     }
 

@@ -104,7 +104,7 @@ impl ChangesView {
         self.result = None;
         if action == GitAction::ViewPr {
             if let Some(pr) = self.sync.as_ref().and_then(|s| s.pull_request.as_ref()) {
-                cx.open_url(&pr.url);
+                patchwork_ui::open_url(&pr.url, cx);
             }
             return;
         }

@@ -124,7 +124,8 @@ static VERSIONS: Mutex<Vec<(PathBuf, VersionSlot)>> = Mutex::new(Vec::new());
 /// startup. Callers asking at once wait for one run, and later ones reuse its output until an
 /// install or update rewrites the binary. A failed run is not kept, so the next call tries again.
 pub fn version_output(bin: &Path, run: impl FnOnce() -> Option<Probe>) -> Option<String> {
-    let key = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
+    let key =
+        crate::platform::files::paths::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
     let stamp = std::fs::metadata(&key)
         .ok()
         .map(|m| (m.modified().ok(), m.len()));

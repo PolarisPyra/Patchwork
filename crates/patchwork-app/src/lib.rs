@@ -577,6 +577,15 @@ pub fn run() -> i32 {
         return 1;
     };
     let dirs = Dirs::new(&config, &data, &cache);
+    // Register the resolved folders immediately so nothing can lock `dirs()` to empty paths
+    // before `Core::open` runs on its background thread.
+    patchwork_services::platform::files::dirs::init(dirs.clone());
+    #[cfg(windows)]
+    patchwork_ui::set_system_openers(patchwork_ui::SystemOpeners {
+        open_path: patchwork_services::platform::open_path,
+        reveal_path: patchwork_services::platform::reveal_path,
+        open_url: patchwork_services::platform::open_url,
+    });
     // `--standby` starts the app minimized, as at login, ready for the first launch to raise.
     let standby = std::env::args().skip(1).any(|arg| arg == "--standby");
     // Opened a second time, the app hands off to the one already running: one message on its

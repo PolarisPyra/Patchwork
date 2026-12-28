@@ -57,7 +57,7 @@ impl SettingsDialog {
                 match started {
                     Ok(session) => {
                         let url = session.url().to_string();
-                        cx.open_url(&url);
+                        patchwork_ui::open_url(&url, cx);
                         d.providers.antigravity_auth = Some(AntigravityAuth::WaitingCode {
                             session: Arc::new(session),
                             url,
@@ -239,7 +239,7 @@ impl SettingsDialog {
                             .gap_2()
                             .child(
                                 patchwork_ui::action_button("agy-auth-open").label("Open Google sign-in")
-                                    .on_click(move |_, _, cx| cx.open_url(&open_url)),
+                                    .on_click(move |_, _, cx| patchwork_ui::open_url(&open_url, cx)),
                             )
                             .child(
                                 patchwork_ui::action_button("agy-auth-cancel").label("Cancel")

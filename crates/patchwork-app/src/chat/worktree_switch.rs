@@ -209,7 +209,7 @@ pub fn worktree_told_line(
                 d.child(
                     strip_action("worktree-told-open", "Open folder", t).on_click(cx.listener(
                         move |w, _, _, cx| {
-                            cx.open_with_system(std::path::Path::new(&folder));
+                            patchwork_ui::open_with_system(std::path::Path::new(&folder), cx);
                             w.dismiss_worktree_told(id_open.clone(), false, cx);
                         },
                     )),

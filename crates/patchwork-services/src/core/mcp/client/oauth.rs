@@ -704,21 +704,7 @@ fn escape(text: &str) -> String {
 
 fn open_browser(url: &str) -> Result<(), Error> {
     let validated = validate_browser_url(url, "sign-in page")?;
-    let mut cmd = if cfg!(target_os = "macos") {
-        crate::platform::host_command("open")
-    } else if cfg!(windows) {
-        let mut cmd = crate::platform::host_command("rundll32");
-        cmd.arg("url.dll,FileProtocolHandler");
-        cmd
-    } else {
-        crate::platform::host_command("xdg-open")
-    };
-    cmd.arg(validated.as_str())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(drop)
+    crate::platform::open_url_blocking(validated.as_str())
         .map_err(|e| format!("Could not open the browser to sign in: {e}").into())
 }
 
