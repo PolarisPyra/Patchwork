@@ -216,10 +216,8 @@ mod win32 {
             let mut raw = std::ptr::null_mut();
             // SAFETY: `wide` is null-terminated UTF-16 and `raw` is a valid out-pointer.
             // On success, `SHParseDisplayName` allocates `raw`, which `Drop` frees with `ILFree`.
-            unsafe {
-                SHParseDisplayName(&wide, None::<&IBindCtx>, &mut raw, 0, None)
-                    .map_err(std::io::Error::other)?;
-            }
+            unsafe { SHParseDisplayName(&wide, None::<&IBindCtx>, &raw mut raw, 0, None) }
+                .map_err(std::io::Error::other)?;
             if raw.is_null() {
                 return Err(std::io::Error::other(format!(
                     "SHParseDisplayName returned null for {path}"
