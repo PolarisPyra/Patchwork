@@ -69,6 +69,8 @@ pub struct ChannelBuild {
 struct Manifest {
     tag_name: String,
     #[serde(default)]
+    channel: UpdateChannel,
+    #[serde(default)]
     assets: Vec<ManifestAsset>,
 }
 
@@ -104,6 +106,13 @@ pub fn channel_build(channel: UpdateChannel) -> Result<Option<ChannelBuild>, Str
     let manifest: Manifest = serde_json::from_slice(&body)
         .map_err(|e| format!("The {channel} channel sent an unreadable release: {e}"))?;
     let version = manifest.tag_name.trim_start_matches('v').to_string();
+    if manifest.channel != channel
+        || !semver::Version::parse(&version).is_ok_and(|parsed| channel.matches_version(&parsed))
+    {
+        return Err(format!(
+            "The {channel} channel returned a build for another channel ({version})."
+        ));
+    }
     Ok(manifest
         .assets
         .into_iter()

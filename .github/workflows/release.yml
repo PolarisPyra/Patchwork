@@ -1010,16 +1010,6 @@ jobs:
           gh release upload "$CHANNEL" --clobber latest.json latest.json.minisig
           echo "Published $VERSION to the ${CHANNEL^} channel" >> "$GITHUB_STEP_SUMMARY"
 
-      # Keep Nightly from falling behind a newer Preview built from main.
-      - name: Point the Nightly channel at the preview
-        if: needs.notes.outputs.channel == 'preview'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: .github/scripts/point-channel.sh nightly Preview
-
   windows:
     needs: notes
     # On a tag, after the notes; otherwise the notes job is skipped and the build runs alone.
@@ -1368,7 +1358,7 @@ jobs:
             rm "$1.sig"
             minisign -Vq -P "$key" -m "$1" -x "$1.minisig"
           }
-          mkdir -p withdraw/stable withdraw/preview
+          mkdir -p withdraw/stable
           gh release download "$back" -p latest.json -D withdraw/stable
           jq --arg pulled "$PULLED" '.withdrawn = ((.withdrawn // []) + [$pulled] | unique)' \
             withdraw/stable/latest.json > withdraw/latest.json
@@ -1378,16 +1368,6 @@ jobs:
           gh release edit "$back" --latest
           gh release edit "$PULLED" --latest=false --prerelease --title "Patchwork $PULLED (withdrawn)"
           echo "Withdrew $PULLED: Stable is $back again" >> "$GITHUB_STEP_SUMMARY"
-          if gh release download preview -p latest.json -D withdraw/preview 2> /dev/null \
-            && [ "$(jq -r .tag_name withdraw/preview/latest.json)" = "$PULLED" ]; then
-            jq '.channel = "preview"' withdraw/stable/latest.json > withdraw/preview/latest.json
-            (cd withdraw/preview && sign latest.json)
-            gh release upload preview --clobber withdraw/preview/latest.json withdraw/preview/latest.json.minisig
-            gh release edit preview \
-              --title "Preview ($back)" \
-              --notes-file <(printf 'Preview currently tracks Stable %s. Settings → About → Updates → Preview follows these builds.\n\n' "$back"; jq -r '.body // ""' withdraw/stable/latest.json)
-            echo "Preview points at $back again" >> "$GITHUB_STEP_SUMMARY"
-          fi
           gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main || true
 
   publish:
@@ -1512,8 +1492,7 @@ jobs:
           # SHA256SUMS.txt is signed separately as SHA256SUMS.txt.minisig for manual verification.
           find . -maxdepth 1 -name '*.minisig' ! -name latest.json.minisig ! -name SHA256SUMS.txt.minisig -delete
 
-      # The ruleset on main lets only this deploy key push without a PR. Full history is fetched so
-      # the Preview channel update can check git ancestry accurately.
+      # The ruleset on main lets only this deploy key push tags and release commits without a PR.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # zizmor: ignore[artipacked]
         with:
           ref: main
@@ -1552,28 +1531,6 @@ jobs:
           gh release edit "$TAG" --draft=false --latest="$([ "$newest" = "$TAG" ] && echo true || echo false)"
           echo "published=true" >> "$GITHUB_OUTPUT"
           echo "latest=$([ "$newest" = "$TAG" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-      # Preview users move to a Stable release only when it actually contains everything already in
-      # Preview (checked by git ancestry), so a post-stable hotfix never downgrades Preview users.
-      # A hotfix takes a version past every preview branch, so it never collides with one.
-      - name: Point the Preview channel at the release
-        if: steps.release.outputs.latest == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: .github/scripts/point-channel.sh preview Stable
-
-      # Nightly users move to a Stable release only when it contains everything already in Nightly.
-      - name: Point the Nightly channel at the release
-        if: steps.release.outputs.latest == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: .github/scripts/point-channel.sh nightly Stable dispatch
 
       - name: Refresh the website's release tag
         if: steps.release.outputs.latest == 'true'
