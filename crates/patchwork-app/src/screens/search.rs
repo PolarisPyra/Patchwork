@@ -196,14 +196,19 @@ pub(crate) fn items(w: &Workspace, cx: &gpui::App) -> Vec<Item> {
                 )
             }),
     );
-    items.extend(projects.iter().map(|p| {
-        item(
-            "Projects",
-            p.name.clone(),
-            Some(p.path.clone()),
-            Action::OpenProject(p.id.clone()),
-        )
-    }));
+    items.extend(
+        projects
+            .iter()
+            .filter(|p| p.archived_at.is_none())
+            .map(|p| {
+                item(
+                    "Projects",
+                    p.name.clone(),
+                    Some(p.path.clone()),
+                    Action::OpenProject(p.id.clone()),
+                )
+            }),
+    );
     items.extend(crate::settings::destinations().map(|hit| {
         let (name, section) = hit.labels();
         item(

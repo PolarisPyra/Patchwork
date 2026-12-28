@@ -15,6 +15,7 @@ pub mod import;
 pub mod logging;
 pub mod permissions;
 pub mod platform;
+pub mod projects;
 pub mod prompt_templates;
 pub mod provider;
 pub mod secrets;

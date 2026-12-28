@@ -70,6 +70,7 @@ pub(super) enum Act {
     OpenTab(String),
     Favorite(bool),
     Pin(bool),
+    ArchiveProject(bool),
     Granular,
     CopyMarkdown,
     Export,

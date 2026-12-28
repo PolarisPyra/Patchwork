@@ -922,7 +922,11 @@ fn greeting(cx: &App) -> Element {
                 .prop("text_align", "center"),
         );
     if let Some(where_) = projects::label(cx) {
-        let has_projects = !Session::get(cx).projects.list.is_empty();
+        let has_projects = Session::get(cx)
+            .projects
+            .list
+            .iter()
+            .any(|p| p.archived_at.is_none());
         if has_projects {
             let picker = row()
                 .with_key("draft-project-picker")

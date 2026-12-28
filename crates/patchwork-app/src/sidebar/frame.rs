@@ -99,7 +99,7 @@ pub(crate) fn render(
 ) -> impl IntoElement + use<> {
     let t = *theme(cx);
     let body = match view {
-        View::Tasks => tasks_view(w, cx).into_any_element(),
+        View::Tasks => tasks_view(w, window, cx).into_any_element(),
         View::Archived => archived_view(w, cx).into_any_element(),
         View::Changes => div()
             .flex_1()

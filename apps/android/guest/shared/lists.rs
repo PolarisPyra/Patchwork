@@ -1,6 +1,8 @@
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 
 use patchwork_client::RemoteProjectsStore;
+use patchwork_domain::projects::ProjectSort;
 use patchwork_protocol::app::ProjectInfo;
 use patchwork_protocol::chats::Chat;
 
@@ -12,6 +14,7 @@ pub(crate) const OTHER_CHATS: &str = "Other chats";
 pub(crate) struct Group<'a> {
     pub(crate) key: Option<String>,
     pub(crate) name: String,
+    pub(crate) pinned: bool,
     pub(crate) chats: Vec<&'a Chat>,
 }
 
@@ -22,40 +25,70 @@ pub(crate) struct Groups<'a> {
 }
 
 #[must_use]
-pub(crate) fn groups<'a>(chats: &'a [Chat], projects: &[ProjectInfo]) -> Groups<'a> {
+pub(crate) fn groups<'a>(
+    chats: &'a [Chat],
+    projects: &[ProjectInfo],
+    sort: ProjectSort,
+) -> Groups<'a> {
     let mut out = Groups::default();
-    let mut listed: Vec<Group<'a>> = projects
+    let archived_projects: HashSet<&str> = projects
         .iter()
-        .map(|project| Group {
-            key: Some(project.id.clone()),
-            name: project.name.clone(),
-            chats: Vec::new(),
+        .filter(|p| p.archived_at.is_some())
+        .map(|p| p.id.as_str())
+        .collect();
+    let mut listed: Vec<(usize, Group<'a>)> = projects
+        .iter()
+        .filter(|p| p.archived_at.is_none())
+        .enumerate()
+        .map(|(ix, project)| {
+            (
+                ix,
+                Group {
+                    key: Some(project.id.clone()),
+                    name: project.name.clone(),
+                    pinned: project.pinned,
+                    chats: Vec::new(),
+                },
+            )
         })
         .collect();
     for chat in chats.iter().filter(|c| c.archived_at.is_none()) {
-        if chat.project_id.is_none() {
-            out.chats.push(chat);
-            continue;
-        }
-        let own = chat.project_id.as_deref().and_then(|id| {
-            listed
+        if let Some(pid) = chat.project_id.as_deref() {
+            if archived_projects.contains(pid) {
+                continue;
+            }
+            if let Some((_, own)) = listed
                 .iter_mut()
-                .find(|group| group.key.as_deref() == Some(id))
-        });
-        if let Some(own) = own {
-            own.chats.push(chat);
-        } else {
-            out.chats.push(chat);
+                .find(|(_, group)| group.key.as_deref() == Some(pid))
+            {
+                own.chats.push(chat);
+                continue;
+            }
         }
+        out.chats.push(chat);
     }
     out.chats
-        .sort_by_key(|c| (!c.pinned, std::cmp::Reverse(c.updated_at)));
-    for group in &mut listed {
+        .sort_by_key(|c| (!c.pinned, Reverse(c.updated_at)));
+    for (_, group) in &mut listed {
         group
             .chats
-            .sort_by_key(|c| (!c.pinned, std::cmp::Reverse(c.updated_at)));
+            .sort_by_key(|c| (!c.pinned, Reverse(c.updated_at)));
     }
-    out.projects = listed;
+    listed.sort_by(|(ia, a), (ib, b)| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| match sort {
+                ProjectSort::Manual => std::cmp::Ordering::Equal,
+                ProjectSort::Recent => {
+                    let ta = a.chats.iter().map(|c| c.updated_at).max().unwrap_or(0);
+                    let tb = b.chats.iter().map(|c| c.updated_at).max().unwrap_or(0);
+                    tb.cmp(&ta)
+                }
+                ProjectSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            })
+            .then_with(|| ia.cmp(ib))
+    });
+    out.projects = listed.into_iter().map(|(_, group)| group).collect();
     out
 }
 
@@ -74,14 +107,24 @@ pub(crate) fn search_chats<'a>(chats: &'a [Chat], query: &str) -> Vec<&'a Chat> 
                     })
         })
         .collect();
-    found.sort_by_key(|c| std::cmp::Reverse(c.updated_at));
+    found.sort_by_key(|c| Reverse(c.updated_at));
     found
 }
 
 #[must_use]
 pub(crate) fn archived(chats: &[Chat]) -> Vec<&Chat> {
     let mut list: Vec<_> = chats.iter().filter(|c| c.archived_at.is_some()).collect();
-    list.sort_by_key(|c| std::cmp::Reverse(c.archived_at));
+    list.sort_by_key(|c| Reverse(c.archived_at));
+    list
+}
+
+#[must_use]
+pub(crate) fn archived_projects(projects: &[ProjectInfo]) -> Vec<&ProjectInfo> {
+    let mut list: Vec<_> = projects
+        .iter()
+        .filter(|p| p.archived_at.is_some())
+        .collect();
+    list.sort_by_key(|p| Reverse(p.archived_at));
     list
 }
 
@@ -89,31 +132,56 @@ pub(crate) fn archived(chats: &[Chat]) -> Vec<&Chat> {
 pub(crate) struct ProjectRow {
     pub(crate) id: Option<String>,
     pub(crate) name: String,
+    pub(crate) pinned: bool,
     pub(crate) chats: usize,
     pub(crate) ids: Vec<String>,
     pub(crate) latest: Option<(String, u64)>,
 }
 
 #[must_use]
-pub(crate) fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Vec<ProjectRow> {
-    let mut rows: Vec<_> = projects
+pub(crate) fn project_rows(
+    projects: &RemoteProjectsStore,
+    chats: &[Chat],
+    sort: ProjectSort,
+) -> Vec<ProjectRow> {
+    let archived_ids: HashSet<&str> = projects
         .list
         .iter()
-        .map(|p| ProjectRow {
-            id: Some(p.id.clone()),
-            name: p.name.clone(),
-            chats: 0,
-            ids: Vec::new(),
-            latest: None,
+        .filter(|p| p.archived_at.is_some())
+        .map(|p| p.id.as_str())
+        .collect();
+    let mut rows: Vec<(usize, ProjectRow)> = projects
+        .list
+        .iter()
+        .filter(|p| p.archived_at.is_none())
+        .enumerate()
+        .map(|(ix, p)| {
+            (
+                ix,
+                ProjectRow {
+                    id: Some(p.id.clone()),
+                    name: p.name.clone(),
+                    pinned: p.pinned,
+                    chats: 0,
+                    ids: Vec::new(),
+                    latest: None,
+                },
+            )
         })
         .collect();
     let mut indexes: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (ix, project) in projects.list.iter().enumerate() {
+    for (ix, project) in projects
+        .list
+        .iter()
+        .filter(|p| p.archived_at.is_none())
+        .enumerate()
+    {
         indexes.entry(&project.id).or_default().push(ix);
     }
     let mut loose = ProjectRow {
         id: None,
         name: OTHER_CHATS.into(),
+        pinned: false,
         chats: 0,
         ids: Vec::new(),
         latest: None,
@@ -130,16 +198,36 @@ pub(crate) fn project_rows(projects: &RemoteProjectsStore, chats: &[Chat]) -> Ve
         }
     };
     for chat in chats.iter().filter(|chat| chat.archived_at.is_none()) {
-        if let Some(indices) = chat.project_id.as_deref().and_then(|id| indexes.get(id)) {
-            for &ix in indices {
-                add(&mut rows[ix], chat);
+        if let Some(pid) = chat.project_id.as_deref() {
+            if archived_ids.contains(pid) {
+                continue;
             }
-        } else {
-            add(&mut loose, chat);
+            if let Some(indices) = indexes.get(pid) {
+                for &ix in indices {
+                    add(&mut rows[ix].1, chat);
+                }
+                continue;
+            }
         }
+        add(&mut loose, chat);
     }
+    rows.sort_by(|(ia, a), (ib, b)| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| match sort {
+                ProjectSort::Manual => std::cmp::Ordering::Equal,
+                ProjectSort::Recent => {
+                    let ta = a.latest.as_ref().map_or(0, |(_, at)| *at);
+                    let tb = b.latest.as_ref().map_or(0, |(_, at)| *at);
+                    tb.cmp(&ta)
+                }
+                ProjectSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            })
+            .then_with(|| ia.cmp(ib))
+    });
+    let mut out: Vec<ProjectRow> = rows.into_iter().map(|(_, row)| row).collect();
     if loose.chats > 0 {
-        rows.push(loose);
+        out.push(loose);
     }
-    rows
+    out
 }

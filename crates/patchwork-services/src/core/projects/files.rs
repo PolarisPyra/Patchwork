@@ -24,6 +24,8 @@ pub(crate) fn make_project(path: &str) -> Result<Project, Error> {
             id: new_id(),
             name,
             path: ssh::root(at.host, &dir),
+            pinned: false,
+            archived_at: None,
         });
     }
     let canonical = crate::core::system::files::paths::canonicalize(path)
@@ -40,6 +42,8 @@ pub(crate) fn make_project(path: &str) -> Result<Project, Error> {
         id: new_id(),
         name,
         path: canonical.to_string_lossy().into_owned(),
+        pinned: false,
+        archived_at: None,
     })
 }
 

@@ -20,6 +20,9 @@ use crate::window::Workspace;
 use crate::dialogs::granular::GranularScope;
 use patchwork_ui::icons::IconName;
 
+/// Toast key for undoing an archived project.
+struct ProjectArchived;
+
 impl Workspace {
     pub(crate) fn chat_by_id<'a>(&'a self, id: &str, cx: &'a gpui::App) -> Option<&'a Chat> {
         AppState::get(cx)
@@ -62,13 +65,28 @@ impl Workspace {
             }
             Target::Chat(id) => self.chat_items(id, from_tab, cx),
             Target::Project(id) => {
+                let project = state.settings.projects.iter().find(|p| &p.id == id);
+                if project.is_some_and(|p| p.archived_at.is_some()) {
+                    return grouped([
+                        vec![item(
+                            "Restore",
+                            IconName::ArrowCounterClockwise,
+                            Act::ArchiveProject(false),
+                        )],
+                        vec![item("Remove", IconName::Trash, Act::Remove).danger()],
+                    ]);
+                }
+                let pinned = project.is_some_and(|p| p.pinned);
                 // A project on an SSH host has no folder here to show.
                 let remote =
-                    state.settings.projects.iter().any(|p| {
-                        &p.id == id && patchwork_services::platform::ssh::is_remote(&p.path)
-                    });
+                    project.is_some_and(|p| patchwork_services::platform::ssh::is_remote(&p.path));
                 let mut tasks = vec![
                     item("Rename", IconName::PencilSimple, Act::Rename),
+                    if pinned {
+                        item("Unpin", IconName::PushPinSlash, Act::Pin(false))
+                    } else {
+                        item("Pin", IconName::PushPin, Act::Pin(true))
+                    },
                     item(
                         "New task in a worktree",
                         IconName::Folders,
@@ -102,10 +120,15 @@ impl Workspace {
                 if !remote {
                     settings.push(item("Open folder", IconName::FolderOpen, Act::OpenFolder));
                 }
+                let archive = item("Archive", IconName::Archive, Act::ArchiveProject(true))
+                    .disabled(self.is_project_working(id, cx));
                 grouped([
                     tasks,
                     settings,
-                    vec![item("Remove", IconName::Trash, Act::Remove).danger()],
+                    vec![
+                        archive,
+                        item("Remove", IconName::Trash, Act::Remove).danger(),
+                    ],
                 ])
             }
             Target::Folder(_) => grouped([
@@ -269,7 +292,7 @@ impl Workspace {
     }
 
     /// The items for rows picked together: favorites and pins when they are all chats or tasks,
-    /// and the one that archives or removes them all.
+    /// pins and archive when they are all projects, and the one that archives or removes them all.
     fn many_items(&self, targets: &[Target], cx: &gpui::App) -> Vec<Item> {
         let chats: Vec<&Chat> = targets
             .iter()
@@ -278,7 +301,17 @@ impl Workspace {
                 _ => None,
             })
             .collect();
+        let state = AppState::get(cx);
+        let projects: Vec<_> = targets
+            .iter()
+            .filter_map(|t| match t {
+                Target::Project(id) => state.settings.projects.iter().find(|p| &p.id == id),
+                _ => None,
+            })
+            .collect();
         let archiving = chats.len() == targets.len();
+        let all_active_projects =
+            projects.len() == targets.len() && projects.iter().all(|p| p.archived_at.is_none());
         let item = |label: &str, icon, act| Item::new(label.to_string(), icon, act);
         let mut open = Vec::new();
         if archiving && (2..=4).contains(&chats.len()) {
@@ -307,9 +340,16 @@ impl Workspace {
             } else {
                 item("Unpin", IconName::PushPinSlash, Act::Pin(false))
             });
+        } else if all_active_projects {
+            listed.push(if projects.iter().any(|p| !p.pinned) {
+                item("Pin", IconName::PushPin, Act::Pin(true))
+            } else {
+                item("Unpin", IconName::PushPinSlash, Act::Pin(false))
+            });
         }
         let n = targets.len();
-        let remove = if archiving {
+        let mut finish = Vec::new();
+        if archiving {
             let archivable = chats
                 .iter()
                 .filter(|t| !self.is_chat_working(&t.id, cx))
@@ -321,11 +361,28 @@ impl Workspace {
             } else {
                 format!("Archive {archivable} items")
             };
-            item(&label, IconName::Archive, Act::Remove).disabled(archivable == 0)
+            finish.push(item(&label, IconName::Archive, Act::Remove).disabled(archivable == 0));
         } else {
-            item(&format!("Remove {n} items"), IconName::Trash, Act::Remove).danger()
-        };
-        grouped([open, listed, vec![remove]])
+            if all_active_projects {
+                let archivable = projects
+                    .iter()
+                    .filter(|p| !self.is_project_working(&p.id, cx))
+                    .count();
+                let label = if archivable == 0 || archivable == n {
+                    format!("Archive {n} projects")
+                } else if archivable == 1 {
+                    "Archive 1 project".to_string()
+                } else {
+                    format!("Archive {archivable} projects")
+                };
+                finish.push(
+                    item(&label, IconName::Archive, Act::ArchiveProject(true))
+                        .disabled(archivable == 0),
+                );
+            }
+            finish.push(item(&format!("Remove {n} items"), IconName::Trash, Act::Remove).danger());
+        }
+        grouped([open, listed, finish])
     }
 
     /// A tab strip's menu: split the pane, show it alone, close it.
@@ -722,6 +779,69 @@ impl Workspace {
                 .detach();
                 return;
             }
+            (Target::Project(id), Act::Pin(on)) => {
+                let (id, on) = (id.clone(), *on);
+                let change = move |core: &Arc<patchwork_services::core::Core>| {
+                    core.set_project_pinned(&id, on)
+                };
+                return self.change("pin the project", change, cx);
+            }
+            (Target::Project(id), Act::ArchiveProject(archive)) => {
+                let (id, archive) = (id.clone(), *archive);
+                if archive && self.is_project_working(&id, cx) {
+                    patchwork_ui::push_toast(
+                        patchwork_ui::Toast::new(
+                            "Stop running tasks before archiving this project",
+                        ),
+                        window,
+                        cx,
+                    );
+                    return;
+                }
+                let name = AppState::get(cx)
+                    .settings
+                    .projects
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map_or_else(|| "Project".to_string(), |p| p.name.clone());
+                if archive
+                    && self
+                        .chat
+                        .as_ref()
+                        .is_some_and(|c| c.project_id.as_deref() == Some(id.as_str()))
+                {
+                    self.close_chat(cx);
+                }
+                let undo_id = id.clone();
+                let workspace = cx.weak_entity();
+                self.change(
+                    if archive {
+                        "archive the project"
+                    } else {
+                        "restore the project"
+                    },
+                    move |core| core.archive_project(&id, archive),
+                    cx,
+                );
+                if archive {
+                    let note = patchwork_ui::undo_toast::<ProjectArchived>(
+                        format!("Archived {name}"),
+                        format!("undo-archive-project-{undo_id}"),
+                        move |_, cx| {
+                            let restore_id = undo_id.clone();
+                            let _ = workspace.update(cx, |this, cx| {
+                                this.change(
+                                    "restore the project",
+                                    move |core| core.archive_project(&restore_id, false),
+                                    cx,
+                                );
+                            });
+                        },
+                    );
+                    patchwork_ui::push_toast(note, window, cx);
+                }
+                return;
+            }
             (Target::Project(id), Act::WorktreeTask) => {
                 return self.new_task_in_worktree(id.clone(), window, cx);
             }
@@ -752,19 +872,95 @@ impl Workspace {
             (Target::Many(targets), Act::Remove) => {
                 return self.remove_targets(targets, window, cx);
             }
-            (Target::Many(targets), Act::Favorite(_) | Act::Pin(_)) => {
+            (Target::Many(targets), Act::ArchiveProject(true)) => {
                 let ids: Vec<String> = targets
+                    .iter()
+                    .filter_map(|t| match t {
+                        Target::Project(id) if !self.is_project_working(id, cx) => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                if ids.is_empty() {
+                    patchwork_ui::push_toast(
+                        patchwork_ui::Toast::new("Stop running tasks before archiving"),
+                        window,
+                        cx,
+                    );
+                    return;
+                }
+                if self
+                    .chat
+                    .as_ref()
+                    .is_some_and(|c| c.project_id.as_ref().is_some_and(|pid| ids.contains(pid)))
+                {
+                    self.close_chat(cx);
+                }
+                let count = ids.len();
+                let undo_ids = ids.clone();
+                let workspace = cx.weak_entity();
+                self.change(
+                    "archive the projects",
+                    move |core| {
+                        for id in &ids {
+                            core.archive_project(id, true)?;
+                        }
+                        Ok(())
+                    },
+                    cx,
+                );
+                let label = if count == 1 {
+                    "Archived 1 project".to_string()
+                } else {
+                    format!("Archived {count} projects")
+                };
+                let note = patchwork_ui::undo_toast::<ProjectArchived>(
+                    label,
+                    "undo-archive-projects",
+                    move |_, cx| {
+                        let restore_ids = undo_ids.clone();
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.change(
+                                "restore the projects",
+                                move |core| {
+                                    for id in &restore_ids {
+                                        core.archive_project(id, false)?;
+                                    }
+                                    Ok(())
+                                },
+                                cx,
+                            );
+                        });
+                    },
+                );
+                patchwork_ui::push_toast(note, window, cx);
+                return;
+            }
+            (Target::Many(targets), Act::Favorite(_) | Act::Pin(_)) => {
+                let chat_ids: Vec<String> = targets
                     .iter()
                     .filter_map(|t| match t {
                         Target::Chat(id) => Some(id.clone()),
                         _ => None,
                     })
                     .collect();
+                let project_ids: Vec<String> = targets
+                    .iter()
+                    .filter_map(|t| match t {
+                        Target::Project(id) => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 let change = move |core: &Arc<patchwork_services::core::Core>| {
-                    ids.iter().try_for_each(|id| match act {
+                    chat_ids.iter().try_for_each(|id| match act {
                         Act::Favorite(on) => core.set_chat_favorite(id, on),
                         _ => core.set_chat_pinned(id, matches!(act, Act::Pin(true))),
-                    })
+                    })?;
+                    if let Act::Pin(on) = act {
+                        project_ids
+                            .iter()
+                            .try_for_each(|id| core.set_project_pinned(id, on))?;
+                    }
+                    Ok(())
                 };
                 return self.change("change the task list", change, cx);
             }

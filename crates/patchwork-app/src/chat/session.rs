@@ -559,6 +559,14 @@ impl Workspace {
                 .is_some_and(patchwork_domain::chats::Chat::is_replying)
     }
 
+    /// Whether any chat in project `id` has a reply starting or running.
+    pub(crate) fn is_project_working(&self, id: &str, cx: &gpui::App) -> bool {
+        AppState::get(cx)
+            .chats
+            .iter()
+            .any(|c| c.project_id.as_deref() == Some(id) && self.is_chat_working(&c.id, cx))
+    }
+
     pub(crate) fn archive(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.is_chat_working(id, cx) {
             return;
