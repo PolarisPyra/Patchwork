@@ -27,6 +27,7 @@ impl Composer {
     /// Sends the draft. While a turn runs it queues or steers, as the send menu picked;
     /// `alternate` (Ctrl+Enter) does the other one, or steers with the first queued message.
     pub(super) fn send(&mut self, alternate: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.release_held(cx);
         let text = self.editor.read(cx).content.trim().to_string();
         let host = std::rc::Rc::clone(&self.host);
         // Nothing runs while the project's folder is missing.
@@ -190,6 +191,7 @@ impl Composer {
         self.inline.clear();
         self.adopt_inline(cx);
         self.recalled = None;
+        self.release_held(cx);
         self.draft_changed();
         cx.notify();
     }
@@ -239,6 +241,7 @@ impl Composer {
         self.attachments.splice(0..0, attachments);
         self.adopt_inline(cx);
         self.recalled = None;
+        self.release_held(cx);
         self.draft_changed();
         cx.notify();
     }
