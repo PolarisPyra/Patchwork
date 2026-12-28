@@ -24,8 +24,8 @@ asset_for_arch() {
 valid() { case "$1" in *[!0-9a-z.-]*) return 1 ;; esac; printf '%s\n' "$1" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+|-pre\.[0-9]+)?'; }
 # Whether version $1 is newer than $2, in semver order: 26.12.66, then 26.12.67-nightly.20261218.560,
 # 26.12.67-pre.1 and 26.12.67.
-# How steady the channel version $1 was built for is: 0 Stable, 1 Preview, 2 Nightly.
-steadiness() { case "$1" in preview|*-pre.*) echo 1 ;; nightly|*-*) echo 2 ;; *) echo 0 ;; esac; }
+# The channel a version was built for: stable, preview or nightly.
+channel_of() { case "$1" in *-nightly.*) echo nightly ;; *-pre.*) echo preview ;; *) echo stable ;; esac; }
 newer() {
     [ "$1" != "$2" ] || return 1
     if [ "${1%%-*}" != "${2%%-*}" ]; then
@@ -79,11 +79,12 @@ update() {
     minisign -Vq -P "$key" -m "$tmp/json" -x "$tmp/sig"
     next=$(jq -er --arg c "$channel" 'select((.channel // "stable")==$c) | .tag_name | ltrimstr("v")' "$tmp/json")
     valid "$next" || die "Invalid version"
+    [ "$(channel_of "$next")" = "$channel" ] || die "Unexpected update channel"
     if [ "$installing" = no ]; then
         now=$(version current)
         [ -z "${expected:-}" ] || [ "$expected" = "$next" ] || die "Release changed, check again"
-        if [ "$(steadiness "$now")" -gt "$(steadiness "$channel")" ]; then
-            : # A nightly or preview can be ahead of a steadier channel; switching goes back to it.
+        if [ "$(channel_of "$now")" != "$channel" ]; then
+            : # Switching channels moves directly to the chosen channel's latest build.
         elif jq -e --arg now "$now" '(.withdrawn // []) | map(ltrimstr("v")) | index($now)' "$tmp/json" >/dev/null; then
             : # The running version was withdrawn, so this release replaces it even if it is older.
         elif ! newer "$next" "$now"; then

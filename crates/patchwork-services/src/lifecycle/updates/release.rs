@@ -154,19 +154,20 @@ impl Release {
         self.tag_name.trim_start_matches('v')
     }
 
-    /// Whether a copy running `current` should move to this release: it is newer, `current` was
-    /// built for a less steady channel than this manifest's, or `current` was withdrawn.
+    /// Whether a copy running `current` should move to this release: it is newer on the same
+    /// channel, `current` was built for a different channel than this manifest's, or `current`
+    /// was withdrawn.
     ///
-    /// A nightly can be ahead of the latest Preview or Stable release, so a copy switched to one of
-    /// those channels takes its latest release even though its version is lower.
+    /// Switching channels moves to the chosen channel's latest build even when its version is
+    /// lower than the running one.
     pub(super) fn replaces(&self, current: &str) -> bool {
         let (latest, running) = (parse(self.version()), parse(current));
         let newer =
             matches!((&latest, &running), (Some(latest), Some(running)) if latest > running);
-        let to_steadier = latest.is_some()
-            && running.is_some_and(|running| UpdateChannel::of_version(&running) > self.channel);
+        let switched_channel = latest.is_some()
+            && running.is_some_and(|running| UpdateChannel::of_version(&running) != self.channel);
         newer
-            || to_steadier
+            || switched_channel
             || self
                 .withdrawn
                 .iter()
@@ -255,7 +256,9 @@ pub(super) fn latest(channel: UpdateChannel) -> Result<Release, Error> {
     let signature = fetch(&format!("{url}.minisig"))
         .map_err(|e| format!("Could not read the signature of the release's description: {e}"))?;
     let release = read_signed(&manifest, &String::from_utf8_lossy(&signature), SIGNING_KEY)?;
-    if release.channel != channel {
+    if release.channel != channel
+        || !parse(release.version()).is_some_and(|version| channel.matches_version(&version))
+    {
         return Err("Unexpected update channel.".into());
     }
     Ok(release)
