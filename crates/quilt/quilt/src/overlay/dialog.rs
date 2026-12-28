@@ -455,6 +455,8 @@ impl RenderOnce for Dialog {
             .request_close(slot.request_close)
             .popup(popup);
 
+        let radii = crate::window::window_corner_radii(window);
+
         anchored()
             .position(point(window_paddings.left, window_paddings.top))
             .snap_to_window()
@@ -466,7 +468,16 @@ impl RenderOnce for Dialog {
                     .w(view.width)
                     .h(view.height)
                     .when(slot.paints_scrim, |el| {
-                        el.child(div().absolute().inset_0().bg(t.shadow))
+                        el.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded_tl(radii.top_left)
+                                .rounded_tr(radii.top_right)
+                                .rounded_bl(radii.bottom_left)
+                                .rounded_br(radii.bottom_right)
+                                .bg(t.shadow),
+                        )
                     })
                     .child(modal)
                     .opacity(visibility),

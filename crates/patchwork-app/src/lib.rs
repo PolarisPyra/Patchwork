@@ -471,7 +471,9 @@ fn open_workspace(
     patchwork_ui::init_menus(cx);
     patchwork_ui::init_overlays(cx);
     patchwork_ui::init_toasts(cx);
-    Root::register_plugin::<window_frame::WindowFrame>(cx, |_, _| window_frame::WindowFrame);
+    Root::register_plugin::<window_frame::WindowFrame>(cx, |_, _| {
+        window_frame::WindowFrame::default()
+    });
     mark(Event::Kit);
     let workspace = mount_workspace(Arc::clone(core), standby, window, cx);
     frame_pacing::trace(window);

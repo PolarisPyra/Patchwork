@@ -12,6 +12,8 @@ use gpui::{
     point, prelude::FluentBuilder as _, px,
 };
 
+use quilt_base::StyledExt as _;
+
 use super::{Cancel, Confirm, FocusNext, FocusPrev, MODAL_CONTEXT, MODAL_KEYS_CONTEXT};
 
 /// Told of a press that would close the dialog; `false` keeps it open.
@@ -220,6 +222,7 @@ impl RenderOnce for Modal {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let paddings = crate::window::window_paddings(window);
         let viewport = crate::window::window_inner_size(window);
+        let radii = crate::window::window_corner_radii(window);
         let context = if self.keyboard {
             format!("{MODAL_CONTEXT} {MODAL_KEYS_CONTEXT}")
         } else {
@@ -238,6 +241,8 @@ impl RenderOnce for Modal {
                 // Covers the host, so a surface laid out absolutely has a box to fill.
                 .absolute()
                 .inset_0()
+                .corner_radii(radii)
+                .overflow_hidden()
                 .on_any_mouse_down(move |event, window, cx| {
                     if event.position.y < paddings.top + dismiss_below_y {
                         return;
