@@ -3639,10 +3639,17 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let range_styles = if skip {
                     vec![(byte_start..byte_end, HighlightStyle::default())]
                 } else if let Some(highlighter) = highlighter.as_deref_mut() {
-                    highlighter.styles(
+                    let styled = highlighter.styles(
                         &(byte_start..byte_end),
                         state.editor_style.highlight_styles.as_ref(),
-                    )
+                    );
+                    if styled.is_empty() && byte_start < byte_end {
+                        vec![(byte_start..byte_end, HighlightStyle::default())]
+                    } else {
+                        styled
+                    }
+                } else if byte_start < byte_end {
+                    vec![(byte_start..byte_end, HighlightStyle::default())]
                 } else {
                     Vec::new()
                 };
@@ -3723,7 +3730,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         // composed styles back to the groups.
         styles = clip_styles_to_ranges(styles, &group_ranges);
 
-        Some(styles)
+        (!styles.is_empty()).then_some(styles)
     }
 }
 
