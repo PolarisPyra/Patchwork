@@ -513,6 +513,12 @@ impl Core {
         // The chats before the project: a failure between the two leaves an empty project, not
         // chats that belong to none.
         self.store.delete_project_chats(id)?;
+        for chat_id in chats {
+            self.emit(crate::core::events::ChatEventEnvelope {
+                chat_id,
+                event: crate::core::events::ChatEvent::ChatDeleted,
+            });
+        }
         self.update_settings(|s| {
             s.projects.retain(|p| p.id != id);
             if s.window.active_project_id.as_deref() == Some(id) {
@@ -604,6 +610,7 @@ impl Core {
             sorted_by,
         };
         self.store.create_folder(folder.clone())?;
+        Self::push_projects_changed();
         Ok(folder)
     }
 
@@ -616,7 +623,9 @@ impl Core {
     pub fn rename_folder(&self, id: &str, name: &str) -> Result<(), Error> {
         let name = clean_name(name)?;
         self.folder(id)?;
-        self.store.rename_folder(id, &name)
+        self.store.rename_folder(id, &name)?;
+        Self::push_projects_changed();
+        Ok(())
     }
 
     /// Its tasks move to the project's top level.
@@ -626,7 +635,15 @@ impl Core {
     /// Returns an error when the folder is unknown or the database cannot delete it.
     pub fn remove_folder(&self, id: &str) -> Result<(), Error> {
         self.folder(id)?;
-        self.store.delete_folder(id)
+        let moved = self.store.delete_folder(id)?;
+        for chat_id in moved {
+            self.emit(crate::core::events::ChatEventEnvelope {
+                chat_id,
+                event: crate::core::events::ChatEvent::OptionsChanged,
+            });
+        }
+        Self::push_projects_changed();
+        Ok(())
     }
 }
 

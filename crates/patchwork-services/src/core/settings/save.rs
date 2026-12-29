@@ -200,6 +200,16 @@ impl Core {
         {
             std::thread::spawn(move || core.restart_gateway());
         }
+        if changed.iter().any(|key| key == "projects") {
+            Self::push_projects_changed();
+        }
+        if old.project_sort != new.project_sort
+            || old.default_agent() != new.default_agent()
+            || old.show_thoughts != new.show_thoughts
+            || old.tokens.default_models != new.tokens.default_models
+        {
+            self.push_settings();
+        }
     }
 }
 

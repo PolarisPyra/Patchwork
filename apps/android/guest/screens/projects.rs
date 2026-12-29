@@ -8,7 +8,6 @@ use patchwork_client::Session;
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::lists::project_rows;
 use crate::shared::time::{ago_ms, now_ms};
-use crate::shared::prefs::MobilePrefs;
 use crate::shared::{RowStatus, TOUCH, count, matches};
 use patchwork_protocol::chats::Chat;
 
@@ -148,7 +147,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let mut listed = project_rows(
         &session.projects,
         &session.chats.list,
-        MobilePrefs::get(cx).project_sort,
+        session.projects.sort,
     );
     if !query.is_empty() {
         listed.retain(|row| matches(&row.name, query));
@@ -349,6 +348,7 @@ pub(crate) fn has_back(shell: &Shell) -> bool {
 }
 
 /// The screen just came up.
-pub(crate) fn shown(shell: &mut Shell, _cx: &mut Cx<'_>) {
+pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.projects.picked = None;
+    Session::load_projects(cx);
 }

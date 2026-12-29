@@ -142,8 +142,9 @@ impl Chats<'_> {
 
     #[allow(clippy::missing_errors_doc, reason = "forwards store save error")]
     pub fn set_unread(self, chat_id: &str, unread: bool) -> Result<(), Error> {
-        self.core.set_chat_unread(chat_id, unread)?;
-        self.announce(chat_id, ChatEvent::OptionsChanged);
+        if self.core.set_chat_unread(chat_id, unread)? {
+            self.announce(chat_id, ChatEvent::OptionsChanged);
+        }
         Ok(())
     }
 

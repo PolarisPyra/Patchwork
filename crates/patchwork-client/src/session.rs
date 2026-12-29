@@ -141,7 +141,11 @@ impl Order {
             Push::MessageUpserted(message) => self.is_behind_messages(at, &message.chat_id),
             Push::MessageAppended(appended) => self.is_behind_messages(at, &appended.chat_id),
             // Something gone stays gone, whichever came first.
-            Push::ChatDeleted(_) | Push::MessageDeleted(_) | Push::UpdateChanged(_) => false,
+            Push::ChatDeleted(_)
+            | Push::MessageDeleted(_)
+            | Push::UpdateChanged(_)
+            | Push::ProjectsChanged
+            | Push::SettingsChanged(_) => false,
         }
     }
 
@@ -157,6 +161,7 @@ impl Order {
 struct Behind {
     /// Pushes were missed, so every list is.
     everything: bool,
+    projects: bool,
     approvals: bool,
     /// The chats whose messages are.
     chats: Vec<String>,
@@ -714,8 +719,17 @@ impl Session {
                         session.connection.error = None;
                     }
                     done(session, answer);
-                    let behind =
+                    let mut behind =
                         at.map_or_else(Behind::default, |at| session.take_again(&loaded, at));
+                    if matches!(loaded, Loaded::Chats)
+                        && let Some(open) = session.chats.open.clone()
+                        && session.chats.find(&open).is_some_and(|c| c.unread)
+                    {
+                        session.chats.update(&open, |c| c.unread = false);
+                        if !behind.mark_read.contains(&open) {
+                            behind.mark_read.push(open);
+                        }
+                    }
                     session.order.loading = session.order.loading.saturating_sub(1);
                     if session.order.loading == 0 {
                         session.order.since.clear();
@@ -757,8 +771,13 @@ impl Session {
     fn handle_behind(behind: Behind, cx: &mut App) {
         if behind.everything {
             Self::reload_lists(cx);
-        } else if behind.approvals {
-            Self::reload_approvals(cx);
+        } else {
+            if behind.projects {
+                Self::load_projects(cx);
+            }
+            if behind.approvals {
+                Self::reload_approvals(cx);
+            }
         }
         for chat_id in behind.chats {
             Self::load_messages(chat_id, cx);
@@ -835,7 +854,10 @@ impl Session {
             Push::MessageDeleted(gone) => {
                 self.approvals.forget_message(&gone.id);
             }
-            Push::MessageAppended(_) | Push::UpdateChanged(_) => {}
+            Push::MessageAppended(_)
+            | Push::UpdateChanged(_)
+            | Push::ProjectsChanged
+            | Push::SettingsChanged(_) => {}
         }
     }
 
@@ -858,16 +880,11 @@ impl Session {
                     self.approvals.forget_chat(&chat.id);
                 }
                 self.drafts.keep_typed(&mut chat);
-                if self.chats.is_open(&chat.id) {
-                    self.chats.clear_local_unread(&chat.id);
-                    if chat.unread {
-                        chat.unread = false;
-                        if !behind.mark_read.contains(&chat.id) {
-                            behind.mark_read.push(chat.id.clone());
-                        }
+                if self.chats.is_open(&chat.id) && chat.unread {
+                    chat.unread = false;
+                    if !behind.mark_read.contains(&chat.id) {
+                        behind.mark_read.push(chat.id.clone());
                     }
-                } else {
-                    self.chats.reconcile_unread(&mut chat);
                 }
                 self.chats.upsert(chat);
             }
@@ -915,6 +932,15 @@ impl Session {
             Push::UpdateChanged(update) => {
                 self.desktop_update_error = None;
                 self.desktop_update = Some(update);
+            }
+            Push::ProjectsChanged => {
+                behind.projects = true;
+            }
+            Push::SettingsChanged(settings) => {
+                self.agents.default_agent = Some(settings.default_agent);
+                self.agents.default_models = settings.default_models;
+                self.agents.show_thoughts = settings.show_thoughts;
+                self.projects.sort = settings.project_sort;
             }
         }
     }

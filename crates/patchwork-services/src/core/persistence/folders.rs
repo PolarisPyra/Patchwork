@@ -53,7 +53,7 @@ impl Store {
     }
 
     /// Removes a folder. Its tasks move to the project's top level.
-    pub(crate) fn delete_folder(&self, id: &str) -> Result<(), Error> {
+    pub(crate) fn delete_folder(&self, id: &str) -> Result<Vec<String>, Error> {
         let mut db = self.writer();
         let tx = db.transaction().map_err(err)?;
         // Back to the default order at the top level: newest first, as for a new task.
@@ -67,13 +67,15 @@ impl Store {
         tx.commit().map_err(err)?;
         let mut inner = self.lock();
         inner.folders.retain(|f| f.id != id);
+        let mut moved = Vec::new();
         for t in &mut inner.chats {
             if t.folder_id.as_deref() == Some(id) {
                 t.folder_id = None;
                 t.position = -(t.created_at as i64);
+                moved.push(t.id.clone());
             }
         }
-        Ok(())
+        Ok(moved)
     }
 
     /// Puts `ids` in `folder_id` (None: the top level) in that order. The ids are the
@@ -84,7 +86,11 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error when the database cannot save the new order.
-    pub fn reorder_chats(&self, ids: &[String], folder_id: Option<&str>) -> Result<(), Error> {
+    pub fn reorder_chats(
+        &self,
+        ids: &[String],
+        folder_id: Option<&str>,
+    ) -> Result<Vec<String>, Error> {
         let mut db = self.writer();
         // Listed elsewhere in the sidebar, so not among the rows that were dragged.
         let held = |t: &Chat| t.archived_at.is_some() || t.pinned || t.favorite;
@@ -134,6 +140,6 @@ impl Store {
                 t.folder_id = folder_id.map(String::from);
             }
         }
-        Ok(())
+        Ok(ids)
     }
 }

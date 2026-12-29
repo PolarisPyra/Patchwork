@@ -41,7 +41,6 @@ impl Session {
             if !already_open {
                 session.messages.switch(was.as_deref(), Some(&chat_id));
             }
-            let was_local = session.chats.clear_local_unread(&chat_id);
             let was_unread = session
                 .chats
                 .list
@@ -52,7 +51,7 @@ impl Session {
             }
             (
                 !(had_kept && session.order.messages_at.contains_key(&chat_id)),
-                was_unread && !was_local,
+                was_unread,
             )
         });
         if was_unread {

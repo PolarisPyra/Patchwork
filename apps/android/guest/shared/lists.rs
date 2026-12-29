@@ -68,11 +68,11 @@ pub(crate) fn groups<'a>(
         out.chats.push(chat);
     }
     out.chats
-        .sort_by_key(|c| (!c.pinned, Reverse(c.updated_at)));
+        .sort_by_key(|c| (!c.pinned, c.position, Reverse(c.created_at)));
     for (_, group) in &mut listed {
         group
             .chats
-            .sort_by_key(|c| (!c.pinned, Reverse(c.updated_at)));
+            .sort_by_key(|c| (!c.pinned, c.position, Reverse(c.created_at)));
     }
     listed.sort_by(|(ia, a), (ib, b)| {
         b.pinned

@@ -12,7 +12,7 @@ use base64::prelude::BASE64_STANDARD;
 use patchwork_protocol::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate,
     DesktopUpdateState, ModelInfo, ProjectFolderInfo, ProjectInfo, ProjectParams, ServerInfo,
-    Settings, UpdateProjectParams,
+    Settings, UpdateProjectParams, UpdateSettingsParams,
 };
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
@@ -22,7 +22,7 @@ use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetHandoff, GetKeptHandoff,
     GetServerInfo, GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals,
     ListChats, ListMessages, ListModels, ListProjects, RemoveProject, SendTurn, SetDefaultEffort,
-    SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat, UpdateProject,
+    SetDefaultModel, SetSettings, SteerTurn, StopTurn, UnqueueTurn, UpdateChat, UpdateProject,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -274,22 +274,13 @@ impl Core {
                 });
                 Ok(PendingApprovals { version, items })
             }),
-            GetSettings::NAME => answer::<GetSettings>(params, |_| {
-                Ok(Settings {
-                    default_agent: agent_id(core.store().settings().default_agent()),
-                    default_access_mode: AccessMode::default(),
-                    show_thoughts: core.store().settings().show_thoughts,
-                    terminal_shell: None,
-                    terminal_font_size: 12,
-                    default_models: core
-                        .store()
-                        .settings()
-                        .tokens
-                        .default_models
-                        .iter()
-                        .map(|(kind, model)| (agent_id(*kind), model.clone()))
-                        .collect(),
-                })
+            GetSettings::NAME => answer::<GetSettings>(params, |_| Ok(client_settings(core))),
+            SetSettings::NAME => answer::<SetSettings>(params, |p: UpdateSettingsParams| {
+                if let Some(project_sort) = p.project_sort {
+                    core.update_settings(|s| s.project_sort = project_sort)?;
+                    core.reload_window_settings();
+                }
+                Ok(())
             }),
             ListAgents::NAME => answer::<ListAgents>(params, |_| {
                 Ok(core
@@ -365,6 +356,24 @@ impl Core {
             }),
             _ => Err(format!("{method} is not available in this version of Patchwork").into()),
         }
+    }
+}
+
+pub(super) fn client_settings(core: &Core) -> Settings {
+    let settings = core.store().settings();
+    Settings {
+        default_agent: agent_id(settings.default_agent()),
+        default_access_mode: AccessMode::default(),
+        show_thoughts: settings.show_thoughts,
+        terminal_shell: None,
+        terminal_font_size: 12,
+        default_models: settings
+            .tokens
+            .default_models
+            .iter()
+            .map(|(kind, model)| (agent_id(*kind), model.clone()))
+            .collect(),
+        project_sort: settings.project_sort,
     }
 }
 

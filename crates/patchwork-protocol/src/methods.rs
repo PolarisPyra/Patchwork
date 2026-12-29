@@ -6,7 +6,7 @@
 use crate::{Method, NoParams};
 use crate::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate, ModelInfo,
-    ProjectInfo, ProjectParams, ServerInfo, Settings, UpdateProjectParams,
+    ProjectInfo, ProjectParams, ServerInfo, Settings, UpdateProjectParams, UpdateSettingsParams,
 };
 use crate::chats::{ArchiveParams, Chat, ChatParams, Handoff, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
@@ -166,6 +166,7 @@ method!(
     NoParams,
     Settings
 );
+method!(SetSettings, "settings.set", UpdateSettingsParams, ());
 method!(
     /// `agents.list`: the agents the user turned on.
     ListAgents,
