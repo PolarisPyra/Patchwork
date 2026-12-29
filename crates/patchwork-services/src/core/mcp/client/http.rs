@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{announce, Answer, CALL_TIMEOUT, Notices, PROTOCOL};
 
@@ -17,13 +17,10 @@ use super::{announce, Answer, CALL_TIMEOUT, Notices, PROTOCOL};
 pub(super) struct HttpServer {
     url: Arc<str>,
     headers: Arc<BTreeMap<String, String>>,
-    /// The server's name, for the token Patchwork signed in to it with; `None` for a server
-    /// that is only probed.
     oauth: Option<Arc<str>>,
     session: Arc<Mutex<Option<String>>>,
+    protocol: Arc<Mutex<String>>,
     http: ureq::Agent,
-    /// Cleared when the server cannot be reached or has dropped the session, so the next
-    /// call connects again.
     pub(super) alive: Arc<AtomicBool>,
     notices: Notices,
 }
@@ -36,7 +33,6 @@ impl HttpServer {
         notices: Notices,
     ) -> Self {
         let http = ureq::Agent::config_builder()
-            // Generous for a remote server; a slower connect means it is unreachable.
             .timeout_connect(Some(Duration::from_secs(30)))
             .timeout_global(Some(CALL_TIMEOUT))
             .http_status_as_error(false)
@@ -47,34 +43,54 @@ impl HttpServer {
             headers: Arc::new(headers.clone()),
             oauth: oauth.map(Into::into),
             session: Arc::default(),
+            protocol: Arc::new(Mutex::new(PROTOCOL.to_string())),
             http,
             alive: Arc::new(AtomicBool::new(true)),
             notices,
         }
     }
 
+    pub(super) fn set_protocol(&self, version: &str) {
+        *self.protocol.locked() = version.to_string();
+    }
+
     pub(super) fn post(&self, message: &Value) -> Result<ureq::http::Response<ureq::Body>, Error> {
+        self.post_with_bearer(message, None).map(|(r, _)| r)
+    }
+
+    fn post_with_bearer(
+        &self,
+        message: &Value,
+        override_bearer: Option<&str>,
+    ) -> Result<(ureq::http::Response<ureq::Body>, Option<String>), Error> {
+        let protocol = self.protocol.locked().clone();
         let mut request = self
             .http
             .post(&*self.url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", PROTOCOL);
+            .header("MCP-Protocol-Version", protocol);
         if let Some(session) = self.session.locked().as_deref() {
             request = request.header("Mcp-Session-Id", session);
         }
         for (name, value) in self.headers.iter() {
             request = request.header(name, value);
         }
-        // A header the user set wins over the sign-in.
-        if let Some(name) = self.oauth.as_deref()
-            && !self
-                .headers
-                .keys()
-                .any(|k| k.eq_ignore_ascii_case("authorization"))
-            && let Some(bearer) = super::oauth::bearer(name, &self.url)
+        let mut used_bearer = None;
+        if !self
+            .headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("authorization"))
         {
-            request = request.header("Authorization", bearer);
+            let bearer = override_bearer.map(String::from).or_else(|| {
+                self.oauth
+                    .as_deref()
+                    .and_then(|name| super::oauth::bearer(name, &self.url))
+            });
+            if let Some(bearer) = bearer {
+                request = request.header("Authorization", &bearer);
+                used_bearer = Some(bearer);
+            }
         }
         let response = request.send(message.to_string()).map_err(|e| {
             self.alive.store(false, Ordering::Relaxed);
@@ -87,10 +103,9 @@ impl HttpServer {
         {
             *self.session.locked() = Some(session.into());
         }
-        Ok(response)
+        Ok((response, used_bearer))
     }
 
-    /// Sends a request on its own thread, so the caller can stop waiting for it.
     pub(super) fn send_request(&self, id: u64, message: Value) -> Answer {
         let (tx, rx) = mpsc::channel();
         let server = self.clone();
@@ -100,11 +115,21 @@ impl HttpServer {
         rx
     }
 
-    /// Sends a request; the answer comes as JSON, or as the matching event of an SSE stream.
     fn request(&self, id: u64, message: &Value) -> Result<Value, Error> {
-        let mut response = self.post(message)?;
+        let (mut response, used_bearer) = self.post_with_bearer(message, None)?;
+        if response.status().as_u16() == 401
+            && let Some(name) = self.oauth.as_deref()
+            && !self
+                .headers
+                .keys()
+                .any(|k| k.eq_ignore_ascii_case("authorization"))
+            && let Some(fresh) =
+                super::oauth::refresh_bearer(name, &self.url, used_bearer.as_deref())
+        {
+            let (retried, _) = self.post_with_bearer(message, Some(&fresh))?;
+            response = retried;
+        }
         let status = response.status().as_u16();
-        // A server answers 404 to a session it has ended; a new one starts on the next call.
         if status == 404 && self.session.locked().is_some() {
             self.alive.store(false, Ordering::Relaxed);
             return Err("The MCP server ended its session".into());
@@ -126,7 +151,7 @@ impl HttpServer {
             .headers()
             .get("content-type")
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|t| t.starts_with("text/event-stream"));
+            .is_some_and(|t| t.to_ascii_lowercase().starts_with("text/event-stream"));
         let mut body = response.into_body().into_reader();
         if !sse {
             let mut text = String::new();
@@ -134,21 +159,46 @@ impl HttpServer {
             return serde_json::from_str(&text)
                 .map_err(|e| format!("The MCP server sent bad JSON: {e}").into());
         }
+        let handle_event = |raw: String| -> Option<Value> {
+            let v = serde_json::from_str::<Value>(&raw).ok()?;
+            match (v.get("id").filter(|id| !id.is_null()), v.get("method")) {
+                (Some(req_id), Some(method)) => {
+                    let reply = if method == "ping" {
+                        json!({"jsonrpc": "2.0", "id": req_id, "result": {}})
+                    } else {
+                        json!({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Not supported"}})
+                    };
+                    let _ = self.post(&reply);
+                    None
+                }
+                (Some(resp_id), None) if resp_id.as_u64() == Some(id) => Some(v),
+                (None, Some(_)) => {
+                    announce(&self.notices, &v);
+                    None
+                }
+                _ => None,
+            }
+        };
         let mut data = String::new();
         for line in BufReader::new(body).lines() {
             let line = line.map_err(|e| format!("The MCP server's reply broke off: {e}"))?;
             if let Some(chunk) = line.strip_prefix("data:") {
-                data.push_str(chunk.trim_start());
+                let chunk = chunk.strip_prefix(' ').unwrap_or(chunk);
+                if !data.is_empty() {
+                    data.push('\n');
+                }
+                data.push_str(chunk);
             } else if line.is_empty()
                 && !data.is_empty()
-                && let Ok(v) = serde_json::from_str::<Value>(&std::mem::take(&mut data))
+                && let Some(answer) = handle_event(std::mem::take(&mut data))
             {
-                match (v.get("id"), v.get("method")) {
-                    (Some(_), None) if v["id"].as_u64() == Some(id) => return Ok(v),
-                    (None, Some(_)) => announce(&self.notices, &v),
-                    _ => {}
-                }
+                return Ok(answer);
             }
+        }
+        if !data.is_empty()
+            && let Some(answer) = handle_event(data)
+        {
+            return Ok(answer);
         }
         Err("The MCP server ended its reply without an answer".into())
     }

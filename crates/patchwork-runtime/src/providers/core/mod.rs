@@ -62,8 +62,8 @@ pub use patchwork_domain::provider::{
 };
 #[doc(inline)]
 pub use locate::{
-    agent_shell_for_choice, command_at, find_binary, located, located_or, set_agent_paths,
-    user_command,
+    agent_shell_for_choice, command_at, find_binary, launch_command, located, located_or,
+    set_agent_paths, user_command,
 };
 #[doc(inline)]
 pub use probe::{PROBE_TIMEOUT, Probe, probe_at, probe_command, stop, version_in, version_output};

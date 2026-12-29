@@ -5,13 +5,13 @@ pub mod naming;
 
 #[doc(inline)]
 pub use bridge::{
-    HEADERS_ARG, LAUNCH_ARG, OWN_SERVER, PROXY_ARG, cancel_sign_in, clis, overrides, register,
-    run_headers, run_launch, run_proxy, sign_in, sign_out, verified_app_view,
+    HEADERS_ARG, LAUNCH_ARG, OWN_SERVER, PROXY_ARG, app_view_url, cancel_sign_in, clis, overrides,
+    register, run_headers, run_launch, run_proxy, sign_in, sign_out, verified_app_view,
 };
 #[doc(inline)]
 pub use client::{
     McpServer, ServerView, ToolInfo, TurnTool, all_turn_tools, call, counts, dir, identity, init,
-    list, oauth, probe, remove, restart, same_server, save, shared_servers, tool_budget,
+    list, oauth, probe, remove, restart, same_server, save, shared_servers, shutdown, tool_budget,
     turn_tools,
 };
 #[doc(inline)]

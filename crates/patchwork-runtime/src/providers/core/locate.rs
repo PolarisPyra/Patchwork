@@ -78,7 +78,21 @@ fn fallback_dirs() -> Vec<PathBuf> {
     }
     if let Ok(entries) = std::fs::read_dir(home.join(".nvm").join("versions").join("node")) {
         let mut nvm: Vec<PathBuf> = entries.flatten().map(|e| e.path().join("bin")).collect();
-        nvm.sort();
+        nvm.sort_by(|a, b| {
+            let ver = |p: &Path| {
+                p.parent()
+                    .and_then(|v| v.file_name())
+                    .and_then(|n| n.to_str())
+                    .map(|s| {
+                        s.trim_start_matches('v')
+                            .split('.')
+                            .filter_map(|part| part.parse::<u64>().ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            };
+            ver(b).cmp(&ver(a))
+        });
         dirs.extend(nvm);
     }
     dirs
@@ -196,13 +210,64 @@ fn cmd_shim_target(text: &str) -> Option<&str> {
         .rfind(|rest| !rest.eq_ignore_ascii_case("node.exe"))
 }
 
-/// A command the user configured, such as an MCP server, run with the user's shell PATH.
 #[must_use]
 pub fn user_command(program: &str) -> Command {
     let bin = find_binary(program).unwrap_or_else(|| PathBuf::from(program));
     let mut cmd = program_command(&bin);
-    if let Some(path) = crate::platform::search_path() {
-        cmd.env("PATH", path);
+    for (key, value) in crate::platform::login_env().iter() {
+        if key != "PATH" {
+            cmd.env(key, value);
+        }
+    }
+    let mut paths = Vec::new();
+    if let Some(dir) = bin.parent().filter(|d| !d.as_os_str().is_empty()) {
+        paths.push(dir.to_path_buf());
+    }
+    if let Some(search) = crate::platform::search_path() {
+        for dir in std::env::split_paths(&search) {
+            if !paths.contains(&dir) {
+                paths.push(dir);
+            }
+        }
+    }
+    if !paths.is_empty()
+        && let Ok(joined) = std::env::join_paths(paths)
+    {
+        cmd.env("PATH", joined);
+    }
+    cmd
+}
+
+#[must_use]
+pub fn launch_command(program: &str) -> Command {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let caller_path = std::env::var_os("PATH");
+    let bin = crate::platform::processes::programs::find_in(program, caller_path.clone(), &cwd)
+        .or_else(|| find_binary(program))
+        .unwrap_or_else(|| PathBuf::from(program));
+    let mut cmd = program_command(&bin);
+    let mut paths = Vec::new();
+    if let Some(dir) = bin.parent().filter(|d| !d.as_os_str().is_empty()) {
+        paths.push(dir.to_path_buf());
+    }
+    if let Some(caller) = caller_path {
+        for dir in std::env::split_paths(&caller) {
+            if !paths.contains(&dir) {
+                paths.push(dir);
+            }
+        }
+    }
+    if let Some(search) = crate::platform::search_path() {
+        for dir in std::env::split_paths(&search) {
+            if !paths.contains(&dir) {
+                paths.push(dir);
+            }
+        }
+    }
+    if !paths.is_empty()
+        && let Ok(joined) = std::env::join_paths(paths)
+    {
+        cmd.env("PATH", joined);
     }
     cmd
 }

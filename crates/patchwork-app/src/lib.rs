@@ -534,6 +534,7 @@ fn mount_workspace(
                         });
                         s.spawn(|| quitting.stop_agents());
                         s.spawn(|| quitting.terminals.kill_all());
+                        s.spawn(patchwork_services::core::mcp::shutdown);
                         s.spawn(patchwork_services::platform::ssh::close_all);
                     });
                     let _ = done_tx.send(());

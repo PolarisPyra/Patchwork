@@ -63,7 +63,7 @@ pub fn run_launch() -> i32 {
         eprintln!("{name} is a URL server; the CLI connects to it without Patchwork.");
         return 1;
     };
-    let mut cmd = crate::core::provider::user_command(command.trim());
+    let mut cmd = crate::core::provider::launch_command(command.trim());
     cmd.args(&server.args).envs(&server.env);
     #[cfg(unix)]
     {
@@ -72,8 +72,14 @@ pub fn run_launch() -> i32 {
         1
     }
     #[cfg(not(unix))]
-    match cmd.status() {
-        Ok(status) => status.code().unwrap_or(1),
+    match crate::platform::processes::tied::spawn(&mut cmd) {
+        Ok(mut child) => match child.wait() {
+            Ok(status) => status.code().unwrap_or(1),
+            Err(e) => {
+                eprintln!("Could not wait for {name} ({command}): {e}");
+                1
+            }
+        },
         Err(e) => {
             eprintln!("Could not start {name} ({command}): {e}");
             1

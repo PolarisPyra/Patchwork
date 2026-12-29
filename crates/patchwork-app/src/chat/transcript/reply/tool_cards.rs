@@ -73,14 +73,12 @@ pub(super) fn tool_card(
             t.danger,
         );
     }
+    let scheme = if t.is_dark() { "dark" } else { "light" };
     if (tool.name == "MCP" || tool.name.starts_with("mcp__"))
-        && let Some(page) = patchwork_domain::chats::app_view(output)
-            .and_then(patchwork_client::local::core::mcp::verified_app_view)
+        && let Some(url) = patchwork_domain::chats::app_view(output)
+            .and_then(|page| patchwork_client::local::core::mcp::app_view_url(page, scheme))
     {
         let key = format!("{}-card-{i}", m.id);
-        // The view follows Patchwork's scheme, not the browser's.
-        let scheme = if t.is_dark() { "dark" } else { "light" };
-        let url = format!("file://{}?theme={scheme}", page.display());
         let card = app_card(tool, output);
         let said = Some(card.body.clone()).filter(|s| !s.is_empty());
         return web_card(&key, &card, url, said, t, cx);
