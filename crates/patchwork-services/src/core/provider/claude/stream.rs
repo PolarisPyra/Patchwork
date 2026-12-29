@@ -38,13 +38,18 @@ pub(super) fn claude_tool_use(
     let id = block["id"].as_str().unwrap_or_default();
     let name = block["name"].as_str().unwrap_or("Tool");
     let input = &block["input"];
+    let subagent = subagent_of(input);
+    let expect_bg = parent.is_none()
+        && subagent.is_some()
+        && input["run_in_background"].as_bool() == Some(true)
+        && !id.is_empty();
     let mut started = tool_started(
         message_id,
         ToolStart {
             id,
             name,
             summary: summarize(input, root),
-            subagent: subagent_of(input),
+            subagent,
             parent,
         },
     );
@@ -53,6 +58,9 @@ pub(super) fn claude_tool_use(
     }
     say_at_start(&mut started, input);
     out.push(started);
+    if expect_bg {
+        out.push(Parsed::Task(TaskEvent::Expected { tool_id: id.into() }));
+    }
 
     let path_of = |key: &str| input[key].as_str().map(|p| relative(root, p));
     let touched = match name {
@@ -317,12 +325,19 @@ pub fn parse(v: &Value, root: &str, message_id: &str) -> Vec<Parsed> {
             }
         }
         Some("user") => {
-            out.extend(
-                blocks
-                    .iter()
-                    .filter(|b| b["type"] == "tool_result")
-                    .map(|block| tool_result(block, message_id)),
-            );
+            let async_launched = v["tool_use_result"]["isAsync"].as_bool() == Some(true)
+                || v["tool_use_result"]["status"].as_str() == Some("async_launched");
+            for block in blocks.iter().filter(|b| b["type"] == "tool_result") {
+                if async_launched
+                    && !block["is_error"].as_bool().unwrap_or(false)
+                    && let Some(id) = block["tool_use_id"].as_str().filter(|id| !id.is_empty())
+                {
+                    out.push(Parsed::Task(TaskEvent::AsyncReturned {
+                        tool_id: id.into(),
+                    }));
+                }
+                out.push(tool_result(block, message_id));
+            }
         }
         Some("result") => {
             let is_error = v["is_error"].as_bool().unwrap_or(false);

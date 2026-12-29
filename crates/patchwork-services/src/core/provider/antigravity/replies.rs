@@ -50,12 +50,10 @@ pub(super) fn handle_response(id: &Value, v: &Value, spec: &TurnSpec, out: &mut 
             }
             return;
         }
-        // A load may answer without the id, which is the one it was asked to load.
         let session_id = v["result"]["sessionId"]
             .as_str()
-            .or(spec
-                .session_id
-                .filter(|_| loaded && spec.agent.is_listed_acp()))
+            .filter(|id| !id.is_empty())
+            .or(spec.session_id.filter(|_| loaded))
             .filter(|id| !id.is_empty());
         if let Some(session_id) = session_id {
             out.push(Parsed::SessionId(session_id.into()));
@@ -84,6 +82,10 @@ pub(super) fn handle_response(id: &Value, v: &Value, spec: &TurnSpec, out: &mut 
         let config = &v["result"]["configOptions"];
         if config.is_array() {
             out.push(Parsed::AgentConfig(config.clone()));
+        } else if error_msg.is_none()
+            && let Some(req_id) = id.as_u64()
+        {
+            out.push(Parsed::ConfigApplied(req_id));
         }
         out.push(Parsed::SendNext);
         return;

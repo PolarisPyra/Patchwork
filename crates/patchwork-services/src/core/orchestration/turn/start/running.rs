@@ -1,15 +1,15 @@
 //! What a turn that is running holds, and what one is asked to send.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde_json::Value;
 
 use crate::core::orchestration::changes::attribution::SharedAttribution;
 use crate::core::permissions::Target;
-use crate::core::{provider, Error};
-use crate::core::provider::{antigravity, AgentKind, Parsed};
+use crate::core::{Core, Error, provider};
+use crate::core::provider::{AgentKind, Parsed, antigravity};
 use crate::core::chats::{AccessMode, Attachment};
 use crate::core::orchestration::turn::process::{AgentStdin, Interrupts, Stdin, write_to};
 use crate::core::orchestration::messages::queue::{FollowUp, Queue, Steers};
@@ -36,10 +36,12 @@ pub(in crate::core::orchestration) type Pending = Arc<Mutex<HashMap<String, Pend
 pub(in crate::core::orchestration) type NativeTurn = Arc<Mutex<Option<String>>>;
 
 pub(in crate::core::orchestration) struct RunningTurn {
+    pub(in crate::core::orchestration) core: Weak<Core>,
     pub(in crate::core::orchestration) pid: u32,
     pub(in crate::core::orchestration) cancelled: Arc<AtomicBool>,
     pub(in crate::core::orchestration) cancel_gen: Arc<AtomicU64>,
     pub(in crate::core::orchestration) active_message: Arc<Mutex<String>>,
+    pub(in crate::core::orchestration) live_session_id: Arc<Mutex<Option<String>>>,
     /// The interrupts Stop wrote to the agent, and whether it answered them.
     pub(in crate::core::orchestration) interrupts: Arc<Interrupts>,
     /// Set once the agent process has exited and been reaped.
@@ -86,25 +88,85 @@ pub(in crate::core::orchestration) struct RunningTurn {
     pub(in crate::core::orchestration) user_env: Vec<(String, String)>,
 }
 
-/// The model and effort the chat wants, and what the agent last said it runs with. Antigravity
-/// takes changes in its session at its next reply, without a new process.
 #[derive(Default)]
 pub(in crate::core::orchestration) struct LiveSettings {
     pub(in crate::core::orchestration) model: Option<String>,
     pub(in crate::core::orchestration) effort: Option<String>,
-    /// The agent's settings as it last reported them.
     pub(in crate::core::orchestration) reported: Value,
-    /// Lines waiting to be sent, each once the agent answers the one before.
     pub(in crate::core::orchestration) chain: VecDeque<Parsed>,
+    pub(in crate::core::orchestration) pending_sets: HashMap<u64, (String, String)>,
 }
 
-/// One turn's live settings, shared by the turn and the runner.
 pub(in crate::core::orchestration) type Settings = Arc<Mutex<LiveSettings>>;
 
 impl LiveSettings {
-    /// The line that starts the agent's next reply with `prompt`. For Antigravity that is the
-    /// first request bringing its session to the chat's settings, with the rest and then the
-    /// prompt waiting in `chain`.
+    pub(in crate::core::orchestration) fn record_config_line(&mut self, line: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let Some(id) = v["id"].as_u64() else {
+            return;
+        };
+        let entry = match v["method"].as_str() {
+            Some("session/set_mode") => v["params"]["modeId"]
+                .as_str()
+                .map(|val| ("mode".to_string(), val.to_string())),
+            Some("session/set_model") => v["params"]["modelId"]
+                .as_str()
+                .map(|val| ("model".to_string(), val.to_string())),
+            Some("session/set_config_option") => v["params"]["configId"]
+                .as_str()
+                .zip(v["params"]["value"].as_str())
+                .map(|(k, val)| (k.to_string(), val.to_string())),
+            _ => None,
+        };
+        if let Some(entry) = entry {
+            self.pending_sets.insert(id, entry);
+        }
+    }
+
+    pub(in crate::core::orchestration) fn apply_config_update(&mut self, config: Value) {
+        let Some(mut incoming) = config.as_array().cloned() else {
+            self.reported = config;
+            return;
+        };
+        if let Some(prev) = self.reported.as_array() {
+            for old in prev {
+                if old[crate::providers::acp::LEGACY] != true {
+                    continue;
+                }
+                let old_id = old["id"].as_str();
+                let old_cat = old["category"].as_str();
+                let replaced = incoming.iter().any(|opt| {
+                    (old_id.is_some() && opt["id"].as_str() == old_id)
+                        || (old_cat.is_some() && opt["category"].as_str() == old_cat)
+                });
+                if !replaced {
+                    incoming.push(old.clone());
+                }
+            }
+        }
+        self.reported = Value::Array(incoming);
+    }
+
+    pub(in crate::core::orchestration) fn apply_pending_set(&mut self, id: u64) -> bool {
+        let Some((key, value)) = self.pending_sets.remove(&id) else {
+            return false;
+        };
+        let is_model = key == "model";
+        if let Some(options) = self.reported.as_array_mut()
+            && let Some(opt) = options.iter_mut().find(|opt| {
+                opt["id"].as_str() == Some(key.as_str())
+                    || opt["category"].as_str() == Some(key.as_str())
+                    || (key == "thought_level"
+                        && matches!(opt["id"].as_str(), Some("reasoning_effort" | "effort")))
+            })
+        {
+            opt["currentValue"] = Value::String(value);
+        }
+        is_model
+    }
+
     pub(in crate::core::orchestration) fn first_line(
         &mut self,
         agent: AgentKind,
@@ -121,7 +183,11 @@ impl LiveSettings {
             effort: self.effort.as_deref(),
             mode,
         };
-        let mut lines = antigravity::configure(session_id, wanted, &self.reported).into_iter();
+        let config_lines = antigravity::configure(session_id, wanted, &self.reported);
+        for line in &config_lines {
+            self.record_config_line(line);
+        }
+        let mut lines = config_lines.into_iter();
         let Some(first) = lines.next() else {
             return prompt;
         };
@@ -131,8 +197,45 @@ impl LiveSettings {
 }
 
 impl RunningTurn {
-    /// Resumes the idle agent with `follow_up`, which joins the steers waiting for its reply.
-    /// Gives `follow_up` back when the turn is stale or the line could not be written.
+    pub(in crate::core::orchestration) fn resolved_session_id(
+        &self,
+        fallback: Option<&str>,
+    ) -> Option<String> {
+        self.live_session_id
+            .locked()
+            .clone()
+            .or_else(|| fallback.map(str::to_owned))
+    }
+
+    pub(in crate::core::orchestration) fn cancel_acp_pending(
+        &self,
+        stdin: &mut Option<AgentStdin>,
+    ) -> Vec<(String, String)> {
+        if !self.agent.speaks_acp() {
+            return Vec::new();
+        }
+        let drained: Vec<(String, String, Value)> = {
+            let mut pending = self.pending.locked();
+            let keys: Vec<String> = pending
+                .iter()
+                .filter(|(_, p)| p.reply.get("hook").is_none())
+                .map(|(id, _)| id.clone())
+                .collect();
+            keys.into_iter()
+                .filter_map(|id| pending.remove(&id).map(|p| (id, p.message_id, p.reply)))
+                .collect()
+        };
+        let empty = HashMap::new();
+        let mut expired = Vec::with_capacity(drained.len());
+        for (approval_id, message_id, mut reply) in drained {
+            reply["cancel"] = Value::Bool(true);
+            let cancel_line = provider::approval_reply(self.agent, &reply, false, &empty);
+            write_to(stdin, &cancel_line);
+            expired.push((approval_id, message_id));
+        }
+        expired
+    }
+
     pub(in crate::core::orchestration) fn resume_idle(
         &self,
         follow_up: FollowUp,
@@ -140,12 +243,27 @@ impl RunningTurn {
         turn_id: Option<&str>,
         stdin: &mut Option<AgentStdin>,
     ) -> Result<(), Box<FollowUp>> {
+        let resolved = self.resolved_session_id(session_id);
+        let session_id = resolved.as_deref();
         let prompt = provider::Prompt {
             text: &follow_up.text,
             attachments: &follow_up.attachments,
             images: &follow_up.images,
         };
         let line = provider::resume_input(self.agent, prompt, session_id, turn_id).map(|line| {
+            let line = if self.agent.speaks_acp()
+                && let Some(at) = crate::core::system::ssh::split(&self.root)
+            {
+                match crate::core::system::ssh::mirrored(at.host, &line) {
+                    Ok(mirrored) => mirrored,
+                    Err(error) => {
+                        log::warn!(error:% = error; "failed to mirror SSH attachments for ACP resume: {{error}}");
+                        line
+                    }
+                }
+            } else {
+                line
+            };
             let mode = *self.mode.locked();
             self.settings
                 .locked()

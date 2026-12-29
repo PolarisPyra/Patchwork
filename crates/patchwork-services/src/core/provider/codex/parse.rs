@@ -40,7 +40,10 @@ pub(super) fn codex_item(
 ) {
     let root = spec.root;
     let id = item["id"].as_str().unwrap_or_default();
-    let failed = matches!(item["status"].as_str(), Some("failed" | "declined"));
+    let failed = matches!(
+        item["status"].as_str(),
+        Some("failed" | "declined" | "cancelled" | "interrupted")
+    );
     match item["type"].as_str() {
         // A subagent starting or ending. Its own frames come under its chat, `agentThreadId`,
         // which is also the id of the call that shows it. Its path ends in the name the model
@@ -60,7 +63,11 @@ pub(super) fn codex_item(
                     ));
                 }
                 Some("completed") if completed => {
-                    out.push(tool_finished(message_id, chat, false, ""));
+                    let output = item["error"]
+                        .as_str()
+                        .or_else(|| item["summary"].as_str())
+                        .unwrap_or_default();
+                    out.push(tool_finished(message_id, chat, failed, output));
                 }
                 _ => {}
             }

@@ -31,26 +31,99 @@ const PROFILES: [&str; 3] = ["antigravity-cli", "antigravity-acp", "antigravity"
 /// Where a conversation's transcript is, under its folder.
 const TRANSCRIPT: &str = ".system_generated/logs/transcript.jsonl";
 
-/// The transcripts of the sub agents a finished `invoke_subagent` call's `output` names.
+fn file_uri_path(uri: &str) -> Option<PathBuf> {
+    url::Url::parse(uri).ok()?.to_file_path().ok()
+}
+
+fn candidate_paths(id: &str, uri: Option<&str>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(path) = uri.and_then(file_uri_path) {
+        paths.push(path);
+    }
+    if let Some(home) = home() {
+        for profile in PROFILES {
+            let path = home.join(profile).join("brain").join(id).join(TRANSCRIPT);
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+fn collect_value_transcripts(value: &Value, out: &mut Vec<(String, Option<String>)>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(id) = map.get("conversationId").and_then(Value::as_str)
+                && is_conversation_id(id)
+            {
+                let uri = map
+                    .get("logAbsoluteUri")
+                    .and_then(Value::as_str)
+                    .map(String::from);
+                out.push((id.to_owned(), uri));
+            }
+            for child in map.values() {
+                if child.is_object() || child.is_array() {
+                    collect_value_transcripts(child, out);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_value_transcripts(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn extract_str_field<'a>(slice: &'a str, key: &str) -> Option<&'a str> {
+    let at = slice.find(key)?;
+    let rest = slice[at + key.len()..].trim_start().strip_prefix('"')?;
+    Some(&rest[..rest.find('"')?])
+}
+
 #[must_use]
 pub fn child_transcripts(output: &str) -> Vec<Transcript> {
-    const KEY: &str = "\"conversationId\":";
-    let Some(home) = home() else {
-        return Vec::new();
-    };
-    output
-        .match_indices(KEY)
-        .filter_map(|(at, _)| {
-            let rest = output[at + KEY.len()..].trim_start().strip_prefix('"')?;
-            let id = &rest[..rest.find('"')?];
+    let mut entries = Vec::new();
+    if let Ok(parsed) = serde_json::from_str::<Value>(output) {
+        collect_value_transcripts(&parsed, &mut entries);
+    }
+    if entries.is_empty() {
+        const KEY: &str = "\"conversationId\":";
+        const URI_KEY: &str = "\"logAbsoluteUri\":";
+        for (at, _) in output.match_indices(KEY) {
+            let Some(rest) = output[at + KEY.len()..].trim_start().strip_prefix('"') else {
+                continue;
+            };
+            let Some(end) = rest.find('"') else {
+                continue;
+            };
+            let id = &rest[..end];
             if !is_conversation_id(id) {
-                return None;
+                continue;
             }
-            PROFILES
-                .iter()
-                .map(|profile| home.join(profile).join("brain").join(id).join(TRANSCRIPT))
-                .find(|path| path.is_file())
-                .map(|path| Transcript::new(id, path, Ends::Answered))
+            let tail = &rest[end + 1..];
+            let window = tail.find(KEY).map_or(tail, |next| &tail[..next]);
+            let uri = extract_str_field(window, URI_KEY).map(String::from);
+            entries.push((id.to_owned(), uri));
+        }
+    }
+    let mut seen = Vec::new();
+    entries
+        .into_iter()
+        .filter(|(id, _)| {
+            if seen.contains(id) {
+                false
+            } else {
+                seen.push(id.clone());
+                true
+            }
+        })
+        .filter_map(|(id, uri)| {
+            let candidates = candidate_paths(&id, uri.as_deref());
+            (!candidates.is_empty()).then(|| Transcript::new(&id, candidates, Ends::Answered))
         })
         .take(MAX_CHILDREN)
         .collect()
@@ -83,72 +156,109 @@ enum Ends {
     Killed(Arc<AtomicBool>),
 }
 
-/// One sub agent's or swarm worker's transcript, read as it grows.
 #[derive(Debug)]
 pub struct Transcript {
     id: String,
-    path: PathBuf,
+    path: Option<PathBuf>,
+    candidates: Vec<PathBuf>,
     ends: Ends,
+    killed: Arc<AtomicBool>,
     offset: u64,
-    /// The end of the last read, up to a line not yet complete.
     partial: Vec<u8>,
-    /// Calls it started whose results have not been written yet, oldest first.
     open: VecDeque<String>,
-    /// Its last step was an answer that called nothing, so it has stopped.
     answered: bool,
-    /// Its newest step ends a turn: an answer, or the `swarm_wait` of a batch whose own result
-    /// is `DONE`. agy's board reads the same, so this is its `turnEnded`.
     ended: bool,
-    /// The `swarm_wait` among the calls of the reply in flight (its index), and the results of
-    /// that batch read so far.
+    failed: bool,
+    final_output: Option<String>,
     waiting: Option<(usize, usize)>,
 }
 
 impl Transcript {
-    fn new(id: &str, path: PathBuf, ends: Ends) -> Self {
+    fn new(id: &str, candidates: Vec<PathBuf>, ends: Ends) -> Self {
+        let path = candidates.iter().find(|p| p.is_file()).cloned();
+        let killed = match &ends {
+            Ends::Killed(flag) => Arc::clone(flag),
+            Ends::Answered => Arc::new(AtomicBool::new(false)),
+        };
         Self {
             id: id.into(),
             path,
+            candidates,
             ends,
+            killed,
             offset: 0,
             partial: Vec::new(),
             open: VecDeque::new(),
             answered: false,
             ended: false,
+            failed: false,
+            final_output: None,
             waiting: None,
         }
     }
 
-    /// A swarm worker's transcript, followed until `killed` is set.
     pub(super) fn worker(id: &str, killed: Arc<AtomicBool>) -> Option<Self> {
-        Some(Self::new(id, transcript_path(id)?, Ends::Killed(killed)))
+        Some(Self::new(
+            id,
+            vec![transcript_path(id)?],
+            Ends::Killed(killed),
+        ))
     }
 
-    /// Whether it has nothing more to follow.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    #[must_use]
+    pub fn kill_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.killed)
+    }
+
+    #[must_use]
+    pub fn is_killed(&self) -> bool {
+        self.killed.load(Ordering::SeqCst)
+    }
+
+    #[must_use]
+    pub fn has_failed(&self) -> bool {
+        self.failed
+    }
+
+    #[must_use]
+    pub fn final_output(&self) -> Option<&str> {
+        self.final_output.as_deref()
+    }
+
     #[must_use]
     pub fn is_done(&self) -> bool {
+        if self.killed.load(Ordering::SeqCst) {
+            return true;
+        }
         match &self.ends {
-            Ends::Answered => self.answered && self.open.is_empty(),
+            Ends::Answered => (self.answered || self.failed) && self.open.is_empty(),
             Ends::Killed(killed) => killed.load(Ordering::SeqCst),
         }
     }
 
-    /// Whether going quiet for a long time means it has stopped. A parked worker is quiet too.
     #[must_use]
     pub fn ends_when_quiet(&self) -> bool {
         matches!(self.ends, Ends::Answered)
     }
 
-    /// Whether its newest step ends a turn, so it stopped by itself rather than being cut off
-    /// partway through one.
     #[must_use]
     pub fn has_ended(&self) -> bool {
         self.ended
     }
 
-    /// The events for the steps written since the last read, under `message_id`.
     pub fn read_new(&mut self, message_id: &str, root: &str) -> Vec<ChatEvent> {
-        let Ok(mut file) = File::open(&self.path) else {
+        if self.path.is_none() {
+            self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
+        }
+        let Some(path) = self.path.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(mut file) = File::open(path) else {
             return Vec::new();
         };
         if file.seek(SeekFrom::Start(self.offset)).is_err() {
@@ -178,6 +288,7 @@ impl Transcript {
         match step["type"].as_str() {
             Some("PLANNER_RESPONSE") => {
                 if let Some(text) = step["content"].as_str().filter(|t| !t.trim().is_empty()) {
+                    self.final_output = Some(text.to_owned());
                     parsed.push(text_delta(message_id, text));
                 }
                 let calls = step["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
@@ -195,8 +306,6 @@ impl Transcript {
                 }
                 self.answered = calls.is_empty();
                 self.ended = self.answered;
-                // A batch's results follow in call order, so the wait's own result is the one at
-                // its index; the turn ends only once that one is DONE.
                 self.waiting = calls
                     .iter()
                     .position(|call| call["name"] == "swarm_wait")
@@ -218,7 +327,20 @@ impl Transcript {
                     }
                 }
             }
-            // Its instructions, which its chat opens with, and messages sent to it.
+            Some("ERROR_MESSAGE") => {
+                let text = step["error"]
+                    .as_str()
+                    .or_else(|| step["message"].as_str())
+                    .or_else(|| step["content"].as_str())
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or("The subagent encountered an error.");
+                self.failed = true;
+                self.answered = true;
+                self.ended = true;
+                self.open.clear();
+                self.final_output = Some(text.to_owned());
+            }
             _ => {}
         }
         events.extend(parsed.into_iter().filter_map(|p| match p {

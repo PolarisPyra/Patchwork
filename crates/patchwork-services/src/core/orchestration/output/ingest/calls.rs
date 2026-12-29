@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::read::Reading;
-use crate::core::chats::ToolCall;
+use crate::core::chats::{BackgroundTask, TaskStatus, ToolCall};
 use crate::core::events::ChatEvent;
 use crate::core::orchestration::tasks::delegate::mark_call;
 use crate::core::orchestration::tasks::subagents::{finish_child, follow_agy_children, open_child};
@@ -53,6 +53,12 @@ impl Reading {
             self.turn.stream_text(event, &mut self.unsaved);
             return;
         }
+        let started_id = match &event {
+            ChatEvent::ToolStarted {
+                tool, message_id, ..
+            } => Some((tool.id.clone(), message_id.clone())),
+            _ => None,
+        };
         let finished = match &event {
             ChatEvent::ToolFinished {
                 tool_id, is_error, ..
@@ -60,6 +66,17 @@ impl Reading {
             _ => None,
         };
         self.publish_event(event);
+        if let Some((tool_id, message_id)) = started_id
+            && let Some((is_error, output)) = self.early_finished.remove(&tool_id)
+        {
+            self.event(ChatEvent::ToolFinished {
+                message_id,
+                tool_id,
+                is_error,
+                output,
+            });
+            return;
+        }
         if let Some((tool_id, failed)) = finished {
             for event in self.background.finish_unreported(&tool_id, failed) {
                 self.publish_event(event);
@@ -79,7 +96,7 @@ impl Reading {
         // is working again.
         let worker = tool.id.starts_with(SWARM_TASK_PREFIX);
         let shown = (self.caps.restates_calls && tool.subagent.is_none())
-            .then(|| (tool.name.clone(), tool.summary.clone()));
+            .then(|| (tool.name.clone(), tool.summary.clone(), tool.lines));
         if let Some(owner) = self.tool_owner.get(&tool.id) {
             let shown = shown.filter(|shown| self.tool_shown.get(&tool.id) != Some(shown));
             if !worker && shown.is_none() {
@@ -109,18 +126,16 @@ impl Reading {
             && let Some(child) = open_child(&self.turn, tool)
         {
             tool.child_chat_id = Some(child.chat_id.clone());
-            // A swarm worker's chat follows its transcript from the start.
             if let Some(transcript) = self.reader.transcript(&tool.id) {
-                follow_agy_children(&self.turn, child, vec![transcript]);
+                follow_agy_children(&self.turn, child, vec![transcript], None);
             } else {
                 self.children.insert(tool.id.clone(), child);
             }
         }
-        mark_call(&self.turn, tool);
+        mark_call(&self.turn, message_id, tool);
         true
     }
 
-    /// Notes a call the agent finished; false when its finish waits for its task to end.
     fn tool_finished(
         &mut self,
         tool_id: &str,
@@ -128,9 +143,12 @@ impl Reading {
         is_error: bool,
         output: Option<&str>,
     ) -> bool {
+        if !tool_id.starts_with(SWARM_TASK_PREFIX) && !self.tool_owner.contains_key(tool_id) {
+            self.early_finished
+                .insert(tool_id.to_owned(), (is_error, output.map(str::to_owned)));
+            return false;
+        }
         self.call_ended |= self.open_calls.remove(tool_id);
-        // A swarm worker parks and wakes again many times, which is the swarm working, not a
-        // call repeated without getting anywhere.
         if !tool_id.starts_with(SWARM_TASK_PREFIX)
             && let Some(name) = self.repeats.finished(tool_id, is_error, output)
             && self.stream_error.is_none()
@@ -143,22 +161,30 @@ impl Reading {
         if let Some(owner) = self.tool_owner.get(tool_id) {
             message_id.clone_from(owner);
         }
-        // A call whose task still runs is shown finished when the task ends.
+        if self
+            .turn
+            .core
+            .runner
+            .take_background_delegated(&self.turn.chat_id, tool_id)
+            && !is_error
+        {
+            return false;
+        }
         !self.background.call_returned(tool_id, message_id, is_error)
     }
 
-    /// Publishes one event of the turn. A subagent whose call finishes also closes its chat.
     pub(super) fn publish_event(&mut self, event: ChatEvent) {
         let turn = &self.turn;
         turn.save_text(&mut self.unsaved);
         let finished = match &event {
             ChatEvent::ToolFinished {
-                tool_id, is_error, ..
-            } => Some((tool_id.clone(), *is_error)),
+                message_id,
+                tool_id,
+                is_error,
+                ..
+            } => Some((message_id.clone(), tool_id.clone(), *is_error)),
             _ => None,
         };
-        // Some agents' subagents work on after the call that starts them returns, so their chat
-        // follows their transcripts instead of ending with the call.
         let transcripts = match &event {
             ChatEvent::ToolFinished {
                 tool_id,
@@ -172,15 +198,41 @@ impl Reading {
             }
             _ => Vec::new(),
         };
-        turn.publish(event);
-        if let Some((tool_id, failed)) = finished {
-            if !transcripts.is_empty()
-                && let Some(child) = self.children.remove(&tool_id)
-            {
-                follow_agy_children(turn, child, transcripts);
-            } else {
-                finish_child(turn, &mut self.children, &tool_id, failed);
+        if let Some((parent_message_id, tool_id, _)) = &finished
+            && !transcripts.is_empty()
+            && let Some(child) = self.children.remove(tool_id)
+        {
+            let task = BackgroundTask {
+                tool_id: tool_id.clone(),
+                task_id: transcripts.first().map(|t| t.id().to_owned()),
+                run_id: None,
+                kind: "agent".into(),
+                description: child.description.clone(),
+                status: TaskStatus::Running,
+                started_at: child.started_at,
+                summary: None,
+                output: None,
+                cut_off: false,
+            };
+            for transcript in &transcripts {
+                self.agy_subagent_kills
+                    .insert(transcript.id().to_owned(), transcript.kill_flag());
             }
+            turn.publish(ChatEvent::BackgroundTaskStarted {
+                message_id: parent_message_id.clone(),
+                task: task.clone(),
+            });
+            follow_agy_children(
+                turn,
+                child,
+                transcripts,
+                Some((parent_message_id.clone(), tool_id.clone(), task)),
+            );
+            return;
+        }
+        turn.publish(event);
+        if let Some((_, tool_id, failed)) = finished {
+            finish_child(turn, &mut self.children, &tool_id, failed);
         }
     }
 }
