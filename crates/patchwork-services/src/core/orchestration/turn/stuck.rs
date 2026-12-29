@@ -62,6 +62,9 @@ impl Repeats {
         output: Option<&str>,
     ) -> Option<String> {
         let (name, call, changed_while_running, request) = self.calls.remove(id)?;
+        if is_polling_tool(&name) {
+            return None;
+        }
         let changed = std::mem::take(&mut self.changed) || changed_while_running;
         if changed && !failed {
             self.last = None;
@@ -88,4 +91,35 @@ impl Repeats {
         }
         (self.count == LOOP_LIMIT).then_some(name)
     }
+}
+
+fn is_polling_tool(name: &str) -> bool {
+    let bare = name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__").map(|(_, tool)| tool))
+        .or_else(|| name.rsplit_once('/').map(|(_, tool)| tool))
+        .unwrap_or(name);
+    let bare = bare
+        .strip_prefix("patchwork_")
+        .or_else(|| bare.strip_prefix("patchwork."))
+        .unwrap_or(bare);
+    [
+        "job_output",
+        "job_list",
+        "read_terminal",
+        "preview_logs",
+        "preview_console_logs",
+        "preview_network",
+        "monitor",
+        "taskoutput",
+        "task_output",
+        "command_status",
+        "schedule",
+        "wait_for_chat",
+        "sleep",
+        "bashoutput",
+        "bash_output",
+    ]
+    .iter()
+    .any(|tool| bare.eq_ignore_ascii_case(tool))
 }

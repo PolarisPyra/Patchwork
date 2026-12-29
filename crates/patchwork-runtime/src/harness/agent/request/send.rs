@@ -536,6 +536,8 @@ impl Agent {
         reply: &mut Reply,
     ) -> Result<(), Error> {
         let mut calls: Vec<Call> = Vec::new();
+        let mut index_map: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
         let mut usage = Value::Null;
         let mut first_token: Option<Instant> = None;
         // Lines come through a thread so a stalled remote reply can be given up on.
@@ -631,22 +633,53 @@ impl Agent {
                 first_token = Some(Instant::now());
             }
             for part in delta["tool_calls"].as_array().into_iter().flatten() {
-                // Calls carry an index; without one, a new id starts a new call.
-                let index = match part["index"].as_u64() {
-                    // A reply holds a handful of calls; an index far past them is a server's
-                    // mistake, and is not given the memory it names.
+                let part_id = part["id"].as_str().filter(|id| !id.is_empty());
+                let slot = match part["index"].as_u64() {
                     Some(n) if n > MAX_CALL_INDEX => continue,
-                    Some(n) => n as usize,
-                    None => match part["id"].as_str() {
-                        Some(id) if calls.iter().all(|c| c.id != id) => calls.len(),
-                        _ => calls.len().saturating_sub(1),
-                    },
+                    Some(n) => {
+                        let raw = n as usize;
+                        if let Some(id) = part_id {
+                            if let Some(pos) = calls.iter().position(|c| c.id == id) {
+                                index_map.insert(raw, pos);
+                                pos
+                            } else if let Some(&existing) = index_map.get(&raw)
+                                && calls[existing].id.is_empty()
+                            {
+                                existing
+                            } else {
+                                let pos = calls.len();
+                                calls.push(Call::default());
+                                index_map.insert(raw, pos);
+                                pos
+                            }
+                        } else if let Some(&existing) = index_map.get(&raw) {
+                            existing
+                        } else {
+                            let pos = calls.len();
+                            calls.push(Call::default());
+                            index_map.insert(raw, pos);
+                            pos
+                        }
+                    }
+                    None => {
+                        if let Some(id) = part_id {
+                            if let Some(pos) = calls.iter().position(|c| c.id == id) {
+                                pos
+                            } else {
+                                let pos = calls.len();
+                                calls.push(Call::default());
+                                pos
+                            }
+                        } else {
+                            if calls.is_empty() {
+                                calls.push(Call::default());
+                            }
+                            calls.len() - 1
+                        }
+                    }
                 };
-                if calls.len() <= index {
-                    calls.resize(index + 1, Call::default());
-                }
-                let call = &mut calls[index];
-                if let Some(id) = part["id"].as_str().filter(|id| !id.is_empty()) {
+                let call = &mut calls[slot];
+                if let Some(id) = part_id {
                     call.id = id.into();
                 }
                 if let Some(name) = part["function"]["name"].as_str() {
