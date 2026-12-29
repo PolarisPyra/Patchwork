@@ -22,6 +22,8 @@ pub(super) fn is_concurrent_read(method: &str) -> bool {
         "messages.list"
             | "messages.attachment"
             | "chats.list"
+            | "chats.handoff"
+            | "chats.keptHandoff"
             | "projects.list"
             | "approvals.list"
             | "usage.list"

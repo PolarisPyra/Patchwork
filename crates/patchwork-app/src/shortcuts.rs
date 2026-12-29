@@ -232,7 +232,7 @@ impl Workspace {
         }
         let inbox =
             cx.new(|cx| crate::dialogs::attention_inbox::AttentionInboxDialog::new(window, cx));
-        let inbox_refresh = inbox.clone();
+        let inbox_refresh = inbox.downgrade();
         cx.subscribe_in(
             &inbox,
             window,
@@ -254,20 +254,38 @@ impl Workspace {
                         approval_id,
                         allow,
                     } => {
-                        if let Err(e) = this.core.chats().answer(
-                            chat_id,
-                            approval_id,
-                            *allow,
-                            std::collections::HashMap::new(),
-                            None,
-                        ) {
-                            log::warn!(error:% = e; "could not answer the approval: {{error}}");
-                        }
-                        this.reload(cx);
-                        inbox_refresh.update(
-                            cx,
-                            crate::dialogs::attention_inbox::AttentionInboxDialog::refresh,
-                        );
+                        let core = Arc::clone(&this.core);
+                        let chat_id = chat_id.clone();
+                        let approval_id = approval_id.clone();
+                        let allow = *allow;
+                        let inbox_refresh = inbox_refresh.clone();
+                        let task = cx.background_spawn(async move {
+                            core.chats().answer(
+                                &chat_id,
+                                &approval_id,
+                                allow,
+                                std::collections::HashMap::new(),
+                                None,
+                            )
+                        });
+                        cx.spawn(async move |this, cx| {
+                            let outcome = task.await;
+                            let _ = this.update(cx, |this, cx| {
+                                if let Err(e) = outcome {
+                                    AppState::set_error(
+                                        cx,
+                                        Some(format!("Could not answer the request. {e}")),
+                                    );
+                                    log::warn!(error:% = e; "could not answer the approval: {{error}}");
+                                }
+                                this.reload(cx);
+                                let _ = inbox_refresh.update(
+                                    cx,
+                                    crate::dialogs::attention_inbox::AttentionInboxDialog::refresh,
+                                );
+                            });
+                        })
+                        .detach();
                     }
                 }
             },

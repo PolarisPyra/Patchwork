@@ -98,7 +98,10 @@ impl Loaded {
             (Self::Chats, Push::ChatUpserted(_) | Push::ChatDeleted(_))
             | (
                 Self::Approvals,
-                Push::MessageUpserted(_) | Push::MessageDeleted(_) | Push::ChatDeleted(_),
+                Push::MessageUpserted(_)
+                | Push::MessageDeleted(_)
+                | Push::ChatUpserted(_)
+                | Push::ChatDeleted(_),
             ) => true,
             (Self::Messages(chat), Push::MessageUpserted(message)) => *chat == message.chat_id,
             (Self::Messages(chat), Push::MessageAppended(appended)) => *chat == appended.chat_id,
@@ -206,17 +209,7 @@ impl Session {
                         return;
                     }
                     let behind = cx.update_global::<Self, _>(|session, _| session.take(round));
-                    if behind.everything {
-                        Self::reload_lists(cx);
-                    } else if behind.approvals {
-                        Self::reload_approvals(cx);
-                    }
-                    for chat_id in behind.chats {
-                        Self::load_messages(chat_id, cx);
-                    }
-                    for chat_id in behind.mark_read {
-                        Self::mark_read(chat_id, cx);
-                    }
+                    Self::handle_behind(behind, cx);
                 });
             }
         })
@@ -715,21 +708,21 @@ impl Session {
                 if !Self::get(cx).connection.is_through(&source) {
                     return;
                 }
-                let ok = cx.update_global::<Self, _>(|session, _| {
+                let (ok, behind) = cx.update_global::<Self, _>(|session, _| {
                     let at = answer.as_ref().ok().map(|(_, at)| *at);
                     if at.is_some() {
                         session.connection.error = None;
                     }
                     done(session, answer);
-                    if let Some(at) = at {
-                        session.take_again(&loaded, at);
-                    }
+                    let behind =
+                        at.map_or_else(Behind::default, |at| session.take_again(&loaded, at));
                     session.order.loading = session.order.loading.saturating_sub(1);
                     if session.order.loading == 0 {
                         session.order.since.clear();
                     }
-                    at.is_some()
+                    (at.is_some(), behind)
                 });
+                Self::handle_behind(behind, cx);
                 if ok && matches!(loaded, Loaded::Chats) {
                     Self::prefetch_recent(cx, 4);
                 }
@@ -761,17 +754,89 @@ impl Session {
         behind
     }
 
-    /// Takes again the pushes that came after `loaded` was asked for, at `at`, and change what it
-    /// holds: the answer may have been read before them, and so lost them.
-    fn take_again(&mut self, loaded: &Loaded, at: u64) {
+    fn handle_behind(behind: Behind, cx: &mut App) {
+        if behind.everything {
+            Self::reload_lists(cx);
+        } else if behind.approvals {
+            Self::reload_approvals(cx);
+        }
+        for chat_id in behind.chats {
+            Self::load_messages(chat_id, cx);
+        }
+        for chat_id in behind.mark_read {
+            Self::mark_read(chat_id, cx);
+        }
+    }
+
+    pub(crate) fn is_archived(&self, chat_id: &str) -> bool {
+        self.chats
+            .list
+            .iter()
+            .any(|c| c.id == chat_id && c.archived_at.is_some())
+    }
+
+    pub(crate) fn prune_archived_approvals(&mut self) {
+        let archived: HashSet<&str> = self
+            .chats
+            .list
+            .iter()
+            .filter(|c| c.archived_at.is_some())
+            .map(|c| c.id.as_str())
+            .collect();
+        if !archived.is_empty() {
+            self.approvals.list.retain(|a| {
+                !archived.contains(a.chat_id.as_str())
+                    && !a
+                        .parent_chat_id
+                        .as_deref()
+                        .is_some_and(|parent| archived.contains(parent))
+            });
+        }
+    }
+
+    fn take_again(&mut self, loaded: &Loaded, at: u64) -> Behind {
         let since = std::mem::take(&mut self.order.since);
-        let mut ignored = Behind::default();
+        let mut behind = Behind::default();
         for (came, push) in &since {
             if *came > at && loaded.takes(push) {
-                self.apply(push.clone(), &mut ignored);
+                if matches!(loaded, Loaded::Approvals) {
+                    self.apply_approval_push(push, &mut behind);
+                } else {
+                    self.apply(push.clone(), &mut behind);
+                }
             }
         }
         self.order.since = since;
+        behind
+    }
+
+    fn apply_approval_push(&mut self, push: &Push, behind: &mut Behind) {
+        match push {
+            Push::ChatUpserted(chat) => {
+                if chat.archived_at.is_some() {
+                    self.approvals.forget_chat(&chat.id);
+                }
+            }
+            Push::ChatDeleted(gone) => {
+                self.approvals.forget_chat(&gone.id);
+            }
+            Push::MessageUpserted(message) => {
+                if self.is_archived(&message.chat_id) {
+                    self.approvals.forget_message(&message.id);
+                    return;
+                }
+                let unlisted = self.order.chats_at > 0
+                    && !self.chats.list.iter().any(|c| c.id == message.chat_id);
+                self.approvals.note(message);
+                if unlisted {
+                    behind.approvals = true;
+                }
+            }
+            Push::MessageDeleted(gone) => {
+                self.approvals.forget_message(&gone.id);
+            }
+            Push::MessageAppended(_) | Push::UpdateChanged(_) => {}
+        }
     }
 
     /// Keeps when chat `chat_id`'s messages came, and forgets it for the chats whose messages
@@ -789,6 +854,9 @@ impl Session {
     fn apply(&mut self, push: Push, behind: &mut Behind) {
         match push {
             Push::ChatUpserted(mut chat) => {
+                if chat.archived_at.is_some() {
+                    self.approvals.forget_chat(&chat.id);
+                }
                 self.drafts.keep_typed(&mut chat);
                 if self.chats.is_open(&chat.id) {
                     self.chats.clear_local_unread(&chat.id);
@@ -811,15 +879,20 @@ impl Session {
                 }
             }
             Push::MessageUpserted(message) => {
+                let archived = self.is_archived(&message.chat_id);
                 let unlisted = self.order.chats_at > 0
                     && !self.chats.list.iter().any(|c| c.id == message.chat_id);
-                self.approvals.note(&message);
+                if archived {
+                    self.approvals.forget_message(&message.id);
+                } else {
+                    self.approvals.note(&message);
+                }
                 if self.chats.is_open(&message.chat_id) {
                     self.messages.upsert(message);
                 } else if !unlisted {
                     self.messages.upsert_kept(message);
                 }
-                if unlisted {
+                if unlisted && !archived {
                     behind.approvals = true;
                 }
             }

@@ -14,7 +14,7 @@ use gpui::{
 use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use patchwork_client::local::core::chats::{ApprovalStatus, Chat};
+use patchwork_client::local::core::chats::Chat;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_sm, radius};
 use patchwork_ui::text::display_title;
@@ -465,11 +465,7 @@ fn tab(
     let strip_bounds = Rc::clone(strip_bounds);
     let last = i + 1 == count;
     let (onto, hover_id, accent) = (chat.id.clone(), chat.id.clone(), t.accent_text);
-    let waiting = chat.messages.last().is_some_and(|m| {
-        m.approvals
-            .iter()
-            .any(|a| a.status == ApprovalStatus::Pending)
-    });
+    let waiting = chat.ask().is_some();
     let mark = if waiting {
         div()
             .id("tab-waiting")

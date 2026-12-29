@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 
 use gpui::prelude::*;
 use patchwork_client::AppState;
-use patchwork_domain::chats::{ApprovalStatus, Standing};
+use patchwork_domain::chats::Standing;
 
 use crate::nav::{Page, Place};
 use crate::window::Workspace;
@@ -21,11 +21,7 @@ impl Workspace {
             .iter()
             .filter(|c| c.archived_at.is_none() && c.parent.is_none())
             .filter_map(|c| {
-                let waiting = c.messages.last().is_some_and(|m| {
-                    m.approvals
-                        .iter()
-                        .any(|a| a.status == ApprovalStatus::Pending)
-                });
+                let waiting = c.ask().is_some();
                 let rank = if waiting {
                     0
                 } else if c.unread && c.standing() == Standing::Failed {

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Keystroke, Window, prelude::*};
@@ -79,6 +80,7 @@ impl Workspace {
             id: asking.id,
             answers,
             in_composer: false,
+            submitting: false,
         });
         cx.notify();
     }
@@ -98,6 +100,13 @@ impl Workspace {
 
     pub(super) fn prompt(&mut self) -> Option<Prompt> {
         if let Some(asking) = self.asking() {
+            if self
+                .answering
+                .as_ref()
+                .is_some_and(|a| a.id == asking.id && a.submitting)
+            {
+                return None;
+            }
             let answered = self.answered(&asking.id);
             let total = asking.questions.len();
             let ix = asking
@@ -116,6 +125,9 @@ impl Workspace {
                 multi_select: q.multi_select,
                 step: (total > 1).then_some((ix + 1, total)),
             });
+        }
+        if !self.composer_shown() {
+            return None;
         }
         let (id, options) = self.choices()?;
         self.shown_choice = Some(id.clone());
@@ -151,7 +163,15 @@ impl Workspace {
         let Some(asking) = self.asking().cloned() else {
             return;
         };
-        let mut answers = self.answered(&asking.id);
+        if self
+            .answering
+            .as_ref()
+            .is_some_and(|a| a.id == asking.id && a.submitting)
+        {
+            return;
+        }
+        let rollback = self.answered(&asking.id);
+        let mut answers = rollback.clone();
         let Some(question) = asking
             .questions
             .iter()
@@ -167,14 +187,19 @@ impl Workspace {
                 .filter_map(|q| answers.get(&q.id).map(|v| summarize_values(v)))
                 .collect::<Vec<_>>()
                 .join(" · ");
-            self.answering = None;
-            self.record_answered_receipt(summary, cx);
-            self.respond_question(&asking.id, true, answers, cx);
+            self.answering = Some(Answering {
+                id: asking.id.clone(),
+                answers: answers.clone(),
+                in_composer: false,
+                submitting: true,
+            });
+            self.respond_question(asking.id, true, answers, rollback, Some(summary), cx);
         } else {
             self.answering = Some(Answering {
                 id: asking.id,
                 answers,
                 in_composer: false,
+                submitting: false,
             });
         }
         cx.notify();
@@ -221,18 +246,50 @@ impl Workspace {
 
     fn respond_question(
         &mut self,
-        id: &str,
+        id: String,
         allow: bool,
         answers: HashMap<String, Vec<String>>,
+        rollback: HashMap<String, Vec<String>>,
+        summary: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let Some(chat_id) = self.chat.as_ref().map(|t| t.id.clone()) else {
             return;
         };
-        if let Err(e) = self.core.chats().answer(&chat_id, id, allow, answers, None) {
-            AppState::set_error(cx, Some(e.to_string()));
-        }
-        cx.notify();
+        let core = Arc::clone(&self.core);
+        let approval_id = id.clone();
+        let task = cx.background_spawn(async move {
+            core.chats()
+                .answer(&chat_id, &approval_id, allow, answers, None)
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match outcome {
+                    Ok(()) => {
+                        if this.answering.as_ref().is_some_and(|a| a.id == id) {
+                            this.answering = None;
+                        }
+                        if let Some(summary) = summary {
+                            this.record_answered_receipt(summary, cx);
+                        }
+                    }
+                    Err(e) => {
+                        if this.answering.as_ref().is_some_and(|a| a.id == id) {
+                            this.answering = Some(Answering {
+                                id,
+                                answers: rollback,
+                                in_composer: false,
+                                submitting: false,
+                            });
+                        }
+                        AppState::set_error(cx, Some(e.to_string()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn pick(&mut self, option: String, cx: &mut Context<Self>) {
@@ -257,12 +314,16 @@ impl Workspace {
     }
 
     pub(super) fn write_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.composer_shown() {
+            return;
+        }
         if let Some(asking) = self.asking() {
             let (id, answers) = (asking.id.clone(), self.answered(&asking.id));
             self.answering = Some(Answering {
                 id,
                 answers,
                 in_composer: true,
+                submitting: false,
             });
         } else if let Some((id, _)) = self.choices() {
             self.dismissed_choices.insert(id);
@@ -272,9 +333,22 @@ impl Workspace {
     }
 
     pub(super) fn dismiss_prompt(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.asking().map(|a| a.id.clone()) {
-            self.answering = None;
-            self.respond_question(&id, false, HashMap::new(), cx);
+        if let Some(asking) = self.asking().cloned() {
+            if self
+                .answering
+                .as_ref()
+                .is_some_and(|a| a.id == asking.id && a.submitting)
+            {
+                return;
+            }
+            let rollback = self.answered(&asking.id);
+            self.answering = Some(Answering {
+                id: asking.id.clone(),
+                answers: rollback.clone(),
+                in_composer: false,
+                submitting: true,
+            });
+            self.respond_question(asking.id, false, HashMap::new(), rollback, None, cx);
         } else if let Some((id, _)) = self.choices() {
             self.dismissed_choices.insert(id);
         }
@@ -315,9 +389,10 @@ impl Workspace {
             .as_ref()
             .filter(|f| f.key == prompt.key)
             .map_or((None, Vec::new()), |f| (f.cursor, f.selected.clone()));
+        let allow_own = self.composer_shown();
         let own_idx = prompt.options.len();
         if prompt.multi_select {
-            if cursor == Some(own_idx) {
+            if allow_own && cursor == Some(own_idx) {
                 return self.write_own(window, cx);
             }
             let picked: Vec<String> = selected
@@ -328,7 +403,7 @@ impl Workspace {
             return;
         }
         match selected.first().copied() {
-            Some(i) if i == own_idx => self.write_own(window, cx),
+            Some(i) if allow_own && i == own_idx => self.write_own(window, cx),
             Some(i) => {
                 if let Some(option) = prompt.options.get(i).cloned() {
                     self.pick(option, cx);
@@ -344,7 +419,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dialogs.read(cx).covered(cx) {
+        if self.page != crate::nav::Page::Chats || self.peeking || self.dialogs.read(cx).covered(cx)
+        {
             return;
         }
         let m = &keystroke.modifiers;
@@ -364,11 +440,19 @@ impl Workspace {
         let Some(prompt) = self.prompt() else {
             return;
         };
-        let rows = prompt.options.len() + 1;
+        let allow_own = self.composer_shown();
+        let rows = if allow_own {
+            prompt.options.len() + 1
+        } else {
+            prompt.options.len()
+        };
         let own_idx = prompt.options.len();
         match keystroke.key.as_str() {
             "escape" => self.dismiss_prompt(cx),
             key @ ("down" | "up") => {
+                if rows == 0 {
+                    return;
+                }
                 let form = self.ensure_choice_form(&prompt.key);
                 let next = match form.cursor {
                     None if key == "down" => 0,
@@ -390,7 +474,7 @@ impl Workspace {
                     .filter(|f| f.key == prompt.key)
                     .and_then(|f| f.cursor);
                 match cursor {
-                    Some(i) if i == own_idx => self.write_own(window, cx),
+                    Some(i) if allow_own && i == own_idx => self.write_own(window, cx),
                     Some(i) => self.toggle_choice(&prompt.key, i, true, cx),
                     None => return,
                 }
@@ -401,7 +485,8 @@ impl Workspace {
                     .as_ref()
                     .filter(|f| f.key == prompt.key)
                     .is_some_and(|f| {
-                        !f.selected.is_empty() || (prompt.multi_select && f.cursor == Some(own_idx))
+                        !f.selected.is_empty()
+                            || (allow_own && prompt.multi_select && f.cursor == Some(own_idx))
                     });
                 if !has_action {
                     return;
@@ -413,7 +498,7 @@ impl Workspace {
                     return;
                 };
                 let idx = n - 1;
-                if prompt.multi_select && idx == own_idx {
+                if allow_own && prompt.multi_select && idx == own_idx {
                     self.write_own(window, cx);
                 } else {
                     self.toggle_choice(&prompt.key, idx, prompt.multi_select, cx);

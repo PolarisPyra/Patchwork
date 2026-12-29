@@ -251,8 +251,10 @@ pub fn rule_menu(
         let (scope, rule_id) = (r.scope.clone(), rule.id.clone());
         let this = this.clone();
         items.push(Choice::new("Ask next time", move |_, cx| {
+            let scope = scope.clone();
+            let rule_id = rule_id.clone();
             let _ = this.update(cx, |w, cx| {
-                w.save_rules(|s| s.remove_permission_rule(&scope, &rule_id), cx);
+                w.save_rules(move |s| s.remove_permission_rule(&scope, &rule_id), cx);
             });
         }));
     }
@@ -270,7 +272,7 @@ pub fn rule_menu(
                 let rules = suggested_rules(&approval);
                 let scope = scope.clone();
                 let _ = this.update(cx, |w, cx| {
-                    w.save_rules(|s| s.save_permission_rules(&scope, rules), cx);
+                    w.save_rules(move |s| s.save_permission_rules(&scope, rules), cx);
                 });
             }));
         }
@@ -412,32 +414,71 @@ impl Workspace {
             scope,
             rule_id: Some(r.id.clone()),
         });
-        if let Err(e) = self
-            .core
-            .chats()
-            .answer(chat_id, &approval.id, allow, HashMap::new(), rule)
-        {
-            AppState::set_error(cx, Some(format!("Could not answer the request. {e}")));
-            log::warn!(error:% = e; "could not answer the approval: {{error}}");
-            return;
-        }
-        if let Some(scope) = always.filter(|_| !rules.is_empty()) {
-            self.save_rules(|core| core.save_permission_rules(&scope, rules), cx);
-        }
-        cx.notify();
+        let core = Arc::clone(&self.core);
+        let chat_id = chat_id.to_string();
+        let approval_id = approval.id;
+        let task = cx.background_spawn(async move {
+            core.chats()
+                .answer(&chat_id, &approval_id, allow, HashMap::new(), rule)
+                .map_err(|e| (true, e))?;
+            if let Some(scope) = always.filter(|_| !rules.is_empty()) {
+                core.save_permission_rules(&scope, rules)
+                    .map_err(|e| (false, e))?;
+                return Ok(true);
+            }
+            Ok(false)
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update(cx, |_, cx| {
+                match outcome {
+                    Ok(saved_rules) => {
+                        if saved_rules {
+                            AppState::update(cx, AppState::reload_settings);
+                        }
+                    }
+                    Err((true, e)) => {
+                        AppState::set_error(cx, Some(format!("Could not answer the request. {e}")));
+                        log::warn!(error:% = e; "could not answer the approval: {{error}}");
+                    }
+                    Err((false, e)) => {
+                        AppState::set_error(
+                            cx,
+                            Some(format!("Could not save the permission rule. {e}")),
+                        );
+                        log::warn!(error:% = e; "could not save the rule: {{error}}");
+                        AppState::update(cx, AppState::reload_settings);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
-    /// Saves a change to the permission rules, and shows the rules as saved.
     pub(crate) fn save_rules(
         &mut self,
-        change: impl FnOnce(&Arc<Core>) -> Result<(), patchwork_client::local::core::Error>,
+        change: impl FnOnce(&Arc<Core>) -> Result<(), patchwork_client::local::core::Error>
+        + Send
+        + 'static,
         cx: &mut Context<Self>,
     ) {
-        if let Err(e) = change(&self.core) {
-            AppState::set_error(cx, Some(format!("Could not save the permission rule. {e}")));
-            log::warn!(error:% = e; "could not save the rule: {{error}}");
-        }
-        AppState::update(cx, AppState::reload_settings);
-        cx.notify();
+        let core = Arc::clone(&self.core);
+        let task = cx.background_spawn(async move { change(&core) });
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update(cx, |_, cx| {
+                if let Err(e) = outcome {
+                    AppState::set_error(
+                        cx,
+                        Some(format!("Could not save the permission rule. {e}")),
+                    );
+                    log::warn!(error:% = e; "could not save the rule: {{error}}");
+                }
+                AppState::update(cx, AppState::reload_settings);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }

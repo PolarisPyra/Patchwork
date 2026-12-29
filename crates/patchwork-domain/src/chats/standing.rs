@@ -197,9 +197,13 @@ impl Chat {
         let approval = self
             .messages
             .iter()
-            .filter(|m| m.is_streaming())
-            .flat_map(|m| m.approvals.iter())
-            .find(|a| a.status == ApprovalStatus::Pending)?;
+            .flat_map(|m| {
+                let streaming = m.is_streaming();
+                m.approvals.iter().filter(move |a| {
+                    a.status == ApprovalStatus::Pending && (streaming || a.by_message)
+                })
+            })
+            .next()?;
         let (title, kind) = match approval.questions.as_slice() {
             _ if approval.secret.is_some() => (approval.title.clone(), AskKind::InChat),
             [] => (approval.title.clone(), AskKind::Permission),

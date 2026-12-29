@@ -104,7 +104,10 @@ pub(super) fn touched_by(chat_id: &str, event: &ChatEvent) -> Touched {
     match event {
         ChatEvent::MessageRemoved { message_id } => touched.removed.push(message_id.clone()),
         ChatEvent::ChatDeleted => touched.deleted = true,
-        ChatEvent::ApprovalRequested { .. } | ChatEvent::ApprovalResolved { .. } => {
+        ChatEvent::ApprovalRequested { .. }
+        | ChatEvent::ApprovalResolved { .. }
+        | ChatEvent::SecretResolved { .. }
+        | ChatEvent::TurnCompleted { .. } => {
             touched.approval_changed = true;
             touched
                 .messages
