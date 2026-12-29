@@ -85,8 +85,12 @@ pub fn register(share: bool) {
     if cfg!(debug_assertions) && std::env::var_os("PATCHWORK_SHARE_MCP").is_none() {
         return;
     }
+    SHARING.store(share, Ordering::SeqCst);
     let _guard = REGISTERING.locked();
-    SHARING.store(share, Ordering::Relaxed);
+    sync_locked(SHARING.load(Ordering::SeqCst));
+}
+
+fn sync_locked(share: bool) {
     let Some(program) = launcher_program() else {
         return;
     };
@@ -114,7 +118,6 @@ pub fn register(share: bool) {
             .collect();
         let wanted = wanted(&servers, &program, agent);
         let owned = ledger.entry(cli_name(agent).to_string()).or_default();
-        // An entry the user removed is no longer Patchwork's to track.
         owned.retain(|name, _| current.contains_key(name));
         for step in plan(&current, &wanted, owned) {
             if apply(agent, &cli, &step) {
@@ -132,11 +135,17 @@ pub fn register(share: bool) {
     }
 }
 
-/// Passes a change to Patchwork's servers on to the CLIs, in the background, while they are
-/// shared.
 pub(crate) fn resync() {
-    if SHARING.load(Ordering::Relaxed) {
-        std::thread::spawn(|| register(true));
+    if SHARING.load(Ordering::SeqCst) {
+        std::thread::spawn(|| {
+            if cfg!(debug_assertions) && std::env::var_os("PATCHWORK_SHARE_MCP").is_none() {
+                return;
+            }
+            let _guard = REGISTERING.locked();
+            if SHARING.load(Ordering::SeqCst) {
+                sync_locked(true);
+            }
+        });
     }
 }
 
@@ -249,11 +258,8 @@ fn apply(agent: AgentKind, program: &Path, step: &Step) -> bool {
         Step::Remove(name) => (name, remove_args(agent, name)),
         Step::Add(name, entry) => (name, add_args(agent, name, entry)),
     };
-    let mut command = crate::platform::command(program);
+    let mut command = crate::core::provider::command_at(program);
     command.args(&args).stdin(std::process::Stdio::null());
-    if let Some(path) = crate::core::system::search_path() {
-        command.env("PATH", path);
-    }
     let cli = cli_name(agent);
     match command.output() {
         Ok(out) if out.status.success() => {

@@ -2,8 +2,7 @@
 
 use std::time::Duration;
 use gpui::Context;
-use patchwork_client::local::core::mcp::clis;
-use patchwork_client::local::core::mcp;
+use patchwork_client::local::core::mcp::{self, McpServer, clis};
 use crate::settings::SettingsDialog;
 use crate::settings::mcp::Client;
 
@@ -11,13 +10,18 @@ use crate::settings::mcp::Client;
 const NOTICE_FOR: u64 = 5;
 
 impl SettingsDialog {
-    /// Reads Patchwork's servers and the CLIs' again, and follows them each second while one
-    /// starts or lists its tools.
     pub(super) fn reload_mcp(&mut self, cx: &mut Context<Self>) {
+        if self.mcp.saving {
+            return;
+        }
         let projects = self.settings.projects.clone();
+        let generation = self.mcp.reload_gen;
         self.run(
             move || (mcp::list(), clis::list(&projects), mcp::tool_budget()),
-            |d, (own, cli, budget), cx| {
+            move |d, (own, cli, budget), cx| {
+                if d.mcp.reload_gen != generation || d.mcp.saving {
+                    return;
+                }
                 let busy = own.iter().any(|s| s.status == "starting")
                     || cli
                         .iter()
@@ -27,7 +31,6 @@ impl SettingsDialog {
                 d.mcp.budget = Some(budget);
                 if busy && !d.mcp.polling {
                     d.mcp.polling = true;
-                    // Once a second, while a server starts or a CLI lists its tools.
                     patchwork_ui::tasks::after(cx, Duration::from_secs(1), |d, cx| {
                         d.mcp.polling = false;
                         d.reload_mcp(cx);
@@ -38,13 +41,50 @@ impl SettingsDialog {
         );
     }
 
-    /// Runs an MCP change off the main thread, shows its error, and reads the servers again.
+    pub(super) fn enqueue_mcp_save(
+        &mut self,
+        name: String,
+        server: McpServer,
+        cx: &mut Context<Self>,
+    ) {
+        self.mcp.reload_gen = self.mcp.reload_gen.wrapping_add(1);
+        if let Some((_, queued)) = self.mcp.pending_saves.iter_mut().find(|(n, _)| *n == name) {
+            *queued = server;
+        } else {
+            self.mcp.pending_saves.push_back((name, server));
+        }
+        if !self.mcp.saving {
+            self.drain_mcp_saves(cx);
+        }
+    }
+
+    fn drain_mcp_saves(&mut self, cx: &mut Context<Self>) {
+        let Some((name, server)) = self.mcp.pending_saves.pop_front() else {
+            self.mcp.saving = false;
+            self.reload_mcp(cx);
+            return;
+        };
+        self.mcp.saving = true;
+        self.mcp.reload_gen = self.mcp.reload_gen.wrapping_add(1);
+        self.run(
+            move || mcp::save(&name, Some(name.clone()), server),
+            |d, out, cx| {
+                if let Err(e) = out {
+                    d.mcp.error = Some(e.to_string());
+                }
+                d.drain_mcp_saves(cx);
+            },
+            cx,
+        );
+    }
+
     pub(super) fn mcp_run(
         &mut self,
         work: impl FnOnce() -> Result<(), patchwork_client::local::core::Error> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         self.mcp.error = None;
+        self.mcp.reload_gen = self.mcp.reload_gen.wrapping_add(1);
         self.run(
             work,
             |d, out, cx| {

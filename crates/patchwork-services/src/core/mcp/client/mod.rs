@@ -16,7 +16,9 @@ pub(crate) use config::{
 use config::{MAX_NAME, MAX_TOOLS, POLL, RETRY_AFTER, START_TIMEOUT, STDERR_TAIL};
 use http::HttpServer;
 #[doc(inline)]
-pub use pool::{all_turn_tools, call, probe, tool_budget, turn_tools};
-pub(crate) use pool::{Conn, ensure_entry, pool};
+pub use pool::{all_turn_tools, call, probe, shutdown, tool_budget, turn_tools};
+pub(crate) use pool::{
+    Conn, RpcError, ensure_entry, next_listener_id, normalize_schema, notices_for, pool,
+};
 use pool::{Answer, ConnState, Notices, Waiters, announce, live_servers};
 use stdio::StdioServer;

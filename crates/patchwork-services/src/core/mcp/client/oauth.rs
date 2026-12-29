@@ -152,6 +152,28 @@ pub(super) fn bearer(name: &str, url: &str) -> Option<String> {
     Some(format!("Bearer {}", grant.access_token))
 }
 
+pub(super) fn refresh_bearer(name: &str, url: &str, failed_bearer: Option<&str>) -> Option<String> {
+    let _one = RENEWING.locked();
+    let grant = self::grant(name, url)?;
+    let current = format!("Bearer {}", grant.access_token);
+    if failed_bearer.is_some_and(|failed| failed != current) {
+        return Some(current);
+    }
+    grant.refresh_token.as_ref()?;
+    match renew(&grant) {
+        Ok(renewed) => {
+            if let Err(e) = store(name, &renewed) {
+                log::warn!(name:%, error:% = e; "could not keep the renewed sign-in to {{name}}: {{error}}");
+            }
+            Some(format!("Bearer {}", renewed.access_token))
+        }
+        Err(e) => {
+            log::warn!(name:%, error:% = e; "could not renew the sign-in to the MCP server {{name}}: {{error}}");
+            None
+        }
+    }
+}
+
 /// Signs Patchwork in to its server with this name, and returns once the user has finished in
 /// the browser.
 ///
