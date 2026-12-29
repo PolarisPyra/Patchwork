@@ -369,6 +369,7 @@ fn produced_file(
             },
         ))
         .size_6()
+        .aspect_square()
         .rounded(px(radius_sm()))
         .bg(t.bg_hover)
         .object_fit(ObjectFit::Cover)

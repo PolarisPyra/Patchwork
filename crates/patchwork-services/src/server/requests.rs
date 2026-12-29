@@ -107,7 +107,19 @@ impl Core {
                 let dims = image::ImageReader::new(std::io::Cursor::new(&bytes))
                     .with_guessed_format()
                     .ok()
-                    .and_then(|r| r.into_dimensions().ok());
+                    .and_then(|r| r.into_decoder().ok())
+                    .map(|mut decoder| {
+                        let (w, h) = image::ImageDecoder::dimensions(&decoder);
+                        match image::ImageDecoder::orientation(&mut decoder) {
+                            Ok(
+                                image::metadata::Orientation::Rotate90
+                                | image::metadata::Orientation::Rotate270
+                                | image::metadata::Orientation::Rotate90FlipH
+                                | image::metadata::Orientation::Rotate270FlipH,
+                            ) => (h, w),
+                            _ => (w, h),
+                        }
+                    });
                 Ok(AttachmentData {
                     name: attachment.name.clone(),
                     media_type: media_type.to_string(),
