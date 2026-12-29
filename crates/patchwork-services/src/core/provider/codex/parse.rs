@@ -560,7 +560,12 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
             }
             out.push(Parsed::Finished);
         }
-        // Sent after each model request; `last` is that request, and its total is the context.
+        (None, Some("account/rateLimits/updated")) => {
+            let windows = crate::core::usage::codex::windows_from_snapshot(&params["rateLimits"]);
+            if !windows.is_empty() {
+                out.push(Parsed::Usage(windows));
+            }
+        }
         (None, Some("thread/tokenUsage/updated")) => {
             let usage = &params["tokenUsage"];
             let last = &usage["last"];

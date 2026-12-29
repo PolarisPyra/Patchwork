@@ -172,12 +172,49 @@ fn section(agent: &AgentUsage, usage: &UsageStore, now: u64, t: &Theme, cx: &App
     body
 }
 
-/// One limit: its name, when it starts over, the share used, and a bar filled that far.
 fn limit(window: &UsageWindow, now: u64, t: &Theme) -> Element {
-    let used = window.used_percent.clamp(0.0, 100.0);
+    let key = format!(
+        "limit:{}:{}",
+        window.group.as_deref().unwrap_or_default(),
+        window.label
+    );
+    if window.disabled {
+        let words = format!("{}: paused", window.label);
+        let line = row()
+            .gap(8.0)
+            .with_child(
+                text(window.label.clone())
+                    .size(fs_sm())
+                    .fg(t.text_muted)
+                    .lines(1),
+            )
+            .with_child(spacer())
+            .with_child(text("Paused").size(fs_sm()).fg(t.text_subtle));
+        let bar = row()
+            .h(BAR_H)
+            .radius(BAR_H / 2.0)
+            .bg(t.bg_hover)
+            .clip()
+            .with_child(col().fill_h().grow(100.0));
+        return col()
+            .with_key(key)
+            .gap(6.0)
+            .label(&words)
+            .with_child(line)
+            .with_child(bar);
+    }
+    let expired = window.resets_at.is_some_and(|at| at <= now);
+    let used = if expired {
+        0.0
+    } else {
+        window.used_percent.clamp(0.0, 100.0)
+    };
     let share = used / 100.0;
     let ink = fill(share, t);
-    let resets = window.resets_at.map(|at| duration(at.saturating_sub(now)));
+    let resets = window
+        .resets_at
+        .filter(|&at| at > now)
+        .map(|at| duration(at - now));
     let words = match &resets {
         Some(resets) => format!(
             "{}: {}% used, resets in {resets}",
@@ -198,7 +235,7 @@ fn limit(window: &UsageWindow, now: u64, t: &Theme) -> Element {
         );
     }
     line = line.with_child(spacer()).with_child(
-        text(format!("{}%", used.round()))
+        text(format!("{}% used", used.round()))
             .size(fs_sm())
             .bold()
             .fg(if share >= RUNNING_LOW {
@@ -216,11 +253,7 @@ fn limit(window: &UsageWindow, now: u64, t: &Theme) -> Element {
         bar = bar.with_child(col().fill_h().grow(share_of(100.0 - filled)));
     }
     col()
-        .with_key(format!(
-            "limit:{}:{}",
-            window.group.as_deref().unwrap_or_default(),
-            window.label
-        ))
+        .with_key(key)
         .gap(6.0)
         .label(&words)
         .with_child(line)

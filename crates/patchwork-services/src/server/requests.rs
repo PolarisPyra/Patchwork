@@ -530,12 +530,14 @@ fn agent_kind(id: &str) -> Result<AgentKind, Error> {
         .map_err(|_unknown| format!("Patchwork has no agent {id}").into())
 }
 
-/// Every agent the Usage popup shows, in the same order as desktop.
-const USAGE_AGENTS: [AgentKind; 4] = [
+const USAGE_AGENTS: [AgentKind; 7] = [
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Antigravity,
     AgentKind::OpenCode,
+    AgentKind::Kimi,
+    AgentKind::Qwen,
+    AgentKind::Auggie,
 ];
 
 /// `usage.list`: reads subscription usage limits for the connected agents (or one requested agent).
@@ -602,6 +604,7 @@ fn probe_agent_usage(core: &Core, kind: AgentKind, refresh: bool) -> AgentUsage 
                     group: w.group,
                     used_percent: w.used_percent,
                     resets_at: w.resets_at,
+                    disabled: w.disabled,
                 })
                 .collect(),
             u.error,
