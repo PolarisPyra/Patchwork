@@ -5,7 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::process::{Child, ChildStdout};
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use serde_json::Value;
@@ -97,7 +98,7 @@ fn stream_delta_kind(value: &Value) -> Option<&'static str> {
         }
         _ => {}
     }
-    if value.get("id").is_none() {
+    if value.get("id").is_none_or(Value::is_null) {
         match value["method"].as_str() {
             Some("item/agentMessage/delta") => return Some("item/agentMessage/delta"),
             Some("item/reasoning/summaryTextDelta") => {
@@ -152,11 +153,11 @@ pub(super) struct Reading {
     pub(super) steer_reply_empty: bool,
     /// Tool id → the message it was started in, which a steer may since have moved on from.
     pub(super) tool_owner: HashMap<String, String>,
-    /// The name and summary each restated call was last shown with.
-    pub(super) tool_shown: HashMap<String, (String, String)>,
-    /// The chats of the subagents still running, by the call that started each.
+    pub(super) tool_shown: HashMap<String, (String, String, Option<crate::core::chats::EditLines>)>,
+    pub(super) asked_questions: HashSet<String>,
     pub(super) children: HashMap<String, SubagentChat>,
-    /// The tasks the agent started, and which of them are listed under the background.
+    pub(super) agy_subagent_kills: HashMap<String, Arc<AtomicBool>>,
+    pub(super) early_finished: HashMap<String, (bool, Option<String>)>,
     pub(super) background: Background,
     /// Every message of the turn: the first reply, then one per steering message taken.
     pub(super) segments: Vec<String>,
@@ -219,7 +220,10 @@ impl Reading {
             steer_reply_empty: false,
             tool_owner: HashMap::new(),
             tool_shown: HashMap::new(),
+            asked_questions: HashSet::new(),
             children: HashMap::new(),
+            agy_subagent_kills: HashMap::new(),
+            early_finished: HashMap::new(),
             background: Background::default(),
             completed: 0,
             stream_error: None,
@@ -353,8 +357,19 @@ impl Reading {
             return true;
         }
         self.own_work(&value);
-        // The conversation a loaded session replays was shown before; only the answer counts.
-        if self.replaying && value.get("id").is_none() && value["method"] == "session/update" {
+        if self.replaying
+            && value.get("id").is_none_or(Value::is_null)
+            && value["method"] == "session/update"
+            && !matches!(
+                value["params"]["update"]["sessionUpdate"].as_str(),
+                Some(
+                    "available_commands_update"
+                        | "current_mode_update"
+                        | "config_option_update"
+                        | "usage_update"
+                )
+            )
+        {
             return true;
         }
         let mut parsed = if tick {

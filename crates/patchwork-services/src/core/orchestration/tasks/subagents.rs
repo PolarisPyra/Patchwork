@@ -14,13 +14,10 @@ use crate::core::provider;
 use crate::core::events::ChatEvent;
 use crate::core::events::ChatEventEnvelope;
 use crate::core::provider::AgentKind;
-use crate::core::chats::{Message, MessageStatus};
-use crate::core::system::new_id;
-use crate::core::system::now_ms;
-use crate::core::chats::Role;
-use crate::core::chats::Chat;
-use crate::core::chats::ChatParent;
-use crate::core::chats::ToolCall;
+use crate::core::chats::{
+    BackgroundTask, Chat, ChatParent, Message, MessageStatus, Role, TaskStatus, ToolCall,
+};
+use crate::core::system::{new_id, now_ms};
 use crate::core::orchestration::turn::process::write_line;
 use crate::core::orchestration::Runner;
 use crate::core::orchestration::output::stream::publish;
@@ -30,8 +27,7 @@ use crate::core::orchestration::turn::start::Turn;
 /// Control requests waiting for the agent's answer, by request id.
 pub(in crate::core::orchestration) type Controls = Arc<Mutex<HashMap<String, mpsc::Sender<()>>>>;
 
-/// How often an agy sub agent's transcript is read for new steps.
-const TRANSCRIPT_POLL: Duration = Duration::from_secs(1);
+const TRANSCRIPT_POLL: Duration = Duration::from_millis(500);
 
 /// An agy sub agent whose transcript grows no further for this long is taken to be done. A swarm
 /// worker is not: it parks between wakes for as long as the swarm runs.
@@ -81,11 +77,11 @@ impl Runner {
     }
 }
 
-/// A subagent's own thread, which its frames stream into while it runs.
 pub(in crate::core::orchestration) struct SubagentChat {
     pub(in crate::core::orchestration) chat_id: String,
-    /// The reply its work streams into.
     pub(in crate::core::orchestration) message_id: String,
+    pub(in crate::core::orchestration) description: String,
+    pub(in crate::core::orchestration) started_at: u64,
     pub(in crate::core::orchestration) has_text: bool,
 }
 
@@ -139,6 +135,12 @@ pub(in crate::core::orchestration) fn open_child(
     Some(SubagentChat {
         chat_id,
         message_id,
+        description: if sub.description.is_empty() {
+            sub.kind.clone()
+        } else {
+            sub.description.clone()
+        },
+        started_at: tool.started_at.unwrap_or(created_at),
         has_text: false,
     })
 }
@@ -169,25 +171,29 @@ pub(in crate::core::orchestration) fn finish_child(
     );
 }
 
-/// Streams the steps of agy's sub agents or a swarm worker into `child`'s chat from their
-/// `transcripts`, then ends it once each is done, the agent exited, or sub agents went quiet.
 pub(in crate::core::orchestration) fn follow_agy_children(
     turn: &Turn,
     mut child: SubagentChat,
     mut transcripts: Vec<provider::antigravity::Transcript>,
+    parent_tool: Option<(String, String, BackgroundTask)>,
 ) {
     let core = Arc::clone(&turn.core);
     let exited = Arc::clone(&turn.exited);
     let cancelled = Arc::clone(&turn.cancelled);
+    let cancel_gen = Arc::clone(&turn.cancel_gen);
+    let generation = cancel_gen.load(Ordering::SeqCst);
+    let parent_chat_id = turn.chat_id.clone();
     let root = crate::core::system::ssh::here(&turn.root).to_string();
     let (chat_id, message_id) = (child.chat_id.clone(), child.message_id.clone());
+    let fallback_parent = parent_tool.clone();
     let spawned = std::thread::Builder::new()
         .name("agy-subagents".into())
         .spawn(move || {
             let mut last_step = Instant::now();
             loop {
-                // A read after the agent exits picks up what it wrote last.
-                let stopping = exited.load(Ordering::SeqCst);
+                let was_cancelled = cancelled.load(Ordering::SeqCst)
+                    || cancel_gen.load(Ordering::SeqCst) != generation;
+                let stopping = exited.load(Ordering::SeqCst) || was_cancelled;
                 for transcript in &mut transcripts {
                     for mut event in transcript.read_new(&child.message_id, &root) {
                         last_step = Instant::now();
@@ -212,17 +218,30 @@ pub(in crate::core::orchestration) fn follow_agy_children(
                 }
                 std::thread::sleep(TRANSCRIPT_POLL);
             }
-            // A worker agy stopped partway through its turn was cut off, not finished: a swarm
-            // worker parks between turns, so only a step that ends one shows its work is done.
+            let failed = transcripts
+                .iter()
+                .any(provider::antigravity::Transcript::has_failed);
+            let killed = transcripts
+                .iter()
+                .any(provider::antigravity::Transcript::is_killed);
+            let was_cancelled =
+                cancelled.load(Ordering::SeqCst) || cancel_gen.load(Ordering::SeqCst) != generation;
             let ended = transcripts
                 .iter()
                 .all(provider::antigravity::Transcript::has_ended);
-            let status = if ended {
-                MessageStatus::Complete
-            } else if cancelled.load(Ordering::SeqCst) {
-                MessageStatus::Cancelled
+            let outputs: Vec<&str> = transcripts
+                .iter()
+                .filter_map(provider::antigravity::Transcript::final_output)
+                .collect();
+            let combined_output = (!outputs.is_empty()).then(|| outputs.join("\n\n"));
+            let (status, error) = if failed {
+                (MessageStatus::Error, combined_output.clone())
+            } else if killed || was_cancelled {
+                (MessageStatus::Cancelled, None)
+            } else if ended {
+                (MessageStatus::Complete, None)
             } else {
-                MessageStatus::Interrupted
+                (MessageStatus::Interrupted, None)
             };
             publish(
                 &core,
@@ -230,9 +249,45 @@ pub(in crate::core::orchestration) fn follow_agy_children(
                 ChatEvent::TurnCompleted {
                     message_id: child.message_id,
                     status,
-                    error: None,
+                    error,
                 },
             );
+            if let Some((parent_message_id, parent_tool_id, mut task)) = parent_tool {
+                let task_status = match status {
+                    MessageStatus::Complete => TaskStatus::Done,
+                    MessageStatus::Error => TaskStatus::Failed,
+                    _ => TaskStatus::Stopped,
+                };
+                let is_error = task_status != TaskStatus::Done;
+                let tool_output = combined_output.or_else(|| match task_status {
+                    TaskStatus::Failed => Some("Subagent failed.".into()),
+                    TaskStatus::Stopped => Some("Subagent was stopped.".into()),
+                    _ => None,
+                });
+                task.status = task_status;
+                task.summary = tool_output
+                    .as_deref()
+                    .and_then(|o| o.lines().find(|l| !l.trim().is_empty()))
+                    .map(|l| l.trim().to_owned());
+                publish(
+                    &core,
+                    &parent_chat_id,
+                    ChatEvent::ToolFinished {
+                        message_id: parent_message_id.clone(),
+                        tool_id: parent_tool_id,
+                        is_error,
+                        output: tool_output,
+                    },
+                );
+                publish(
+                    &core,
+                    &parent_chat_id,
+                    ChatEvent::BackgroundTaskEnded {
+                        message_id: parent_message_id,
+                        task,
+                    },
+                );
+            }
         });
     if let Err(e) = spawned {
         log::warn!(error:% = e; "Could not follow agy's sub agents: {{error}}");
@@ -245,5 +300,26 @@ pub(in crate::core::orchestration) fn follow_agy_children(
                 error: Some("Patchwork could not read this agent's steps.".into()),
             },
         );
+        if let Some((parent_message_id, parent_tool_id, mut task)) = fallback_parent {
+            task.status = TaskStatus::Failed;
+            publish(
+                &turn.core,
+                &turn.chat_id,
+                ChatEvent::ToolFinished {
+                    message_id: parent_message_id.clone(),
+                    tool_id: parent_tool_id,
+                    is_error: true,
+                    output: Some("Patchwork could not read this agent's steps.".into()),
+                },
+            );
+            publish(
+                &turn.core,
+                &turn.chat_id,
+                ChatEvent::BackgroundTaskEnded {
+                    message_id: parent_message_id,
+                    task,
+                },
+            );
+        }
     }
 }

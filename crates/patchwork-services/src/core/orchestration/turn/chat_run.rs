@@ -37,15 +37,12 @@ pub(in crate::core::orchestration) struct ChatRun {
     /// Calls the user allowed through a hook, so the agent's own request for them is not asked
     /// again.
     pub(in crate::core::orchestration) grants: Vec<(Target, Instant)>,
-    /// Calls that start a sub agent on another agent, from when the reply shows one until the
-    /// sub agent it starts takes it up.
     pub(in crate::core::orchestration) delegated: Vec<Called>,
-    /// What the chat app's dispatcher had Patchwork do in its turn.
+    pub(in crate::core::orchestration) background_delegated: HashSet<String>,
     pub(in crate::core::orchestration) ran: Ran,
 }
 
 impl ChatRun {
-    /// Whether the run holds nothing worth keeping.
     pub(in crate::core::orchestration) fn is_empty(&self) -> bool {
         self.turn.is_none()
             && !self.starting
@@ -54,12 +51,10 @@ impl ChatRun {
             && self.hooks.is_empty()
             && self.grants.is_empty()
             && self.delegated.is_empty()
+            && self.background_delegated.is_empty()
             && self.ran.is_idle()
     }
 
-    /// Lets go of what only the turn that ended needed: the messages it was handed, its hooks,
-    /// which then hear they were refused, its grants, and its sub agent calls. Kept while a new
-    /// turn starts or runs, which may have been handed some of them.
     pub(in crate::core::orchestration) fn forget_ended_turn(&mut self) {
         if self.turn.is_some() || self.starting {
             return;
@@ -68,5 +63,6 @@ impl ChatRun {
         self.hooks.clear();
         self.grants.clear();
         self.delegated.clear();
+        self.background_delegated.clear();
     }
 }

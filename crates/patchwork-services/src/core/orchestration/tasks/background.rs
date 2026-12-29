@@ -7,38 +7,31 @@
 //! or subagent only through the call that started it. One still open when its turn completes is
 //! listed, but Codex never reports it ending, so it holds nothing and the turn ends with it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::core::provider::TaskEvent;
 use crate::core::provider::claude::SHELL_TASK;
 use crate::core::events::ChatEvent;
 use crate::core::chats::{BackgroundTask, TaskStatus};
 
-/// One task the turn has seen. An ended task stays, because the agent may report its end twice.
 #[derive(Debug)]
 struct Entry {
     task: BackgroundTask,
-    /// Where it was started, to list Codex's open tasks in the order they began.
     order: u64,
-    /// False for a task a subagent started, which is listed under that subagent's chat instead.
     top_level: bool,
-    /// Whether the agent reports the task's end, so the task holds the turn's stdin open.
     reported: bool,
     ended: bool,
-    /// The message the task is listed under, once it is listed.
     shown: Option<String>,
-    /// The tool call that started the task, when it returned while the task still runs: the
-    /// message the call is shown in, and whether the call failed. Shown finished when the task ends.
     call: Option<(String, bool)>,
+    call_message: Option<String>,
 }
 
-/// The tasks one agent process has started, and what each change to them publishes.
 #[derive(Debug, Default)]
 pub(in crate::core::orchestration) struct Background {
-    /// Every task seen, by the id of the tool call that started it.
     tasks: HashMap<String, Entry>,
-    /// The tool call of each task, by the id the agent reports it under.
     by_task: HashMap<String, String>,
+    expected: HashSet<String>,
+    deferred_calls: HashMap<String, (String, bool)>,
     next_order: u64,
 }
 
@@ -70,6 +63,10 @@ impl Background {
                 output,
             } => self.ended(&task_id, status, summary, output),
             TaskEvent::Level { live } => self.level(&live),
+            TaskEvent::Expected { tool_id } | TaskEvent::AsyncReturned { tool_id } => {
+                self.expected.insert(tool_id);
+                Vec::new()
+            }
         }
     }
 
@@ -126,29 +123,37 @@ impl Background {
             .collect()
     }
 
-    /// Records that a tool call returned while the reported task it started still runs. Its
-    /// finish is held back and shown when the task ends, so this returns true. A shell command's
-    /// call is not held: it is shown finished as soon as it returns.
     pub(in crate::core::orchestration) fn call_returned(
         &mut self,
         tool_id: &str,
         message_id: &str,
         is_error: bool,
     ) -> bool {
-        let Some(entry) = self.tasks.get_mut(tool_id) else {
-            return false;
-        };
-        if entry.ended || !entry.reported || entry.task.kind == SHELL_TASK {
+        let was_expected = self.expected.remove(tool_id);
+        if is_error {
+            self.deferred_calls.remove(tool_id);
             return false;
         }
-        entry.call = Some((message_id.into(), is_error));
-        true
+        if let Some(entry) = self.tasks.get_mut(tool_id) {
+            if entry.ended {
+                return was_expected && entry.reported && entry.task.kind != SHELL_TASK;
+            }
+            if !entry.reported || entry.task.kind == SHELL_TASK {
+                return false;
+            }
+            entry.call = Some((message_id.into(), is_error));
+            return true;
+        }
+        if was_expected {
+            self.deferred_calls
+                .insert(tool_id.into(), (message_id.into(), is_error));
+            return true;
+        }
+        false
     }
 
-    /// Whether the agent's stdin stays open. A task the agent reports holds it open until the task
-    /// ends, whatever its kind, so the agent can take the report that the task ended.
     pub(in crate::core::orchestration) fn keeps_stdin_open(&self) -> bool {
-        self.tasks.values().any(|e| e.reported && !e.ended)
+        self.tasks.values().any(|e| e.reported && !e.ended) || !self.deferred_calls.is_empty()
     }
 
     /// Whether a task listed under the background is still running.
@@ -156,8 +161,6 @@ impl Background {
         self.tasks.values().any(|e| e.shown.is_some() && !e.ended)
     }
 
-    /// Ends every task still open, because the process that ran them has gone. A listed one is
-    /// published as stopped, and a call a task still held is shown finished as failed.
     pub(in crate::core::orchestration) fn stop_all(&mut self) -> Vec<ChatEvent> {
         let mut open: Vec<(u64, String)> = self
             .tasks
@@ -166,9 +169,15 @@ impl Background {
             .map(|(id, e)| (e.order, id.clone()))
             .collect();
         open.sort_unstable();
-        open.iter()
+        let mut events: Vec<ChatEvent> = open
+            .iter()
             .flat_map(|(_, tool_id)| self.finish(tool_id, TaskStatus::Stopped))
-            .collect()
+            .collect();
+        self.expected.clear();
+        for (tool_id, (message_id, _)) in self.deferred_calls.drain() {
+            events.push(finished_call(message_id, tool_id, true, None));
+        }
+        events
     }
 
     /// Ends every task the agent's level leaves out. The agent sends the full set of live tasks
@@ -210,7 +219,13 @@ impl Background {
         }
         if let Some((message_id, call_failed)) = call {
             let failed = status != TaskStatus::Done || call_failed;
-            events.push(finished_call(message_id, tool_id.into(), failed));
+            entry.call_message = Some(message_id.clone());
+            events.push(finished_call(
+                message_id,
+                tool_id.into(),
+                failed,
+                entry.task.summary.clone(),
+            ));
         }
         events
     }
@@ -224,8 +239,16 @@ impl Background {
         message_id: &str,
     ) -> Vec<ChatEvent> {
         let tool_id = task.tool_id.clone();
+        self.expected.remove(&tool_id);
+        let deferred = self.deferred_calls.remove(&tool_id);
         self.by_task.insert(task_id, tool_id.clone());
         self.insert(task, top_level, true);
+        if let Some(call) = deferred
+            && let Some(entry) = self.tasks.get_mut(&tool_id)
+            && entry.task.kind != SHELL_TASK
+        {
+            entry.call = Some(call);
+        }
         if backgrounded {
             self.list(&tool_id, message_id).into_iter().collect()
         } else {
@@ -300,6 +323,7 @@ impl Background {
         let first = !entry.ended;
         entry.ended = true;
         entry.task.status = status;
+        let had_summary = entry.task.summary.is_some();
         if summary.is_some() {
             entry.task.summary = summary;
         }
@@ -307,20 +331,42 @@ impl Background {
             entry.task.output = output;
         }
         let call = entry.call.take();
+        let summary_update = (!first && !had_summary)
+            .then(|| entry.call_message.clone().zip(entry.task.summary.clone()))
+            .flatten();
         let shown = entry.shown.clone();
         let task = entry.task.clone();
 
         let mut events = Vec::new();
         if let Some(message_id) = shown {
             events.push(if first {
-                ChatEvent::BackgroundTaskEnded { message_id, task }
+                ChatEvent::BackgroundTaskEnded {
+                    message_id,
+                    task: task.clone(),
+                }
             } else {
-                ChatEvent::BackgroundTaskUpdated { message_id, task }
+                ChatEvent::BackgroundTaskUpdated {
+                    message_id,
+                    task: task.clone(),
+                }
             });
         }
         if let Some((message_id, call_failed)) = call {
             let failed = status != TaskStatus::Done || call_failed;
-            events.push(finished_call(message_id, tool_id, failed));
+            entry.call_message = Some(message_id.clone());
+            events.push(finished_call(
+                message_id,
+                tool_id,
+                failed,
+                task.summary.clone(),
+            ));
+        } else if let Some((message_id, text)) = summary_update {
+            events.push(finished_call(
+                message_id,
+                tool_id,
+                task.status != TaskStatus::Done,
+                Some(text),
+            ));
         }
         events
     }
@@ -335,6 +381,7 @@ impl Background {
             ended: false,
             shown: None,
             call: None,
+            call_message: None,
         };
         self.tasks.insert(entry.task.tool_id.clone(), entry);
     }
@@ -367,13 +414,17 @@ impl Background {
     }
 }
 
-/// A held tool call, shown finished.
-fn finished_call(message_id: String, tool_id: String, is_error: bool) -> ChatEvent {
+fn finished_call(
+    message_id: String,
+    tool_id: String,
+    is_error: bool,
+    output: Option<String>,
+) -> ChatEvent {
     ChatEvent::ToolFinished {
         message_id,
         tool_id,
         is_error,
-        output: None,
+        output,
     }
 }
 

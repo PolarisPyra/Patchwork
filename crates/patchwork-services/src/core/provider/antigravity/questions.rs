@@ -45,6 +45,11 @@ pub(super) fn question(v: &Value) -> Option<Parsed> {
     let deny_option = options
         .iter()
         .find(|o| o["kind"].as_str() == Some("reject_once"))
+        .or_else(|| {
+            options
+                .iter()
+                .find(|o| o["kind"].as_str() == Some("reject_always"))
+        })
         .and_then(|o| o["optionId"].as_str());
     let text = params["toolCall"]["title"]
         .as_str()
@@ -116,7 +121,7 @@ pub(super) fn asked(update: &Value, name: &str) -> Option<Parsed> {
     Some(Parsed::Approval {
         title: "Question".into(),
         detail: first,
-        reply: json!({ BY_MESSAGE: true }),
+        reply: json!({ BY_MESSAGE: true, "call_id": call }),
         questions,
         target: None,
     })

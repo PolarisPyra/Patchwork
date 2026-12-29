@@ -14,7 +14,7 @@ use super::session_updates::parse_session_update;
 #[must_use]
 pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
     let mut out = Vec::new();
-    match (v.get("id"), v["method"].as_str()) {
+    match (v.get("id").filter(|id| !id.is_null()), v["method"].as_str()) {
         // Response to one of our JSON-RPC requests.
         (Some(id), None) => handle_response(id, v, spec, &mut out),
         // Server-initiated request (such as `session/request_permission`).
@@ -60,7 +60,7 @@ pub fn background_task(tool: &ToolCall) -> Option<BackgroundTask> {
 pub fn is_work(line: &Value) -> bool {
     let update = &line["params"]["update"];
     let ends_call = matches!(update["status"].as_str(), Some("completed" | "failed"));
-    line.get("id").is_none()
+    line.get("id").is_none_or(Value::is_null)
         && line["method"] == "session/update"
         && match update["sessionUpdate"].as_str() {
             Some("agent_message_chunk" | "agent_thought_chunk" | "plan") => true,

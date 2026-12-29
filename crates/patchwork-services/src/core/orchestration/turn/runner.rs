@@ -441,9 +441,9 @@ impl Runner {
             merged,
         } = input;
         self.background_subagents(chat_id, subagents);
-        let delivery = self.with_run(chat_id, |run| {
+        let (delivery, expired_core, expired_approvals) = self.with_run(chat_id, |run| {
             let Some(turn) = &run.turn else {
-                return Delivery::NotRunning;
+                return (Delivery::NotRunning, None, Vec::new());
             };
             let mut follow_up = FollowUp {
                 message_id: message_id.into(),
@@ -454,71 +454,91 @@ impl Runner {
                 steer_on_start: false,
             };
             run.handed_over.insert(message_id.into());
-            // A stopped turn takes nothing more; the message starts the next turn.
             if turn.cancelled.load(Ordering::SeqCst) {
                 turn.queue.locked().push(follow_up);
-                return Delivery::Queued;
+                return (Delivery::Queued, None, Vec::new());
             }
             let turn_id = turn.native.locked().clone();
+            let live_session = turn.resolved_session_id(session_id);
             let prompt = provider::Prompt {
                 text,
                 attachments,
                 images,
             };
-            // Under the stdin lock, so the reader cannot close stdin between the write and
-            // recording that an answer is due.
             let mut stdin = turn.stdin.locked();
             if turn.idle.load(Ordering::SeqCst) {
-                // Antigravity at work by itself in a process that is not used again: the
-                // message waits for that work to end, then starts a new process.
                 if turn.stale.load(Ordering::SeqCst) && turn.alone.load(Ordering::SeqCst) {
                     turn.queue.locked().push(follow_up);
-                    return Delivery::Queued;
+                    return (Delivery::Queued, None, Vec::new());
                 }
-                // The agent's last reply is over; this message starts the next one, and if the
-                // agent can no longer take it, or was started with settings changed since, a new
-                // turn replaces the idle process.
                 if turn
-                    .resume_idle(follow_up, session_id, turn_id.as_deref(), &mut stdin)
+                    .resume_idle(
+                        follow_up,
+                        live_session.as_deref(),
+                        turn_id.as_deref(),
+                        &mut stdin,
+                    )
                     .is_ok()
                 {
-                    return Delivery::Resumed;
+                    return (Delivery::Resumed, None, Vec::new());
                 }
                 drop(stdin);
                 run.handed_over.remove(message_id);
-                return Delivery::NotRunning;
+                return (Delivery::NotRunning, None, Vec::new());
             }
-            // Patchwork stopped the reply to compact it, and a stop now would stop the
-            // compaction: the message goes once it ends, as a steer's would.
             if turn.compacting.load(Ordering::SeqCst) {
                 turn.steers.locked().push_back(follow_up);
-                return Delivery::Steered;
+                return (Delivery::Steered, None, Vec::new());
             }
-            // An agent that stops its reply for a steer is sent every steer so far once it has
-            // stopped; another stop now would race with the steered prompt. A message that only
-            // resumed the idle agent waits there too, but stops nothing.
             if turn.agent.capabilities().steer == provider::Steer::StopsReply
                 && turn.cancelling.load(Ordering::SeqCst)
             {
+                let expired = turn.cancel_acp_pending(&mut stdin);
                 turn.steers.locked().push_back(follow_up);
-                return Delivery::Steered;
+                return (Delivery::Steered, turn.core.upgrade(), expired);
             }
-            let line = provider::steer_input(turn.agent, prompt, session_id, turn_id.as_deref());
-            // An agent that steers its turn by id cannot be steered before it names the turn;
-            // the message steers it as soon as it does instead of waiting for the turn to end.
+            let line = provider::steer_input(
+                turn.agent,
+                prompt,
+                live_session.as_deref(),
+                turn_id.as_deref(),
+            );
             follow_up.steer_on_start = line.is_none() && turn_id.is_none();
             if let Some(line) = line
                 && write_to(&mut stdin, &line)
             {
+                let expired = if turn.agent.capabilities().steer == provider::Steer::StopsReply {
+                    turn.cancel_acp_pending(&mut stdin)
+                } else {
+                    Vec::new()
+                };
                 let id = follow_up.message_id.clone();
                 turn.steers.locked().push_back(follow_up);
                 watch_steer(turn, &id, line);
+                let core = turn.core.upgrade();
                 drop(stdin);
-                return Delivery::Steered;
+                return (Delivery::Steered, core, expired);
             }
             turn.queue.locked().push(follow_up);
-            Delivery::Queued
+            (Delivery::Queued, None, Vec::new())
         });
+        if let Some(core) = expired_core {
+            for (approval_id, message_id) in expired_approvals {
+                crate::core::orchestration::publish(
+                    &core,
+                    chat_id,
+                    crate::core::events::ChatEvent::ApprovalResolved {
+                        message_id,
+                        approval_id,
+                        allowed: false,
+                        answers: HashMap::new(),
+                        rule: None,
+                        auto: true,
+                        expired: true,
+                    },
+                );
+            }
+        }
         if matches!(delivery, Delivery::Resumed) {
             self.notify_reply_started();
         }
@@ -569,10 +589,11 @@ impl Runner {
                 return Interrupt::NotUp;
             };
             let turn_id = turn.native.locked().clone();
-            // An idle agent has no reply to stop; it is stopped with the commands it left
-            // running.
+            let live_session = turn.resolved_session_id(session_id);
             let line = (!turn.idle.load(Ordering::SeqCst))
-                .then(|| provider::interrupt(turn.agent, session_id, turn_id.as_deref()))
+                .then(|| {
+                    provider::interrupt(turn.agent, live_session.as_deref(), turn_id.as_deref())
+                })
                 .flatten();
             let Some(line) = line.filter(|_| !turn.interrupts.waiting()) else {
                 let waiters: Vec<_> = run.hooks.drain().map(|(_, tx)| tx).collect();
@@ -760,4 +781,7 @@ pub(in crate::core::orchestration) fn watch_steer(
 fn stop_turn(turn: &RunningTurn) {
     turn.cancelled.store(true, Ordering::SeqCst);
     turn.cancel_gen.fetch_add(1, Ordering::SeqCst);
+    let mut settings = turn.settings.locked();
+    settings.chain.clear();
+    settings.pending_sets.clear();
 }

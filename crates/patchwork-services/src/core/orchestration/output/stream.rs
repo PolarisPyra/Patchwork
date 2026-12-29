@@ -370,7 +370,7 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
                 let tool = Arc::make_mut(tool);
                 tool.output.clone_from(output);
                 tool.output_cut = false;
-                tool.ended_at = Some(now_ms());
+                tool.ended_at = tool.ended_at.or_else(|| Some(now_ms()));
                 // A message the agent sent with its tool is kept as words, which the transcript
                 // shows as the reply's text even once the output is dropped from memory.
                 if let Some(said) = output

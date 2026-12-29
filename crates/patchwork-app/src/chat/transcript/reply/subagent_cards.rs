@@ -235,6 +235,18 @@ fn card(
     }
 }
 
+fn schedule_tick(w: &Workspace, cx: &mut Context<Workspace>) {
+    if w.ticking {
+        return;
+    }
+    let this = cx.weak_entity();
+    cx.defer(move |cx| {
+        if let Some(entity) = this.upgrade() {
+            entity.update(cx, Workspace::tick_each_second);
+        }
+    });
+}
+
 pub fn subagents(
     w: &Workspace,
     m: &Message,
@@ -246,6 +258,9 @@ pub fn subagents(
     let now = now_ms();
     let out = div().pb_2();
     if let [only] = subagents {
+        if is_active(only) {
+            schedule_tick(w, cx);
+        }
         return out.child(card(only, &m.tools, agent, now, t, cx));
     }
     let Some(first) = subagents.first() else {
@@ -269,6 +284,9 @@ pub fn subagents(
         .collect::<Vec<_>>()
         .join(" · ");
     let active = working > 0;
+    if active {
+        schedule_tick(w, cx);
+    }
     let elapsed = if active {
         let start = subagents
             .iter()

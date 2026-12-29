@@ -150,9 +150,6 @@ const fn caches_models(kind: AgentKind) -> bool {
     matches!(kind, AgentKind::Codex | AgentKind::OpenCode)
 }
 
-/// Drops cached model listings so the next [`list_models`] asks the CLI fresh.
-///
-/// Pass `Some(kind)` for one agent, or `None` for every cached agent.
 pub fn invalidate_models(kind: Option<AgentKind>) {
     let mut state = MODELS.locked();
     match kind {
@@ -161,6 +158,14 @@ pub fn invalidate_models(kind: Option<AgentKind>) {
             state.cache.retain(|(k, _)| *k != target);
             state.in_flight.retain(|(k, _)| *k != target);
         }
+        Some(AgentKind::Antigravity) => {
+            drop(state);
+            crate::providers::antigravity::probe::invalidate_probe_cache();
+        }
+        Some(target) if target.is_listed_acp() => {
+            drop(state);
+            crate::providers::acp::invalidate_models(Some(target));
+        }
         Some(_) => {}
         None => {
             for cached in [AgentKind::Codex, AgentKind::OpenCode] {
@@ -168,6 +173,9 @@ pub fn invalidate_models(kind: Option<AgentKind>) {
             }
             state.cache.clear();
             state.in_flight.retain(|(k, _)| !caches_models(*k));
+            drop(state);
+            crate::providers::antigravity::probe::invalidate_probe_cache();
+            crate::providers::acp::invalidate_models(None);
         }
     }
 }

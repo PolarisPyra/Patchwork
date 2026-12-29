@@ -147,36 +147,60 @@ impl Runner {
         subagents: &[String],
     ) -> bool {
         self.background_subagents(chat_id, subagents);
-        let (promoted, resumed) = self
+        let outcome = self
             .with_turn(chat_id, |turn| promote(turn, message_id, text, session_id))
-            .unwrap_or((false, false));
-        if resumed {
+            .unwrap_or_default();
+        if let Some(core) = outcome.expired_core {
+            for (approval_id, message_id) in outcome.expired_approvals {
+                crate::core::orchestration::publish(
+                    &core,
+                    chat_id,
+                    ChatEvent::ApprovalResolved {
+                        message_id,
+                        approval_id,
+                        allowed: false,
+                        answers: std::collections::HashMap::new(),
+                        rule: None,
+                        auto: true,
+                        expired: true,
+                    },
+                );
+            }
+        }
+        if outcome.resumed {
             self.notify_reply_started();
         }
-        promoted
+        outcome.promoted
     }
 }
 
-/// Writes the queued message `message_id` to `turn`'s agent, as `promote_queued` does.
-/// Returns `(promoted, resumed_from_idle)`.
+#[derive(Default)]
+struct PromoteOutcome {
+    promoted: bool,
+    resumed: bool,
+    expired_core: Option<Arc<Core>>,
+    expired_approvals: Vec<(String, String)>,
+}
+
 fn promote(
     turn: &RunningTurn,
     message_id: &str,
     text: &str,
     session_id: Option<&str>,
-) -> (bool, bool) {
+) -> PromoteOutcome {
     let mut queue = turn.queue.locked();
     let Some(index) = queue.iter().position(|f| f.message_id == message_id) else {
-        return (false, false);
+        return PromoteOutcome::default();
     };
     if turn.cancelled.load(Ordering::SeqCst) {
-        return (false, false);
+        return PromoteOutcome::default();
     }
     let mut follow_up = queue.remove(index);
     if follow_up.text != text {
         follow_up.text = text.to_string();
     }
     let turn_id = turn.native.locked().clone();
+    let live_session = turn.resolved_session_id(session_id);
     let prompt = provider::Prompt {
         text: &follow_up.text,
         attachments: &follow_up.attachments,
@@ -184,31 +208,65 @@ fn promote(
     };
     let mut stdin = turn.stdin.locked();
     if turn.idle.load(Ordering::SeqCst) {
-        match turn.resume_idle(follow_up, session_id, turn_id.as_deref(), &mut stdin) {
-            Ok(()) => return (true, true),
+        match turn.resume_idle(
+            follow_up,
+            live_session.as_deref(),
+            turn_id.as_deref(),
+            &mut stdin,
+        ) {
+            Ok(()) => {
+                return PromoteOutcome {
+                    promoted: true,
+                    resumed: true,
+                    ..PromoteOutcome::default()
+                };
+            }
             Err(back) => {
                 queue.insert(index, *back);
-                return (false, false);
+                return PromoteOutcome::default();
             }
         }
     }
-    let line = provider::steer_input(turn.agent, prompt, session_id, turn_id.as_deref());
-    // As in `steer`: during Patchwork's compaction, or when the agent is already stopping its
-    // reply for an earlier steer, wait instead of writing another stop.
+    let line = provider::steer_input(
+        turn.agent,
+        prompt,
+        live_session.as_deref(),
+        turn_id.as_deref(),
+    );
     let already_cancelling = turn.agent.capabilities().steer == provider::Steer::StopsReply
         && turn.cancelling.load(Ordering::SeqCst);
     let waits = turn.compacting.load(Ordering::SeqCst) || already_cancelling;
     if waits {
+        let expired_approvals = if already_cancelling {
+            turn.cancel_acp_pending(&mut stdin)
+        } else {
+            Vec::new()
+        };
         turn.steers.locked().push_back(follow_up);
-        (true, false)
+        PromoteOutcome {
+            promoted: true,
+            resumed: false,
+            expired_core: turn.core.upgrade(),
+            expired_approvals,
+        }
     } else if let Some(line) = line.filter(|line| write_to(&mut stdin, line)) {
+        let expired_approvals = if turn.agent.capabilities().steer == provider::Steer::StopsReply {
+            turn.cancel_acp_pending(&mut stdin)
+        } else {
+            Vec::new()
+        };
         let id = follow_up.message_id.clone();
         turn.steers.locked().push_back(follow_up);
         watch_steer(turn, &id, line);
-        (true, false)
+        PromoteOutcome {
+            promoted: true,
+            resumed: false,
+            expired_core: turn.core.upgrade(),
+            expired_approvals,
+        }
     } else {
         queue.insert(index, follow_up);
-        (false, false)
+        PromoteOutcome::default()
     }
 }
 

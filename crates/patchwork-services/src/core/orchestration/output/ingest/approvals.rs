@@ -23,7 +23,7 @@ use crate::core::chats::{Approval, ApprovalStatus, Question};
 
 /// A call the access mode runs without asking runs unless a rule refuses it or asks. Returns the
 /// item to handle: the approval to ask for in place of such a call, or None once it has run.
-pub(super) fn screen(turn: &Turn, item: Parsed) -> Option<Parsed> {
+pub(super) fn screen(turn: &Turn, unsaved: &mut Unsaved, item: Parsed) -> Option<Parsed> {
     let Parsed::Check {
         title,
         detail,
@@ -33,8 +33,6 @@ pub(super) fn screen(turn: &Turn, item: Parsed) -> Option<Parsed> {
     else {
         return Some(item);
     };
-    // After Stop, cancel incoming permission checks (including swarm worker requests) instead of
-    // auto-approving them.
     if turn.cancelled.load(Ordering::SeqCst) {
         let mut cancel_reply = reply;
         cancel_reply["cancel"] = Value::Bool(true);
@@ -46,6 +44,64 @@ pub(super) fn screen(turn: &Turn, item: Parsed) -> Option<Parsed> {
     }
     let asks = *turn.mode.locked() != crate::core::chats::AccessMode::FullAccess;
     if unasked(&turn.core, &turn.chat_id, &turn.root, &target, asks) == permissions::Unasked::Run {
+        if let Some(reason) = refused_by_hook(turn, &target) {
+            let approval = Approval {
+                kind: Some(target.kind),
+                status: ApprovalStatus::Denied,
+                auto: true,
+                ..Approval::pending(title, format!("{reason}: {detail}"))
+            };
+            crate::core::orchestration::approvals::diagnostics::note_decision(
+                &approval.id,
+                &turn.chat_id,
+                "pre_tool_hook_deny",
+                false,
+            );
+            let mut reply = reply;
+            reply["message"] = Value::from(reason.as_str());
+            write_line(
+                &turn.stdin,
+                &provider::approval_reply(turn.agent, &reply, false, &HashMap::new()),
+            );
+            turn.save_text(unsaved);
+            turn.publish(ChatEvent::ApprovalRequested {
+                message_id: turn.message_id.clone(),
+                approval,
+            });
+            return None;
+        }
+        if let Err((other_id, other, what)) =
+            turn.core
+                .runner
+                .try_lease(&turn.core, &turn.chat_id, Path::new(&turn.root), &target)
+        {
+            let approval = Approval {
+                kind: Some(target.kind),
+                status: ApprovalStatus::Denied,
+                auto: true,
+                ..Approval::pending(title, format!("\"{other}\" is working on {what}"))
+            };
+            crate::core::orchestration::approvals::diagnostics::note_decision(
+                &approval.id,
+                &turn.chat_id,
+                "lease_conflict",
+                false,
+            );
+            let mut reply = reply;
+            reply["message"] = Value::from(format!(
+                "Another chat, \"{other}\" ({other_id}), is working on {what}, so this call was not run."
+            ));
+            write_line(
+                &turn.stdin,
+                &provider::approval_reply(turn.agent, &reply, false, &HashMap::new()),
+            );
+            turn.save_text(unsaved);
+            turn.publish(ChatEvent::ApprovalRequested {
+                message_id: turn.message_id.clone(),
+                approval,
+            });
+            return None;
+        }
         write_line(
             &turn.stdin,
             &provider::approval_reply(turn.agent, &reply, true, &HashMap::new()),

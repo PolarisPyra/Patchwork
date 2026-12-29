@@ -34,6 +34,7 @@ struct LoginProcess {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stderr: Arc<Mutex<String>>,
+    stderr_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl LoginProcess {
@@ -43,6 +44,9 @@ impl LoginProcess {
             signal_process_group(child.id(), SIGKILL);
             let _ = child.kill();
             let _ = child.wait();
+        }
+        if let Some(thread) = self.stderr_thread.take() {
+            let _ = thread.join();
         }
     }
 }
@@ -82,6 +86,7 @@ impl LoginSession {
             .take()
             .ok_or("Antigravity sign-in already finished")?;
         let stderr = Arc::clone(&proc.stderr);
+        let stderr_thread = proc.stderr_thread.take();
         drop(proc);
 
         let deadline = Instant::now() + LOGIN_FINISH_TIMEOUT;
@@ -95,13 +100,22 @@ impl LoginSession {
                     signal_process_group(child.id(), SIGKILL);
                     let _ = child.kill();
                     let _ = child.wait();
+                    if let Some(thread) = stderr_thread {
+                        let _ = thread.join();
+                    }
                     return Err("Antigravity sign-in timed out waiting for Google".into());
                 }
                 Err(e) => {
+                    if let Some(thread) = stderr_thread {
+                        let _ = thread.join();
+                    }
                     return Err(format!("Could not wait for Antigravity sign-in: {e}").into());
                 }
             }
         };
+        if let Some(thread) = stderr_thread {
+            let _ = thread.join();
+        }
         invalidate_probe_cache();
         if status.success() {
             return Ok(());
@@ -154,7 +168,7 @@ pub fn start_login() -> Result<LoginSession, Error> {
 
     let stderr = Arc::new(Mutex::new(String::new()));
     let stderr_sink = Arc::clone(&stderr);
-    std::thread::spawn(move || {
+    let stderr_thread = std::thread::spawn(move || {
         let mut buf = String::new();
         let _ = stderr_pipe.read_to_string(&mut buf);
         *stderr_sink.locked() = buf;
@@ -162,11 +176,14 @@ pub fn start_login() -> Result<LoginSession, Error> {
 
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        let mut sent = false;
         for line in crate::platform::lossy_lines(BufReader::new(stdout)) {
-            let trimmed = line.trim();
-            if trimmed.starts_with("https://accounts.google.com/") {
-                let _ = tx.send(trimmed.to_string());
-                return;
+            if !sent {
+                let trimmed = line.trim();
+                if trimmed.starts_with("https://accounts.google.com/") {
+                    let _ = tx.send(trimmed.to_string());
+                    sent = true;
+                }
             }
         }
     });
@@ -175,6 +192,7 @@ pub fn start_login() -> Result<LoginSession, Error> {
         signal_process_group(child.id(), SIGKILL);
         let _ = child.kill();
         let _ = child.wait();
+        let _ = stderr_thread.join();
         let err = stderr.locked().trim().to_string();
         return Err(if err.is_empty() {
             "Antigravity did not provide a Google sign-in link. Check your network and try again."
@@ -184,11 +202,16 @@ pub fn start_login() -> Result<LoginSession, Error> {
         });
     };
 
-    let expected_state = validate_auth_url(&url).inspect_err(|_| {
-        signal_process_group(child.id(), SIGKILL);
-        let _ = child.kill();
-        let _ = child.wait();
-    })?;
+    let expected_state = match validate_auth_url(&url) {
+        Ok(state) => state,
+        Err(err) => {
+            signal_process_group(child.id(), SIGKILL);
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stderr_thread.join();
+            return Err(err);
+        }
+    };
 
     Ok(LoginSession {
         url,
@@ -197,6 +220,7 @@ pub fn start_login() -> Result<LoginSession, Error> {
             child: Some(child),
             stdin: Some(stdin),
             stderr,
+            stderr_thread: Some(stderr_thread),
         })),
     })
 }
@@ -255,7 +279,7 @@ pub fn sign_out() -> Result<(), Error> {
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if v["id"] == 2 {
+            if v.get("method").is_none() && v["id"] == 2 {
                 let _ = tx.send(v);
                 return;
             }
@@ -271,7 +295,8 @@ pub fn sign_out() -> Result<(), Error> {
     let Some(response) = response else {
         return Err("Antigravity sign-out timed out".into());
     };
-    if let Some(message) = response["error"]["message"].as_str() {
+    if let Some(error) = response.get("error").filter(|e| !e.is_null()) {
+        let message = error["message"].as_str().unwrap_or("Unknown error");
         return Err(format!("Antigravity sign-out failed: {message}").into());
     }
     Ok(())

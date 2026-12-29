@@ -77,6 +77,19 @@ fn send_steers(turn: &Turn) -> bool {
     };
     let session_id = turn.session_id.as_deref();
     let line = provider::resume_input(turn.agent, prompt, session_id, None).map(|line| {
+        let line = if turn.agent.speaks_acp()
+            && let Some(at) = crate::core::system::ssh::split(&turn.root)
+        {
+            match crate::core::system::ssh::mirrored(at.host, &line) {
+                Ok(mirrored) => mirrored,
+                Err(error) => {
+                    log::warn!(error:% = error; "failed to mirror SSH attachments for ACP steer: {{error}}");
+                    line
+                }
+            }
+        } else {
+            line
+        };
         let mode = *turn.mode.locked();
         turn.settings
             .locked()
@@ -116,7 +129,7 @@ fn steer_on_start(turn: &Turn) {
 impl Reading {
     /// Hands one parsed event to what handles it. `value` is the line it came from.
     pub(super) fn dispatch(&mut self, item: Parsed, value: &Value) {
-        let Some(item) = approvals::screen(&self.turn, item) else {
+        let Some(item) = approvals::screen(&self.turn, &mut self.unsaved, item) else {
             return;
         };
         match item {
@@ -124,31 +137,43 @@ impl Reading {
                 send(&self.turn, &mut self.commands, item);
             }
             Parsed::SendInOrder(lines) => {
+                let mut settings = self.turn.settings.locked();
+                for item in &lines {
+                    if let Parsed::Send(line) | Parsed::SendAfterCommands(line) = item {
+                        settings.record_config_line(line);
+                    }
+                }
                 let mut lines = VecDeque::from(lines);
                 let first = lines.pop_front();
-                self.turn.settings.locked().chain = lines;
+                settings.chain = lines;
+                drop(settings);
                 if let Some(first) = first {
                     send(&self.turn, &mut self.commands, first);
                 }
             }
             Parsed::SendNext => {
-                let next = self.turn.settings.locked().chain.pop_front();
-                if let Some(next) = next {
+                if !self.turn.cancelled.load(Ordering::SeqCst)
+                    && let Some(next) = self.turn.settings.locked().chain.pop_front()
+                {
                     send(&self.turn, &mut self.commands, next);
                 }
             }
+            Parsed::ConfigApplied(req_id) => {
+                if self.turn.settings.locked().apply_pending_set(req_id) {
+                    self.fallback_model = None;
+                }
+            }
             Parsed::AgentConfig(config) => {
-                self.turn.settings.locked().reported = config;
-                // The model may have changed, and prices what follows.
+                self.turn.settings.locked().apply_config_update(config);
                 self.fallback_model = None;
             }
             Parsed::AgentMode(mode) => {
-                // So the next reply sets the chat's own mode again.
                 let mut settings = self.turn.settings.locked();
                 let option = settings.reported.as_array_mut().and_then(|options| {
-                    options
-                        .iter_mut()
-                        .find(|opt| opt["id"].as_str() == Some("mode"))
+                    options.iter_mut().find(|opt| {
+                        opt["id"].as_str() == Some("mode")
+                            || opt["category"].as_str() == Some("mode")
+                    })
                 });
                 if let Some(option) = option {
                     option["currentValue"] = Value::String(mode);
@@ -166,15 +191,23 @@ impl Reading {
                 reply,
                 questions,
                 target,
-            } => approvals::request_approval(
-                &self.turn,
-                &mut self.unsaved,
-                title,
-                detail,
-                reply,
-                questions,
-                target,
-            ),
+            } => {
+                if reply.get(provider::antigravity::BY_MESSAGE).is_some()
+                    && let Some(call_id) = reply["call_id"].as_str()
+                    && !self.asked_questions.insert(call_id.to_owned())
+                {
+                    return;
+                }
+                approvals::request_approval(
+                    &self.turn,
+                    &mut self.unsaved,
+                    title,
+                    detail,
+                    reply,
+                    questions,
+                    target,
+                );
+            }
             // Answered above.
             Parsed::Check { .. } => {}
             Parsed::Finished => self.reply_finished(value),
@@ -186,6 +219,20 @@ impl Reading {
             }
             Parsed::Steered => self.steered(),
             Parsed::SteerRejected(message) => self.steer_rejected(&message),
+            Parsed::SubagentsKilled(which) => match which {
+                Some(ids) => {
+                    for id in ids {
+                        if let Some(flag) = self.agy_subagent_kills.remove(&id) {
+                            flag.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+                None => {
+                    for (_, flag) in self.agy_subagent_kills.drain() {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                }
+            },
             Parsed::SessionId(id) => self.session_started(id),
             Parsed::GoalReviewRequested(id) => {
                 let (goal, pending_question, last_user, has_queued) = self
@@ -672,6 +719,7 @@ impl Reading {
         if self.turn.cancelled.load(Ordering::SeqCst) {
             return;
         }
+        *self.turn.live_session_id.locked() = Some(id.clone());
         if self.turn.restoring {
             self.turn.session_id = Some(id);
             return;

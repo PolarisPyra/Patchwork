@@ -587,6 +587,7 @@ impl Runner {
             calls_open: Arc::new(AtomicBool::new(false)),
             stalled: Arc::new(AtomicBool::new(false)),
             root,
+            live_session_id: Arc::new(Mutex::new(session_id.clone())),
             session_id,
             model,
             vision_model,

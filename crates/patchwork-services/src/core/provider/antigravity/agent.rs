@@ -22,6 +22,7 @@ pub(crate) const ACP: Capabilities = Capabilities {
     stays_up: true,
     streams_text: true,
     exits_on_stdin_close: true,
+    restates_calls: true,
     ..Capabilities::BASE
 };
 
@@ -69,7 +70,6 @@ impl AgentProvider for Antigravity {
         Capabilities {
             lists_open_calls: true,
             subagent_chats: true,
-            restates_calls: true,
             patchwork_compacts: true,
             runs_permission_hook: true,
             ..ACP
@@ -170,7 +170,17 @@ impl AgentProvider for Antigravity {
         super::approval_reply(reply, allow, answers)
     }
 
+    fn full_access_reply(&self, reply: &Value) -> Option<String> {
+        if reply.get("question").is_some() || reply.get(super::BY_MESSAGE).is_some() {
+            return None;
+        }
+        Some(super::approval_reply(reply, true, &HashMap::new()))
+    }
+
     fn mode_asks(&self, spec: &TurnSpec, target: &Target) -> bool {
+        if spec.mode == crate::core::chats::AccessMode::FullAccess {
+            return false;
+        }
         asks_outside_workspace(spec, target)
     }
 

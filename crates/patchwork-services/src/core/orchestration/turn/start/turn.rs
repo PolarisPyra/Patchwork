@@ -72,6 +72,7 @@ pub(in crate::core::orchestration) struct Turn {
     pub(in crate::core::orchestration) stalled: Arc<AtomicBool>,
     pub(in crate::core::orchestration) root: String,
     pub(in crate::core::orchestration) session_id: Option<String>,
+    pub(in crate::core::orchestration) live_session_id: Arc<Mutex<Option<String>>>,
     pub(in crate::core::orchestration) model: Option<String>,
     pub(in crate::core::orchestration) vision_model: Option<crate::core::settings::VisionModel>,
     pub(in crate::core::orchestration) text: String,
@@ -196,10 +197,12 @@ impl Turn {
     /// The handle the runner keeps on this turn, sharing its state, for the agent `pid`.
     pub(in crate::core::orchestration) fn running(&self, pid: u32) -> RunningTurn {
         RunningTurn {
+            core: Arc::downgrade(&self.core),
             pid,
             cancelled: Arc::clone(&self.cancelled),
             cancel_gen: Arc::clone(&self.cancel_gen),
             active_message: Arc::clone(&self.active_message),
+            live_session_id: Arc::clone(&self.live_session_id),
             interrupts: Arc::clone(&self.interrupts),
             exited: Arc::clone(&self.exited),
             scope: self.scope.clone(),
