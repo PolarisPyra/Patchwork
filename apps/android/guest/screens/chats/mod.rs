@@ -78,7 +78,13 @@ fn listed(project: Option<&str>, query: &str, cx: &App) -> Vec<Chat> {
         })
         .cloned()
         .collect();
-    chats.sort_by_key(|chat| !chat.pinned);
+    chats.sort_by_key(|chat| {
+        (
+            !chat.pinned,
+            chat.position,
+            std::cmp::Reverse(chat.created_at),
+        )
+    });
     chats
 }
 

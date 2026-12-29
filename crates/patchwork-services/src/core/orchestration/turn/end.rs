@@ -223,6 +223,16 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
     // Earlier messages of the turn were answered in full before a steer moved it on. None are
     // left when the agent went idle after its last reply, which was completed then.
     if let Some((last, earlier)) = segments.split_last() {
+        if !cancelled && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
+            let _ = turn
+                .core
+                .store
+                .try_update_chat_metadata(&turn.chat_id, |t| {
+                    if t.parent.is_none() {
+                        t.unread = true;
+                    }
+                });
+        }
         for id in earlier {
             turn.publish(ChatEvent::TurnCompleted {
                 message_id: id.clone(),

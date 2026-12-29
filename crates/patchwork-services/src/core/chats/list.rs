@@ -89,7 +89,14 @@ impl Core {
         if let Some(folder_id) = folder_id {
             self.folder(folder_id)?;
         }
-        self.store.reorder_chats(ids, folder_id)
+        let updated = self.store.reorder_chats(ids, folder_id)?;
+        for chat_id in updated {
+            self.emit(crate::core::events::ChatEventEnvelope {
+                chat_id,
+                event: crate::core::events::ChatEvent::OptionsChanged,
+            });
+        }
+        Ok(())
     }
 
     pub fn move_chat(
@@ -279,7 +286,11 @@ impl Core {
     /// # Errors
     ///
     /// Returns an error when the chat is unknown or the change cannot be saved.
-    pub fn set_chat_unread(&self, id: &str, unread: bool) -> Result<(), Error> {
-        self.store.update_chat_metadata(id, |t| t.unread = unread)
+    pub fn set_chat_unread(&self, id: &str, unread: bool) -> Result<bool, Error> {
+        if self.store.with_chat_as_held(id, |t| t.unread) == Some(unread) {
+            return Ok(false);
+        }
+        self.store.update_chat_metadata(id, |t| t.unread = unread)?;
+        Ok(true)
     }
 }

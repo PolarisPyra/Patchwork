@@ -226,6 +226,20 @@ impl Core {
         }
     }
 
+    pub(crate) fn push_projects_changed() {
+        if SERVER.listener.has_sockets() {
+            SERVER.listener.broadcast(&Push::ProjectsChanged);
+        }
+    }
+
+    pub(crate) fn push_settings(&self) {
+        if SERVER.listener.has_sockets() {
+            SERVER
+                .listener
+                .broadcast(&Push::SettingsChanged(requests::client_settings(self)));
+        }
+    }
+
     /// Starts the server, when this is the Patchwork that owns the data folder: a second one
     /// beside it would answer for chats the first one runs. Listens on this computer only, or on
     /// the network when Settings → Devices allows it.

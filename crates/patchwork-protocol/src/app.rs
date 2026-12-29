@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use patchwork_domain::projects::ProjectSort;
 use serde::{Deserialize, Serialize};
 
 use crate::capability::{Capabilities, Features};
@@ -102,6 +103,15 @@ pub struct Settings {
     pub terminal_font_size: u32,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub default_models: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub project_sort: ProjectSort,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettingsParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_sort: Option<ProjectSort>,
 }
 
 /// An agent, as `agents.list` lists it.

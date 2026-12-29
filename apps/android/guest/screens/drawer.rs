@@ -9,7 +9,6 @@ use patchwork_domain::projects::ProjectSort;
 use patchwork_ui::{Theme, fs_md, fs_sm, radius, radius_lg, theme};
 use crate::shared::lists::{self, groups, search_chats};
 use crate::shared::time::{ago_ms, now_ms};
-use crate::shared::prefs::MobilePrefs;
 use crate::shared::{CHECK, DEV_BUILD, RowStatus, TOUCH, matches, title_of};
 use patchwork_protocol::chats::Chat;
 
@@ -371,7 +370,7 @@ fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
     let parts = groups(
         &session.chats.list,
         &session.projects.list,
-        MobilePrefs::get(cx).project_sort,
+        session.projects.sort,
     );
     let mut ids: Vec<String> = if state.chats_folded {
         Vec::new()
@@ -774,7 +773,7 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
             actions::archive_menu(shell, &ids, cx);
         }),
     ];
-    let project_sort = MobilePrefs::get(cx).project_sort;
+    let project_sort = session.projects.sort;
     let parts = groups(&session.chats.list, &session.projects.list, project_sort);
     let row_of = |chat: &Chat| {
         let count = pending.get(&chat.id).copied().unwrap_or(0);

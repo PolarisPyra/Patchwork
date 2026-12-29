@@ -549,6 +549,7 @@ impl Core {
                 })
                 .map(|c| c.id.clone())
                 .collect();
+            t.unread = false;
             t.messages.push(Arc::new(m));
             session_id.clone_from(&t.session_id);
         })?;

@@ -24,6 +24,7 @@ impl Session {
                 session.agents.default_agent = Some(settings.default_agent);
                 session.agents.default_models = settings.default_models;
                 session.agents.show_thoughts = settings.show_thoughts;
+                session.projects.sort = settings.project_sort;
             }
         });
     }

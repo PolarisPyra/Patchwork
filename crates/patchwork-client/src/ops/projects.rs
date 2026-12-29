@@ -1,9 +1,10 @@
 //! Listing, pinning, archiving, and removing projects.
 
 use gpui::{App, BorrowAppContext as _};
+use patchwork_domain::projects::ProjectSort;
 use patchwork_protocol::NoParams;
-use patchwork_protocol::app::{ProjectParams, UpdateProjectParams};
-use patchwork_protocol::methods::{ListProjects, RemoveProject, UpdateProject};
+use patchwork_protocol::app::{ProjectParams, UpdateProjectParams, UpdateSettingsParams};
+use patchwork_protocol::methods::{ListProjects, RemoveProject, SetSettings, UpdateProject};
 
 use crate::session::{Session, now_ms};
 
@@ -13,6 +14,18 @@ impl Session {
             session.projects.list = projects;
             session.projects.loaded = true;
         });
+    }
+
+    pub fn set_project_sort(sort: ProjectSort, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.projects.sort = sort;
+        });
+        Self::change::<SetSettings>(
+            UpdateSettingsParams {
+                project_sort: Some(sort),
+            },
+            cx,
+        );
     }
 
     /// Pins or unpins project `project_id` at the top of the project list.
