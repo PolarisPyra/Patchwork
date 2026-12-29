@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, DragMoveEvent, ElementId, FontWeight, Role, SharedString,
     Stateful, Window, div, prelude::*, px,
 };
-use patchwork_domain::chats::{ApprovalStatus, Chat, Standing};
+use patchwork_domain::chats::{Chat, Standing};
 use patchwork_client::local::core::gateway::{ChatApps, Platform, Presence};
 use patchwork_client::local::core::worktree::WorktreeMark;
 use patchwork_client::AppState;
@@ -139,11 +139,7 @@ fn worktree_mark(mark: WorktreeMark, t: &Theme) -> Option<(AnyElement, &'static 
 
 /// Whether the chat's last reply waits on the user to allow or deny a call.
 pub(crate) fn waits_for_approval(th: &Chat) -> bool {
-    th.messages.last().is_some_and(|m| {
-        m.approvals
-            .iter()
-            .any(|a| a.status == ApprovalStatus::Pending)
-    })
+    th.ask().is_some()
 }
 
 pub(crate) fn needs_attention(th: &Chat) -> bool {
