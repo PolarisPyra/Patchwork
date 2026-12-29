@@ -145,8 +145,8 @@ pub(crate) fn probe_acp_cached() -> AcpProbe {
             .as_ref()
             .filter(|(at, probe)| {
                 let ttl = match probe {
-                    AcpProbe::Unavailable(_) => PROBE_FAILED_TTL,
-                    _ => PROBE_CACHE_TTL,
+                    AcpProbe::AuthRequired | AcpProbe::Unavailable(_) => PROBE_FAILED_TTL,
+                    AcpProbe::SignedIn { .. } => PROBE_CACHE_TTL,
                 };
                 at.elapsed() < ttl
             })

@@ -13,13 +13,14 @@ use patchwork_client::local::core::usage::{ProviderUsage, UsageCache};
 use patchwork_services::core::projects::watch::FilesWatcher;
 use patchwork_ui::Theme;
 
-/// Every agent the popover can show: the ones with plan limits (Claude, Codex, Antigravity), then
-/// OpenCode, when they are connected in Settings → Providers.
-pub(super) const SHOWN_AGENTS: [AgentKind; 4] = [
+pub(super) const SHOWN_AGENTS: [AgentKind; 7] = [
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Antigravity,
     AgentKind::OpenCode,
+    AgentKind::Kimi,
+    AgentKind::Qwen,
+    AgentKind::Auggie,
 ];
 /// How long "Up to date" stands in for the plan badge before the badge comes back.
 pub(super) const UP_TO_DATE: Duration = Duration::from_millis(1200);
@@ -166,13 +167,18 @@ pub(super) fn fill_colour(share: f64, t: &Theme) -> Hsla {
     }
 }
 
-/// What "Up to date" compares: each limit's name and how much of it is left, to the whole
-/// percent the rows show.
-fn numbers(usage: &ProviderUsage) -> Vec<(String, i64)> {
-    let mut numbers: Vec<(String, i64)> = usage
+fn numbers(usage: &ProviderUsage) -> Vec<(Option<String>, String, bool, i64)> {
+    let mut numbers: Vec<(Option<String>, String, bool, i64)> = usage
         .windows
         .iter()
-        .map(|w| (w.label.clone(), w.remaining_percent().round() as i64))
+        .map(|w| {
+            (
+                w.group.clone(),
+                w.label.clone(),
+                w.disabled,
+                w.remaining_percent().round() as i64,
+            )
+        })
         .collect();
     numbers.sort();
     numbers

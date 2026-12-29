@@ -33,7 +33,7 @@ fn used_up_until(usage: &ProviderUsage) -> Option<u64> {
     usage
         .windows
         .iter()
-        .filter(|w| w.used_percent >= USED_UP)
+        .filter(|w| !w.disabled && w.used_percent >= USED_UP)
         .filter_map(|w| w.resets_at)
         .filter(|at| *at > now)
         .max()
