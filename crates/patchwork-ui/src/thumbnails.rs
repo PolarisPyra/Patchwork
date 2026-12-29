@@ -42,6 +42,36 @@ pub enum Fit {
     Window,
 }
 
+/// The picture's width and height as it is drawn, after applying its EXIF orientation.
+///
+/// # Errors
+///
+/// Returns an error if `path` is not a plain file, cannot be read, or is in a format this does not
+/// decode.
+pub fn dimensions(path: &Path) -> Result<(u32, u32), ImageCacheError> {
+    let io = |e: std::io::Error| ImageCacheError::Io(Arc::new(e));
+    let image_error = |e: image::ImageError| ImageCacheError::Other(Arc::new(e.into()));
+    // Opening a named pipe can block forever, so only a plain file is read.
+    if !fs::metadata(path).map_err(io)?.is_file() {
+        return Err(ImageCacheError::Asset("not a file".into()));
+    }
+    let file = fs::File::open(path).map_err(io)?;
+    let mut decoder = image::ImageReader::new(BufReader::new(file))
+        .with_guessed_format()
+        .map_err(io)?
+        .into_decoder()
+        .map_err(image_error)?;
+    let (width, height) = image::ImageDecoder::dimensions(&decoder);
+    let orientation = image::ImageDecoder::orientation(&mut decoder).map_err(image_error)?;
+    Ok(match orientation {
+        image::metadata::Orientation::Rotate90
+        | image::metadata::Orientation::Rotate270
+        | image::metadata::Orientation::Rotate90FlipH
+        | image::metadata::Orientation::Rotate270FlipH => (height, width),
+        _ => (width, height),
+    })
+}
+
 /// The picture at `path`, decoded to cover `fit` at the window's scale and never enlarged.
 ///
 /// A picture that cannot be read, or is in a format this does not decode, such as an SVG, fails

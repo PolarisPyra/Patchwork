@@ -63,16 +63,21 @@ pub struct UserState {
 fn attachment_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &Theme) -> AnyElement {
     let chip = attachment_chip(id.clone(), a, t);
     let fallback = std::cell::RefCell::new(Some(chip));
-    // Both sides are set: with only `max_h`, layout works the height out again from the clamped
-    // width and draws a tall image past the space measured for it.
+    // Both sides and their ratio are set: without `aspect_ratio`, GPUI writes the decoded
+    // bitmap's own ratio onto the style and Taffy stretches the height past the row whenever
+    // rounding or orientation makes the image taller than its box.
     let image = match size {
         Some((width, height)) if width > 0 && height > 0 => {
             let (width, height) = (width as f32, height as f32);
             let scale = (TILE_MAX_W / width).min(TILE_MAX_H / height).min(1.);
-            let (width, height) = ((width * scale).round(), (height * scale).round());
+            let (width, height) = (
+                (width * scale).round().max(1.),
+                (height * scale).round().max(1.),
+            );
             img(thumbnail(&a.path, Fit::Box { width, height }))
                 .w(px(width))
                 .h(px(height))
+                .aspect_ratio(width / height)
         }
         _ => img(thumbnail(
             &a.path,
@@ -87,6 +92,7 @@ fn attachment_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &The
     div()
         .id(SharedString::from(id))
         .cursor_pointer()
+        .overflow_hidden()
         .on_click(patchwork_ui::chat::preview_image(a))
         .child(
             image
@@ -132,7 +138,7 @@ impl Workspace {
                 paths
                     .into_iter()
                     .map(|path| {
-                        let size = image::image_dimensions(&path)
+                        let size = patchwork_ui::thumbnails::dimensions(Path::new(&path))
                             .inspect_err(|e| {
                                 log::warn!(
                                     error:% = e;
