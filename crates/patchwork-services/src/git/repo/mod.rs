@@ -25,8 +25,9 @@ pub use branches::{
 };
 #[doc(inline)]
 pub use changes::{
-    accept_file, discard_unstaged, git_changes, git_changes_with_branch, git_file_diff,
-    has_conflict_markers, ignore, list_files, revert_file, unstage_all, unstage_file,
+    GitBranchStatus, accept_file, discard_unstaged, git_changes, git_changes_with_branch,
+    git_changes_with_status, git_file_diff, has_conflict_markers, ignore, list_files, revert_file,
+    unstage_all, unstage_file,
 };
 #[doc(inline)]
 pub use commits::{

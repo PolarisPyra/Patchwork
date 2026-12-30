@@ -13,16 +13,17 @@ mod write;
 #[doc(inline)]
 pub use crate::git::{
     ASKPASS_ENV, BlameRange, CommitDetail, CommitOptions, CommitReply, Conflict, CredentialKind,
-    CredentialRequest, DiffSide, FileChange, FileRevision, GitBranch, GitCommit, GitRef, GitStash,
-    GitSyncState, HunkAction, Operation, PullRequest, RepoAction, Take, abort_operation,
-    accept_file, add_remote, changes_since, checkout, cherry_pick, commit, commit_detail,
-    commit_file_diff, conflicts_in, continue_operation, create_branch, create_tag, delete_branch,
-    delete_tag, diff_since, discard_unstaged, fetch, fetch_remote, file_log, git_blame, git_branch,
-    git_branches, git_changes, git_changes_with_branch, git_file_diff, git_stashes, git_sync_state,
-    git_sync_state_with, has_conflict_markers, list_files, merge, pull, push, push_tags, rebase,
-    remove_remote, rename_branch, reset_to, resolve_conflict, revert_commit, revert_file,
-    run_askpass, set_upstream, snapshot, stash, stash_apply, stash_drop, sync, undo_commit,
-    unstage_all, unstage_file,
+    CredentialRequest, DiffSide, FileChange, FileRevision, GitBranch, GitBranchStatus, GitCommit,
+    GitRef, GitStash, GitSyncState, HunkAction, Operation, PullRequest, RepoAction, Take,
+    abort_operation, accept_file, add_remote, changes_since, checkout, cherry_pick, commit,
+    commit_detail, commit_file_diff, conflicts_in, continue_operation, create_branch, create_tag,
+    delete_branch, delete_tag, diff_since, discard_unstaged, fetch, fetch_remote, file_log,
+    git_blame, git_branch, git_branches, git_changes, git_changes_with_branch,
+    git_changes_with_status, git_file_diff, git_stashes, git_sync_state, git_sync_state_with,
+    has_conflict_markers, list_files, merge, pull, push, push_tags, rebase, remove_remote,
+    rename_branch, reset_to, resolve_conflict, revert_commit, revert_file, run_askpass,
+    set_upstream, snapshot, stash, stash_apply, stash_drop, sync, undo_commit, unstage_all,
+    unstage_file,
 };
 pub(crate) use crate::git::{
     CheckState, answer_askpass, base_ref, branch_summary, check_state, committed_since,

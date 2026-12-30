@@ -17,6 +17,41 @@ use crate::nav::View;
 use crate::source_control::Refresh;
 use crate::window::Workspace;
 
+/// Coalesced parameters for a deferred [`Workspace::read_git`] refresh.
+pub(crate) struct GitReadRequest {
+    /// Ask where the branch stands over the network even when the folder did not change.
+    pub(crate) sync: bool,
+    /// Skip reading git when the resolved folder is already loaded and watched.
+    pub(crate) if_moved: bool,
+    /// Force a commit-log refresh even when `(branch, head_oid, branch_ab)` did not change.
+    pub(crate) reload_log: bool,
+    /// Replies that just finished a turn, whose cached file cards should refresh even when the
+    /// repository stays on the same `HEAD`.
+    pub(crate) completed_messages: Vec<String>,
+    /// Project-relative paths already known to have been touched by a completed reply.
+    pub(crate) extra_paths: Vec<String>,
+}
+
+impl GitReadRequest {
+    fn merge(&mut self, other: Self) {
+        self.sync |= other.sync;
+        self.if_moved &= other.if_moved;
+        self.reload_log |= other.reload_log;
+        self.completed_messages.extend(other.completed_messages);
+        self.extra_paths.extend(other.extra_paths);
+    }
+}
+
+enum GitReadOutcome {
+    Unchanged,
+    Loaded {
+        root: String,
+        watched: Result<(), patchwork_services::core::Error>,
+        status: patchwork_services::core::source_control::GitBranchStatus,
+        changes: Option<Vec<patchwork_services::core::source_control::FileChange>>,
+    },
+}
+
 impl Workspace {
     /// Reads the project's branch and changed files off the main thread, and watches the project
     /// so they stay current whoever changes its files: an agent, an editor, or git in a terminal.
@@ -31,28 +66,97 @@ impl Workspace {
     /// Reads asked for while handling one event run once, after it, with the newest project and
     /// chat; a read already under way is dropped at once, as it was before.
     pub(crate) fn read_git(&mut self, sync: bool, cx: &mut Context<Self>) {
+        self.queue_git_read(
+            GitReadRequest {
+                sync,
+                if_moved: false,
+                reload_log: true,
+                completed_messages: Vec::new(),
+                extra_paths: Vec::new(),
+            },
+            cx,
+        );
+    }
+
+    /// Switches Source Control only if the newly opened chat resolves to a different folder (such
+    /// as its own worktree) or git has not loaded yet; otherwise keeps the live watcher and cache.
+    pub(crate) fn read_git_if_moved(&mut self, cx: &mut Context<Self>) {
+        self.queue_git_read(
+            GitReadRequest {
+                sync: false,
+                if_moved: true,
+                reload_log: false,
+                completed_messages: Vec::new(),
+                extra_paths: Vec::new(),
+            },
+            cx,
+        );
+    }
+
+    /// Re-checks working-tree status after the window regains focus, skipping `git log` and full
+    /// reply-file invalidation on local repositories whose branch, `HEAD`, and upstream stayed
+    /// unchanged.
+    pub(crate) fn read_git_on_focus(&mut self, cx: &mut Context<Self>) {
+        self.queue_git_read(
+            GitReadRequest {
+                sync: false,
+                if_moved: false,
+                reload_log: false,
+                completed_messages: Vec::new(),
+                extra_paths: Vec::new(),
+            },
+            cx,
+        );
+    }
+
+    /// Re-checks working-tree status after a reply finishes, invalidating only changed/dirty paths
+    /// and the completed reply when the repository stayed on the same branch, `HEAD`, and upstream.
+    pub(crate) fn read_git_after_turn(
+        &mut self,
+        message_id: String,
+        extra_paths: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.queue_git_read(
+            GitReadRequest {
+                sync: false,
+                if_moved: false,
+                reload_log: false,
+                completed_messages: vec![message_id],
+                extra_paths,
+            },
+            cx,
+        );
+    }
+
+    fn queue_git_read(&mut self, req: GitReadRequest, cx: &mut Context<Self>) {
         GitModel::update(cx, |git, _| git.git_seq += 1);
         if let Some(queued) = self.git_read_queued.as_mut() {
-            *queued |= sync;
+            queued.merge(req);
             return;
         }
-        self.git_read_queued = Some(sync);
+        self.git_read_queued = Some(req);
         let this = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = this.update(cx, |this, cx| {
-                let sync = this.git_read_queued.take().unwrap_or(sync);
-                this.start_git_read(sync, cx);
+                let Some(req) = this.git_read_queued.take() else {
+                    return;
+                };
+                this.start_git_read(req, cx);
             });
         });
     }
 
-    fn start_git_read(&mut self, sync: bool, cx: &mut Context<Self>) {
+    fn start_git_read(&mut self, req: GitReadRequest, cx: &mut Context<Self>) {
         let seq = GitModel::read(cx).git_seq;
         let Some(project) = self.project(cx) else {
             GitModel::update(cx, |git, _| {
                 git.branch = None;
+                git.head_oid = None;
+                git.branch_ab = None;
                 git.changes.clear();
                 git.git_root = None;
+                git.git_loaded = false;
                 git.invalidate_all();
             });
             let visible = self.sidebar_view() == Some(View::Changes);
@@ -72,31 +176,49 @@ impl Workspace {
         };
         let id = project.id.clone();
         let chat = self.chat.as_ref().map(|t| t.id.clone());
+        let skip_root = req
+            .if_moved
+            .then(|| {
+                let git = GitModel::read(cx);
+                git.git_loaded.then(|| git.git_root.clone()).flatten()
+            })
+            .flatten();
         let (core, events) = (Arc::clone(&self.core), self.project_events.clone());
         let read = id.clone();
+        let skip_check = skip_root.clone();
         patchwork_ui::tasks::off_thread(
             cx,
             move || {
                 let root = core.source_root(&read, chat.as_deref())?;
+                if skip_check.as_deref() == Some(root.as_str())
+                    && core.keep_watching_project(&read, &root, seq)
+                {
+                    return Ok::<_, patchwork_services::core::Error>(GitReadOutcome::Unchanged);
+                }
                 let watched = core.watch_project(&read, chat.as_deref(), seq, move |changed| {
                     let _ = events.unbounded_send(changed);
                 });
-                let (branch, changes) =
-                    patchwork_services::core::source_control::git_changes_with_branch(&root);
+                let (status, changes) =
+                    patchwork_services::core::source_control::git_changes_with_status(&root);
                 let changes = changes
                     .inspect_err(|e| {
                         log::warn!(error:% = e; "could not list the changed files: {{error}}");
                     })
                     .ok();
-                Ok::<_, patchwork_services::core::Error>((root, watched, branch, changes))
+                Ok::<_, patchwork_services::core::Error>(GitReadOutcome::Loaded {
+                    root,
+                    watched,
+                    status,
+                    changes,
+                })
             },
             move |this, read, cx| {
                 // A newer read, for another task or project, has started since.
                 if GitModel::read(cx).git_seq != seq {
                     return;
                 }
-                let (root, watched, branch, changes) = match read {
-                    Ok(read) => read,
+                let outcome = match read {
+                    Ok(outcome) => outcome,
                     Err(e) => {
                         AppState::set_error(
                             cx,
@@ -105,34 +227,94 @@ impl Workspace {
                         return cx.notify();
                     }
                 };
+                let GitReadOutcome::Loaded {
+                    root,
+                    watched,
+                    status,
+                    changes,
+                } = outcome
+                else {
+                    let git = GitModel::read(cx);
+                    if git.git_loaded && git.git_root == skip_root {
+                        return;
+                    }
+                    this.read_git(false, cx);
+                    return;
+                };
                 if let Err(e) = watched {
                     AppState::set_error(
                         cx,
                         Some(format!("Couldn't watch the project for changes. {e}")),
                     );
                 }
-                let moved = GitModel::update(cx, |git, _| {
+                let mut completed_paths = req.extra_paths;
+                if !req.completed_messages.is_empty()
+                    && let Some(chat) = this.chat.as_ref()
+                {
+                    for msg_id in &req.completed_messages {
+                        if let Some(msg) = chat.messages.iter().find(|m| m.id == *msg_id) {
+                            completed_paths.extend(msg.files.iter().cloned());
+                        }
+                    }
+                }
+                let (moved, head_unchanged, loaded) = GitModel::update(cx, |git, _| {
                     let moved = git.git_root.as_ref() != Some(&root);
-                    match changes {
-                        Some(changes) => git.changes = changes,
-                        // A failed read keeps the last good list of the same folder, and shows
-                        // none of another's.
-                        None if moved => git.changes.clear(),
-                        None => {}
+                    let is_git_repo = status.branch.is_some() || status.head_oid.is_some();
+                    let head_unchanged = !moved
+                        && git.git_loaded
+                        && is_git_repo
+                        && status.branch == git.branch
+                        && status.head_oid == git.head_oid
+                        && status.branch_ab == git.branch_ab;
+                    let loaded = changes.is_some();
+                    if !req.sync
+                        && !req.reload_log
+                        && head_unchanged
+                        && let Some(files) = changes
+                    {
+                        let mut touched: std::collections::HashSet<String> =
+                            files.iter().map(|c| c.path.clone()).collect();
+                        for prev in &git.changes {
+                            touched.insert(prev.path.clone());
+                        }
+                        touched.extend(completed_paths);
+                        for msg_id in &req.completed_messages {
+                            git.reply_files.remove(msg_id);
+                        }
+                        if !touched.is_empty() {
+                            git.invalidate_paths_now(touched.iter().map(String::as_str));
+                        }
+                        git.changes = files;
+                    } else {
+                        match changes {
+                            Some(changes) => git.changes = changes,
+                            // A failed read keeps the last good list of the same folder, and shows
+                            // none of another's.
+                            None if moved => git.changes.clear(),
+                            None => {}
+                        }
+                        git.invalidate_all();
                     }
                     git.git_root = Some(root.clone());
-                    git.branch = branch;
-                    git.invalidate_all();
-                    moved
+                    git.branch = status.branch;
+                    git.head_oid = status.head_oid;
+                    git.branch_ab = status.branch_ab;
+                    git.git_loaded = loaded;
+                    (moved, head_unchanged, loaded)
                 });
+                let log = req.reload_log
+                    || moved
+                    || !head_unchanged
+                    || !loaded
+                    || patchwork_services::platform::ssh::is_remote(&root);
                 let visible = this.sidebar_view() == Some(View::Changes);
                 this.changes_view.update(cx, |v, cx| {
                     v.refresh(
                         Some(id),
                         Some(root),
                         Refresh {
-                            sync: sync || moved,
-                            log: true,
+                            sync: req.sync || moved,
+                            log,
                             visible,
                         },
                         cx,
@@ -170,18 +352,25 @@ impl Workspace {
                 .iter()
                 .any(|p| p.starts_with(".git/") && p != ".git/index");
             let branch_moved = changed.branch != model.branch;
+            let head_moved = changed.head_oid != model.head_oid;
+            let ab_moved = changed.branch_ab != model.branch_ab;
             let overflow = changed.paths.is_empty();
-            let worktree = branch_moved || had_changes == files.is_empty() || in_git;
+            let worktree = branch_moved || head_moved || had_changes == files.is_empty() || in_git;
             // Remote sync / PR status only changes when refs, branch, or conflict state move (or
             // on watcher overflow), not on routine `.git/index` writes or clean/dirty flips.
-            let sync = overflow || branch_moved || refs_moved || conflicts_changed;
+            let sync = overflow
+                || branch_moved
+                || head_moved
+                || ab_moved
+                || refs_moved
+                || conflicts_changed;
             let counted = files.len() != model.changes.len();
             // `git log` reads refs and commit history, never working-tree files or `.git/index`;
             // an empty path list means the watcher overflowed and rescanned.
-            let reload_log = overflow || branch_moved || refs_moved;
+            let reload_log = overflow || branch_moved || head_moved || ab_moved || refs_moved;
             // Replies reread their files only when git refs/branch moved, the watcher overflowed,
             // or a path they reference changed in the watcher burst or status diff.
-            let full = branch_moved || refs_moved || overflow;
+            let full = branch_moved || head_moved || ab_moved || refs_moved || overflow;
             if full {
                 model.invalidate_paths(std::iter::empty(), true);
             } else {
@@ -212,6 +401,9 @@ impl Workspace {
                 }
             }
             model.branch = changed.branch;
+            model.head_oid = changed.head_oid;
+            model.branch_ab = changed.branch_ab;
+            model.git_loaded = true;
             model.changes = files;
             (worktree, sync, counted, reload_log)
         });

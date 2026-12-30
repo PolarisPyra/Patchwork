@@ -64,6 +64,8 @@ pub struct ProjectChanged {
     /// Project-relative paths the burst touched; `.git/...` for commits, staging and checkouts.
     pub paths: Vec<String>,
     pub branch: Option<String>,
+    pub head_oid: Option<String>,
+    pub branch_ab: Option<String>,
     /// None when `git status` failed, so the last good list stays.
     pub changes: Option<Vec<FileChange>>,
 }
