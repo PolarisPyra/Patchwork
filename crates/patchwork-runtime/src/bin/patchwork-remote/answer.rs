@@ -332,6 +332,7 @@ fn git_command(
     dir: &str,
     args: &[&str],
     index: Option<&Path>,
+    no_optional_locks: bool,
 ) -> std::process::Command {
     let mut cmd = patchwork_runtime::platform::host_command(program);
     // Paths past Windows' 260 characters, as deep `node_modules` folders have, work on a
@@ -339,6 +340,9 @@ fn git_command(
     cmd.args(["-c", "core.longpaths=true"])
         .args(args)
         .current_dir(dir);
+    if no_optional_locks {
+        cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    }
     if let Some(index) = index {
         cmd.env("GIT_INDEX_FILE", index)
             .env("GIT_LITERAL_PATHSPECS", "1");
@@ -348,7 +352,13 @@ fn git_command(
 
 /// `git` with `args` in `dir`, found where the user's shell would find it.
 fn git(dir: &str, args: &[&str], index: Option<&Path>) -> Result<String, Error> {
-    git_io(dir, args, index, None)
+    git_io_with(dir, args, index, None, false)
+}
+
+/// Read-only `git` invocation with `GIT_OPTIONAL_LOCKS=0` so polling never contends on
+/// `.git/index.lock`.
+fn git_read_only(dir: &str, args: &[&str]) -> Result<String, Error> {
+    git_io_with(dir, args, None, None, true)
 }
 
 /// `git` with `args` in `dir` and optional `input` written to stdin while output is read.
@@ -358,8 +368,18 @@ fn git_io(
     index: Option<&Path>,
     input: Option<&[u8]>,
 ) -> Result<String, Error> {
+    git_io_with(dir, args, index, input, false)
+}
+
+fn git_io_with(
+    dir: &str,
+    args: &[&str],
+    index: Option<&Path>,
+    input: Option<&[u8]>,
+    no_optional_locks: bool,
+) -> Result<String, Error> {
     let run_with = |program: &Path| -> std::io::Result<std::process::Output> {
-        let mut cmd = git_command(program, dir, args, index);
+        let mut cmd = git_command(program, dir, args, index, no_optional_locks);
         if let Some(input) = input {
             let mut child = cmd
                 .stdin(Stdio::piped())
@@ -398,12 +418,8 @@ fn git_io(
 }
 
 fn poll(dir: &str) -> BTreeMap<String, String> {
-    let listed = git(
-        dir,
-        &["ls-files", "-z", "-m", "-o", "--exclude-standard"],
-        None,
-    )
-    .unwrap_or_default();
+    let listed = git_read_only(dir, &["ls-files", "-z", "-m", "-o", "--exclude-standard"])
+        .unwrap_or_default();
     let mut state = BTreeMap::new();
     for rel in listed
         .split('\0')
@@ -413,14 +429,14 @@ fn poll(dir: &str) -> BTreeMap<String, String> {
         let Ok(meta) = std::fs::metadata(Path::new(dir).join(rel)) else {
             continue;
         };
-        let time = meta
+        let (secs, nanos) = meta
             .modified()
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
-        state.insert(rel.to_string(), format!("{time}.{}", meta.len()));
+            .map_or((0, 0), |d| (d.as_secs(), d.subsec_nanos()));
+        state.insert(rel.to_string(), format!("{secs}.{nanos}.{}", meta.len()));
     }
-    if let Ok(head) = git(dir, &["rev-parse", "HEAD"], None) {
+    if let Ok(head) = git_read_only(dir, &["rev-parse", "HEAD"]) {
         state.insert(".git/HEAD@".to_string(), head.trim().to_string());
     }
     state

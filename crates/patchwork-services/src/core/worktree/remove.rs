@@ -22,15 +22,24 @@ const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 6
 const FIRST_CLEANUP_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 
 impl Core {
-    /// Deletes the Cargo build folder of the worktree at `top`, as the worktree goes.
+    /// Deletes the Cargo build folder (and any in-progress `.seeding` copy) of the worktree at
+    /// `top`, as the worktree goes.
     fn remove_build(top: &str) {
         let Some(dir) = build_dir(Path::new(top)) else {
             return;
         };
-        if dir.is_dir()
-            && let Err(e) = std::fs::remove_dir_all(&dir)
-        {
-            log::warn!(error:% = e; "could not delete a removed worktree's build folder: {{error}}");
+        let mut seeding = dir.clone().into_os_string();
+        seeding.push(".seeding");
+        let seeding = PathBuf::from(seeding);
+        for folder in [&dir, &seeding] {
+            if folder.is_dir()
+                && let Err(e) = std::fs::remove_dir_all(folder)
+            {
+                log::warn!(
+                    error:% = e;
+                    "could not delete a removed worktree's build folder: {{error}}"
+                );
+            }
         }
     }
 
