@@ -32,6 +32,37 @@ fn git_paths(root: &str, names: &[&str]) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The rebase, merge, cherry-pick or revert that stopped in the repository at `root`, if any,
+/// along with the resolved `MERGE_MSG` / `SQUASH_MSG` paths on local repositories (empty over SSH)
+/// so callers that also want a prepared commit message need only one `git rev-parse` call.
+pub(crate) fn operation_and_prepared_paths(root: &str) -> (Option<Operation>, Vec<String>) {
+    if let Some(at) = crate::platform::ssh::split(root) {
+        let names: Vec<&str> = MARKS.iter().map(|(name, _)| *name).collect();
+        let paths = git_paths(root, &names);
+        // The paths are on the host.
+        let exists: Vec<bool> = crate::platform::ssh::fs::sizes(at.host, "/", &paths)
+            .map(|sizes| sizes.iter().map(Option::is_some).collect())
+            .unwrap_or_default();
+        let op = MARKS
+            .iter()
+            .zip(exists)
+            .find(|(_, there)| *there)
+            .map(|((_, operation), _)| *operation);
+        return (op, Vec::new());
+    }
+    let mut names: Vec<&str> = MARKS.iter().map(|(name, _)| *name).collect();
+    names.extend_from_slice(&PREPARED);
+    let paths = git_paths(root, &names);
+    let mark_paths = paths.get(..MARKS.len()).unwrap_or(paths.as_slice());
+    let op = MARKS
+        .iter()
+        .zip(mark_paths)
+        .find(|(_, path)| !path.is_empty() && std::path::Path::new(path).exists())
+        .map(|((_, operation), _)| *operation);
+    let prepared = paths.get(MARKS.len()..).unwrap_or(&[]).to_vec();
+    (op, prepared)
+}
+
 /// The rebase, merge, cherry-pick or revert that stopped in the repository at `root`, if any.
 pub(crate) fn operation(root: &str) -> Option<Operation> {
     let names: Vec<&str> = MARKS.iter().map(|(name, _)| *name).collect();
@@ -43,7 +74,7 @@ pub(crate) fn operation(root: &str) -> Option<Operation> {
             .unwrap_or_default(),
         None => paths
             .iter()
-            .map(|path| std::path::Path::new(path).exists())
+            .map(|path| !path.is_empty() && std::path::Path::new(path).exists())
             .collect(),
     };
     MARKS
@@ -53,14 +84,12 @@ pub(crate) fn operation(root: &str) -> Option<Operation> {
         .map(|((_, operation), _)| *operation)
 }
 
-/// The message git prepared for the next commit, without its comment lines. None over SSH, where
-/// the file is on the host.
-pub(crate) fn prepared_message(root: &str) -> Option<String> {
-    if crate::platform::ssh::split(root).is_some() {
-        return None;
-    }
-    git_paths(root, &PREPARED)
+/// The message git prepared for the next commit, without its comment lines, read from
+/// pre-resolved `MERGE_MSG` / `SQUASH_MSG` paths.
+pub(crate) fn read_prepared_message(paths: &[String]) -> Option<String> {
+    paths
         .iter()
+        .filter(|path| !path.is_empty())
         .filter_map(|path| std::fs::read_to_string(path).ok())
         .map(|text| {
             text.lines()
