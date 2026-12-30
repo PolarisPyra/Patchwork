@@ -195,8 +195,22 @@ pub fn turn_so_far(
 
 /// `before` with `paths` as they are now on disk, leaving out ignored files as [`snapshot`] does.
 fn touched_tree(root: &str, before: &str, paths: &[String]) -> Result<String, Error> {
-    if crate::core::system::ssh::is_remote(root) {
-        return snapshot(root);
+    if paths.is_empty() {
+        return Ok(before.to_string());
+    }
+    if let Some(at) = crate::core::system::ssh::split(root) {
+        return crate::core::system::ssh::op::touched_tree(at.host, at.path, before, paths)
+            .or_else(|e| {
+                if e.to_string().starts_with("Unreadable request:") {
+                    log::debug!(
+                        error:% = e;
+                        "remote helper does not support touched_tree; falling back to snapshot"
+                    );
+                    remote_snapshot(root)
+                } else {
+                    Err(e)
+                }
+            });
     }
     let temp = temp_index();
     let tree = (|| {
@@ -217,6 +231,9 @@ fn touched_tree(root: &str, before: &str, paths: &[String]) -> Result<String, Er
             .map(String::as_str)
             .filter(|p| !ignored.contains(p))
             .collect();
+        if kept.is_empty() {
+            return Ok::<_, Error>(before.to_string());
+        }
         let names = kept.join("\0") + "\0";
         run(
             root,
