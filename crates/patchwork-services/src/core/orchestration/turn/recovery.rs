@@ -2,23 +2,34 @@
 //! dismissed or paused, and what a cut-off reply left running is ended, ready to be resumed:
 //! the tasks and calls it listed, and the agent process itself when the app was killed.
 
-use std::sync::Arc;
-use crate::core::Error;
-use crate::core::persistence::Store;
 use crate::core::chats::ApprovalStatus;
 use crate::core::chats::CheckStatus;
+use crate::core::chats::Goal;
 use crate::core::chats::GoalStatus;
 use crate::core::chats::MessageStatus;
 use crate::core::chats::Role;
 use crate::core::chats::StepStatus;
 use crate::core::chats::TaskStatus;
+use crate::core::orchestration::goal;
+use crate::core::persistence::Store;
 use crate::core::system::now_ms;
 use crate::core::system::processes::{running, scope};
-use crate::core::orchestration::goal;
 use crate::core::vault::requests::SecretStatus;
+use crate::core::Error;
+use std::sync::Arc;
 
 /// The kinds of background task that are subagents: Claude's, and Codex's.
 const SUBAGENT_TASKS: [&str; 2] = ["local_agent", "agent"];
+
+struct ChatRecovery {
+    id: String,
+    finished_goal: Option<String>,
+    remaining_goal: Option<Goal>,
+    has_interrupted_reply: bool,
+    child_cut_off: bool,
+    waiting: Option<String>,
+    needs_message_update: bool,
+}
 
 /// Finished goals remain visible for the session in which they ended. A new app session
 /// dismisses them, including cached reports from the provider on its next run. Unfinished
@@ -26,71 +37,112 @@ const SUBAGENT_TASKS: [&str; 2] = ["local_agent", "agent"];
 /// cut off stays interrupted, for `resume_interrupted` to carry on, with the tasks and calls it
 /// left running ended; a subagent's cut-off reply ends as stopped.
 pub(crate) fn recover(store: &Store) -> Result<(), Error> {
-    for mut chat in store.chats() {
-        end_left_agent(store, &chat.id);
-        if let Some(finished) = chat
-            .goal
-            .as_ref()
-            .filter(|goal| goal.status == GoalStatus::Complete)
-        {
-            store.dismiss_goal(&chat.id, &goal::signature(finished))?;
-            chat.goal = None;
+    for key in store.state_keys("agent-process:") {
+        if let Some(chat_id) = key.strip_prefix("agent-process:") {
+            end_left_agent(store, chat_id);
         }
-        let dismissed = chat
-            .goal
+    }
+    let plans: Vec<ChatRecovery> = store.with_chats(|chats| {
+        chats
+            .iter()
+            .filter_map(|chat| {
+                let finished_goal = chat
+                    .goal
+                    .as_ref()
+                    .filter(|g| g.status == GoalStatus::Complete)
+                    .map(goal::signature);
+                let remaining_goal = chat
+                    .goal
+                    .as_ref()
+                    .filter(|g| g.status != GoalStatus::Complete)
+                    .cloned();
+                // A subagent's chat ends with the turn that ran it: resuming that turn starts its own.
+                let child_cut_off = chat.parent.is_some()
+                    && chat
+                        .messages
+                        .iter()
+                        .any(|m| m.status == MessageStatus::Interrupted);
+                // A reply that ended while its subagents still worked was not the end of its turn: the
+                // agent was waiting to hear from them, so the turn was cut off as much as a reply in
+                // flight is.
+                let waiting = chat
+                    .messages
+                    .iter()
+                    .rfind(|m| !m.queued)
+                    .filter(|_| chat.parent.is_none())
+                    .filter(|m| m.role == Role::Assistant && m.status == MessageStatus::Complete)
+                    .filter(|m| {
+                        m.background.iter().any(|task| {
+                            task.status.is_live() && SUBAGENT_TASKS.contains(&&*task.kind)
+                        })
+                    })
+                    .map(|m| m.id.clone());
+                // A check that was running when the app closed never finished, so it is not a pass.
+                let checking = chat.messages.iter().any(|m| {
+                    m.checks
+                        .as_ref()
+                        .is_some_and(|c| c.status == CheckStatus::Running)
+                });
+                // A task or a call still running when the app closed ended with the agent's process.
+                let running = chat.messages.iter().any(|m| {
+                    m.background.iter().any(|task| task.status.is_live())
+                        || m.tools.iter().any(|t| t.status == StepStatus::Running)
+                });
+                let pending_approvals = chat.messages.iter().any(|m| {
+                    m.approvals
+                        .iter()
+                        .any(|a| a.status == ApprovalStatus::Pending && !a.by_message)
+                });
+                let needs_message_update =
+                    child_cut_off || waiting.is_some() || checking || running || pending_approvals;
+                if finished_goal.is_none() && remaining_goal.is_none() && !needs_message_update {
+                    return None;
+                }
+                let has_interrupted_reply =
+                    remaining_goal.is_some() && chat.interrupted_reply().is_some();
+                Some(ChatRecovery {
+                    id: chat.id.clone(),
+                    finished_goal,
+                    remaining_goal,
+                    has_interrupted_reply,
+                    child_cut_off,
+                    waiting,
+                    needs_message_update,
+                })
+            })
+            .collect()
+    });
+    if plans.is_empty() {
+        return Ok(());
+    }
+    let cut_off_goals = plans
+        .iter()
+        .any(|p| p.remaining_goal.is_some())
+        .then(|| store.goals_cut_off());
+    for plan in plans {
+        if let Some(signature) = &plan.finished_goal {
+            store.dismiss_goal(&plan.id, signature)?;
+        }
+        let dismissed = plan
+            .remaining_goal
             .as_ref()
-            .is_some_and(|g| goal::is_dismissed(store, &chat.id, g));
+            .is_some_and(|g| goal::is_dismissed(store, &plan.id, g));
         // A goal the last session was pursuing goes on when its turn is resumed.
         // The note is kept while a turn still waits to be resumed, however many launches pass.
-        if let Some(g) = chat.goal.as_ref().filter(|_| !dismissed) {
-            let cut_off = store.goals_cut_off().contains(&chat.id);
-            if cut_off || chat.interrupted_reply().is_none() {
-                goal::note_cut_off(store, &chat.id, g, cut_off);
+        if let Some(g) = plan.remaining_goal.as_ref().filter(|_| !dismissed) {
+            let cut_off = cut_off_goals
+                .as_ref()
+                .is_some_and(|ids| ids.contains(&plan.id));
+            if cut_off || !plan.has_interrupted_reply {
+                goal::note_cut_off(store, &plan.id, g, cut_off);
             }
         }
-        let goal_active = chat
-            .goal
+        let goal_active = plan
+            .remaining_goal
             .as_ref()
             .is_some_and(|g| g.status == GoalStatus::Active);
-        // A subagent's chat ends with the turn that ran it: resuming that turn starts its own.
-        let child_cut_off = chat.parent.is_some()
-            && chat
-                .messages
-                .iter()
-                .any(|m| m.status == MessageStatus::Interrupted);
-        // A reply that ended while its subagents still worked was not the end of its turn: the
-        // agent was waiting to hear from them, so the turn was cut off as much as a reply in
-        // flight is.
-        let waiting = chat
-            .messages
-            .iter()
-            .rfind(|m| !m.queued)
-            .filter(|_| chat.parent.is_none())
-            .filter(|m| m.role == Role::Assistant && m.status == MessageStatus::Complete)
-            .filter(|m| {
-                m.background
-                    .iter()
-                    .any(|task| task.status.is_live() && SUBAGENT_TASKS.contains(&&*task.kind))
-            })
-            .map(|m| m.id.clone());
-        // A check that was running when the app closed never finished, so it is not a pass.
-        let checking = chat.messages.iter().any(|m| {
-            m.checks
-                .as_ref()
-                .is_some_and(|c| c.status == CheckStatus::Running)
-        });
-        // A task or a call still running when the app closed ended with the agent's process.
-        let running = chat.messages.iter().any(|m| {
-            m.background.iter().any(|task| task.status.is_live())
-                || m.tools.iter().any(|t| t.status == StepStatus::Running)
-        });
-        let pending_approvals = chat.messages.iter().any(|m| {
-            m.approvals
-                .iter()
-                .any(|a| a.status == ApprovalStatus::Pending && !a.by_message)
-        });
-        if dismissed || goal_active || child_cut_off || checking || running || pending_approvals {
-            store.update_chat(&chat.id, |t| {
+        if dismissed || goal_active || plan.needs_message_update {
+            store.update_chat(&plan.id, |t| {
                 if dismissed {
                     t.goal = None;
                 } else if let Some(goal) = t.goal.take_if(|g| g.status == GoalStatus::Active) {
@@ -98,8 +150,9 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
                 }
                 for message in &mut t.messages {
                     // Only a message with something to change is copied.
-                    let stale = (child_cut_off && message.status == MessageStatus::Interrupted)
-                        || waiting.as_ref() == Some(&message.id)
+                    let stale = (plan.child_cut_off
+                        && message.status == MessageStatus::Interrupted)
+                        || plan.waiting.as_ref() == Some(&message.id)
                         || message.background.iter().any(|task| task.status.is_live())
                         || message
                             .tools
@@ -117,10 +170,10 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
                         continue;
                     }
                     let message = Arc::make_mut(message);
-                    if child_cut_off && message.status == MessageStatus::Interrupted {
+                    if plan.child_cut_off && message.status == MessageStatus::Interrupted {
                         message.status = MessageStatus::Cancelled;
                     }
-                    if waiting.as_ref() == Some(&message.id) {
+                    if plan.waiting.as_ref() == Some(&message.id) {
                         message.status = MessageStatus::Interrupted;
                     }
                     for task in &mut message.background {

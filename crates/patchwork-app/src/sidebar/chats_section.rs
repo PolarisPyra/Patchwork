@@ -15,7 +15,7 @@ pub(crate) const CHATS_SECTION: &str = "section:chats";
 
 pub(crate) fn chats_section(
     w: &Sidebar,
-    chats: &[&Arc<Chat>],
+    chats: &[Arc<Chat>],
     first: bool,
     rows: &mut Vec<Row>,
     selected: Option<&str>,

@@ -132,6 +132,12 @@ impl AppState {
     pub fn core(&self) -> &Arc<Core> {
         &self.core
     }
+
+    /// Monotonic counter incremented whenever visible state changes.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
 }
 
 #[derive(Debug, Default)]

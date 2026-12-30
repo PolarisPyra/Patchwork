@@ -76,6 +76,8 @@ pub struct Sidebar {
     filter_field: Option<Entity<TextArea>>,
     /// Live query typed in the inline project filter.
     filter_query: String,
+    /// Cached filtered and sorted task-tree projection, rebuilt only when inputs change.
+    tasks_cache: Option<Arc<task_list::TasksProjection>>,
     /// Smooth expand/collapse, reorder glide, and exit transitions for the tree.
     motion: motion::SidebarMotion,
     /// Target task and whether the dragged task lands below it.
@@ -126,6 +128,7 @@ impl Sidebar {
             filter_open: false,
             filter_field: None,
             filter_query: String::new(),
+            tasks_cache: None,
             motion: motion::SidebarMotion::default(),
             task_drop: None,
             project_drop: None,
@@ -137,7 +140,19 @@ impl Sidebar {
             _ages: cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(AGES_AGAIN).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    if this
+                        .update(cx, |this, cx| {
+                            if this
+                                .host
+                                .view(cx)
+                                .is_some_and(|v| matches!(v, View::Tasks | View::Archived))
+                                && cx.active_window().is_some()
+                            {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                 }

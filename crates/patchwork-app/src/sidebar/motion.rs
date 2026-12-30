@@ -202,7 +202,7 @@ impl SidebarMotion {
         host: Option<&str>,
         projects_open: bool,
         current: &[(String, String)],
-        known_on_host: &HashSet<&str>,
+        known_on_host: &HashSet<String>,
         default_row_h: f32,
         now: Instant,
         reduce_motion: bool,
