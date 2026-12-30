@@ -102,6 +102,8 @@ pub struct ChatUi {
     pub worktree_told: HashMap<String, Option<bool>>,
     /// What each task's worktree needs from the user, as the sidebar marks it.
     pub worktree_marks: HashMap<String, WorktreeMark>,
+    /// Incremented whenever `worktree_marks` changes, so observers can check without cloning it.
+    pub worktree_marks_version: u64,
     /// The tasks as they were when the marks were last read, so a change reads them again.
     pub worktree_marks_key: Option<WorktreeMarksKey>,
     /// Generation counters ensuring older background sweeps never overwrite newer worktree marks.
@@ -174,6 +176,7 @@ impl ChatUi {
             parked_worktrees: lru::LruCache::new(std::num::NonZeroUsize::MIN.saturating_add(31)),
             worktree_told: HashMap::new(),
             worktree_marks: HashMap::new(),
+            worktree_marks_version: 0,
             worktree_marks_key: None,
             worktree_marks_full_gen: 0,
             worktree_marks_partial_gen: 0,

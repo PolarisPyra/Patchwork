@@ -62,6 +62,7 @@ impl Workspace {
                     }
                     if this.worktree_marks != marks {
                         this.worktree_marks = marks;
+                        this.worktree_marks_version = this.worktree_marks_version.wrapping_add(1);
                         cx.notify();
                     }
                 },
@@ -86,6 +87,7 @@ impl Workspace {
                         }
                     }
                     if changed {
+                        this.worktree_marks_version = this.worktree_marks_version.wrapping_add(1);
                         cx.notify();
                     }
                 },
