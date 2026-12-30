@@ -520,12 +520,39 @@ fn rev_count(root: &str, args: &[&str]) -> u32 {
         .unwrap_or(0)
 }
 
+/// How long an open pull request lookup stays cached for the same `(root, branch, upstream_oid)`.
+const PR_CACHE_TTL: Duration = Duration::from_secs(30);
+const PR_CACHE_MAX: usize = 64;
+
+struct OpenPrCacheEntry {
+    root: String,
+    branch: String,
+    upstream_oid: String,
+    at: Instant,
+    pr: Option<PullRequest>,
+}
+
+/// Cached open pull request lookups, keyed by `(root, branch, upstream_oid)`.
+static OPEN_PRS: Mutex<Vec<OpenPrCacheEntry>> = Mutex::new(Vec::new());
+
+/// Drops any cached open pull request lookup for `root`, e.g. after pushing or opening a PR.
+pub(super) fn invalidate_open_pr_cache(root: &str) {
+    OPEN_PRS.locked().retain(|entry| entry.root != root);
+}
+
 /// Where the branch stands against its remote, and what git stopped in the middle of.
 ///
 /// Asks `gh` for an open pull request only on a pushed branch other than the default one, since
 /// that call goes over the network.
 #[must_use]
 pub fn git_sync_state(root: &str) -> GitSyncState {
+    git_sync_state_with(root, true, false)
+}
+
+/// Like [`git_sync_state`], controlling whether `gh` is queried for an open pull request
+/// (`query_pr`) and whether to bypass the short PR cache (`force_pr`, e.g. on explicit Refresh).
+#[must_use]
+pub fn git_sync_state_with(root: &str, query_pr: bool, force_pr: bool) -> GitSyncState {
     let operation = operation(root);
     let remotes = push_remotes(root);
     let Some(branch) = git_branch(root).filter(|b| b != "HEAD") else {
@@ -539,7 +566,11 @@ pub fn git_sync_state(root: &str) -> GitSyncState {
     };
     let remote = remotes.first().cloned();
     let default_branch = default_branch(root, remote.as_deref());
-    let has_upstream = git_succeeds(root, &["rev-parse", "--verify", "-q", "@{u}"]);
+    let upstream_oid = git(root, &["rev-parse", "--verify", "-q", "@{u}"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let has_upstream = upstream_oid.is_some();
     let mut head_checked = None;
     let mut has_head_once = || *head_checked.get_or_insert_with(|| has_head(root));
     let (behind, ahead) = if has_upstream {
@@ -562,12 +593,14 @@ pub fn git_sync_state(root: &str) -> GitSyncState {
             .as_deref()
             .map(|base| resolve_base_ref(root, remote.as_deref(), base))
             .is_some_and(|base| landed(root, &base, "HEAD"));
-    let pull_request = (has_upstream && !on_default && !merged)
-        .then(|| open_pull_request(root))
-        .flatten();
+    let pull_request = match (query_pr, upstream_oid.as_deref()) {
+        (true, Some(oid)) if !on_default && !merged => {
+            open_pull_request_cached(root, &branch, oid, force_pr)
+        }
+        _ => None,
+    };
     GitSyncState {
         merged,
-        has_changes: git(root, &["status", "--porcelain"]).is_ok_and(|s| !s.trim().is_empty()),
         has_remote: remote.is_some(),
         has_upstream,
         ahead,
@@ -670,6 +703,40 @@ pub fn pull_request_checks(pr: &serde_json::Value) -> impl Iterator<Item = &serd
     pr["statusCheckRollup"].as_array().into_iter().flatten()
 }
 
+/// Cached [`open_pull_request`] for `(root, branch, upstream_oid)` within [`PR_CACHE_TTL`].
+fn open_pull_request_cached(
+    root: &str,
+    branch: &str,
+    upstream_oid: &str,
+    force_refresh: bool,
+) -> Option<PullRequest> {
+    let now = Instant::now();
+    if !force_refresh {
+        let cache = OPEN_PRS.locked();
+        if let Some(entry) = cache
+            .iter()
+            .find(|e| e.root == root && e.branch == branch && e.upstream_oid == upstream_oid)
+            && now.saturating_duration_since(entry.at) < PR_CACHE_TTL
+        {
+            return entry.pr.clone();
+        }
+    }
+    let pr = open_pull_request(root);
+    let mut cache = OPEN_PRS.locked();
+    cache.retain(|e| !(e.root == root && e.branch == branch));
+    if cache.len() >= PR_CACHE_MAX {
+        cache.remove(0);
+    }
+    cache.push(OpenPrCacheEntry {
+        root: root.to_owned(),
+        branch: branch.to_owned(),
+        upstream_oid: upstream_oid.to_owned(),
+        at: Instant::now(),
+        pr: pr.clone(),
+    });
+    pr
+}
+
 /// The branch's open pull request, if `gh` can tell, with where its checks stand and how many
 /// comments and reviews it has.
 fn open_pull_request(root: &str) -> Option<PullRequest> {
@@ -741,6 +808,8 @@ pub fn create_pull_request(
     base: &str,
     text: Option<(&str, &str)>,
 ) -> Result<PullRequest, Error> {
+    // Never serve a cached lookup here so closing a PR and opening a new one works immediately.
+    invalidate_open_pr_cache(root);
     if let Some(existing) = open_pull_request(root) {
         return Ok(existing);
     }
@@ -756,6 +825,7 @@ pub fn create_pull_request(
         .map(str::trim)
         .find(|l| l.starts_with("http"))
         .ok_or_else(|| Error::Message(format!("gh opened no pull request: {}", out.trim())))?;
+    invalidate_open_pr_cache(root);
     Ok(PullRequest {
         number: url
             .rsplit('/')

@@ -18,10 +18,11 @@ pub use crate::git::{
     accept_file, add_remote, changes_since, checkout, cherry_pick, commit, commit_detail,
     commit_file_diff, conflicts_in, continue_operation, create_branch, create_tag, delete_branch,
     delete_tag, diff_since, discard_unstaged, fetch, fetch_remote, file_log, git_blame, git_branch,
-    git_branches, git_changes, git_file_diff, git_stashes, git_sync_state, has_conflict_markers,
-    list_files, merge, pull, push, push_tags, rebase, remove_remote, rename_branch, reset_to,
-    resolve_conflict, revert_commit, revert_file, run_askpass, set_upstream, snapshot, stash,
-    stash_apply, stash_drop, sync, undo_commit, unstage_all, unstage_file,
+    git_branches, git_changes, git_file_diff, git_stashes, git_sync_state, git_sync_state_with,
+    has_conflict_markers, list_files, merge, pull, push, push_tags, rebase, remove_remote,
+    rename_branch, reset_to, resolve_conflict, revert_commit, revert_file, run_askpass,
+    set_upstream, snapshot, stash, stash_apply, stash_drop, sync, undo_commit, unstage_all,
+    unstage_file,
 };
 pub(crate) use crate::git::{
     CheckState, answer_askpass, base_ref, branch_summary, check_state, committed_since,

@@ -158,8 +158,10 @@ impl Workspace {
         let Some(files) = changed.changes else {
             return;
         };
-        let (git, counted, reload_log) = GitModel::update(cx, |model, _| {
+        let (worktree, sync, counted, reload_log) = GitModel::update(cx, |model, _| {
             let had_changes = !model.changes.is_empty();
+            let conflicts_changed = model.changes.iter().any(|c| c.status == "conflicted")
+                != files.iter().any(|c| c.status == "conflicted");
             let in_git = changed.paths.iter().any(|p| p.starts_with(".git/"));
             // Another tool's `git status` rewrites the index, and that alone changes nothing.
             let refs_moved = changed
@@ -167,14 +169,18 @@ impl Workspace {
                 .iter()
                 .any(|p| p.starts_with(".git/") && p != ".git/index");
             let branch_moved = changed.branch != model.branch;
-            let git = branch_moved || had_changes == files.is_empty() || in_git;
+            let overflow = changed.paths.is_empty();
+            let worktree = branch_moved || had_changes == files.is_empty() || in_git;
+            // Remote sync / PR status only changes when refs, branch, or conflict state move (or
+            // on watcher overflow), not on routine `.git/index` writes or clean/dirty flips.
+            let sync = overflow || branch_moved || refs_moved || conflicts_changed;
             let counted = files.len() != model.changes.len();
             // `git log` reads refs and commit history, never working-tree files or `.git/index`;
             // an empty path list means the watcher overflowed and rescanned.
-            let reload_log = changed.paths.is_empty() || branch_moved || refs_moved;
+            let reload_log = overflow || branch_moved || refs_moved;
             // Replies reread their files only when git refs/branch moved, the watcher overflowed,
             // or a path they reference changed in the watcher burst or status diff.
-            let full = branch_moved || refs_moved || changed.paths.is_empty();
+            let full = branch_moved || refs_moved || overflow;
             if full {
                 model.invalidate_paths(std::iter::empty(), true);
             } else {
@@ -206,11 +212,11 @@ impl Workspace {
             }
             model.branch = changed.branch;
             model.changes = files;
-            (git, counted, reload_log)
+            (worktree, sync, counted, reload_log)
         });
         // The composer's worktree status counts the same commits and files, and otherwise reads
         // them only when a message arrives.
-        if git || counted {
+        if worktree || counted {
             self.reload_worktree(cx);
         }
         let visible = self.sidebar_view() == Some(View::Changes);
@@ -220,7 +226,7 @@ impl Workspace {
                 Some(id),
                 Some(root),
                 Refresh {
-                    sync: git,
+                    sync,
                     log: reload_log,
                     visible,
                 },

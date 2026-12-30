@@ -239,6 +239,8 @@ pub struct ChangesView {
     pending_log: bool,
     pending_compare: bool,
     pending_missing: bool,
+    /// Set by explicit Refresh / mutating actions so the next remote sync bypasses the PR cache.
+    force_pr_refresh: bool,
 }
 
 impl std::fmt::Debug for ChangesView {
@@ -359,6 +361,7 @@ impl ChangesView {
             pending_log: false,
             pending_compare: false,
             pending_missing: false,
+            force_pr_refresh: false,
         }
     }
 
@@ -461,6 +464,7 @@ impl ChangesView {
             self.prefilled = None;
             self.detail = None;
             self.compare = None;
+            self.force_pr_refresh = false;
             let draft = root
                 .as_ref()
                 .and_then(|r| self.drafts.get(r).cloned())
@@ -500,18 +504,27 @@ impl ChangesView {
         let Some(root) = self.root.clone() else {
             return;
         };
+        let force_pr = fetch && std::mem::take(&mut self.force_pr_refresh);
         let task = cx.background_spawn(async move {
             if fetch {
                 patchwork_client::local::core::source_control::fetch_remote(&root);
             }
-            let state = patchwork_client::local::core::source_control::git_sync_state(&root);
+            let state = patchwork_client::local::core::source_control::git_sync_state_with(
+                &root, fetch, force_pr,
+            );
             (root, state)
         });
         cx.spawn(async move |this, cx| {
-            let (root, state) = task.await;
+            let (root, mut state) = task.await;
             this.update(cx, |this, cx| {
                 if Some(&root) != this.root.as_ref() {
                     return;
+                }
+                if !fetch
+                    && let Some(prev) = this.sync.as_ref()
+                    && prev.branch == state.branch
+                {
+                    state.pull_request.clone_from(&prev.pull_request);
                 }
                 let branch = state.branch.clone();
                 // A merge or a revert leaves its message ready; it is offered once.
@@ -655,8 +668,8 @@ impl ChangesView {
 
     /// Reads the changes and the branch again, as the header's Refresh does.
     pub(super) fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.force_pr_refresh = true;
         cx.emit(SourceControlEvent::LoadGit);
-        self.load_sync(cx);
     }
 
     pub(super) fn set_result(

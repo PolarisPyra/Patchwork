@@ -30,16 +30,11 @@ pub struct FileChange {
 /// Where the project's branch stands against its remote, for the commit and push button.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate fact about the branch that the push button reads"
-)]
 pub struct GitSyncState {
     /// None outside a git repository, or on a detached HEAD.
     pub branch: Option<String>,
     /// The remote's default branch, such as `main`; None when it can't be told.
     pub default_branch: Option<String>,
-    pub has_changes: bool,
     /// The repository has a remote to push to.
     pub has_remote: bool,
     pub has_upstream: bool,
