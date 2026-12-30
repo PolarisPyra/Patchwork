@@ -266,8 +266,8 @@ impl Core {
             && self.limit_resume_at(chat_id).is_some()
             && self
                 .store
-                .chat(chat_id)
-                .is_some_and(|t| t.resumable_reply().is_some())
+                .with_chat(chat_id, |t| t.resumable_reply().is_some())
+                .unwrap_or(false)
     }
 
     /// Stores the message as a queued one, which goes to the agent once the reply the chat is
@@ -623,6 +623,8 @@ impl Core {
                 },
             ) {
             Delivery::Queued
+        } else if !self.runner.has_agent(chat_id) {
+            Delivery::NotRunning
         } else {
             self.runner.steer(
                 chat_id,
@@ -790,23 +792,31 @@ impl Core {
     /// Whether `text` should wait for an Antigravity chat to compact first: no turn is running,
     /// and the context its last reply reported, with no /compact since, reached the window.
     fn compacts_first(&self, chat_id: &str, text: &str) -> bool {
-        let Some(chat) = self.store.chat(chat_id) else {
-            return false;
-        };
-        if chat.agent != AgentKind::Antigravity
-            || orchestration::is_upkeep(text)
+        if orchestration::is_upkeep(text)
             || provider::is_goal_command(text)
             || self.runner.is_running(chat_id)
         {
             return false;
         }
-        let window = chat
-            .compact_window
-            .unwrap_or_else(|| self.store.settings().tokens.compact_window(chat.agent));
-        if window == 0 || compact_failed(&chat) {
+        let Some((agent, compact_window)) = self
+            .store
+            .with_chat_as_held(chat_id, |chat| (chat.agent, chat.compact_window))
+        else {
+            return false;
+        };
+        if agent != AgentKind::Antigravity {
             return false;
         }
-        chat.current_context().is_some_and(|c| c >= window)
+        let window = compact_window
+            .unwrap_or_else(|| self.store.with_settings(|s| s.tokens.compact_window(agent)));
+        if window == 0 {
+            return false;
+        }
+        self.store
+            .with_chat(chat_id, |chat| {
+                !compact_failed(chat) && chat.current_context().is_some_and(|c| c >= window)
+            })
+            .unwrap_or(false)
     }
 
     /// Whether the reply under way is compacting (a `/compact` turn, provider mid-turn

@@ -134,6 +134,11 @@ impl Held {
         }
     }
 
+    /// Whether all the chat's messages, with their tool outputs, are in memory.
+    pub(crate) fn is_whole(&self) -> bool {
+        self.whole
+    }
+
     /// Makes the chat whole with `messages`, all of it as stored.
     fn install(&mut self, messages: Vec<Arc<Message>>) {
         self.chat.messages = messages;
