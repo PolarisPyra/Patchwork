@@ -5,7 +5,7 @@ use std::{
     rc::{Rc, Weak},
 };
 #[cfg(target_family = "wasm")]
-use web_time::Instant;
+use std::time::Instant;
 
 use gpui::{App, Bounds, Entity, Global, Pixels, Point};
 

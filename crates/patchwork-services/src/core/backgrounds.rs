@@ -275,8 +275,12 @@ impl Core {
             "The background the chat drew cannot be read.".to_owned()
         };
         let text = std::fs::read_to_string(&path).map_err(|e| unusable(e.to_string()))?;
-        let tree = resvg::usvg::Tree::from_str(&text, &resvg::usvg::Options::default())
-            .map_err(|e| unusable(e.to_string()))?;
+        let tree = resvg::usvg::Tree::from_str(
+            &text,
+            &resvg::usvg::Options::default(),
+            &resvg::usvg::Resolvers::default(),
+        )
+        .map_err(|e| unusable(e.to_string()))?;
         let size = tree.size();
         let scale = DRAWN_SIDE / size.width().max(size.height());
         let no_room = || unusable(format!("it is {} by {}", size.width(), size.height()));

@@ -2,7 +2,7 @@
 use std::time::Instant;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 #[cfg(target_family = "wasm")]
-use web_time::Instant;
+use std::time::Instant;
 
 use gpui::{
     App, Bounds, ElementId, Pixels, SharedString, Size, SpringConfig, SpringState, SpringTarget,

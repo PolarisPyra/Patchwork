@@ -838,8 +838,12 @@ fn hatch_pet(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let dir = cx.out_dir("pet")?;
     let source = dir.join(format!("{}.svg", slug(&name)));
     std::fs::write(&source, &svg).map_err(|e| e.to_string())?;
-    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
-        .map_err(|e| format!("The pet did not draw: {e}"))?;
+    let tree = resvg::usvg::Tree::from_str(
+        &svg,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    )
+    .map_err(|e| format!("The pet did not draw: {e}"))?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(480, 480).ok_or("No room to draw the pet")?;
     resvg::render(
         &tree,

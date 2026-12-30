@@ -6,7 +6,8 @@ use resvg::{tiny_skia, usvg};
 /// row by row. None when the SVG cannot be read or `side` is zero.
 #[must_use]
 pub fn rasterize(svg: &[u8], side: u32) -> Option<Vec<u32>> {
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
+    let tree =
+        usvg::Tree::from_data(svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
     let bounds = tree.size();
     let scale = (side as f32 / bounds.width()).min(side as f32 / bounds.height());
