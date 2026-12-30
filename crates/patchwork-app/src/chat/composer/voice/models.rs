@@ -8,7 +8,7 @@ use patchwork_client::local::core::settings::{ReplyVoice, VoiceEngine, VoiceGend
 use sha2::{Digest as _, Sha256};
 use sherpa_onnx::{
     OfflineRecognizer, OfflineRecognizerConfig, OfflineTts, OfflineTtsConfig, OnlineRecognizer,
-    OnlineRecognizerConfig, Wave,
+    OnlineRecognizerConfig, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector, Wave,
 };
 
 use super::engine::{Event, Phase};
@@ -410,6 +410,23 @@ const WHISPER_ARCHIVE: Archive = Archive {
     ],
 };
 
+const SILERO_VAD_FILE: &str = "silero_vad.onnx";
+const SILERO_VAD_URL: &str =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
+const SILERO_VAD_DIGEST: &str = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6";
+
+pub(super) const VAD_RATE: u32 = 16_000;
+pub(super) const VAD_WINDOW_SAMPLES: usize = 512;
+pub(super) const VAD_MAX_SPEECH_SECS: f32 = 25.0;
+
+fn silero_vad_path() -> Result<PathBuf> {
+    Ok(Pack::folder()?.join(SILERO_VAD_FILE))
+}
+
+fn silero_vad_installed() -> bool {
+    silero_vad_path().is_ok_and(|path| path.is_file())
+}
+
 impl Archive {
     fn path(self) -> Result<PathBuf> {
         Ok(Pack::folder()?.join(self.name))
@@ -572,7 +589,12 @@ impl Pack {
     }
 
     pub(crate) fn installed(self) -> bool {
-        self.archives().iter().all(|archive| archive.installed())
+        let archives_ready = self.archives().iter().all(|archive| archive.installed());
+        if matches!(self, Self::Whisper) {
+            archives_ready && silero_vad_installed()
+        } else {
+            archives_ready
+        }
     }
 
     pub(crate) fn folder() -> Result<PathBuf> {
@@ -582,10 +604,16 @@ impl Pack {
     }
 
     pub(crate) fn disk_size(self) -> u64 {
-        self.archives()
+        let archives: u64 = self
+            .archives()
             .iter()
             .map(|archive| archive.path().map_or(0, |path| size(&path)))
-            .sum()
+            .sum();
+        if matches!(self, Self::Whisper) {
+            archives + silero_vad_path().map_or(0, |path| size(&path))
+        } else {
+            archives
+        }
     }
 
     pub(crate) fn remove(self) -> Result<()> {
@@ -594,6 +622,13 @@ impl Pack {
             if path.is_dir() {
                 fs::remove_dir_all(&path)
                     .with_context(|| format!("Could not remove {}", path.display()))?;
+            }
+        }
+        if matches!(self, Self::Whisper) {
+            let vad = silero_vad_path()?;
+            if vad.is_file() {
+                fs::remove_file(&vad)
+                    .with_context(|| format!("Could not remove {}", vad.display()))?;
             }
         }
         Ok(())
@@ -611,6 +646,8 @@ impl Pack {
         if matches!(self, Self::Pocket) {
             let path = POCKET_ARCHIVE.path()?;
             download_pocket_references(&path, stop, events, already_installed)?;
+        } else if matches!(self, Self::Whisper) {
+            download_silero_vad(stop, events)?;
         }
         Ok(())
     }
@@ -746,6 +783,76 @@ pub(super) fn whisper(
     asr.model_config.tokens = file("base-tokens.txt");
     asr.model_config.num_threads = 2;
     OfflineRecognizer::create(&asr).context("Could not load dictation in that language")
+}
+
+/// Loads Silero VAD to segment non-English and auto-language dictation without relying on the
+/// English streaming recognizer.
+pub(super) fn silero_vad(
+    pause_ms: u16,
+    events: &std::sync::mpsc::Sender<Event>,
+) -> Result<VoiceActivityDetector> {
+    let path = silero_vad_path()?;
+    ensure!(
+        path.is_file(),
+        "Dictation languages is not downloaded yet. Download it in Settings > Voice."
+    );
+    events.send(Event::Status(Phase::Starting))?;
+    let mut config = VadModelConfig {
+        sample_rate: VAD_RATE.cast_signed(),
+        num_threads: 1,
+        ..Default::default()
+    };
+    config.silero_vad = SileroVadModelConfig {
+        model: Some(path.display().to_string()),
+        threshold: 0.5,
+        min_silence_duration: f32::from(pause_ms.clamp(200, 3000)) / 1000.,
+        min_speech_duration: 0.25,
+        window_size: i32::try_from(VAD_WINDOW_SAMPLES).unwrap_or(512),
+        max_speech_duration: VAD_MAX_SPEECH_SECS,
+    };
+    VoiceActivityDetector::create(&config, 60.0).context("Could not load voice activity detection")
+}
+
+fn download_silero_vad(stop: &AtomicBool, events: &std::sync::mpsc::Sender<Event>) -> Result<()> {
+    let target = silero_vad_path()?;
+    if target.is_file() {
+        return Ok(());
+    }
+    let cache = target.parent().context("Missing cache directory")?;
+    fs::create_dir_all(cache)?;
+    let _ = events.send(Event::Status(Phase::Downloading));
+    let _ = events.send(Event::Caption("Voice activity detection".into()));
+    let response = ureq::get(SILERO_VAD_URL)
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
+        .build()
+        .call()
+        .context(
+            "Couldn't download voice activity detection. Check your internet connection and try again.",
+        )?;
+    let mut reader = response.into_body().into_reader().take(4_000_000);
+    let mut bytes = Vec::new();
+    let mut buffer = [0u8; 16384];
+    loop {
+        ensure!(!stop.load(Ordering::Relaxed), "Download canceled");
+        let count = reader
+            .read(&mut buffer)
+            .context("The download stopped. Check your internet connection and try again.")?;
+        if count == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buffer[..count]);
+    }
+    ensure!(
+        format!("{:x}", Sha256::digest(&bytes)) == SILERO_VAD_DIGEST,
+        "The voice activity detection download was damaged. Try again."
+    );
+    let mut temp = tempfile::NamedTempFile::new_in(cache)?;
+    temp.write_all(&bytes)?;
+    temp.persist(&target)
+        .map_err(|err| err.error)
+        .context("Could not save voice activity detection model")?;
+    Ok(())
 }
 
 /// Loads Kokoro v1.0 (`kokoro-int8-multi-lang-v1_0`).
