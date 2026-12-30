@@ -91,7 +91,6 @@ fn sent_media(shell: &Shell, m: &Message, align_end: bool, cx: &App) -> Option<E
                                 cx,
                             );
                         });
-
                 }
                 media = media.with_child(tile);
                 continue;
