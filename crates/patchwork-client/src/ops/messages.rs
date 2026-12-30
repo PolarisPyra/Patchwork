@@ -7,14 +7,20 @@ use base64::prelude::BASE64_STANDARD;
 use gpui::{App, AppContext as _, BorrowAppContext as _};
 use patchwork_protocol::Features;
 use patchwork_protocol::chats::ChatParams;
-use patchwork_protocol::messages::AttachmentParams;
-use patchwork_protocol::methods::{GetAttachment, ListMessages};
+use patchwork_protocol::messages::{AttachmentParams, MessagePageParams};
+use patchwork_protocol::methods::{GetAttachment, ListMessages, ListMessagesPage};
 
 use crate::session::{Loaded, Session};
+use crate::stores::HistoryMeta;
 use crate::transport::{ClientError, RemoteTransport};
 
 /// Default longest-side pixel bound for inline chat image thumbnails.
 pub const INLINE_THUMBNAIL_MAX_DIMENSION: u32 = 720;
+
+/// Default number of messages requested per history page.
+const MESSAGE_PAGE_LIMIT: usize = 40;
+/// Soft response byte budget per history page so one huge turn does not stall the phone.
+const MESSAGE_PAGE_MAX_BYTES: usize = 512 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct LoadedAttachment {
@@ -34,11 +40,20 @@ pub enum AttachmentLoadError {
 
 impl Session {
     /// Loads chat `chat_id`'s messages: the open chat shows them, and another keeps them for
-    /// when it opens.
+    /// when it opens. Uses [`ListMessagesPage`] when the server advertises
+    /// [`Features::PAGED_MESSAGES`], falling back to full [`ListMessages`] for older servers.
     pub(crate) fn load_messages(chat_id: String, cx: &mut App) {
-        if Self::get(cx).connection.transport.is_none() {
-            return;
-        }
+        let supports_paged = {
+            let session = Self::get(cx);
+            if session.connection.transport.is_none() {
+                return;
+            }
+            session.server.as_ref().is_some_and(|info| {
+                info.capabilities
+                    .features
+                    .contains(Features::PAGED_MESSAGES)
+            })
+        };
         let already = cx.update_global::<Self, _>(|session, _| {
             !session.order.messages_loading.insert(chat_id.clone())
         });
@@ -46,10 +61,48 @@ impl Session {
         if already {
             return;
         }
+        let loaded = Loaded::Messages(chat_id.clone());
+        if supports_paged {
+            let params = MessagePageParams {
+                chat_id: chat_id.clone(),
+                before_id: None,
+                limit: Some(MESSAGE_PAGE_LIMIT),
+                max_bytes: Some(MESSAGE_PAGE_MAX_BYTES),
+            };
+            Self::load::<ListMessagesPage>(params, loaded, cx, move |session, answer| {
+                session.order.messages_loading.remove(&chat_id);
+                let (page, at) = match answer {
+                    Ok(answer) => answer,
+                    Err(e) => {
+                        session.connection.error = Some(e.short());
+                        return;
+                    }
+                };
+                if session.order.is_behind_messages(at, &chat_id) {
+                    return;
+                }
+                session.loaded_messages_at(&chat_id, at);
+                if !session.is_archived(&chat_id) {
+                    for message in &page.messages {
+                        session.approvals.note(message);
+                    }
+                }
+                let meta = HistoryMeta {
+                    has_more: page.has_more,
+                    next_before_id: page.next_before_id,
+                    partial: page.partial,
+                };
+                if session.chats.is_open(&chat_id) {
+                    session.messages.replace_open_page(page.messages, meta);
+                } else {
+                    session.messages.keep_page(&chat_id, page.messages, meta);
+                }
+            });
+            return;
+        }
         let params = ChatParams {
             chat_id: chat_id.clone(),
         };
-        let loaded = Loaded::Messages(chat_id.clone());
         Self::load::<ListMessages>(params, loaded, cx, move |session, answer| {
             session.order.messages_loading.remove(&chat_id);
             let (messages, at) = match answer {
@@ -73,6 +126,73 @@ impl Session {
             } else {
                 session.messages.keep(&chat_id, messages);
             }
+        });
+    }
+
+    /// Loads the next older history page before the currently loaded oldest message of `chat_id`.
+    pub fn load_older_messages(chat_id: String, cx: &mut App) {
+        let before_id = {
+            let session = Self::get(cx);
+            if session.connection.transport.is_none()
+                || !session.server.as_ref().is_some_and(|info| {
+                    info.capabilities
+                        .features
+                        .contains(Features::PAGED_MESSAGES)
+                })
+                || !session.chats.is_open(&chat_id)
+                || !session.messages.has_more
+            {
+                return;
+            }
+            let Some(cursor) = session.messages.next_before_id.clone() else {
+                return;
+            };
+            cursor
+        };
+        let already = cx.update_global::<Self, _>(|session, _| {
+            if !session.order.older_loading.insert(chat_id.clone()) {
+                return true;
+            }
+            if session.chats.is_open(&chat_id) {
+                session.messages.loading_older = true;
+            }
+            false
+        });
+        if already {
+            return;
+        }
+        let params = MessagePageParams {
+            chat_id: chat_id.clone(),
+            before_id: Some(before_id),
+            limit: Some(MESSAGE_PAGE_LIMIT),
+            max_bytes: Some(MESSAGE_PAGE_MAX_BYTES),
+        };
+        Self::call_then::<ListMessagesPage>(params, cx, move |session, answer| {
+            session.order.older_loading.remove(&chat_id);
+            let is_open = session.chats.is_open(&chat_id);
+            if is_open {
+                session.messages.loading_older = false;
+            }
+            let page = match answer {
+                Ok(page) => page,
+                Err(e) => {
+                    session.connection.error = Some(e.short());
+                    return;
+                }
+            };
+            if !session.is_archived(&chat_id) {
+                for message in &page.messages {
+                    session.approvals.note(message);
+                }
+            }
+            let meta = HistoryMeta {
+                has_more: page.has_more,
+                next_before_id: page.next_before_id,
+                partial: page.has_more,
+            };
+            session
+                .messages
+                .prepend_older_page(&chat_id, is_open, page.messages, meta);
         });
     }
 

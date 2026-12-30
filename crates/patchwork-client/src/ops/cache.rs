@@ -225,7 +225,7 @@ impl Session {
         }
         for (chat_id, messages) in cached.messages.into_iter().rev() {
             if !self.messages.has_kept(&chat_id) {
-                self.messages.keep(&chat_id, messages);
+                self.messages.keep_partial_cached(&chat_id, messages);
             }
         }
     }

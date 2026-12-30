@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use super::super::chats::read_output;
-use crate::core::chats::{Chat, Role, TokenUsage};
+use crate::core::chats::{Chat, Message, Role, TokenUsage};
 use super::{Held, Store};
 
 /// Replies with their token counts, by chat id, as `(message id, when, usage)`.
@@ -218,6 +218,57 @@ impl Store {
     /// A copy of the chat `id`, whole.
     pub fn chat(&self, id: &str) -> Option<Chat> {
         self.with_chat(id, Chat::clone)
+    }
+
+    /// Returns a bounded chronological page of messages for `id`, plus whether older messages
+    /// remain (`has_more`).
+    ///
+    /// Whole chats (including any chat with live streaming or unsaved messages) slice directly
+    /// from memory. Light chats query SQLite at the storage boundary without hydrating the full
+    /// conversation into memory.
+    pub fn message_page(
+        &self,
+        id: &str,
+        before_id: Option<&str>,
+        limit: usize,
+    ) -> Option<(Vec<Arc<Message>>, bool)> {
+        let limit = limit.max(1);
+        let in_memory = {
+            let inner = self.lock();
+            let index = inner.index(id)?;
+            let held = &inner.chats[index];
+            held.whole.then(|| {
+                let messages = &held.chat.messages;
+                let end = match before_id {
+                    Some(cursor) => messages.iter().position(|m| m.id == cursor)?,
+                    None => messages.len(),
+                };
+                let start = end.saturating_sub(limit);
+                Some((messages[start..end].to_vec(), start > 0))
+            })
+        };
+        if let Some(sliced) = in_memory {
+            return Some(sliced.unwrap_or_else(|| (Vec::new(), false)));
+        }
+        match self
+            .database
+            .reader()
+            .and_then(|conn| super::super::chats::load_message_page(&conn, id, before_id, limit))
+        {
+            Ok(page) => Some(page),
+            Err(e) => {
+                log::warn!(chat:% = id, error:% = e; "could not read message page of {{chat}}: {{error}}");
+                let inner = self.lock();
+                let index = inner.index(id)?;
+                let messages = &inner.chats[index].chat.messages;
+                let end = match before_id {
+                    Some(cursor) => messages.iter().position(|m| m.id == cursor).unwrap_or(0),
+                    None => messages.len(),
+                };
+                let start = end.saturating_sub(limit);
+                Some((messages[start..end].to_vec(), start > 0))
+            }
+        }
     }
 
     /// Runs `f` over the chat `id`, whole, without copying it. The store is

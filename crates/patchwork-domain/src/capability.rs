@@ -96,6 +96,8 @@ impl Features {
     /// Bounded inline image thumbnails (`messages.attachment` with `maxDimension`) and authenticated
     /// binary original transfers (`GET /attachment`).
     pub const ATTACHMENT_THUMBS: Self = Self(1 << 14);
+    /// Paginated chat history (`messages.page`) with row and byte budgets plus older-history cursor.
+    pub const PAGED_MESSAGES: Self = Self(1 << 15);
     /// Subscribing a WebSocket to message body pushes for the visible chat (`chats.subscribe`),
     /// keeping background chats to list summaries and approvals with per-socket sequencing.
     pub const CHAT_SUBSCRIPTIONS: Self = Self(1 << 16);
@@ -117,6 +119,7 @@ impl Features {
         (Self::DRAFTS, "Composer drafts"),
         (Self::HANDOFFS, "Handoff briefs"),
         (Self::ATTACHMENT_THUMBS, "Image thumbnails & streaming"),
+        (Self::PAGED_MESSAGES, "Paged chat history"),
         (Self::CHAT_SUBSCRIPTIONS, "Visible chat subscriptions"),
     ];
 
@@ -143,6 +146,7 @@ impl Features {
             | Self::DRAFTS.0
             | Self::HANDOFFS.0
             | Self::ATTACHMENT_THUMBS.0
+            | Self::PAGED_MESSAGES.0
             | Self::CHAT_SUBSCRIPTIONS.0,
     );
 
