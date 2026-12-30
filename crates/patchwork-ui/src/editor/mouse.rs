@@ -46,7 +46,7 @@ impl TextArea {
         {
             self.moving = Some(offset);
             self.drop_at = None;
-            return cx.notify();
+            return self.notify(cx);
         }
         self.selecting = true;
         // A second press selects the word under it, and a third its line; a drag from there
@@ -62,7 +62,7 @@ impl TextArea {
             self.reversed = false;
             window.notify_text_selection_changed(&self.focus);
             self.settle(cx);
-            return cx.notify();
+            return self.notify(cx);
         }
         self.grain = Grain::Letter;
         if event.modifiers.shift {
@@ -100,7 +100,7 @@ impl TextArea {
                 }
                 _ => self.move_to(pressed, window, cx),
             }
-            return cx.notify();
+            return self.notify(cx);
         }
         if std::mem::take(&mut self.selecting) {
             self.settle(cx);
@@ -111,7 +111,7 @@ impl TextArea {
         let offset = self.offset_at(position);
         if self.moving.is_some() {
             self.drop_at = Some(offset);
-            return cx.notify();
+            return self.notify(cx);
         }
         if !self.selecting {
             return;
@@ -123,7 +123,7 @@ impl TextArea {
             self.reversed = reach.start < self.anchor.start;
             self.selected = self.anchor.start.min(reach.start)..self.anchor.end.max(reach.end);
             window.notify_text_selection_changed(&self.focus);
-            cx.notify();
+            self.notify(cx);
         }
         if !self.selected.is_empty() {
             claim(Owner::Field(cx.entity_id()), cx);
@@ -209,10 +209,11 @@ impl TextArea {
         self.history.typing_at = None;
         self.reversed = false;
         self.marked = None;
+        self.bump_content();
         Self::changed(cx);
         window.notify_text_input_changed(&self.focus);
         self.settle(cx);
-        cx.notify();
+        self.notify(cx);
     }
 
     /// A middle click pastes the primary selection where it lands.
@@ -257,7 +258,7 @@ impl TextArea {
         if !(self.selected.start <= offset && offset <= self.selected.end) {
             self.move_to(offset, window, cx);
         }
-        cx.notify();
+        self.notify(cx);
     }
 
     /// Fills `menu` with the field's Edit items: cut, copy, paste and select all. Each runs as

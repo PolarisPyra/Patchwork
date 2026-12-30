@@ -12,7 +12,7 @@
 use std::time::Instant;
 use std::{ops::Range, sync::Arc, time::Duration};
 #[cfg(target_family = "wasm")]
-use web_time::Instant;
+use std::time::Instant;
 
 use gpui::{ElementId, SharedString};
 

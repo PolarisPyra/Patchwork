@@ -57,10 +57,10 @@ pub(super) fn answer_frame(
     // on as it was.
     let caller = match caller {
         Caller::Server => Caller::Server,
-        Caller::Device { id, .. } => match backend.store().paired_device(id) {
-            Ok(Some(paired)) => Caller::Device {
-                id: paired.device.id,
-                scopes: paired.device.scopes,
+        Caller::Device { id, .. } => match backend.store().device_scopes(id) {
+            Ok(Some(scopes)) => Caller::Device {
+                id: id.clone(),
+                scopes,
             },
             _ => return failed("Unauthorized"),
         },

@@ -26,7 +26,6 @@ use crate::core::system::now_ms;
 use crate::core::chats::Role;
 use crate::core::logging::{AGENT_LOG, Data, Source};
 use crate::core::settings::LogLevel;
-use crate::core::source_control;
 use crate::core::orchestration::changes::checkpoint;
 use crate::core::orchestration::output::ingest::{Wake, ingest};
 use crate::core::orchestration::turn::process::AgentStdin;
@@ -84,14 +83,68 @@ impl Runner {
             project_id,
             checkpoint,
         ) = {
-            let chat = core.chat(&chat_id)?;
+            let (
+                agent,
+                session_id,
+                model,
+                mode,
+                effort,
+                chat_compact_window,
+                project_id,
+                parent_chat_id,
+                first_turn,
+                end,
+                checkpoint,
+                maybe_fresh,
+                reconstruct_chat,
+            ) = core
+                .store
+                .with_chat(&chat_id, |chat| {
+                    let end = if resumes {
+                        chat.messages.len()
+                    } else {
+                        chat.messages
+                            .iter()
+                            .rposition(|m| m.role == Role::User && !m.queued)
+                            .unwrap_or(chat.messages.len())
+                    };
+                    let maybe_fresh =
+                        chat.context_pending || (end > 0 && chat.session_id.is_none());
+                    let first_turn = chat.session_id.is_none()
+                        && !chat.messages.iter().any(|m| m.role == Role::Assistant);
+                    let checkpoint = chat.project_id.is_some().then(|| {
+                        chat.messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.role == Role::User && !m.queued)
+                            .map(|m| m.id.clone())
+                    });
+                    (
+                        chat.agent,
+                        chat.session_id.clone(),
+                        chat.model.clone(),
+                        chat.access_mode,
+                        chat.effort
+                            .clone()
+                            .filter(|level| chat.agent.allows_effort(level)),
+                        chat.compact_window,
+                        chat.project_id.clone(),
+                        chat.parent.as_ref().map(|p| p.chat_id.clone()),
+                        first_turn,
+                        end,
+                        checkpoint.flatten(),
+                        maybe_fresh,
+                        maybe_fresh.then(|| chat.clone()),
+                    )
+                })
+                .ok_or(crate::core::chats::NOT_FOUND)?;
             // A resume point belongs to the native Claude session. Room
             // members have their own attributed history, separate from this chat.
-            let point = (chat.agent.capabilities().resume_points && chat.session_id.is_some())
+            let point = (agent.capabilities().resume_points && session_id.is_some())
                 .then(|| core.resume_point(&chat_id))
                 .flatten();
             let settings = core.store.settings();
-            let root = if let Some(id) = &chat.project_id {
+            let root = if let Some(id) = &project_id {
                 let project = settings
                     .projects
                     .iter()
@@ -109,37 +162,34 @@ impl Runner {
                     .into());
                 }
                 // Its start is claimed already, so a step that begins from here on sees it.
-                if core.worktree_step_running(&chat) {
+                if core.worktree_step_running(&chat_id, parent_chat_id.as_deref()) {
                     return Err(
                         "Patchwork is merging, updating or discarding this task's worktree; send again once it's done"
                             .into(),
                     );
                 }
-                core.turn_root(&chat, id, &project.path)
-                    .map_err(|e| e.to_string())?
+                core.turn_root(
+                    &chat_id,
+                    parent_chat_id.as_deref(),
+                    first_turn,
+                    id,
+                    &project.path,
+                )
+                .map_err(|e| e.to_string())?
             } else {
                 let dir = core.chat_dir(&chat_id);
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 dir.to_string_lossy().into_owned()
             };
-            let compact_window = chat
-                .compact_window
-                .unwrap_or_else(|| settings.tokens.compact_window(chat.agent));
-            let end = if resumes {
-                chat.messages.len()
-            } else {
-                chat.messages
-                    .iter()
-                    .rposition(|m| m.role == Role::User && !m.queued)
-                    .unwrap_or(chat.messages.len())
-            };
-            let fresh = point.is_none()
-                && (chat.context_pending || (end > 0 && chat.session_id.is_none()))
-                && core.room(&chat_id).is_none();
-            let context = fresh
-                .then(|| {
+            let compact_window =
+                chat_compact_window.unwrap_or_else(|| settings.tokens.compact_window(agent));
+            let fresh = point.is_none() && maybe_fresh && core.room(&chat_id).is_none();
+            let context = reconstruct_chat
+                .as_ref()
+                .filter(|_| fresh)
+                .map(|chat| {
                     crate::core::chats::continuity::reconstruct(
-                        &chat,
+                        chat,
                         end,
                         crate::core::system::ssh::here(&root),
                         compact_window,
@@ -148,24 +198,17 @@ impl Runner {
                 })
                 .transpose()?;
             (
-                chat.agent,
+                agent,
                 root,
-                if fresh { None } else { chat.session_id },
-                chat.model,
-                chat.access_mode,
-                chat.effort.filter(|level| chat.agent.allows_effort(level)),
+                if fresh { None } else { session_id },
+                model,
+                mode,
+                effort,
                 compact_window,
                 context,
                 point,
-                chat.project_id.clone(),
-                // Project files are snapshotted before the newest user message's turn changes them.
-                chat.project_id.and(
-                    chat.messages
-                        .iter()
-                        .rev()
-                        .find(|m| m.role == Role::User && !m.queued)
-                        .map(|m| m.id.clone()),
-                ),
+                project_id,
+                checkpoint,
             )
         };
         let sends_context = context.is_some();
@@ -373,8 +416,8 @@ impl Runner {
 
         // Agents often edit files through the shell, so changes are also found by
         // comparing git state before and after the turn.
-        let attribution =
-            Attribution::shared(source_control::git_changes(&root).unwrap_or_default());
+        let (baseline, head) = Attribution::snapshot(&root);
+        let attribution = Attribution::shared(baseline, head);
         if !resumes {
             turn_hooks(
                 core,
@@ -620,17 +663,30 @@ impl Runner {
             user_env,
         };
         let stop = self.register(&turn, pid);
-        crate::core::orchestration::turn::recovery::note_agent(
-            &core.store,
+        let agent_note = crate::core::orchestration::turn::recovery::agent_note_entry(
             &turn.chat_id,
             pid,
             turn.scope.as_deref(),
         );
+        let started = ChatEvent::MessageStarted { message };
+        if let Err(e) = core.store.update_message_with_state(
+            &turn.chat_id,
+            &turn.message_id,
+            crate::core::persistence::UnreadChange::Keep,
+            agent_note
+                .as_ref()
+                .map_or(crate::core::persistence::StateChange::None, |(k, v)| {
+                    crate::core::persistence::StateChange::Set(k, v)
+                }),
+            |t| crate::core::orchestration::output::stream::apply(t, &started),
+        ) {
+            log::warn!(error:% = e; "failed to save agent event: {{error}}");
+        }
         // Stopped while it was starting, as by Stop or archiving the chat: it stops now it can.
         if stop {
             self.cancel(&turn.chat_id);
         }
-        turn.publish(ChatEvent::MessageStarted { message });
+        turn.emit(started);
         let watched = Watched {
             core: Arc::clone(core),
             chat_id: turn.chat_id.clone(),

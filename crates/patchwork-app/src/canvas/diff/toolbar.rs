@@ -35,6 +35,30 @@ pub(super) fn find_in(text: &str, query: &str) -> Vec<Range<usize>> {
     found
 }
 
+/// How many times `query` appears in `text`, ignoring ASCII case, without overlaps.
+pub(super) fn count_in(text: &str, query: &str) -> usize {
+    let (hay, needle) = (text.as_bytes(), query.as_bytes());
+    if needle.is_empty() || needle.len() > hay.len() {
+        return 0;
+    }
+    let first = needle[0].to_ascii_lowercase();
+    let rest = &needle[1..];
+    let limit = hay.len() - needle.len();
+    let mut count = 0;
+    let mut at = 0;
+    while at <= limit {
+        if hay[at].to_ascii_lowercase() == first
+            && hay[at + 1..at + needle.len()].eq_ignore_ascii_case(rest)
+        {
+            count += 1;
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    count
+}
+
 impl Canvas {
     /// The bar above the diff. `matches` is how many times the find field's text is in the diff.
     pub(super) fn diff_toolbar(
@@ -118,13 +142,13 @@ impl Canvas {
                 };
                 let inline_menu = {
                     let words = set(|this, _| {
-                        this.diff_state.unit = Some(DiffInlineUnit::Word);
+                        this.diff_state.set_unit(Some(DiffInlineUnit::Word));
                     });
                     let chars = set(|this, _| {
-                        this.diff_state.unit = Some(DiffInlineUnit::Character);
+                        this.diff_state.set_unit(Some(DiffInlineUnit::Character));
                     });
                     let lines = set(|this, _| {
-                        this.diff_state.unit = None;
+                        this.diff_state.set_unit(None);
                     });
                     move |menu: quilt::menu::PopupMenu,
                           _: &mut gpui::Window,

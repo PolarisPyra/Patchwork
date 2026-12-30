@@ -709,6 +709,22 @@ pub struct VoiceSettings {
     /// The language dictation listens for: a Whisper code such as `fr`, `auto` to detect it,
     /// or `en` for the live English model.
     pub dictation_language: String,
+    /// Opt-in word-boundary replacements applied to finalized voice transcripts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dictation_aliases: Vec<DictationAlias>,
+}
+
+/// One spoken-to-written replacement rule applied to finalized dictation transcripts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictationAlias {
+    /// Spoken phrase matched case-insensitively on word boundaries.
+    pub spoken: String,
+    /// Replacement text inserted in place of `spoken`.
+    pub written: String,
+    /// When set, applies only to chats in this project; `None` applies to all projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 impl Default for VoiceSettings {
@@ -731,6 +747,7 @@ impl Default for VoiceSettings {
             microphone: None,
             speakers: None,
             dictation_language: "en".into(),
+            dictation_aliases: Vec::new(),
         }
     }
 }

@@ -307,9 +307,13 @@ impl Core {
 
     /// The limits last known for the account `chat` runs on, without asking for them.
     pub(crate) fn known_usage(&self, chat: &Chat) -> Option<ProviderUsage> {
-        match self.account_for_usage(&chat.id, chat.agent) {
-            Some(id) => self.account_usage.of(&id).known(chat.agent),
-            None => self.usage.known(chat.agent),
+        self.known_usage_for(&chat.id, chat.agent)
+    }
+
+    pub(crate) fn known_usage_for(&self, chat_id: &str, agent: AgentKind) -> Option<ProviderUsage> {
+        match self.account_for_usage(chat_id, agent) {
+            Some(id) => self.account_usage.of(&id).known(agent),
+            None => self.usage.known(agent),
         }
     }
 

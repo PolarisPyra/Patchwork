@@ -778,8 +778,11 @@ fn verify(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
             }
         }
         "svg" => {
-            if let Err(e) = resvg::usvg::Tree::from_str(&content, &resvg::usvg::Options::default())
-            {
+            if let Err(e) = resvg::usvg::Tree::from_str(
+                &content,
+                &resvg::usvg::Options::default(),
+                &resvg::usvg::Resolvers::default(),
+            ) {
                 problems.push(format!("Not a valid drawing: {e}"));
             }
         }

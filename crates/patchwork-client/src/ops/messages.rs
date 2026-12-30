@@ -5,12 +5,16 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use gpui::{App, AppContext as _, BorrowAppContext as _};
+use patchwork_protocol::Features;
 use patchwork_protocol::chats::ChatParams;
 use patchwork_protocol::messages::AttachmentParams;
 use patchwork_protocol::methods::{GetAttachment, ListMessages};
 
 use crate::session::{Loaded, Session};
-use crate::transport::ClientError;
+use crate::transport::{ClientError, RemoteTransport};
+
+/// Default longest-side pixel bound for inline chat image thumbnails.
+pub const INLINE_THUMBNAIL_MAX_DIMENSION: u32 = 720;
 
 #[derive(Debug, Clone)]
 pub struct LoadedAttachment {
@@ -19,6 +23,7 @@ pub struct LoadedAttachment {
     pub bytes: Vec<u8>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub is_thumbnail: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +94,21 @@ impl Session {
         });
     }
 
+    /// Loads a bounded inline thumbnail for chat display, using the binary `GET /attachment`
+    /// endpoint when supported and falling back to legacy `messages.attachment` on older servers.
+    pub fn load_attachment_thumbnail(
+        chat_id: String,
+        message_id: String,
+        index: usize,
+        max_dimension: u32,
+        cx: &mut App,
+        on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
+    ) -> bool {
+        Self::load_attachment_with(chat_id, message_id, index, Some(max_dimension), cx, on_done)
+    }
+
+    /// Loads the full original image attachment, streaming binary bytes over `GET /attachment`
+    /// when supported so large files never block the WebSocket RPC loop.
     pub fn load_attachment(
         chat_id: String,
         message_id: String,
@@ -96,24 +116,66 @@ impl Session {
         cx: &mut App,
         on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
     ) -> bool {
-        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+        Self::load_attachment_with(chat_id, message_id, index, None, cx, on_done)
+    }
+
+    fn load_attachment_with(
+        chat_id: String,
+        message_id: String,
+        index: usize,
+        max_dimension: Option<u32>,
+        cx: &mut App,
+        on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
+    ) -> bool {
+        let session = Self::get(cx);
+        let Some(transport) = session.connection.transport.clone() else {
             return false;
         };
+        let supports_thumbs = session
+            .server
+            .as_ref()
+            .is_some_and(|s| s.capabilities.has_feature(Features::ATTACHMENT_THUMBS));
+        let http_target = supports_thumbs
+            .then(|| session.connection.saved())
+            .flatten()
+            .map(|(url, token)| (url.to_string(), token.to_string()));
         let source = Arc::downgrade(&transport);
-        let params = AttachmentParams {
-            chat_id,
-            message_id,
-            index,
-        };
         let task = cx.background_spawn(async move {
+            if let Some((base_url, token)) = http_target {
+                match RemoteTransport::fetch_attachment_binary(
+                    &base_url,
+                    &token,
+                    &chat_id,
+                    &message_id,
+                    index,
+                    max_dimension,
+                ) {
+                    Ok(binary) => {
+                        return Ok(LoadedAttachment {
+                            name: String::new(),
+                            media_type: binary.media_type,
+                            bytes: binary.bytes,
+                            width: binary.width,
+                            height: binary.height,
+                            is_thumbnail: binary.thumbnail,
+                        });
+                    }
+                    // Fall back to RPC only if an intermediary does not forward `/attachment`.
+                    Err(ClientError::HttpStatus {
+                        status: 404 | 405, ..
+                    }) => {}
+                    Err(err) => return Err(map_attachment_error(err)),
+                }
+            }
+            let params = AttachmentParams {
+                chat_id,
+                message_id,
+                index,
+                max_dimension: supports_thumbs.then_some(max_dimension).flatten(),
+            };
             let data = transport
                 .call::<GetAttachment>(&params)
-                .map_err(|err| match err {
-                    ClientError::Closed(_) | ClientError::WebSocket(_) | ClientError::Io(_) => {
-                        AttachmentLoadError::Disconnected
-                    }
-                    other => AttachmentLoadError::Failed(other.to_string()),
-                })?;
+                .map_err(map_attachment_error)?;
             let bytes = BASE64_STANDARD
                 .decode(&data.data)
                 .map_err(|err| AttachmentLoadError::Failed(err.to_string()))?;
@@ -123,6 +185,7 @@ impl Session {
                 bytes,
                 width: data.width,
                 height: data.height,
+                is_thumbnail: data.thumbnail,
             })
         });
         cx.spawn(async move |cx| {
@@ -138,5 +201,15 @@ impl Session {
         })
         .detach();
         true
+    }
+}
+
+fn map_attachment_error(err: ClientError) -> AttachmentLoadError {
+    match err {
+        ClientError::Closed(_)
+        | ClientError::WebSocket(_)
+        | ClientError::Io(_)
+        | ClientError::Http(_) => AttachmentLoadError::Disconnected,
+        other => AttachmentLoadError::Failed(other.to_string()),
     }
 }

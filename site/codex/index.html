@@ -67,31 +67,47 @@
           "name": "Is there a Codex GUI for Linux?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. Patchwork is a desktop app for the Codex CLI that ships as an AppImage for x86-64 Linux, as well as for Windows and Apple silicon Macs."
+            "text": "Yes. Patchwork runs the Codex CLI in a desktop app that ships as an AppImage for x86-64 and ARM64 Linux, as well as for Windows and Apple silicon Macs."
           }
         },
         {
           "@type": "Question",
-          "name": "Does Patchwork need an OpenAI API key?",
+          "name": "Do I need an OpenAI API key?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. It runs the codex CLI with the sign-in it already has."
+            "text": "No. Patchwork uses the ChatGPT sign-in the codex CLI already has. If OPENAI_API_KEY or CODEX_API_KEY is set, Codex uses it as usual."
           }
         },
         {
           "@type": "Question",
-          "name": "Can I use Codex and Claude Code in the same app?",
+          "name": "Can I keep my Codex sessions?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. Each task picks its own agent, so Codex, Claude Code, Antigravity and OpenCode tasks sit in the same sidebar."
+            "text": "Yes. Patchwork imports your Codex sessions with their titles, and a follow-up message resumes the original thread."
           }
         },
         {
           "@type": "Question",
-          "name": "How do the permission modes map to Codex?",
+          "name": "Which permission modes does it have?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Supervised runs Codex read-only and asks first, Auto-accept edits and Auto let it write in the project, and Full access turns the sandbox off."
+            "text": "Four, set for each task: Supervised, Auto-accept edits, Auto and Full access. Each sets Codex's approval policy and sandbox, and your rules for commands apply in all of them."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does /goal work with Codex?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. It uses Codex's own goals, with /goal pause, /goal resume and /goal clear."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Is this the official Codex app?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Patchwork is an independent, open-source app that runs the official Codex CLI, next to Claude Code and other agents. It is not affiliated with or endorsed by OpenAI."
           }
         }
       ]
@@ -101,7 +117,7 @@
     </script>
     <link rel="preload" href="../fonts/AlloLatin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../styles.css?v=40" />
-    <script src="../site.js?v=15"></script>
+    <script defer src="../site.js?v=16"></script>
     <script defer src="../particles.js?v=10"></script>
   </head>
   <body id="top">
@@ -158,27 +174,96 @@
             <ul class="cards cards-plain">
               <li class="card">
                 <h3>Your own sign-in</h3>
-                <p>Patchwork starts the codex CLI with the login it already has, so your ChatGPT plan works as it does in the terminal.</p>
+                <p>Patchwork runs the codex CLI with your ChatGPT login. An <code>OPENAI_API_KEY</code> or <code>CODEX_API_KEY</code> in your environment works too.</p>
               </li>
               <li class="card">
                 <h3>Approve in the chat</h3>
-                <p>Commands and file changes that need approval show in the chat with Accept and Decline.</p>
+                <p>Requests to run a command or edit files show in the chat with Allow once, Always allow and Deny.</p>
               </li>
               <li class="card">
                 <h3>Steer mid-turn</h3>
-                <p>Send a message while Codex is working and it reaches the running turn.</p>
+                <p>A message sent while Codex is working goes into the running turn. If Codex can't take it, it waits for the next turn.</p>
               </li>
               <li class="card">
                 <h3>Goals</h3>
-                <p>Set a goal with /goal and Codex starts its next turn itself until the goal is met. Stop pauses it.</p>
+                <p>/goal uses Codex's own goals. /goal pause, /goal resume and /goal clear work too, and stopping a turn pauses the goal.</p>
               </li>
               <li class="card">
                 <h3>Plans and reasoning</h3>
-                <p>Codex&#x27;s plan shows as a checklist beside the chat, and its reasoning summaries show as it works.</p>
+                <p>Codex's plan shows as a task list above the chat box, and its reasoning summaries stream as it thinks.</p>
               </li>
               <li class="card">
-                <h3>Plan limits</h3>
-                <p>The Usage panel shows your Codex rate limits. They are read from files on your machine, and nothing is fetched.</p>
+                <h3>Subagents</h3>
+                <p>Each subagent Codex starts gets a chat of its own, so you can read what it did.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Permission modes and rules</h2>
+              <p>Each mode sets Codex's own approval policy and sandbox.</p>
+            </header>
+            <ul class="cards cards-plain">
+              <li class="card">
+                <h3>Supervised</h3>
+                <p>Codex's untrusted approval policy in a read-only sandbox. It asks before anything beyond reading.</p>
+              </li>
+              <li class="card">
+                <h3>Auto-accept edits</h3>
+                <p>On-request approvals in the workspace-write sandbox. Codex edits your project and asks when it needs more.</p>
+              </li>
+              <li class="card">
+                <h3>Auto</h3>
+                <p>The same sandbox, with Codex's auto-review turned on to handle its approval requests.</p>
+              </li>
+              <li class="card">
+                <h3>Full access</h3>
+                <p>No approvals and no sandbox. Your deny rules still apply.</p>
+              </li>
+              <li class="card">
+                <h3>Rules for every call</h3>
+                <p>Allow, ask and deny rules are checked on every shell command, patch and MCP call. A rule you change mid-turn applies at once.</p>
+              </li>
+              <li class="card">
+                <h3>Usage</h3>
+                <p>The Usage button shows the rate limits Codex recorded in its latest sessions, with nothing fetched from the network.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Sessions, models and extensions</h2>
+            </header>
+            <ul class="cards cards-plain">
+              <li class="card">
+                <h3>Your old sessions</h3>
+                <p>Patchwork reads <code>~/.codex/sessions</code>, or <code>$CODEX_HOME</code>, with titles from Codex's index. Archived sessions are skipped, and your next message resumes the same thread.</p>
+              </li>
+              <li class="card">
+                <h3>Models and effort</h3>
+                <p>The model menu comes from <code>codex debug models</code>, with each model's effort levels. Your default model comes from <code>config.toml</code>, profiles included.</p>
+              </li>
+              <li class="card">
+                <h3>Compaction</h3>
+                <p>/compact compacts the thread, and a setting picks when Codex compacts on its own.</p>
+              </li>
+              <li class="card">
+                <h3>Skills</h3>
+                <p>Patchwork's skills are added to Codex and called with a $name mention. Skills in <code>~/.codex/skills</code> and <code>~/.agents/skills</code> are listed too.</p>
+              </li>
+              <li class="card">
+                <h3>MCP servers and hooks</h3>
+                <p>Patchwork hands its MCP servers to Codex for each turn, and can share them with Codex run outside Patchwork. Hook bundles can use Codex's plugin format.</p>
+              </li>
+              <li class="card">
+                <h3>Images and files</h3>
+                <p>Attach images to a message. Files and folders you mention are named in the prompt.</p>
               </li>
             </ul>
           </div>
@@ -190,17 +275,55 @@
             <ol class="steps" aria-label="Steps">
               <li>
                 <span class="step-dot" aria-hidden="true">1</span>
-                <span><b>Install Codex.</b> Install the codex CLI and sign in, if you have not already.</span>
+                <span><b>Get the Codex CLI.</b> Already installed? Patchwork finds it. Otherwise it can run OpenAI's installer from its setup screen or Settings → Providers.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">2</span>
-                <span><b>Open Patchwork.</b> It finds the CLI and its login on its own.</span>
+                <span><b>Sign in.</b> Run <code>codex login</code> in a terminal, then select Check again.</span>
               </li>
               <li>
                 <span class="step-dot" aria-hidden="true">3</span>
                 <span><b>Import your sessions.</b> Past Codex sessions come in with their titles, so you can carry on in any of them.</span>
               </li>
+              <li>
+                <span class="step-dot" aria-hidden="true">4</span>
+                <span><b>Start a task.</b> Open a project, pick Codex and a model, and describe the change.</span>
+              </li>
             </ol>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="wrap">
+            <header class="section-head">
+              <h2>Troubleshooting</h2>
+            </header>
+            <div class="faq">
+              <details class="faq-item">
+                <summary><h3>Patchwork says the Codex CLI is not installed</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Patchwork looks on your PATH and in common folders such as <code>~/.local/bin</code>, <code>%LOCALAPPDATA%\Programs\OpenAI\Codex\bin</code>, npm's and nvm's. If yours is somewhere else, open the Codex row in Settings → Providers and choose Locate…</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>It asks me to sign in to Codex</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Run <code>codex login</code> in a terminal, then try again.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Codex did not load Patchwork's permission hook</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Your Codex is too old for the hook that enforces your rules, so Patchwork won't start the turn. Update Codex, then send the message again. Patchwork runs <code>codex update</code> for you; for versions older than 0.126.0, run OpenAI's installer again.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Codex's usage limit is reached</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Wait for the limit to reset, or pick another model.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>The conversation no longer fits the model's context</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Run /compact or start a new task.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Patchwork finds another copy first</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>The CLI was installed, but an older copy comes first on your PATH. Remove the old one, or choose the new one with Locate…</p>
+              </details>
+            </div>
           </div>
         </section>
 
@@ -212,19 +335,27 @@
             <div class="faq">
               <details class="faq-item">
                 <summary><h3>Is there a Codex GUI for Linux?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Yes. Patchwork is a desktop app for the Codex CLI that ships as an AppImage for x86-64 Linux, as well as for Windows and Apple silicon Macs.</p>
+                <p>Yes. Patchwork runs the Codex CLI in a desktop app that ships as an AppImage for x86-64 and ARM64 Linux, as well as for Windows and Apple silicon Macs.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Does Patchwork need an OpenAI API key?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>No. It runs the codex CLI with the sign-in it already has.</p>
+                <summary><h3>Do I need an OpenAI API key?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>No. Patchwork uses the ChatGPT sign-in the codex CLI already has. If <code>OPENAI_API_KEY</code> or <code>CODEX_API_KEY</code> is set, Codex uses it as usual.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>Can I use Codex and Claude Code in the same app?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Yes. Each task picks its own agent, so Codex, Claude Code, Antigravity and OpenCode tasks sit in the same sidebar.</p>
+                <summary><h3>Can I keep my Codex sessions?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Yes. Patchwork imports your Codex sessions with their titles, and a follow-up message resumes the original thread.</p>
               </details>
               <details class="faq-item">
-                <summary><h3>How do the permission modes map to Codex?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Supervised runs Codex read-only and asks first, Auto-accept edits and Auto let it write in the project, and Full access turns the sandbox off.</p>
+                <summary><h3>Which permission modes does it have?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Four, set for each task: Supervised, Auto-accept edits, Auto and Full access. Each sets Codex's approval policy and sandbox, and your rules for commands apply in all of them.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Does /goal work with Codex?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>Yes. It uses Codex's own goals, with /goal pause, /goal resume and /goal clear.</p>
+              </details>
+              <details class="faq-item">
+                <summary><h3>Is this the official Codex app?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+                <p>No. Patchwork is an independent, open-source app that runs the official Codex CLI, next to Claude Code and other agents. It is not affiliated with or endorsed by OpenAI.</p>
               </details>
             </div>
           </div>

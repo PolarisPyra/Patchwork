@@ -4,7 +4,7 @@
 use crate::core::system::Locked;
 use std::fs::File;
 use crate::core::system::ssh;
-use crate::core::chats::{NOT_FOUND, Chat};
+use crate::core::chats::NOT_FOUND;
 use crate::core::source_control::{self};
 use crate::core::{Core, Error};
 use super::git::{git, identity, in_progress, in_worktree, merge_lock, off_branch};
@@ -94,13 +94,14 @@ impl Core {
         Ok(Step { core: self, held })
     }
 
-    /// Whether a merge, update, discard, switch or cleanup is working on the worktree `chat`
+    /// Whether a merge, update, discard, switch or cleanup is working on the worktree `chat_id`
     /// runs in: its own, or its parent's for a subagent. A turn doesn't start then.
-    pub(crate) fn worktree_step_running(&self, chat: &Chat) -> bool {
-        let owner = chat
-            .parent
-            .as_ref()
-            .map_or(chat.id.as_str(), |p| p.chat_id.as_str());
+    pub(crate) fn worktree_step_running(
+        &self,
+        chat_id: &str,
+        parent_chat_id: Option<&str>,
+    ) -> bool {
+        let owner = parent_chat_id.unwrap_or(chat_id);
         let held = self.hold_key(owner);
         self.worktree_steps.locked().contains(&held)
     }

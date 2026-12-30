@@ -29,6 +29,70 @@ pub(crate) struct FocusRestore {
     pub(crate) dock_tab: Option<crate::dock::DockTab>,
 }
 
+/// How long UI `app_state` writes wait to coalesce adjacent navigation and layout updates into a
+/// single SQLite transaction.
+const STATE_WRITE_COALESCE: Duration = Duration::from_millis(100);
+
+/// Single-flight queue for persisting `active_project_id` off the UI thread.
+#[derive(Default)]
+pub(crate) struct ActiveProjectSave {
+    pub(crate) seq: u64,
+    pub(crate) saving: bool,
+    pub(crate) queued: Option<(u64, Option<String>)>,
+}
+
+/// Coalescing, single-flight queue for persisting UI navigation and layout keys in `app_state`
+/// off the UI thread.
+pub(crate) struct StateWriteQueue {
+    pending: std::collections::HashMap<&'static str, String>,
+    coalesce: Option<Task<()>>,
+    writing: bool,
+    write_lock: Arc<std::sync::Mutex<()>>,
+}
+
+impl Default for StateWriteQueue {
+    fn default() -> Self {
+        Self {
+            pending: std::collections::HashMap::new(),
+            coalesce: None,
+            writing: false,
+            write_lock: Arc::new(std::sync::Mutex::new(())),
+        }
+    }
+}
+
+/// Pending UI `app_state` writes captured during app shutdown for a synchronous final flush.
+pub(crate) struct StateFlush {
+    core: Arc<Core>,
+    write_lock: Arc<std::sync::Mutex<()>>,
+    entries: Vec<(&'static str, String)>,
+    wait_inflight: bool,
+}
+
+impl StateFlush {
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.wait_inflight && self.entries.is_empty()
+    }
+
+    pub(crate) fn run(self) {
+        let _guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.entries.is_empty() {
+            return;
+        }
+        let pairs: Vec<(&str, &str)> = self
+            .entries
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        if let Err(e) = self.core.set_states(&pairs) {
+            log::warn!(error:% = e; "could not save app state on quit: {{error}}");
+        }
+    }
+}
+
 pub struct Workspace {
     /// The open chat and the chat's view state; the workspace derefs to it.
     pub ui: ChatUi,
@@ -51,10 +115,9 @@ pub struct Workspace {
     pub devices_view: Option<Entity<crate::machines::DevicesView>>,
     /// Where git's state arrives from the project watcher's chat.
     pub(crate) project_events: mpsc::UnboundedSender<ProjectChanged>,
-    /// A read of git asked for while handling the current event, and whether it syncs. The
-    /// reads asked for together (opening a chat, restoring the place, showing the window) run
-    /// once, at the end.
-    pub(crate) git_read_queued: Option<bool>,
+    /// A read of git asked for while handling the current event. Reads asked for together
+    /// (opening a chat, restoring the place, showing the window) coalesce and run once at the end.
+    pub(crate) git_read_queued: Option<crate::screens::projects::GitReadRequest>,
     /// Where changes to files outside the project arrive from their watcher.
     pub(crate) outside_events: mpsc::UnboundedSender<Vec<String>>,
     pub(crate) outside_watch: crate::screens::outside::OutsideWatch,
@@ -80,6 +143,11 @@ pub struct Workspace {
     pub(crate) theme_switch: Option<Task<()>>,
     /// The project whose look the app is drawn in.
     pub(crate) themed_project: Option<String>,
+    /// Single-flight queue for persisting `active_project_id` off the UI thread.
+    pub(crate) active_project_save: ActiveProjectSave,
+    /// Coalescing queue for persisting UI navigation and layout keys in `app_state` off the UI
+    /// thread.
+    pub(crate) state_writes: StateWriteQueue,
     pub usage: Option<Entity<crate::usage::Usage>>,
     /// The dialogs and menus over the window, while open.
     pub(crate) dialogs: Entity<crate::dialogs::Dialogs>,
@@ -213,6 +281,8 @@ impl Workspace {
             sidebar_split: cx.new(|_| ResizableState::default()),
             theme_switch: None,
             themed_project,
+            active_project_save: ActiveProjectSave::default(),
+            state_writes: StateWriteQueue::default(),
             usage: None,
             dialogs,
             onboarding: None,
@@ -303,7 +373,10 @@ impl Workspace {
             this.toolbar_region.update(cx, |_, cx| cx.notify());
             if window.is_window_active() {
                 this.reload_worktree_marks(cx);
-                this.read_git(false, cx);
+                this.read_git_on_focus(cx);
+                if this.page == Page::Orchestrator {
+                    this.orchestrator.update(cx, Orchestrator::refresh_board);
+                }
             }
         })
         .detach();
@@ -414,13 +487,87 @@ impl std::ops::DerefMut for Workspace {
 }
 
 impl Workspace {
+    /// Queues an `app_state` write for `key` to be coalesced and committed off the UI thread.
+    pub(crate) fn queue_state(&mut self, key: &'static str, value: String, cx: &mut Context<Self>) {
+        self.state_writes.pending.insert(key, value);
+        if self.state_writes.coalesce.is_none() && !self.state_writes.writing {
+            self.state_writes.coalesce = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STATE_WRITE_COALESCE).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.state_writes.coalesce = None;
+                    this.pump_state_writes(cx);
+                });
+            }));
+        }
+    }
+
+    /// Commits queued `app_state` entries in a single background SQLite transaction, keeping at
+    /// most one batch in flight at a time so rapid updates preserve order.
+    fn pump_state_writes(&mut self, cx: &mut Context<Self>) {
+        if self.state_writes.writing || self.state_writes.pending.is_empty() {
+            return;
+        }
+        self.state_writes.writing = true;
+        let entries: Vec<(&'static str, String)> = self.state_writes.pending.drain().collect();
+        let core = Arc::clone(&self.core);
+        let write_lock = Arc::clone(&self.state_writes.write_lock);
+        let task = cx.background_spawn(async move {
+            let _guard = write_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let pairs: Vec<(&str, &str)> = entries
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect();
+            if let Err(e) = core.set_states(&pairs) {
+                log::warn!(error:% = e; "could not save app state: {{error}}");
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.state_writes.writing = false;
+                if !this.state_writes.pending.is_empty() && this.state_writes.coalesce.is_none() {
+                    this.state_writes.coalesce = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(STATE_WRITE_COALESCE).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.state_writes.coalesce = None;
+                            this.pump_state_writes(cx);
+                        });
+                    }));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Captures any queued UI `app_state` writes for a synchronous flush during app shutdown.
+    pub(crate) fn take_quit_state_flush(&mut self) -> StateFlush {
+        self.state_writes.coalesce = None;
+        let wait_inflight = self.state_writes.writing;
+        let entries = self.state_writes.pending.drain().collect();
+        StateFlush {
+            core: Arc::clone(&self.core),
+            write_lock: Arc::clone(&self.state_writes.write_lock),
+            entries,
+            wait_inflight,
+        }
+    }
+
     pub(crate) fn is_chat_visible(&self, id: &str) -> bool {
         self.page == Page::Chats
             && (self.chat.as_ref().is_some_and(|t| t.id == id) || self.pane_chat(id).is_some())
     }
 
+    pub(crate) fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        let visible = page == Page::Orchestrator;
+        self.orchestrator
+            .update(cx, |page, cx| page.set_visible(visible, cx));
+    }
+
     pub(crate) fn show_chats_page(&mut self, cx: &mut Context<Self>) {
-        self.page = Page::Chats;
+        self.set_page(Page::Chats, cx);
         self.mark_visible_chats_read(cx);
     }
 

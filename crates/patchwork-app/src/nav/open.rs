@@ -69,7 +69,7 @@ impl Workspace {
     pub(crate) fn show(&mut self, place: &Place, cx: &mut Context<Self>) -> bool {
         match place {
             Place::Orchestrator => {
-                self.page = Page::Orchestrator;
+                self.set_page(Page::Orchestrator, cx);
                 cx.notify();
                 true
             }

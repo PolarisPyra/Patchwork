@@ -4883,7 +4883,7 @@ impl BlockNode {
             BlockNode::Unknown { .. } | BlockNode::Definition { .. } => div().into_any_element(),
             _ => {
                 if cfg!(debug_assertions) {
-                    tracing::warn!("unknown implementation: {:?}", self);
+                    log::warn!("unknown implementation: {:?}", self);
                 }
 
                 div().into_any_element()

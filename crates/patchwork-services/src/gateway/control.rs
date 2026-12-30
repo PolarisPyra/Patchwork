@@ -204,6 +204,7 @@ impl Core {
             for (platform, _) in wanted {
                 state.statuses.insert(platform, Status::Locked);
             }
+            HUB.bump_version();
             return;
         }
         if !HUB.forwarding() {
@@ -224,6 +225,7 @@ impl Core {
                     HUB.lock()
                         .statuses
                         .insert(platform, Status::Error(error.to_string()));
+                    HUB.bump_version();
                 }
             }
         }

@@ -90,8 +90,9 @@ impl Canvas {
                         }
                         let draw = || {
                             cell(
+                                index,
                                 row,
-                                peer.map(|j| &rows[j]),
+                                peer.map(|j| (j, &rows[j])),
                                 state,
                                 &query,
                                 this.diff_wrap,
@@ -102,6 +103,7 @@ impl Canvas {
                         if state.mode == DiffMode::Split && row.kind == Kind::Ctx {
                             let mut old = div().flex_1().min_w_0().flex();
                             old = old.child(cell(
+                                index,
                                 &Row {
                                     new_no: row.old_no,
                                     ..row.clone()
@@ -125,8 +127,9 @@ impl Canvas {
                             if let Some(index) = index {
                                 anchors.push(index);
                                 cells = cells.child(cell(
+                                    index,
                                     &rows[index],
-                                    peer.map(|j| &rows[j]),
+                                    peer.map(|j| (j, &rows[j])),
                                     state,
                                     &query,
                                     this.diff_wrap,

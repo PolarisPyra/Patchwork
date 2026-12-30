@@ -23,11 +23,11 @@ pub mod transport;
 #[cfg(feature = "local")]
 pub mod local;
 
-pub use app_update::{AppRelease, ChannelBuild, channel_build, is_newer};
+pub use app_update::{AppRelease, ChannelBuild, channel_build, is_newer, verified_release};
 pub use cache::{Cache, CacheError, Cached};
 pub use composer::SendIntent;
 pub use diagnostics::ConnectionLog;
-pub use ops::{AttachmentLoadError, LoadedAttachment};
+pub use ops::{AttachmentLoadError, INLINE_THUMBNAIL_MAX_DIMENSION, LoadedAttachment};
 pub use patchwork_protocol::devices::DeviceAbout;
 pub use patchwork_protocol::{Capabilities, CapabilityVersion, Compatibility, Features};
 pub use session::Session;

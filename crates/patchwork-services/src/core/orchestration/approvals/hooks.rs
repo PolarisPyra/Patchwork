@@ -19,7 +19,7 @@ use crate::core::orchestration::{Runner, publish, unasked};
 use crate::core::{Core, Error};
 use crate::core::permissions::{self, Target, Unasked};
 use crate::core::events::ChatEvent;
-use crate::core::chats::{AccessMode, Approval, ApprovalStatus, Role};
+use crate::core::chats::{AccessMode, Approval, ApprovalStatus};
 
 struct HoldRequest {
     message_id: String,
@@ -51,8 +51,8 @@ impl Runner {
         let target = Target::new(kind, resources);
         let full = core
             .store
-            .chat(&chat_id)
-            .is_some_and(|t| t.access_mode == AccessMode::FullAccess);
+            .with_chat_as_held(&chat_id, |t| t.access_mode == AccessMode::FullAccess)
+            .unwrap_or(false);
         let denied = match unasked(core, &chat_id, &root, &target, !full) {
             Unasked::Run => {
                 return self.claim(core, &chat_id, Path::new(&root), &text("title"), &target);
@@ -269,10 +269,5 @@ pub(super) fn reply_id(core: &Core, chat_id: &str) -> Option<String> {
     if let Some(id) = core.runner.active_message_id(chat_id) {
         return Some(id);
     }
-    core.store.chat(chat_id).and_then(|t| {
-        t.messages
-            .iter()
-            .rfind(|m| m.role == Role::Assistant)
-            .map(|m| m.id.clone())
-    })
+    core.store.last_assistant_message_id(chat_id)
 }

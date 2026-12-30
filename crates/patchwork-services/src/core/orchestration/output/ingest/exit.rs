@@ -15,7 +15,7 @@ use crate::core::orchestration::turn::end::{TurnEnd, finish};
 use crate::core::orchestration::turn::process::{exit_error, last_lines, with_remedy};
 use crate::core::provider::Parsed;
 use crate::core::settings::LogLevel;
-use crate::core::source_control;
+use crate::core::orchestration::changes::attribution::Attribution;
 use crate::core::system::Locked;
 use crate::core::system::processes::{running, scope};
 
@@ -24,8 +24,12 @@ impl Reading {
     pub(super) fn end(mut self, mut child: Child, stderr_tail: JoinHandle<String>) {
         // The stream has closed, whether the turn finished, failed, or was cancelled.
         self.flush_deltas();
-        self.turn.save_text(&mut self.unsaved);
-        self.turn.core.store.write_chat_now(&self.turn.chat_id);
+        self.turn.defer_text(&mut self.unsaved);
+        // Active segments in `segments[completed..]` are flushed by `TurnCompleted` in `finish`.
+        self.turn
+            .core
+            .store
+            .write_chat_now_except(&self.turn.chat_id, &self.segments[self.completed..]);
         // An idle agent changes files only through shell commands it left running; other changes
         // since its last reply are the user's own.
         let idle_untouched =
@@ -78,11 +82,6 @@ impl Reading {
             scope::stop(unit);
         }
         turn.exited.store(true, Ordering::SeqCst);
-        crate::core::orchestration::turn::recovery::forget_agent(
-            &turn.core.store,
-            &turn.chat_id,
-            pid,
-        );
         let tail = stderr_tail.join().unwrap_or_default();
         let mut cancelled = turn.cancelled.load(Ordering::SeqCst);
         let (mut status, mut error) = if cancelled {
@@ -134,14 +133,12 @@ impl Reading {
         }
 
         if !idle_untouched {
-            let after = source_control::git_changes(&turn.root).unwrap_or_default();
-            let changed = turn.attribution.locked().settle(&turn.root, after);
-            for path in changed {
-                turn.publish(ChatEvent::FileTouched {
-                    message_id: turn.message_id.clone(),
-                    path,
-                });
-            }
+            let (after, after_head) = Attribution::snapshot(&turn.root);
+            let changed = turn
+                .attribution
+                .locked()
+                .settle(&turn.root, after, after_head);
+            turn.publish_deferred_files(changed);
         }
 
         // An agent that went idle had no active goal, and a turn that replaced it may have set one
@@ -159,6 +156,7 @@ impl Reading {
                 cancelled,
                 goal_continues,
                 session_lost,
+                forget_pid: Some(pid),
             },
         );
     }

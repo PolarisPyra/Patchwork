@@ -10,6 +10,38 @@ use super::run::{explained, git, git_branch, git_succeeds};
 /// The remote a branch is published to when the repository has it.
 const ORIGIN: &str = "origin";
 
+/// Whether the repository has any configured remote (including fetch-only remotes), and the
+/// preferred push remote (`origin` first, else the first remote that takes pushes).
+pub(crate) fn remote_summary(root: &str) -> (bool, Option<String>) {
+    let out = git(root, &["remote", "-v"]).unwrap_or_default();
+    let mut has_any = false;
+    let mut first_push: Option<String> = None;
+    let mut has_origin_push = false;
+    for line in out.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        has_any = true;
+        let Some((name, rest)) = line.split_once('\t') else {
+            continue;
+        };
+        if rest.trim_end().ends_with("(push)") {
+            if name == ORIGIN {
+                has_origin_push = true;
+            } else if first_push.is_none() {
+                first_push = Some(name.to_string());
+            }
+        }
+    }
+    let push = if has_origin_push {
+        Some(ORIGIN.to_string())
+    } else {
+        first_push
+    };
+    (has_any, push)
+}
+
 /// The repository's remotes that can be pushed to, `origin` first, then in git's order.
 pub(crate) fn push_remotes(root: &str) -> Vec<String> {
     let mut remotes: Vec<String> = Vec::new();
@@ -68,6 +100,7 @@ pub fn push(root: &str, remote: Option<&str>, force: bool) -> Result<String, Err
         let to = format!("HEAD:{}", branch_config(root, &branch, "merge")?);
         args.extend([remote.as_str(), to.as_str()]);
         git(root, &args).map_err(explained)?;
+        super::remote::invalidate_open_pr_cache(root);
         return Ok(git(root, &["rev-parse", "--abbrev-ref", "@{u}"])?
             .trim()
             .to_string());
@@ -96,6 +129,7 @@ pub fn push(root: &str, remote: Option<&str>, force: bool) -> Result<String, Err
     }
     args.extend([remote.as_str(), to.as_str()]);
     git(root, &args).map_err(explained)?;
+    super::remote::invalidate_open_pr_cache(root);
     Ok(format!("{remote}/{branch}"))
 }
 

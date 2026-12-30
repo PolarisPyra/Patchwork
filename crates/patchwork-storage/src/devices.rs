@@ -230,6 +230,19 @@ pub fn paired_device(conn: &Connection, id: &str) -> rusqlite::Result<Option<Pai
     clippy::missing_errors_doc,
     reason = "project rules prohibit new code comments"
 )]
+pub fn device_scopes(conn: &Connection, id: &str) -> rusqlite::Result<Option<Vec<String>>> {
+    conn.prepare_cached("SELECT scopes FROM devices WHERE id = ?1")?
+        .query_row([id], |row| {
+            let raw = row.get::<_, String>(0)?;
+            Ok(serde_json::from_str(&raw).unwrap_or_default())
+        })
+        .optional()
+}
+
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "project rules prohibit new code comments"
+)]
 pub fn device(row: &Row<'_>) -> rusqlite::Result<PairedDevice> {
     let cap_current: Option<i64> = row.get(10)?;
     let cap_min: Option<i64> = row.get(11)?;

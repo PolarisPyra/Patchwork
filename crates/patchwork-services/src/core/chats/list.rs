@@ -10,10 +10,10 @@ use crate::core::Core;
 use super::lifecycle::note;
 
 /// `app_state` key for the chat the user had open last.
-const LAST_CHAT_KEY: &str = "last_chat_id";
+pub const LAST_CHAT_KEY: &str = "last_chat_id";
 
 /// `app_state` key for what filled the window when the app last closed.
-const LAST_PLACE_KEY: &str = "last_place";
+pub const LAST_PLACE_KEY: &str = "last_place";
 
 /// `chat` with only its last message and those still streaming, running background tasks,
 /// queued, or waiting on an approval, so listing every chat does not send each one's whole history.
@@ -65,6 +65,45 @@ impl Core {
     #[must_use]
     pub fn chat_as_held(&self, id: &str) -> Option<(Chat, bool)> {
         self.store.chat_as_held(id)
+    }
+
+    /// Whether chat `id` is currently marked unread, without cloning its messages.
+    #[must_use]
+    pub fn chat_unread(&self, id: &str) -> bool {
+        self.store
+            .with_chat_as_held(id, |chat| chat.unread)
+            .unwrap_or(false)
+    }
+
+    /// The `project_id` of chat `id`, without cloning its messages.
+    #[must_use]
+    pub fn chat_project_id(&self, id: &str) -> Option<Option<String>> {
+        self.store
+            .with_chat_as_held(id, |chat| chat.project_id.clone())
+    }
+
+    /// The background chat `id` has of its own, without cloning its messages.
+    #[must_use]
+    pub fn chat_background(&self, id: &str) -> Option<crate::core::backgrounds::ChatBackground> {
+        self.store
+            .with_chat_as_held(id, |chat| chat.background.clone())
+            .flatten()
+    }
+
+    /// Title and own background for a top-level chat (None for missing or subagent chats),
+    /// without cloning its messages.
+    #[must_use]
+    pub fn chat_background_info(
+        &self,
+        id: &str,
+    ) -> Option<(String, Option<crate::core::backgrounds::ChatBackground>)> {
+        self.store
+            .with_chat_as_held(id, |chat| {
+                chat.parent
+                    .is_none()
+                    .then(|| (chat.title.clone(), chat.background.clone()))
+            })
+            .flatten()
     }
 
     /// Reads the tool outputs of the chat `id` into memory, without holding the store

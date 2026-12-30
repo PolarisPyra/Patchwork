@@ -66,8 +66,10 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 import org.json.JSONException
 import org.json.JSONObject
@@ -97,6 +99,8 @@ class PatchworkActivity : Activity() {
     private var lastNetworkTransport = 0
     /** Monotonic deadline until the start chime attack finishes, so ASR does not capture it. */
     private var startChimeUntilMs = 0L
+    /** Prevents concurrent APK download/install sessions. */
+    private val updating = AtomicBoolean(false)
 
     private val audioFocusListener =
         AudioManager.OnAudioFocusChangeListener { change ->
@@ -132,6 +136,7 @@ class PatchworkActivity : Activity() {
         registerNetworkMonitor()
         setContentView(Loom.attach(this))
         Loom.nativeStart(this, filesDir.absolutePath, dark(resources.configuration))
+        handleInstallIntent(intent)
     }
 
     /**
@@ -935,18 +940,36 @@ class PatchworkActivity : Activity() {
     // Updates.
 
     /**
-     * Downloads the APK at `url` and hands it to Android's installer, which asks the person to
-     * allow it and replaces this app with it. Android takes it only when the same key signed it.
+     * Downloads the APK described by `spec` (`<sha256>\n<https-url>`), verifies its SHA-256
+     * digest and size cap, and hands it to Android's installer, which asks the person to allow it
+     * and replaces this app with it.
      */
-    fun installUpdate(url: String?) {
-        Thread({ download(url) }, "Patchwork updater").start()
+    fun installUpdate(spec: String?) {
+        val parts = spec?.split('\n', limit = 2)
+        val expectedHex = parts?.getOrNull(0)?.trim().orEmpty()
+        val url = parts?.getOrNull(1)?.trim().orEmpty()
+        val expectedDigest = decodeSha256Hex(expectedHex)
+        if (expectedDigest == null || !url.startsWith("https://")) {
+            reportInstall(
+                INSTALL_FAILED,
+                "The update could not be verified. Check for updates and try again.",
+                0f,
+            )
+            return
+        }
+        if (!updating.compareAndSet(false, true)) {
+            return
+        }
+        Thread({ download(url, expectedDigest) }, "Patchwork updater").start()
     }
 
     /** installUpdate's work, off the UI thread. */
-    private fun download(url: String?) {
+    private fun download(url: String, expectedDigest: ByteArray) {
         val installer = packageManager.packageInstaller
         var session: PackageInstaller.Session? = null
         var connection: HttpURLConnection? = null
+        var failureMessage =
+            "The update could not be downloaded. Check your connection and try again."
         try {
             connection = URL(url).openConnection() as HttpURLConnection
             connection.connectTimeout = 15_000
@@ -956,6 +979,10 @@ class PatchworkActivity : Activity() {
                 throw IOException("The download failed (HTTP $status).")
             }
             val length = connection.contentLengthLong
+            if (length > MAX_APK_BYTES) {
+                failureMessage = "The update download exceeded the maximum allowed size."
+                throw IOException("APK content-length $length exceeds $MAX_APK_BYTES")
+            }
 
             val params =
                 PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -971,6 +998,7 @@ class PatchworkActivity : Activity() {
             val id = installer.createSession(params)
             session = installer.openSession(id)
 
+            val hasher = MessageDigest.getInstance("SHA-256")
             connection.inputStream.use { input ->
                 session.openWrite("patchwork.apk", 0, length).use { out ->
                     val chunk = ByteArray(64 * 1024)
@@ -978,8 +1006,14 @@ class PatchworkActivity : Activity() {
                     var shown = -1
                     var n: Int
                     while (input.read(chunk).also { n = it } != -1) {
-                        out.write(chunk, 0, n)
                         done += n
+                        if (done > MAX_APK_BYTES) {
+                            failureMessage =
+                                "The update download exceeded the maximum allowed size."
+                            throw IOException("APK stream exceeded $MAX_APK_BYTES bytes")
+                        }
+                        hasher.update(chunk, 0, n)
+                        out.write(chunk, 0, n)
                         // One report a percent, not one a chunk.
                         val percent = if (length > 0) (done * 100 / length).toInt() else -1
                         if (percent != shown) {
@@ -993,6 +1027,11 @@ class PatchworkActivity : Activity() {
                     }
                     session.fsync(out)
                 }
+            }
+
+            if (!MessageDigest.isEqual(hasher.digest(), expectedDigest)) {
+                failureMessage = "The update download failed integrity verification."
+                throw IOException("APK SHA-256 digest mismatch")
             }
 
             reportInstall(INSTALL_INSTALLING, null, 0f)
@@ -1010,23 +1049,27 @@ class PatchworkActivity : Activity() {
         } catch (failure: Exception) {
             session?.abandon()
             Log.w("Patchwork", "the update download failed", failure)
-            reportInstall(
-                INSTALL_FAILED,
-                "The update could not be downloaded. Check your connection and try again.",
-                0f,
-            )
+            reportInstall(INSTALL_FAILED, failureMessage, 0f)
         } finally {
             connection?.disconnect()
+            updating.set(false)
         }
     }
 
     /** The installer's answer: it needs the person to allow the install, or it is done. */
-    @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33; min is 30.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (INSTALLED != intent.action) {
+        setIntent(intent)
+        handleInstallIntent(intent)
+    }
+
+    @Suppress("DEPRECATION") // getParcelableExtra(String, Class) is API 33; min is 30.
+    private fun handleInstallIntent(intent: Intent?) {
+        if (intent == null || INSTALLED != intent.action) {
             return
         }
+        // Consume the action so an activity recreation does not replay the installer callback.
+        intent.action = null
         val status =
             intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         when (status) {
@@ -1905,6 +1948,8 @@ class PatchworkActivity : Activity() {
         private const val ASK_MICROPHONE = 2
         /** The largest file the picker reads, as the Patchwork takes about 80 MB a message. */
         private const val MOST_BYTES = 50 * 1024 * 1024
+        /** Upper bound on a downloaded Android update APK before abandoning the session. */
+        private const val MAX_APK_BYTES = 200L * 1024L * 1024L
 
         // What nativeSpeech's `kind` says.
         private const val SPEECH_READY = 0
@@ -1949,6 +1994,18 @@ class PatchworkActivity : Activity() {
         private const val INSTALL_INSTALLING = 1
         private const val INSTALL_CANCELLED = 2
         private const val INSTALL_FAILED = 3
+
+        private fun decodeSha256Hex(hex: String): ByteArray? {
+            if (hex.length != 64) return null
+            val out = ByteArray(32)
+            for (i in 0 until 32) {
+                val hi = Character.digit(hex[i * 2], 16)
+                val lo = Character.digit(hex[i * 2 + 1], 16)
+                if (hi < 0 || lo < 0) return null
+                out[i] = ((hi shl 4) or lo).toByte()
+            }
+            return out
+        }
 
         private fun dark(config: Configuration): Boolean =
             (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

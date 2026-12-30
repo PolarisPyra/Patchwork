@@ -1285,13 +1285,13 @@ fn parse_paragraph(
                     text = inline_text;
                 } else {
                     if cfg!(debug_assertions) {
-                        tracing::warn!("unsupported inline html tag: {:#?}", val.value);
+                        log::warn!("unsupported inline html tag: {:#?}", val.value);
                     }
                 }
             }
             Err(err) => {
                 if cfg!(debug_assertions) {
-                    tracing::warn!("failed parsing html: {:#?}", err);
+                    log::warn!("failed parsing html: {:#?}", err);
                 }
 
                 text.push_str(&val.value);
@@ -1355,7 +1355,7 @@ fn parse_paragraph(
         }
         _ => {
             if cfg!(debug_assertions) {
-                tracing::warn!("unsupported inline node: {:#?}", node);
+                log::warn!("unsupported inline node: {:#?}", node);
             }
         }
     }
@@ -1936,7 +1936,7 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
             },
             Err(err) => {
                 if cfg!(debug_assertions) {
-                    tracing::warn!("error parsing html: {:#?}", err);
+                    log::warn!("error parsing html: {:#?}", err);
                 }
 
                 BlockNode::Paragraph(Paragraph::new(val.value))
@@ -2000,7 +2000,7 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
         },
         _ => {
             if cfg!(debug_assertions) {
-                tracing::warn!("unsupported node: {:#?}", value);
+                log::warn!("unsupported node: {:#?}", value);
             }
             BlockNode::Unknown
         }

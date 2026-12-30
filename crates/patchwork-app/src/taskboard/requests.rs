@@ -20,6 +20,9 @@ pub struct Orchestrator {
     pub(super) board_project: Option<String>,
     pub(super) board_error: Option<SharedString>,
     pub(super) branches: std::collections::HashMap<String, String>,
+    pub(super) visible: bool,
+    pub(super) loaded_key: Option<(String, u64)>,
+    pub(super) in_flight_key: Option<(String, u64)>,
     pub(super) reloaded: Option<std::time::Instant>,
     pub(super) reload_pending: bool,
     pub(super) showing_activity: bool,
@@ -47,7 +50,11 @@ impl Orchestrator {
                     cx.emit(OrchestratorEvent::OpenSettings(page));
                 }
             }),
-            AppState::observe(cx, |_, cx| cx.notify()),
+            AppState::observe(cx, |this, cx| {
+                if this.visible {
+                    cx.notify();
+                }
+            }),
             // An agent changes the board through its tools, so any step of its work may have.
             cx.observe_global::<AppState>(Self::reload_tickets_soon),
         ];
@@ -60,6 +67,9 @@ impl Orchestrator {
             board_project: None,
             board_error: None,
             branches: std::collections::HashMap::new(),
+            visible: false,
+            loaded_key: None,
+            in_flight_key: None,
             reloaded: None,
             reload_pending: false,
             dragging: None,
@@ -69,7 +79,6 @@ impl Orchestrator {
             _subscriptions: subscriptions,
         };
         page.import_old_ideas(cx);
-        page.reload_tickets(cx);
         page
     }
 

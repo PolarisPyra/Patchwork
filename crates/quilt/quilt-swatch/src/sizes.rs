@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{PoisonError, RwLock};
 
-use gpui::{FontFeatures, SharedString};
+use gpui::{FontFeatureTag, FontFeatures, SharedString};
 
 /// The font families and the corner radius in use: the app's own, or the color scheme's.
 ///
@@ -128,6 +128,6 @@ pub fn line_height(size: f32) -> f32 {
 #[must_use]
 pub fn tabular_figures() -> FontFeatures {
     static TNUM: std::sync::OnceLock<FontFeatures> = std::sync::OnceLock::new();
-    TNUM.get_or_init(|| serde_json::from_str(r#"{"tnum":1}"#).unwrap_or_default())
+    TNUM.get_or_init(|| FontFeatures::new([(FontFeatureTag::expect_valid(*b"tnum"), 1)]))
         .clone()
 }

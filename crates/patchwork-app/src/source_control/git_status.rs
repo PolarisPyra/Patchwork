@@ -181,6 +181,13 @@ pub struct ChangesView {
     pub(super) root: Option<String>,
     pub(super) sync: Option<GitSyncState>,
     pub commits: Vec<GitCommit>,
+    /// Incremented whenever `commits` changes so cached graph rows rebuild once per load/append.
+    pub(super) commits_rev: u64,
+    /// Virtualized commit history list, keeping measured row heights across scrolls and detail toggles.
+    pub(super) graph_list: patchwork_ui::MeasuredList,
+    /// Cached theme-independent graph layout rows, keyed by `(commits_rev, searching)`.
+    pub(super) graph_rows: Vec<super::commit_graph::GraphRow>,
+    pub(super) graph_cache_key: Option<(u64, bool)>,
     pub(super) log_search: Entity<TextArea>,
     log_seq: u64,
     pages: usize,
@@ -189,6 +196,10 @@ pub struct ChangesView {
     /// Whether the history of the folder shown has been read once, so an empty one means no
     /// commits rather than none read yet.
     pub(super) log_loaded: bool,
+    /// Whether a full `load_log` refresh is currently in flight.
+    log_in_flight: bool,
+    /// Whether an incremental `load_more` page fetch is currently in flight.
+    loading_more: bool,
     pub(super) changes_open: bool,
     pub(super) graph_open: bool,
     /// The sizes of Changes and Graph while both are open, which the divider between them drags.
@@ -239,6 +250,8 @@ pub struct ChangesView {
     pending_log: bool,
     pending_compare: bool,
     pending_missing: bool,
+    /// Set by explicit Refresh / mutating actions so the next remote sync bypasses the PR cache.
+    force_pr_refresh: bool,
 }
 
 impl std::fmt::Debug for ChangesView {
@@ -275,10 +288,11 @@ impl ChangesView {
                 return;
             }
             this.pages = 1;
-            this.commits.clear();
+            this.reset_commits();
             this.log_error = None;
             this.log_loaded = false;
-            this.more = false;
+            this.log_in_flight = false;
+            this.loading_more = false;
             this.log_seq += 1;
             let seq = this.log_seq;
             cx.notify();
@@ -321,12 +335,18 @@ impl ChangesView {
             root: None,
             sync: None,
             commits: Vec::new(),
+            commits_rev: 0,
+            graph_list: patchwork_ui::MeasuredList::new(gpui::px(200.)),
+            graph_rows: Vec::new(),
+            graph_cache_key: None,
             log_seq: 0,
             log_search,
             pages: 1,
             more: false,
             log_error: None,
             log_loaded: false,
+            log_in_flight: false,
+            loading_more: false,
             changes_open: true,
             graph_open: true,
             split: cx.new(|_| ResizableState::default()),
@@ -359,6 +379,7 @@ impl ChangesView {
             pending_log: false,
             pending_compare: false,
             pending_missing: false,
+            force_pr_refresh: false,
         }
     }
 
@@ -400,6 +421,48 @@ impl ChangesView {
         self.pending_log = false;
         self.pending_compare = false;
         self.pending_missing = false;
+    }
+
+    pub(super) fn reset_commits(&mut self) {
+        let old_count = self.commits.len() + usize::from(self.more);
+        self.commits.clear();
+        self.more = false;
+        self.commits_rev = self.commits_rev.wrapping_add(1);
+        self.graph_rows.clear();
+        self.graph_cache_key = None;
+        if old_count > 0 {
+            self.graph_list.splice(0..old_count, 0);
+        }
+    }
+
+    pub(super) fn replace_commits(&mut self, commits: Vec<GitCommit>, more: bool) {
+        let old_count = self.commits.len() + usize::from(self.more);
+        self.commits = commits;
+        self.more = more;
+        self.commits_rev = self.commits_rev.wrapping_add(1);
+        self.graph_cache_key = None;
+        let new_count = self.commits.len() + usize::from(self.more);
+        if new_count > old_count {
+            self.graph_list
+                .splice(old_count..old_count, new_count - old_count);
+        } else if new_count < old_count {
+            self.graph_list.splice(new_count..old_count, 0);
+        }
+        self.graph_list.remeasure();
+    }
+
+    pub(super) fn append_commits(&mut self, list: Vec<GitCommit>, more: bool) {
+        let old_commits = self.commits.len();
+        let old_count = old_commits + usize::from(self.more);
+        let seen: HashSet<String> = self.commits.iter().map(|c| c.hash.clone()).collect();
+        self.commits
+            .extend(list.into_iter().filter(|c| !seen.contains(&c.hash)));
+        self.more = more;
+        self.commits_rev = self.commits_rev.wrapping_add(1);
+        self.graph_cache_key = None;
+        let new_count = self.commits.len() + usize::from(self.more);
+        self.graph_list
+            .splice(old_commits..old_count, new_count - old_commits);
     }
 
     /// Starts any background git loads deferred while Source Control was hidden.
@@ -448,10 +511,11 @@ impl ChangesView {
             self.pages = 1;
             self.log_seq += 1;
             self.sync = None;
-            self.commits.clear();
-            self.more = false;
+            self.reset_commits();
             self.log_error = None;
             self.log_loaded = false;
+            self.log_in_flight = false;
+            self.loading_more = false;
             self.error = None;
             self.result = None;
             self.busy = None;
@@ -461,6 +525,7 @@ impl ChangesView {
             self.prefilled = None;
             self.detail = None;
             self.compare = None;
+            self.force_pr_refresh = false;
             let draft = root
                 .as_ref()
                 .and_then(|r| self.drafts.get(r).cloned())
@@ -500,38 +565,40 @@ impl ChangesView {
         let Some(root) = self.root.clone() else {
             return;
         };
+        let force_pr = fetch && std::mem::take(&mut self.force_pr_refresh);
         let task = cx.background_spawn(async move {
             if fetch {
-                patchwork_client::local::core::source_control::fetch_remote(&root);
+                let _ = patchwork_client::local::core::source_control::fetch_remote(&root);
             }
-            let state = patchwork_client::local::core::source_control::git_sync_state(&root);
+            let state = patchwork_client::local::core::source_control::git_sync_state_with(
+                &root, fetch, force_pr,
+            );
             (root, state)
         });
         cx.spawn(async move |this, cx| {
-            let (root, state) = task.await;
+            let (root, mut state) = task.await;
             this.update(cx, |this, cx| {
                 if Some(&root) != this.root.as_ref() {
                     return;
                 }
-                let branch = state.branch.clone();
-                // A merge or a revert leaves its message ready; it is offered once.
-                let prepared = state.prepared_message.clone();
-                if prepared != this.prefilled {
-                    if let Some(text) = prepared.as_deref()
-                        && this.message_text(cx).trim().is_empty()
-                    {
-                        this.message_next = Some(text.to_owned());
-                    }
-                    this.prefilled = prepared;
+                if !fetch
+                    && let Some(prev) = this.sync.as_ref()
+                    && prev.branch == state.branch
+                {
+                    state.pull_request.clone_from(&prev.pull_request);
                 }
-                this.sync = Some(state);
-                this.message_hint = match branch {
-                    Some(b) => format!("Message (Ctrl+Enter to commit on \"{b}\")"),
-                    None => "Message (Ctrl+Enter to commit)".into(),
-                }
-                .into();
+                let has_remote = state.has_remote;
+                let needs_pr = state.has_upstream
+                    && state.branch.is_some()
+                    && state.default_branch.as_deref() != state.branch.as_deref()
+                    && !state.merged;
+                this.apply_sync_state(state, cx);
                 if !fetch {
-                    this.read_sync(true, cx);
+                    if has_remote {
+                        this.follow_up_sync(needs_pr, cx);
+                    } else {
+                        this.force_pr_refresh = false;
+                    }
                 }
                 cx.notify();
             })
@@ -539,15 +606,76 @@ impl ChangesView {
         .detach();
     }
 
+    /// Follow-up remote fetch after an initial local `read_sync(false)`. Skips the redundant
+    /// second `git_sync_state_with` pass when the fetch was throttled/skipped and no PR lookup is
+    /// needed.
+    fn follow_up_sync(&mut self, needs_pr: bool, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let force_pr = std::mem::take(&mut self.force_pr_refresh);
+        let task = cx.background_spawn(async move {
+            let did_fetch = patchwork_client::local::core::source_control::fetch_remote(&root);
+            let state = (did_fetch || needs_pr).then(|| {
+                patchwork_client::local::core::source_control::git_sync_state_with(
+                    &root, true, force_pr,
+                )
+            });
+            (root, state)
+        });
+        cx.spawn(async move |this, cx| {
+            let (root, state) = task.await;
+            let Some(state) = state else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if Some(&root) != this.root.as_ref() {
+                    return;
+                }
+                this.apply_sync_state(state, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn apply_sync_state(
+        &mut self,
+        state: patchwork_client::local::core::source_control::GitSyncState,
+        cx: &mut Context<Self>,
+    ) {
+        let branch = state.branch.clone();
+        // A merge or a revert leaves its message ready; it is offered once.
+        let prepared = state.prepared_message.clone();
+        if prepared != self.prefilled {
+            if let Some(text) = prepared.as_deref()
+                && self.message_text(cx).trim().is_empty()
+            {
+                self.message_next = Some(text.to_owned());
+            }
+            self.prefilled = prepared;
+        }
+        self.sync = Some(state);
+        self.message_hint = match branch {
+            Some(b) => format!("Message (Ctrl+Enter to commit on \"{b}\")"),
+            None => "Message (Ctrl+Enter to commit)".into(),
+        }
+        .into();
+    }
+
     pub(super) fn load_log(&mut self, cx: &mut Context<Self>) {
         let (Some(id), Some(root)) = (self.project_id.clone(), self.root.clone()) else {
             // Nothing to read, so nothing is on its way.
             self.log_loaded = true;
+            self.log_in_flight = false;
+            self.loading_more = false;
             return;
         };
         let core = self.core(cx);
         self.log_seq += 1;
         let seq = self.log_seq;
+        self.log_in_flight = true;
+        self.loading_more = false;
         let query = self.log_search.read(cx).value().trim().to_owned();
         let limit = PAGE * self.pages;
         let chat = self.chat_id(cx);
@@ -562,10 +690,11 @@ impl ChangesView {
                 if Some(&root) != this.root.as_ref() || seq != this.log_seq {
                     return;
                 }
+                this.log_in_flight = false;
                 match log {
                     Ok(list) => {
-                        this.more = list.len() == limit;
-                        this.commits = list;
+                        let more = list.len() == limit;
+                        this.replace_commits(list, more);
                         this.log_error = None;
                     }
                     Err(e) => this.log_error = Some(e.to_string()),
@@ -649,14 +778,48 @@ impl ChangesView {
     }
 
     pub fn load_more(&mut self, cx: &mut Context<Self>) {
-        self.pages += 1;
-        self.load_log(cx);
+        if self.loading_more || self.log_in_flight || !self.more {
+            return;
+        }
+        let (Some(id), Some(root)) = (self.project_id.clone(), self.root.clone()) else {
+            return;
+        };
+        let core = self.core(cx);
+        let seq = self.log_seq;
+        let skip = self.commits.len();
+        let query = self.log_search.read(cx).value().trim().to_owned();
+        let chat = self.chat_id(cx);
+        self.loading_more = true;
+        let task = cx.background_spawn(async move {
+            let log = core.search_git_log(&id, chat.as_deref(), skip, PAGE, &query);
+            (root, log)
+        });
+        cx.spawn(async move |this, cx| {
+            let (root, log) = task.await;
+            this.update(cx, |this, cx| {
+                if Some(&root) != this.root.as_ref() || seq != this.log_seq {
+                    return;
+                }
+                this.loading_more = false;
+                match log {
+                    Ok(list) => {
+                        let more = list.len() == PAGE;
+                        this.pages += 1;
+                        this.append_commits(list, more);
+                        this.log_error = None;
+                    }
+                    Err(e) => this.log_error = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     /// Reads the changes and the branch again, as the header's Refresh does.
     pub(super) fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.force_pr_refresh = true;
         cx.emit(SourceControlEvent::LoadGit);
-        self.load_sync(cx);
     }
 
     pub(super) fn set_result(

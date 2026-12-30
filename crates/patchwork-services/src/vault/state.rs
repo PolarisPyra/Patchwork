@@ -230,7 +230,7 @@ fn unlock(db_path: &Path, config: &Path) -> Result<State, Error> {
 pub fn open(db_path: &Path, config: &Path, keep: bool) {
     super::timeout::start(keep);
     let opened = unlock(db_path, config).unwrap_or_else(|e| State::Locked(e.to_string()));
-    set_status(match &opened {
+    let next_status = match &opened {
         State::Open(vault) => {
             known::refresh(vault);
             log::info!(method = vault.method.name(); "the vault is open, its key kept by {{method}}");
@@ -246,8 +246,9 @@ pub fn open(db_path: &Path, config: &Path, keep: bool) {
             Status::Locked(why.clone())
         }
         State::Closed => Status::Closed,
-    });
+    };
     *state() = opened;
+    set_status(next_status);
 }
 
 /// Whether this run can use the vault, and what keeps its key.

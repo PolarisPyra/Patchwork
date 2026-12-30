@@ -29,6 +29,7 @@ impl Deref for ProjectsStore {
 impl AppState {
     /// Reads the projects' folders again.
     pub fn reload_folders(&mut self) {
+        self.folders_version = self.core.folders_version();
         self.projects = ProjectsStore::read(&self.core);
     }
 }

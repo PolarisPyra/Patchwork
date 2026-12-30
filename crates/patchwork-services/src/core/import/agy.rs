@@ -4,13 +4,16 @@
 //!
 //! The index is only ever opened read-only.
 
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags};
-use serde_json::Value;
+use serde::Deserialize;
 use url::Url;
 
-use super::{Session, SessionMessage, ilog, push_merged};
+use super::sessions::{ScanMode, user_marker};
+use super::{Session, SessionMessage, ilog, lenient_string, push_merged};
 use crate::core::chats::Role;
 use crate::core::provider::{self, AgentKind};
 use crate::core::system::time::parse_rfc3339_ms;
@@ -35,7 +38,7 @@ struct Summary {
     parent: String,
 }
 
-pub(super) fn sessions() -> Vec<Session> {
+pub(super) fn sessions(mode: &ScanMode<'_>) -> Vec<Session> {
     let Some(dir) = provider::antigravity::home().map(|h| h.join(PROFILE)) else {
         ilog!("agy: no home folder");
         return vec![];
@@ -60,7 +63,7 @@ pub(super) fn sessions() -> Vec<Session> {
     let brain = dir.join("brain");
     summaries
         .into_iter()
-        .filter_map(|s| session(&brain, s))
+        .filter_map(|s| session(&brain, s, mode))
         .collect()
 }
 
@@ -80,7 +83,7 @@ fn read(conn: &Connection) -> rusqlite::Result<Vec<Summary>> {
     .collect()
 }
 
-fn session(brain: &Path, summary: Summary) -> Option<Session> {
+fn session(brain: &Path, summary: Summary, mode: &ScanMode<'_>) -> Option<Session> {
     // The id becomes a path segment, so it must not be able to climb out of `brain/`.
     let safe = !summary.id.is_empty()
         && summary
@@ -91,13 +94,20 @@ fn session(brain: &Path, summary: Summary) -> Option<Session> {
         ilog!("agy: skipped {:?}: not a conversation id", summary.id);
         return None;
     }
+    let subagent = !summary.parent.is_empty();
+    if subagent && mode.skips_subagents() {
+        return None;
+    }
     let Some(cwd) = folder(&summary.workspaces) else {
         ilog!("agy: skipped {}: no folder recorded for it", summary.id);
         return None;
     };
+    if mode.skip_session(subagent, AgentKind::Antigravity, &summary.id, &cwd, false) {
+        return None;
+    }
     let path = brain.join(&summary.id).join(TRANSCRIPT);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
+    let file = match File::open(&path) {
+        Ok(file) => file,
         Err(e) => {
             ilog!(
                 "agy: skipped {}: couldn't read its transcript: {e}",
@@ -106,10 +116,33 @@ fn session(brain: &Path, summary: Summary) -> Option<Session> {
             return None;
         }
     };
-    let (messages, created_at) = parse_transcript(&text);
+    let (messages, created_at) = if mode.is_count_only() {
+        match transcript_has_user(BufReader::new(file)) {
+            Ok(true) => (user_marker(), 0),
+            Ok(false) => (Vec::new(), 0),
+            Err(e) => {
+                ilog!(
+                    "agy: skipped {}: couldn't read its transcript: {e}",
+                    summary.id
+                );
+                return None;
+            }
+        }
+    } else {
+        match parse_transcript(BufReader::new(file)) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                ilog!(
+                    "agy: skipped {}: couldn't read its transcript: {e}",
+                    summary.id
+                );
+                return None;
+            }
+        }
+    };
     Some(Session {
         agent: AgentKind::Antigravity,
-        subagent: !summary.parent.is_empty(),
+        subagent,
         session_id: summary.id,
         imported: false,
         cwd,
@@ -129,21 +162,85 @@ fn folder(workspaces: &str) -> Option<String> {
         .next()
 }
 
-/// The user's requests and the model's replies, and when the conversation started.
-fn parse_transcript(text: &str) -> (Vec<SessionMessage>, u64) {
-    let mut messages = Vec::new();
-    let mut started = None;
-    for record in text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-    {
-        let at = record["created_at"].as_str().and_then(parse_rfc3339_ms);
-        started = started.or(at);
-        let at = at.or(started).unwrap_or(0);
-        let Some(content) = record["content"].as_str() else {
+#[derive(Deserialize)]
+struct AgyTimestamp {
+    #[serde(default, deserialize_with = "lenient_string")]
+    created_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AgyRecord {
+    #[serde(default, deserialize_with = "lenient_string")]
+    created_at: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    source: Option<String>,
+    #[serde(default, rename = "type", deserialize_with = "lenient_string")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    content: Option<String>,
+}
+
+/// Stops at the first non-empty user request so `scan_imports` does not read the whole transcript.
+fn transcript_has_user(mut reader: impl BufRead) -> std::io::Result<bool> {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(false);
+        }
+        if !line.contains("\"USER_EXPLICIT\"")
+            || !line.contains("\"USER_INPUT\"")
+            || !line.contains(REQUEST_OPEN)
+        {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<AgyRecord>(&line) else {
             continue;
         };
-        match (record["source"].as_str(), record["type"].as_str()) {
+        if record.source.as_deref() == Some("USER_EXPLICIT")
+            && record.kind.as_deref() == Some("USER_INPUT")
+            && record
+                .content
+                .as_deref()
+                .and_then(user_request)
+                .is_some_and(|r| !r.trim().is_empty())
+        {
+            return Ok(true);
+        }
+    }
+}
+
+/// The user's requests and the model's replies, and when the conversation started.
+fn parse_transcript(mut reader: impl BufRead) -> std::io::Result<(Vec<SessionMessage>, u64)> {
+    let mut messages = Vec::new();
+    let mut started = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        let is_message = (line.contains("\"USER_EXPLICIT\"") && line.contains("\"USER_INPUT\""))
+            || (line.contains("\"MODEL\"") && line.contains("\"PLANNER_RESPONSE\""));
+        if !is_message {
+            if started.is_none()
+                && line.contains("\"created_at\"")
+                && let Ok(ts) = serde_json::from_str::<AgyTimestamp>(&line)
+            {
+                started = ts.created_at.as_deref().and_then(parse_rfc3339_ms);
+            }
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<AgyRecord>(&line) else {
+            continue;
+        };
+        let at = record.created_at.as_deref().and_then(parse_rfc3339_ms);
+        started = started.or(at);
+        let at = at.or(started).unwrap_or(0);
+        let Some(content) = record.content.as_deref() else {
+            continue;
+        };
+        match (record.source.as_deref(), record.kind.as_deref()) {
             (Some("USER_EXPLICIT"), Some("USER_INPUT")) => {
                 if let Some(request) = user_request(content) {
                     push_merged(&mut messages, Role::User, request, at);
@@ -155,7 +252,7 @@ fn parse_transcript(text: &str) -> (Vec<SessionMessage>, u64) {
             _ => {}
         }
     }
-    (messages, started.unwrap_or(0))
+    Ok((messages, started.unwrap_or(0)))
 }
 
 /// What the user typed, without the context agy adds around it.

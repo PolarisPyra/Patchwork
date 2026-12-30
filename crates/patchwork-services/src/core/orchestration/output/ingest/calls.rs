@@ -188,7 +188,6 @@ impl Reading {
 
     pub(super) fn publish_event(&mut self, event: ChatEvent) {
         let turn = &self.turn;
-        turn.save_text(&mut self.unsaved);
         let finished = match &event {
             ChatEvent::ToolFinished {
                 message_id,
@@ -240,10 +239,13 @@ impl Reading {
                 self.agy_subagent_kills
                     .insert(transcript.id().to_owned(), transcript.kill_flag());
             }
-            turn.publish(ChatEvent::BackgroundTaskStarted {
-                message_id: parent_message_id.clone(),
-                task: task.clone(),
-            });
+            turn.publish_after_text(
+                &mut self.unsaved,
+                ChatEvent::BackgroundTaskStarted {
+                    message_id: parent_message_id.clone(),
+                    task: task.clone(),
+                },
+            );
             follow_agy_children(
                 turn,
                 child,
@@ -254,7 +256,7 @@ impl Reading {
             );
             return;
         }
-        turn.publish(event);
+        turn.publish_after_text(&mut self.unsaved, event);
         if let Some((_, tool_id, failed)) = finished {
             finish_child(turn, &mut self.children, &tool_id, failed);
         }

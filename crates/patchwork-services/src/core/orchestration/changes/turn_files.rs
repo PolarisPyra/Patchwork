@@ -209,6 +209,20 @@ pub fn turns_files(
     root: &str,
     turns: &[(TurnTrees, Vec<String>)],
 ) -> Result<Vec<Option<Vec<TurnFile>>>, Error> {
+    turns_files_with_sizes(root, turns, None)
+}
+
+/// Like [`turns_files`], reusing a pre-fetched remote `sizes` result when provided so callers
+/// avoid repeating `Request::Sizes` over SSH.
+///
+/// # Errors
+///
+/// Returns an error when a `git` command that compares the turns' snapshots fails.
+pub fn turns_files_with_sizes(
+    root: &str,
+    turns: &[(TurnTrees, Vec<String>)],
+    known_sizes: Option<&Result<HashMap<String, Option<u64>>, Error>>,
+) -> Result<Vec<Option<Vec<TurnFile>>>, Error> {
     let keys: Vec<TurnKey> = turns
         .iter()
         .map(|(turn, paths)| TurnKey {
@@ -261,6 +275,19 @@ pub fn turns_files(
         .collect();
     let on_disk = if left.is_empty() {
         Vec::new()
+    } else if let Some(known) = known_sizes {
+        match known {
+            Ok(sizes) => {
+                if left.iter().all(|p| sizes.contains_key(p)) {
+                    left.iter()
+                        .map(|p| sizes.get(p).is_some_and(Option::is_some))
+                        .collect()
+                } else {
+                    files_on_disk(root, &left)
+                }
+            }
+            Err(_) => vec![false; left.len()],
+        }
     } else {
         files_on_disk(root, &left)
     };

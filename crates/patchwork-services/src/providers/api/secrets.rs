@@ -12,11 +12,25 @@ use patchwork_domain::provider::api::{ApiProvider, KeyStore};
 /// The credential store's service name for every key Patchwork saves.
 const SERVICE: &str = "dev.patchwork.ade";
 
-/// Keys read this run, so a turn does not ask the credential store each time.
-static KEYS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+#[derive(Default)]
+struct KeyCache {
+    version: u64,
+    values: HashMap<String, Option<String>>,
+}
 
-fn keys() -> std::sync::MutexGuard<'static, HashMap<String, String>> {
+/// Keys read this run, including confirmed absences while the vault is open, so a turn or poll
+/// does not ask the vault and credential store each time.
+static KEYS: OnceLock<Mutex<KeyCache>> = OnceLock::new();
+
+fn keys() -> std::sync::MutexGuard<'static, KeyCache> {
     KEYS.get_or_init(Default::default).locked()
+}
+
+fn cache_if_unchanged(start_version: u64, name: &str, value: Option<String>) {
+    let mut cache = keys();
+    if cache.version == start_version {
+        cache.values.insert(name.into(), value);
+    }
 }
 
 /// A secret's name in the credential store. A provider's key is named by the provider's id,
@@ -37,8 +51,8 @@ fn imports(name: &str) -> bool {
 }
 
 /// The secret in the credential store, where an earlier version kept it.
-fn legacy(name: &str) -> Option<String> {
-    keychain::get(SERVICE, &entry(name)).ok().flatten()
+fn legacy_lookup(name: &str) -> Result<Option<String>, Error> {
+    keychain::get(SERVICE, &entry(name))
 }
 
 /// Removes the secret from the credential store.
@@ -58,7 +72,11 @@ pub fn store_secret(name: &str, value: &str) -> Result<KeyStore, Error> {
     match vault::status() {
         vault::Status::Open(method) => {
             vault::put(name, value)?;
-            keys().insert(name.to_string(), value.to_string());
+            let mut cache = keys();
+            cache.version = cache.version.wrapping_add(1);
+            cache
+                .values
+                .insert(name.to_string(), Some(value.to_string()));
             return Ok(match method {
                 // What says where a key is kept reads the vault's status for a password.
                 vault::Method::Keychain | vault::Method::Password => KeyStore::Keychain,
@@ -73,13 +91,23 @@ pub fn store_secret(name: &str, value: &str) -> Result<KeyStore, Error> {
     }
     keychain::set(SERVICE, &entry(name), value)
         .map_err(|e| format!("This system has no keychain to save the secret in: {e}"))?;
-    keys().insert(name.to_string(), value.to_string());
+    let mut cache = keys();
+    cache.version = cache.version.wrapping_add(1);
+    cache
+        .values
+        .insert(name.to_string(), Some(value.to_string()));
     Ok(KeyStore::Keychain)
+}
+
+fn remove_cached(name: &str) {
+    let mut cache = keys();
+    cache.version = cache.version.wrapping_add(1);
+    cache.values.remove(name);
 }
 
 /// Removes a secret from the in-memory cache, vault, and legacy credential store.
 pub fn delete_secret(name: &str) {
-    keys().remove(name);
+    remove_cached(name);
     let open = matches!(vault::status(), vault::Status::Open(_));
     // A debug build leaves the old stores to the released app. An empty secret in its vault
     // stands for the removal, so the old value is not taken in again.
@@ -94,11 +122,14 @@ pub fn delete_secret(name: &str) {
     if !cfg!(debug_assertions) || matches!(vault::status(), vault::Status::Closed) {
         delete_legacy(name);
     }
+    remove_cached(name);
 }
 
-/// Forgets the secrets read this run, as the vault is locked.
+/// Forgets the secrets read this run, as the vault is locked or opened.
 pub fn forget_secrets() {
-    keys().clear();
+    let mut cache = keys();
+    cache.version = cache.version.wrapping_add(1);
+    cache.values.clear();
 }
 
 /// How many of `names` the credential store still has a copy of.
@@ -155,29 +186,65 @@ pub(super) fn with_headers(mut provider: ApiProvider) -> ApiProvider {
 /// stays where it was.
 #[must_use]
 pub fn read_secret(name: &str) -> Option<String> {
-    if let Some(value) = keys().get(name) {
-        return Some(value.clone());
-    }
+    let start_version = {
+        let cache = keys();
+        if let Some(value) = cache.values.get(name) {
+            return value.clone();
+        }
+        cache.version
+    };
     let status = vault::status();
     // The old stores' copies are not read past a password.
     if status == vault::Status::Waiting {
         return None;
     }
     let open = matches!(status, vault::Status::Open(_));
-    let value = match vault::get(name) {
+    match vault::try_get(name) {
         // An empty secret stands for one a debug build removed.
-        Some(value) => Some(value).filter(|v| !v.is_empty())?,
-        None if status == vault::Status::Closed || imports(name) => {
-            let value = legacy(name)?;
+        Ok(Some(value)) if value.is_empty() => {
+            if open {
+                cache_if_unchanged(start_version, name, None);
+            }
+            None
+        }
+        Ok(Some(value)) => {
+            cache_if_unchanged(start_version, name, Some(value.clone()));
+            Some(value)
+        }
+        Ok(None) => {
+            if !imports(name) {
+                if open {
+                    cache_if_unchanged(start_version, name, None);
+                }
+                return None;
+            }
+            match legacy_lookup(name) {
+                Ok(Some(value)) => {
+                    if open && let Err(e) = vault::put(name, &value) {
+                        log::warn!(error:% = e; "could not move a secret into the vault: {{error}}");
+                    }
+                    cache_if_unchanged(start_version, name, Some(value.clone()));
+                    Some(value)
+                }
+                Ok(None) => {
+                    if open {
+                        cache_if_unchanged(start_version, name, None);
+                    }
+                    None
+                }
+                Err(_) => None,
+            }
+        }
+        Err(_) if status == vault::Status::Closed || imports(name) => {
+            let value = legacy_lookup(name).ok().flatten()?;
             if open && let Err(e) = vault::put(name, &value) {
                 log::warn!(error:% = e; "could not move a secret into the vault: {{error}}");
             }
-            value
+            cache_if_unchanged(start_version, name, Some(value.clone()));
+            Some(value)
         }
-        None => return None,
-    };
-    keys().insert(name.into(), value.clone());
-    Some(value)
+        Err(_) => None,
+    }
 }
 
 /// The provider's key: from its environment variable, else where Patchwork stored it.

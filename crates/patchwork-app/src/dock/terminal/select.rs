@@ -146,11 +146,28 @@ impl Shell {
     /// Feeds `data` to the screen, keeping the selection on the text it was made on. Lines
     /// that fall off the oldest end move it up; when its text is gone or written over, it goes.
     pub(crate) fn process(&mut self, data: &[u8]) {
+        self.process_slices(data, &[]);
+    }
+
+    /// Feeds two chunks (`first`, then `second`) as one batch so ring-buffer output can pass
+    /// through without linearizing and selection tracking still runs once.
+    pub(crate) fn process_slices(&mut self, first: &[u8], second: &[u8]) {
         let Some(span) = self.selection else {
-            return self.parser.process(data);
+            if !first.is_empty() {
+                self.parser.process(first);
+            }
+            if !second.is_empty() {
+                self.parser.process(second);
+            }
+            return;
         };
         let before = text_of(self.parser.screen_mut(), span, self.block);
-        self.parser.process(data);
+        if !first.is_empty() {
+            self.parser.process(first);
+        }
+        if !second.is_empty() {
+            self.parser.process(second);
+        }
         let rows = i64::from(self.parser.screen().size().0);
         let screen = self.parser.screen_mut();
         self.selection = (0..=rows)

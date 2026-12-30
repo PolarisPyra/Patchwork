@@ -65,6 +65,13 @@ impl Core {
         }
     }
 
+    /// Monotonic version pair covering persisted gateway bindings/dispatchers and live hub
+    /// connection, visiting, and usage state.
+    #[must_use]
+    pub fn chat_apps_version(&self) -> (u64, u64) {
+        (self.store().chat_apps_state_version(), hub::HUB.version())
+    }
+
     #[must_use]
     pub fn new_pairing_code(&self) -> (String, u64) {
         if self.has_gateway() {
@@ -77,6 +84,7 @@ impl Core {
 
 pub fn install(core: &Arc<Core>) {
     core.gateway_installed.store(true, Ordering::Relaxed);
+    hub::HUB.bump_version();
     if core.store().owns_data() {
         let starting = Arc::clone(core);
         std::thread::spawn(move || starting.restart_gateway());

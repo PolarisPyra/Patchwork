@@ -10,7 +10,9 @@ use gpui::{Focusable, FollowMode, Window, prelude::*};
 use patchwork_client::local::core::events::{
     ChatEvent, ChatEventEnvelope, Place as Shown, ToWindow, WindowCommand,
 };
-use patchwork_client::local::core::chats::{Attachment, Chat, MessageStatus, NewChat, Part};
+use patchwork_client::local::core::chats::{
+    Attachment, Chat, LAST_CHAT_KEY, MessageStatus, NewChat, Part,
+};
 use crate::chat::window::{Redraw, ReplyNotice, end_thinking, message_mut};
 
 /// Puts `chat` where `held` was. Returns whether that shows anything new.
@@ -55,7 +57,7 @@ impl Workspace {
         // The chat comes from memory; a long one's tool outputs are read in off the UI thread.
         let opened = if let Some((chat, whole)) = self.core.chat_as_held(id) {
             // A chat opened from the orchestrator page is shown in place of the page.
-            self.page = Page::Chats;
+            self.set_page(Page::Chats, cx);
             self.peeking = false;
             let changed_project =
                 self.chat.as_ref().map(|t| &t.project_id) != Some(&chat.project_id);
@@ -71,25 +73,21 @@ impl Workspace {
             }
             self.chat = Some(chat);
             self.mark_visible_chats_read(cx);
-            let (core, last) = (Arc::clone(&self.core), id.to_string());
-            cx.background_spawn(async move {
-                if let Err(e) = core.set_last_chat_id(&last) {
-                    log::warn!(error:% = e; "could not record the open chat: {{error}}");
-                }
-            })
-            .detach();
+            self.queue_state(LAST_CHAT_KEY, id.to_string(), cx);
             self.opened_at = std::time::Instant::now();
             patchwork_ui::tasks::after(cx, super::OPEN_HOLD, |_, cx| cx.notify());
             if changed_project {
                 self.load_git(cx);
             } else {
                 // Another task of the project may work in a worktree of its own.
-                self.read_git(false, cx);
+                self.read_git_if_moved(cx);
             }
             self.load_worktree(cx);
             // A task known to have a worktree syncs the terminal once its worktree root loads,
             // so switching to it does not open a shell in the project folder first.
-            if self.chat_folder().is_some() || !self.worktree_marks.contains_key(id) {
+            if self.chat_folder().is_some()
+                || (!self.worktree_marks.contains_key(id) && !self.core.has_worktree_record(id))
+            {
                 self.sync_panel(cx);
             }
             if !whole {
@@ -332,17 +330,34 @@ impl Workspace {
             }
             // A finished reply adds to what Costs counts, and Source Control shows where its
             // files ended, whether or not the file watcher saw every change.
-            ChatEvent::TurnCompleted { status, .. } => {
+            ChatEvent::TurnCompleted {
+                message_id, status, ..
+            } => {
                 let visible = self.is_chat_visible(&envelope.chat_id);
-                if self.chat.as_ref().is_some_and(|t| t.id == envelope.chat_id) {
-                    self.read_git(false, cx);
+                if let Some(chat) = self.chat.as_ref().filter(|t| t.id == envelope.chat_id) {
+                    let files = chat
+                        .messages
+                        .iter()
+                        .find(|m| m.id == *message_id)
+                        .map(|m| m.files.clone())
+                        .unwrap_or_default();
+                    self.read_git_after_turn(message_id.clone(), files, cx);
                 }
-                if visible && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
+                if visible
+                    && matches!(status, MessageStatus::Complete | MessageStatus::Error)
+                    && self.core.chat_unread(&envelope.chat_id)
+                {
+                    let core = Arc::clone(&self.core);
                     let id = envelope.chat_id.clone();
-                    self.change(
-                        "mark the chat read",
-                        move |core| core.chats().set_unread(&id, false),
+                    patchwork_ui::tasks::off_thread(
                         cx,
+                        move || core.chats().set_unread(&id, false),
+                        move |this, done, cx| {
+                            if let Err(e) = done {
+                                log::warn!(error:% = e; "could not mark the chat read: {{error}}");
+                            }
+                            this.reload(cx);
+                        },
                     );
                 }
                 self.refresh_costs(cx);
@@ -443,7 +458,7 @@ impl Workspace {
         if let Some(chat) = self.chat.as_mut()
             && (chat.unread
                 || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread)
-                || core.chat_as_held(&chat.id).is_some_and(|(c, _)| c.unread))
+                || core.chat_unread(&chat.id))
         {
             chat.unread = false;
             to_clear.push(chat.id.clone());
@@ -453,7 +468,7 @@ impl Workspace {
                 if let Some(chat) = pane.view.as_mut().and_then(|v| v.chat_mut())
                     && (chat.unread
                         || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread)
-                        || core.chat_as_held(&chat.id).is_some_and(|(c, _)| c.unread))
+                        || core.chat_unread(&chat.id))
                 {
                     chat.unread = false;
                     to_clear.push(chat.id.clone());
@@ -461,15 +476,20 @@ impl Workspace {
             }
         }
         if !to_clear.is_empty() {
-            self.change(
-                "mark visible chats read",
-                move |core| {
+            patchwork_ui::tasks::off_thread(
+                cx,
+                move || {
                     for id in to_clear {
                         core.chats().set_unread(&id, false)?;
                     }
-                    Ok(())
+                    Ok::<(), patchwork_client::local::core::Error>(())
                 },
-                cx,
+                move |this, done, cx| {
+                    if let Err(e) = done {
+                        log::warn!(error:% = e; "could not mark visible chats read: {{error}}");
+                    }
+                    this.reload(cx);
+                },
             );
         }
     }

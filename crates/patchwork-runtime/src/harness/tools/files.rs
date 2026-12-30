@@ -2,6 +2,8 @@
 
 use crate::harness::Error;
 use std::fmt::Write as _;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Chain, Cursor, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use super::shown;
 
@@ -10,35 +12,176 @@ pub(super) const READ_LINES: usize = 2000;
 
 const MAX_LINE: usize = 2000;
 
+/// Raw bytes buffered per displayed line in `read_file`, enough for `MAX_LINE` 4-byte UTF-8 chars.
+const READ_LINE_BYTES: usize = MAX_LINE * 4 + 4;
+
+/// Bytes sniffed from the start of a file to reject binary files before reading further.
+const SNIFF_BYTES: usize = 8192;
+
+/// Maximum bytes scanned past the returned slice in `read_file` to count remaining lines.
+const MAX_LINE_COUNT_SCAN_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Maximum bytes buffered for one line while streaming `grep`.
+const MAX_GREP_LINE_BYTES: usize = 1024 * 1024;
+
 const MAX_MATCHES: usize = 200;
+
+enum OpenedText {
+    Empty,
+    Binary,
+    Reader(BufReader<Chain<Cursor<Vec<u8>>, File>>),
+}
+
+fn open_text_file(path: &Path) -> std::io::Result<OpenedText> {
+    let mut file = File::open(path)?;
+    let mut sniff = vec![0u8; SNIFF_BYTES];
+    let mut read = 0;
+    while read < sniff.len() {
+        match file.read(&mut sniff[read..]) {
+            Ok(0) => break,
+            Ok(n) => read += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    if read == 0 {
+        return Ok(OpenedText::Empty);
+    }
+    sniff.truncate(read);
+    if sniff.contains(&0) {
+        return Ok(OpenedText::Binary);
+    }
+    Ok(OpenedText::Reader(BufReader::new(
+        Cursor::new(sniff).chain(file),
+    )))
+}
+
+/// Reads one line into `buf`, storing at most `max_bytes` bytes (or 0 to skip without allocating)
+/// and discarding any remainder up to `\n`. Matches `str::lines()` line-ending rules.
+fn read_bounded_line(
+    reader: &mut impl BufRead,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<Option<u64>> {
+    buf.clear();
+    let mut total = 0u64;
+    let mut saw_newline = false;
+    let mut truncated = false;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(b) => b,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if available.is_empty() {
+            break;
+        }
+        let (chunk, found_lf) = match available.iter().position(|&b| b == b'\n') {
+            Some(pos) => (&available[..=pos], true),
+            None => (available, false),
+        };
+        let take_len = chunk.len();
+        total += take_len as u64;
+        if max_bytes > 0 && !truncated {
+            let payload = if found_lf {
+                &chunk[..take_len - 1]
+            } else {
+                chunk
+            };
+            let room = max_bytes.saturating_sub(buf.len());
+            if payload.len() <= room {
+                buf.extend_from_slice(payload);
+            } else {
+                buf.extend_from_slice(&payload[..room]);
+                truncated = true;
+            }
+        }
+        reader.consume(take_len);
+        if found_lf {
+            saw_newline = true;
+            break;
+        }
+    }
+    if total == 0 {
+        return Ok(None);
+    }
+    if saw_newline && !truncated && buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+    Ok(Some(total))
+}
+
+fn has_more_bytes(reader: &mut impl BufRead) -> bool {
+    loop {
+        match reader.fill_buf() {
+            Ok(b) => return !b.is_empty(),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return false,
+        }
+    }
+}
 
 pub(super) fn read_file(path: &Path, offset: usize, limit: usize) -> Result<String, Error> {
     if path.is_dir() {
         return Err(format!("{} is a directory; use list_dir", path.display()).into());
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if bytes[..bytes.len().min(8192)].contains(&0) {
-        return Err(format!("{} is a binary file", path.display()).into());
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    if text.is_empty() {
-        return Ok("(empty file)".into());
-    }
-    let total = text.lines().count();
+    let mut reader = match open_text_file(path).map_err(|e| format!("{}: {e}", path.display()))? {
+        OpenedText::Empty => return Ok("(empty file)".into()),
+        OpenedText::Binary => return Err(format!("{} is a binary file", path.display()).into()),
+        OpenedText::Reader(reader) => reader,
+    };
+    let start = offset - 1;
+    let end = start.saturating_add(limit);
     let mut out = String::new();
+    let mut buf = Vec::new();
     // Whole lines up to the longest result, so a long read ends on a line to read on from.
-    let mut shown_end = offset - 1;
-    for (i, line) in text.lines().enumerate().skip(offset - 1).take(limit) {
-        let line: String = line.chars().take(MAX_LINE).collect();
-        let numbered = format!("{:>6}\t{line}\n", i + 1);
-        // Room is left for the note that follows.
-        if out.len() + numbered.len() > super::MAX_RESULT - 100 && !out.is_empty() {
+    let mut shown_end = start;
+    let mut total = 0usize;
+    let mut stopped = false;
+    let mut post_scan_bytes = 0u64;
+    let mut more_uncounted = false;
+
+    loop {
+        let collecting = !stopped && total >= start && total < end;
+        let max_bytes = if collecting { READ_LINE_BYTES } else { 0 };
+        let Some(consumed) = read_bounded_line(&mut reader, &mut buf, max_bytes)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+        else {
             break;
+        };
+        let line_idx = total;
+        total += 1;
+        if collecting {
+            let line: String = String::from_utf8_lossy(&buf)
+                .chars()
+                .take(MAX_LINE)
+                .collect();
+            let numbered = format!("{:>6}\t{line}\n", line_idx + 1);
+            // Room is left for the note that follows.
+            if out.len() + numbered.len() > super::MAX_RESULT - 100 && !out.is_empty() {
+                stopped = true;
+            } else {
+                out.push_str(&numbered);
+                shown_end = line_idx + 1;
+            }
+        } else if stopped || line_idx >= end {
+            post_scan_bytes += consumed;
+            if post_scan_bytes >= MAX_LINE_COUNT_SCAN_BYTES {
+                if has_more_bytes(&mut reader) {
+                    more_uncounted = true;
+                }
+                break;
+            }
         }
-        out.push_str(&numbered);
-        shown_end = i + 1;
     }
-    if shown_end < total {
+
+    if more_uncounted {
+        let _ = write!(
+            out,
+            "\n(more than {total} lines in all; read on with offset {})",
+            shown_end + 1
+        );
+    } else if shown_end < total {
         let _ = write!(
             out,
             "\n({total} lines in all; read on with offset {})",
@@ -209,6 +352,7 @@ pub(super) fn grep(
     };
     let mut out = Vec::new();
     let mut more = false;
+    let mut buf = Vec::new();
     'files: for file in files {
         if let Some(filter) = &filter {
             let rel = file.strip_prefix(path).unwrap_or(&file);
@@ -216,22 +360,21 @@ pub(super) fn grep(
                 continue;
             }
         }
-        let Ok(bytes) = std::fs::read(&file) else {
+        let Ok(OpenedText::Reader(mut reader)) = open_text_file(&file) else {
             continue;
         };
-        if bytes[..bytes.len().min(8192)].contains(&0) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        for (i, line) in text.lines().enumerate() {
-            if regex.is_match(line) {
+        let mut line_num = 0usize;
+        while let Ok(Some(_)) = read_bounded_line(&mut reader, &mut buf, MAX_GREP_LINE_BYTES) {
+            line_num += 1;
+            let line = String::from_utf8_lossy(&buf);
+            if regex.is_match(&line) {
                 // One match past the limit is enough to know there are more.
                 if out.len() == MAX_MATCHES {
                     more = true;
                     break 'files;
                 }
                 let line: String = line.trim().chars().take(300).collect();
-                out.push(format!("{}:{}: {line}", shown(&file, root), i + 1));
+                out.push(format!("{}:{}: {line}", shown(&file, root), line_num));
             }
         }
     }

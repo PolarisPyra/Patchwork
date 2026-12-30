@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::net::TcpStream;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -52,6 +52,19 @@ const SLOW_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// The method a new device claims a pairing code with, the one a request without a token may
 /// call.
 const CLAIM: &str = "auth.pair.claim";
+
+/// Maximum image attachment bytes downloaded over `GET /attachment`.
+const MAX_ATTACHMENT_DOWNLOAD_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Raw binary image attachment downloaded over `GET /attachment`.
+#[derive(Debug, Clone)]
+pub struct BinaryAttachment {
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub thumbnail: bool,
+}
 
 /// The socket's stream, plain or over TLS.
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -258,6 +271,95 @@ impl RemoteTransport {
         }
         let answer: Answer = serde_json::from_value(raw)?;
         Ok(serde_json::from_value(answer.result)?)
+    }
+
+    /// Downloads an image attachment directly over `GET /attachment` using bearer authorization
+    /// so large payloads stay off the WebSocket RPC loop and avoid base64 overhead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError`] on transport, authorization, size-limit, or HTTP status failures.
+    pub fn fetch_attachment_binary(
+        base_url: &str,
+        token: &str,
+        chat_id: &str,
+        message_id: &str,
+        index: usize,
+        max_dimension: Option<u32>,
+    ) -> Result<BinaryAttachment, ClientError> {
+        let base = http_base(base_url)?;
+        let mut url = Url::parse(&format!("{base}/attachment"))
+            .map_err(|e| ClientError::InvalidUrl(format!("{base_url}: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs
+                .append_pair("chatId", chat_id)
+                .append_pair("messageId", message_id)
+                .append_pair("index", &index.to_string());
+            if let Some(dim) = max_dimension {
+                pairs.append_pair("maxDimension", &dim.to_string());
+            }
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(SLOW_REQUEST_TIMEOUT))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let caps = Capabilities::current();
+        let mut response = agent
+            .get(url.as_str())
+            .header("Authorization", &format!("Bearer {token}"))
+            .header(CAP_HEADER, &caps.current.to_string())
+            .header(MIN_CAP_HEADER, &caps.min.to_string())
+            .header(FEATURES_HEADER, &caps.features.bits().to_string())
+            .call()?;
+        let status = response.status().as_u16();
+        if status == 401 {
+            return Err(ClientError::Unauthorized("Unauthorized".into()));
+        }
+        if status != 200 {
+            let body = response.body_mut().read_to_string().unwrap_or_default();
+            return Err(ClientError::HttpStatus { status, body });
+        }
+        let media_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+        let width = response
+            .headers()
+            .get("x-image-width")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u32>().ok());
+        let height = response
+            .headers()
+            .get("x-image-height")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u32>().ok());
+        let thumbnail = response
+            .headers()
+            .get("x-image-thumbnail")
+            .and_then(|v| v.to_str().ok())
+            == Some("1");
+        let mut bytes = Vec::new();
+        response
+            .body_mut()
+            .as_reader()
+            .take(MAX_ATTACHMENT_DOWNLOAD_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_ATTACHMENT_DOWNLOAD_BYTES {
+            return Err(ClientError::Rpc(
+                "Attachment exceeded maximum download size".into(),
+            ));
+        }
+        Ok(BinaryAttachment {
+            media_type,
+            bytes,
+            width,
+            height,
+            thumbnail,
+        })
     }
 }
 

@@ -627,24 +627,33 @@ impl Core {
     /// Pauses the goal. A reply still running finishes, and nothing carries the goal on after it
     /// until it is resumed.
     pub(crate) fn pause_goal(self: &Arc<Self>, chat_id: &str) {
-        let mut paused = None;
         let key = question_pause_key(chat_id);
-        let saved = self
+        let has_active_goal = self
             .store
-            .update_chat_with_state(chat_id, Some(&key), |chat, marker| {
-                *marker = None;
-                if let Some(goal) = chat
-                    .goal
+            .with_chat_as_held(chat_id, |chat| {
+                chat.goal
                     .as_ref()
-                    .filter(|goal| goal.status == GoalStatus::Active)
-                {
-                    let next = goal.clone().with_status(GoalStatus::Paused, now_ms());
-                    chat.goal = Some(next.clone());
-                    paused = Some(next);
-                }
-            });
+                    .is_some_and(|goal| goal.status == GoalStatus::Active)
+            })
+            .unwrap_or(false);
+        if !has_active_goal && self.store.state(&key).is_none() {
+            return;
+        }
+        let mut paused = None;
+        let saved = self.store.change_metadata(chat_id, &[key], |chat| {
+            if let Some(goal) = chat
+                .goal
+                .as_ref()
+                .filter(|goal| goal.status == GoalStatus::Active)
+            {
+                let next = goal.clone().with_status(GoalStatus::Paused, now_ms());
+                chat.goal = Some(next.clone());
+                paused = Some(next);
+            }
+            Ok(())
+        });
         match saved {
-            Ok(()) => {
+            Ok(_) => {
                 if let Some(goal) = paused {
                     self.emit(ChatEventEnvelope {
                         chat_id: chat_id.into(),

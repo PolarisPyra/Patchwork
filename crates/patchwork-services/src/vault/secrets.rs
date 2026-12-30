@@ -35,13 +35,16 @@ pub fn names() -> Vec<String> {
         .collect()
 }
 
-/// The secret saved as `name`. None when there is none, the vault is not open, or the secret
+/// The secret saved as `name`, or `Ok(None)` when the vault is open and has no entry for it.
+///
+/// # Errors
+///
+/// Returns an error when the vault is not open, the database cannot be read, or the secret
 /// cannot be decrypted.
-#[must_use]
-pub fn get(name: &str) -> Option<String> {
+pub fn try_get(name: &str) -> Result<Option<String>, Error> {
     let state = state();
     let State::Open(vault) = &*state else {
-        return None;
+        return Err("Patchwork's vault is not open".into());
     };
     let row: Option<(Vec<u8>, Vec<u8>)> = vault
         .conn
@@ -51,18 +54,32 @@ pub fn get(name: &str) -> Option<String> {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
-        .unwrap_or_else(|e| {
+        .map_err(|e| {
             log::warn!(error:% = e; "could not read the vault: {{error}}");
-            None
-        });
-    let (nonce, sealed) = row?;
+            err(e)
+        })?;
+    let Some((nonce, sealed)) = row else {
+        return Ok(None);
+    };
     match unseal(&vault.cipher, name, &nonce, &sealed) {
-        Ok(bytes) => String::from_utf8(bytes.to_vec()).ok(),
+        Ok(bytes) => String::from_utf8(bytes.to_vec())
+            .map(Some)
+            .map_err(|_utf8| {
+                log::warn!("a saved secret is not valid UTF-8");
+                "a saved secret is unreadable".into()
+            }),
         Err(e) => {
             log::warn!(error:% = e; "a saved secret is unreadable: {{error}}");
-            None
+            Err(e)
         }
     }
+}
+
+/// The secret saved as `name`. None when there is none, the vault is not open, or the secret
+/// cannot be decrypted.
+#[must_use]
+pub fn get(name: &str) -> Option<String> {
+    try_get(name).ok().flatten()
 }
 
 /// Saves `value` as the secret `name`, in place of what was there.

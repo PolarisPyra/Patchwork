@@ -153,18 +153,39 @@ impl Properties {
     /// The changes that turn `self` into `next`.
     #[must_use]
     pub fn diff(&self, next: &Self) -> PropsPatch {
-        let set = next
-            .0
-            .iter()
-            .filter(|(name, value)| self.0.get(*name) != Some(*value))
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect();
-        let removed = self
-            .0
-            .keys()
-            .filter(|name| !next.0.contains_key(*name))
-            .cloned()
-            .collect();
+        let mut set = Vec::new();
+        let mut removed = Vec::new();
+        let mut old_iter = self.0.iter();
+        let mut new_iter = next.0.iter();
+        let mut old_cur = old_iter.next();
+        let mut new_cur = new_iter.next();
+        while let (Some((old_key, old_val)), Some((new_key, new_val))) = (old_cur, new_cur) {
+            match old_key.cmp(new_key) {
+                std::cmp::Ordering::Less => {
+                    removed.push(old_key.clone());
+                    old_cur = old_iter.next();
+                }
+                std::cmp::Ordering::Greater => {
+                    set.push((new_key.clone(), new_val.clone()));
+                    new_cur = new_iter.next();
+                }
+                std::cmp::Ordering::Equal => {
+                    if old_val != new_val {
+                        set.push((new_key.clone(), new_val.clone()));
+                    }
+                    old_cur = old_iter.next();
+                    new_cur = new_iter.next();
+                }
+            }
+        }
+        if let Some((old_key, _)) = old_cur {
+            removed.push(old_key.clone());
+            removed.extend(old_iter.map(|(k, _)| k.clone()));
+        }
+        if let Some((new_key, new_val)) = new_cur {
+            set.push((new_key.clone(), new_val.clone()));
+            set.extend(new_iter.map(|(k, v)| (k.clone(), v.clone())));
+        }
         PropsPatch { set, removed }
     }
 
