@@ -30,49 +30,152 @@ impl Store {
         f(&self.lock().chats)
     }
 
-    /// Search newest first without filling the recent-chat cache with tool outputs.
-    /// Whole chats can have unsaved messages. Take a snapshot before scanning those.
-    pub(crate) fn find_message_text(
+    /// Searches `chat_ids` newest-first for the latest message containing all `words` without
+    /// filling the recent-chat cache with tool outputs.
+    ///
+    /// Whole chats can have unsaved messages and are scanned from an in-memory snapshot; light
+    /// chats are queried in 128-chat SQLite batches. Returns `None` if `stopped()` becomes true.
+    pub(crate) fn find_messages_text<S: AsRef<str>>(
         &self,
-        id: &str,
+        chat_ids: &[S],
+        words: &[String],
         matches: impl Fn(&str) -> bool,
-    ) -> Option<String> {
-        let messages = {
-            let inner = self.lock();
-            let held = &inner.chats[inner.index(id)?];
-            held.whole.then(|| held.messages.clone())
-        };
-        let messages = match messages {
-            Some(messages) => messages,
-            None => match self.find_saved_text(id, &matches) {
-                Ok(found) => return found,
-                // Fall back to the usual chat read, which can still supply held messages.
-                Err(_) => self.chat(id)?.messages,
-            },
-        };
-        messages
-            .iter()
-            .rev()
-            .find(|m| matches(&m.text))
-            .map(|m| m.text.clone())
-    }
+        stopped: impl Fn() -> bool,
+    ) -> Option<HashMap<String, String>> {
+        const CHUNK_SIZE: usize = 128;
+        const MAX_SQL_WORDS: usize = 32;
 
-    fn find_saved_text(
-        &self,
-        id: &str,
-        matches: impl Fn(&str) -> bool,
-    ) -> rusqlite::Result<Option<String>> {
-        let conn = self.database.reader()?;
-        let mut stmt =
-            conn.prepare("SELECT text FROM messages WHERE chat_id = ?1 ORDER BY position DESC")?;
-        let mut rows = stmt.query([id])?;
-        while let Some(row) = rows.next()? {
-            let text = row.get_ref(0)?.as_str()?;
-            if matches(text) {
-                return Ok(Some(text.to_owned()));
+        if chat_ids.is_empty() {
+            return Some(HashMap::new());
+        }
+        let mut whole_chats = Vec::new();
+        let mut light_ids = Vec::new();
+        {
+            let inner = self.lock();
+            for chat_id in chat_ids {
+                let id = chat_id.as_ref();
+                let Some(idx) = inner.index(id) else {
+                    continue;
+                };
+                let held = &inner.chats[idx];
+                if held.whole {
+                    whole_chats.push((held.id.clone(), held.messages.clone()));
+                } else {
+                    light_ids.push(held.id.clone());
+                }
             }
         }
-        Ok(None)
+        let mut found = HashMap::new();
+        for (id, messages) in whole_chats {
+            if stopped() {
+                return None;
+            }
+            if let Some(text) = messages
+                .iter()
+                .rev()
+                .find(|m| matches(&m.text))
+                .map(|m| m.text.clone())
+            {
+                found.insert(id, text);
+            }
+        }
+        let ascii_sql = words.len() <= MAX_SQL_WORDS && words.iter().all(|w| w.is_ascii());
+        for chunk in light_ids.chunks(CHUNK_SIZE) {
+            if stopped() {
+                return None;
+            }
+            let batch = if ascii_sql {
+                self.find_saved_texts_ascii(chunk, words)
+            } else {
+                self.find_saved_texts_unicode(chunk, &matches)
+            };
+            match batch {
+                Ok(hits) => found.extend(hits),
+                Err(_) => {
+                    // Fall back to the usual chat read, which can still supply held messages.
+                    for id in chunk {
+                        if stopped() {
+                            return None;
+                        }
+                        if let Some(text) = self.chat(id).and_then(|chat| {
+                            chat.messages
+                                .iter()
+                                .rev()
+                                .find(|m| matches(&m.text))
+                                .map(|m| m.text.clone())
+                        }) {
+                            found.insert(id.clone(), text);
+                        }
+                    }
+                }
+            }
+        }
+        Some(found)
+    }
+
+    fn find_saved_texts_ascii(
+        &self,
+        chat_ids: &[String],
+        words: &[String],
+    ) -> rusqlite::Result<Vec<(String, String)>> {
+        let ids_json = super::json(&chat_ids);
+        let mut sql = String::from(
+            "SELECT m.chat_id, m.text, MAX(m.position)
+             FROM json_each(?1) AS ids
+             JOIN messages AS m ON m.chat_id = ids.value",
+        );
+        if !words.is_empty() {
+            use std::fmt::Write as _;
+
+            sql.push_str(" WHERE ");
+            for (idx, _) in words.iter().enumerate() {
+                if idx > 0 {
+                    sql.push_str(" AND ");
+                }
+                let param = idx + 2;
+                let _ = write!(sql, "instr(lower(m.text), ?{param}) > 0");
+            }
+        }
+        sql.push_str(" GROUP BY m.chat_id");
+        let conn = self.database.reader()?;
+        let mut stmt = conn.prepare(&sql)?;
+        let params = std::iter::once(ids_json.as_str()).chain(words.iter().map(String::as_str));
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(params), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    fn find_saved_texts_unicode(
+        &self,
+        chat_ids: &[String],
+        matches: impl Fn(&str) -> bool,
+    ) -> rusqlite::Result<Vec<(String, String)>> {
+        let ids_json = super::json(&chat_ids);
+        let conn = self.database.reader()?;
+        let mut stmt = conn.prepare(
+            "SELECT m.chat_id, m.text
+             FROM json_each(?1) AS ids
+             JOIN messages AS m ON m.chat_id = ids.value
+             ORDER BY m.chat_id, m.position DESC",
+        )?;
+        let mut rows = stmt.query([&ids_json])?;
+        let mut hits = Vec::new();
+        let mut matched_chat: Option<String> = None;
+        while let Some(row) = rows.next()? {
+            let chat_id = row.get_ref(0)?.as_str()?;
+            if matched_chat.as_deref() == Some(chat_id) {
+                continue;
+            }
+            let text = row.get_ref(1)?.as_str()?;
+            if matches(text) {
+                matched_chat = Some(chat_id.to_owned());
+                hits.push((chat_id.to_owned(), text.to_owned()));
+            }
+        }
+        Ok(hits)
     }
 
     /// A copy of the chat `id`, whole.
