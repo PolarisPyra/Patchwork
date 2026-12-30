@@ -14,7 +14,7 @@ use gpui::{
 };
 use patchwork_domain::chats::Chat;
 use patchwork_domain::projects::ProjectSort;
-use patchwork_client::local::core::projects::Project;
+use patchwork_client::local::core::projects::{Folder, Project};
 use patchwork_client::AppState;
 use patchwork_ui::chat::chat_drag::{ChatDrag, ChatGhost};
 use patchwork_ui::editor::Input;
@@ -44,6 +44,229 @@ fn status_label(name: &str, status: RowStatus) -> String {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct TasksProjectionKey {
+    revision: u64,
+    host: Option<String>,
+    attention_only: bool,
+    filter_trimmed: String,
+    project_sort: ProjectSort,
+}
+
+struct ProjectedFolder {
+    folder: Folder,
+    tasks: Vec<Arc<Chat>>,
+}
+
+struct ProjectedProject {
+    project: Project,
+    all_tasks: Vec<Arc<Chat>>,
+    pinned: Vec<Arc<Chat>>,
+    folders: Vec<ProjectedFolder>,
+    unfoldered: Vec<Arc<Chat>>,
+    sorted_by_provider: bool,
+}
+
+pub(crate) struct TasksProjection {
+    key: TasksProjectionKey,
+    filtering: bool,
+    known_on_host: HashSet<String>,
+    favorites: Vec<Arc<Chat>>,
+    standalone_chats: Vec<Arc<Chat>>,
+    projects: Vec<ProjectedProject>,
+    current_order: Vec<(String, String)>,
+    project_ids: Vec<String>,
+    has_pinned: bool,
+}
+
+impl TasksProjection {
+    fn build(key: TasksProjectionKey, cx: &gpui::App) -> Self {
+        let state = AppState::get(cx);
+        let attention_only = key.attention_only;
+        let project_sort = key.project_sort;
+        let live: Vec<Arc<Chat>> = state
+            .chats
+            .iter()
+            .filter(|th| {
+                th.archived_at.is_none()
+                    && th.parent.is_none()
+                    && (!attention_only || needs_attention(th))
+            })
+            .cloned()
+            .collect();
+        let all_on_host: Vec<Project> = state
+            .settings
+            .projects
+            .iter()
+            .filter(|p| p.host() == key.host.as_deref())
+            .cloned()
+            .collect();
+        let known_on_host: HashSet<String> = all_on_host.iter().map(|p| p.id.clone()).collect();
+        let mut here: Vec<Project> = all_on_host
+            .iter()
+            .filter(|p| p.archived_at.is_none())
+            .cloned()
+            .collect();
+        let active_ids: HashSet<&str> = here.iter().map(|p| p.id.as_str()).collect();
+        let favorites: Vec<Arc<Chat>> = live
+            .iter()
+            .filter(|th| {
+                th.favorite
+                    && th
+                        .project_id
+                        .as_deref()
+                        .map_or(key.host.is_none(), |id| active_ids.contains(id))
+            })
+            .cloned()
+            .collect();
+        let filtering = !key.filter_trimmed.is_empty();
+        if filtering {
+            here.retain(|p| {
+                p.name.to_lowercase().contains(&key.filter_trimmed)
+                    || p.path.to_lowercase().contains(&key.filter_trimmed)
+            });
+        }
+        if attention_only {
+            let active: HashSet<&str> = live
+                .iter()
+                .filter(|th| !th.favorite)
+                .filter_map(|th| th.project_id.as_deref())
+                .collect();
+            here.retain(|p| active.contains(p.id.as_str()));
+        }
+        let mut latest_by_project: HashMap<&str, u64> = HashMap::new();
+        for th in &live {
+            if let Some(pid) = th.project_id.as_deref() {
+                let at = th.messages.last().map_or(th.created_at, |m| m.created_at);
+                latest_by_project
+                    .entry(pid)
+                    .and_modify(|prev| {
+                        if at > *prev {
+                            *prev = at;
+                        }
+                    })
+                    .or_insert(at);
+            }
+        }
+        let manual_index: HashMap<&str, usize> = all_on_host
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id.as_str(), i))
+            .collect();
+        here.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| match project_sort {
+                    ProjectSort::Manual => std::cmp::Ordering::Equal,
+                    ProjectSort::Recent => {
+                        let ta = latest_by_project.get(a.id.as_str()).copied().unwrap_or(0);
+                        let tb = latest_by_project.get(b.id.as_str()).copied().unwrap_or(0);
+                        tb.cmp(&ta)
+                    }
+                    ProjectSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                })
+                .then_with(|| {
+                    let ia = manual_index
+                        .get(a.id.as_str())
+                        .copied()
+                        .unwrap_or(usize::MAX);
+                    let ib = manual_index
+                        .get(b.id.as_str())
+                        .copied()
+                        .unwrap_or(usize::MAX);
+                    ia.cmp(&ib)
+                })
+        });
+        let here_ids: HashSet<&str> = here.iter().map(|p| p.id.as_str()).collect();
+        let current_order: Vec<(String, String)> = here
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        let project_ids: Vec<String> = here.iter().map(|p| p.id.clone()).collect();
+        let has_pinned = here.iter().any(|p| p.pinned);
+
+        let mut standalone_chats: Vec<Arc<Chat>> = if key.host.is_none() {
+            live.iter()
+                .filter(|th| th.project_id.is_none() && !th.favorite)
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        standalone_chats.sort_by_key(|th| !th.pinned);
+
+        let mut tasks_by_project: HashMap<&str, Vec<Arc<Chat>>> = HashMap::new();
+        for th in live.iter().filter(|th| !th.favorite) {
+            if let Some(id) = th.project_id.as_deref().filter(|id| here_ids.contains(id)) {
+                tasks_by_project.entry(id).or_default().push(Arc::clone(th));
+            }
+        }
+        let mut folders_by_project: HashMap<&str, Vec<Folder>> = HashMap::new();
+        for f in state.projects.iter() {
+            if here_ids.contains(f.project_id.as_str()) {
+                folders_by_project
+                    .entry(f.project_id.as_str())
+                    .or_default()
+                    .push(f.clone());
+            }
+        }
+
+        let projects = here
+            .into_iter()
+            .map(|project| {
+                let all_tasks = tasks_by_project
+                    .remove(project.id.as_str())
+                    .unwrap_or_default();
+                let mut pinned = Vec::new();
+                let mut tasks_by_folder: HashMap<&str, Vec<Arc<Chat>>> = HashMap::new();
+                let mut unfoldered = Vec::new();
+                for th in &all_tasks {
+                    if th.pinned {
+                        pinned.push(Arc::clone(th));
+                    } else if let Some(fid) = th.folder_id.as_deref() {
+                        tasks_by_folder.entry(fid).or_default().push(Arc::clone(th));
+                    } else {
+                        unfoldered.push(Arc::clone(th));
+                    }
+                }
+                let raw_folders = folders_by_project
+                    .remove(project.id.as_str())
+                    .unwrap_or_default();
+                let sorted_by_provider = raw_folders.iter().any(|f| f.sorted_by.is_some());
+                let folders = raw_folders
+                    .into_iter()
+                    .map(|folder| {
+                        let tasks = tasks_by_folder
+                            .remove(folder.id.as_str())
+                            .unwrap_or_default();
+                        ProjectedFolder { folder, tasks }
+                    })
+                    .collect();
+                ProjectedProject {
+                    project,
+                    all_tasks,
+                    pinned,
+                    folders,
+                    unfoldered,
+                    sorted_by_provider,
+                }
+            })
+            .collect();
+
+        Self {
+            key,
+            filtering,
+            known_on_host,
+            favorites,
+            standalone_chats,
+            projects,
+            current_order,
+            project_ids,
+            has_pinned,
+        }
+    }
+}
+
 /// How a project or folder row's name is laid out.
 #[expect(
     clippy::struct_excessive_bools,
@@ -56,6 +279,7 @@ struct NameStyle {
     offset: bool,
     bold_idle: bool,
     idle_color: Option<gpui::Hsla>,
+    hover_group: Option<SharedString>,
 }
 
 /// `name` drawn in the color and weight of `status`, shimmering while it works.
@@ -86,6 +310,13 @@ fn status_name(
         let el = match color {
             Some(color) => el.text_color(color),
             None => el,
+        };
+        let el = match (&style.hover_group, status) {
+            (Some(group), RowStatus::Idle) => {
+                let text = t.text;
+                el.group_hover(group.clone(), move |s| s.text_color(text))
+            }
+            _ => el,
         };
         el.child(name.clone()).into_any_element()
     };
@@ -128,115 +359,34 @@ pub(crate) fn tasks_view(
     let now = Instant::now();
     let reduce_motion = cx.reduce_motion();
     let attention_only = w.attention_only;
-    let project_sort = AppState::get(cx).settings.project_sort;
-    let live: Vec<Arc<Chat>> = AppState::get(cx)
-        .chats
-        .iter()
-        .filter(|th| {
-            th.archived_at.is_none()
-                && th.parent.is_none()
-                && (!attention_only || needs_attention(th))
-        })
-        .cloned()
-        .collect();
+    let state = AppState::get(cx);
+    let project_sort = state.settings.project_sort;
     let selected = w.host.open_chat(cx);
     // The list shows only active projects on the machine picked in the toolbar.
     let host = w.host.machine(cx);
-    let all_on_host: Vec<Project> = AppState::get(cx)
-        .settings
-        .projects
-        .iter()
-        .filter(|p| p.host() == host.as_deref())
-        .cloned()
-        .collect();
-    let known_on_host: HashSet<&str> = all_on_host.iter().map(|p| p.id.as_str()).collect();
-    let mut here: Vec<Project> = all_on_host
-        .iter()
-        .filter(|p| p.archived_at.is_none())
-        .cloned()
-        .collect();
-    let active_ids: HashSet<&str> = here.iter().map(|p| p.id.as_str()).collect();
-    let mut rows: Vec<Row> = Vec::new();
-    let favorites: Vec<&Arc<Chat>> = live
-        .iter()
-        .filter(|th| {
-            th.favorite
-                && th
-                    .project_id
-                    .as_deref()
-                    .map_or(host.is_none(), |id| active_ids.contains(id))
-        })
-        .collect();
-    let filter_trimmed = w.filter_query.trim().to_lowercase();
-    let filtering = !filter_trimmed.is_empty();
-    if filtering {
-        here.retain(|p| {
-            p.name.to_lowercase().contains(&filter_trimmed)
-                || p.path.to_lowercase().contains(&filter_trimmed)
-        });
-    }
-    if attention_only {
-        let active: HashSet<&str> = live
-            .iter()
-            .filter(|th| !th.favorite)
-            .filter_map(|th| th.project_id.as_deref())
-            .collect();
-        here.retain(|p| active.contains(p.id.as_str()));
-    }
-    let mut latest_by_project: HashMap<&str, u64> = HashMap::new();
-    for th in &live {
-        if let Some(pid) = th.project_id.as_deref() {
-            let at = th.messages.last().map_or(th.created_at, |m| m.created_at);
-            latest_by_project
-                .entry(pid)
-                .and_modify(|prev| {
-                    if at > *prev {
-                        *prev = at;
-                    }
-                })
-                .or_insert(at);
+    let key = TasksProjectionKey {
+        revision: state.revision(),
+        host: host.clone(),
+        attention_only,
+        filter_trimmed: w.filter_query.trim().to_lowercase(),
+        project_sort,
+    };
+    let projection = match w.tasks_cache.as_ref() {
+        Some(cached) if cached.key == key => Arc::clone(cached),
+        _ => {
+            let built = Arc::new(TasksProjection::build(key, cx));
+            w.tasks_cache = Some(Arc::clone(&built));
+            built
         }
-    }
-    let manual_index: HashMap<&str, usize> = all_on_host
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.id.as_str(), i))
-        .collect();
-    here.sort_by(|a, b| {
-        b.pinned
-            .cmp(&a.pinned)
-            .then_with(|| match project_sort {
-                ProjectSort::Manual => std::cmp::Ordering::Equal,
-                ProjectSort::Recent => {
-                    let ta = latest_by_project.get(a.id.as_str()).copied().unwrap_or(0);
-                    let tb = latest_by_project.get(b.id.as_str()).copied().unwrap_or(0);
-                    tb.cmp(&ta)
-                }
-                ProjectSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            })
-            .then_with(|| {
-                let ia = manual_index
-                    .get(a.id.as_str())
-                    .copied()
-                    .unwrap_or(usize::MAX);
-                let ib = manual_index
-                    .get(b.id.as_str())
-                    .copied()
-                    .unwrap_or(usize::MAX);
-                ia.cmp(&ib)
-            })
-    });
-    let here_ids: HashSet<&str> = here.iter().map(|p| p.id.as_str()).collect();
+    };
+    let filtering = projection.filtering;
+    let mut rows: Vec<Row> = Vec::new();
     let projects_open = !w.collapsed.contains(PROJECTS_SECTION);
-    let current_order: Vec<(String, String)> = here
-        .iter()
-        .map(|p| (p.id.clone(), p.name.clone()))
-        .collect();
     w.motion.sync_projects(
         host.as_deref(),
         projects_open,
-        &current_order,
-        &known_on_host,
+        &projection.current_order,
+        &projection.known_on_host,
         patchwork_ui::roomy(TREE_ROW_H),
         now,
         reduce_motion,
@@ -260,25 +410,20 @@ pub(crate) fn tasks_view(
         // Clear the thin overlay scrollbar along the tree's right edge while scrolling.
         .pr(px(patchwork_ui::roomy(4.) + TREE_GUTTER));
 
-    if !favorites.is_empty() {
+    if !projection.favorites.is_empty() {
         tree = tree.child(section_label("Favorites", true, None, &t));
         let mut fav_list = div().flex_none().mx(px(-8.));
-        for th in &favorites {
+        for th in &projection.favorites {
             rows.push(Row::Chat(th.id.clone()));
             fav_list = fav_list.child(chat_row(w, th, 0, selected.as_deref(), cx));
         }
         tree = tree.child(fav_list);
     }
     if host.is_none() {
-        let mut chats: Vec<&Arc<Chat>> = live
-            .iter()
-            .filter(|th| th.project_id.is_none() && !th.favorite)
-            .collect();
-        chats.sort_by_key(|th| !th.pinned);
         tree = tree.children(chats_section(
             w,
-            &chats,
-            favorites.is_empty(),
+            &projection.standalone_chats,
+            projection.favorites.is_empty(),
             &mut rows,
             selected.as_deref(),
             attention_only,
@@ -286,7 +431,7 @@ pub(crate) fn tasks_view(
         ));
     }
 
-    let project_ids: Vec<String> = here.iter().map(|p| p.id.clone()).collect();
+    let project_ids = projection.project_ids.clone();
     let sidebar_for_sort = cx.weak_entity();
     let filter_lit = w.filter_open || filtering;
     let sort_lit = project_sort != ProjectSort::Manual || attention_only;
@@ -387,7 +532,7 @@ pub(crate) fn tasks_view(
         "projects",
         "PROJECTS",
         projects_open,
-        host.is_some() && favorites.is_empty(),
+        host.is_some() && projection.favorites.is_empty(),
         projects_action,
         &t,
         cx,
@@ -479,7 +624,7 @@ pub(crate) fn tasks_view(
         tree = tree.child(filter_bar);
     }
 
-    if projects_open && here.is_empty() && w.motion.exiting_after(None).is_empty() {
+    if projects_open && projection.projects.is_empty() && w.motion.exiting_after(None).is_empty() {
         tree = tree.child(empty_row(
             if filtering {
                 "No matching projects"
@@ -492,21 +637,6 @@ pub(crate) fn tasks_view(
         ));
     }
 
-    let mut tasks_by_project: HashMap<&str, Vec<&Arc<Chat>>> = HashMap::new();
-    for th in live.iter().filter(|th| !th.favorite) {
-        if let Some(id) = th.project_id.as_deref().filter(|id| here_ids.contains(id)) {
-            tasks_by_project.entry(id).or_default().push(th);
-        }
-    }
-    let mut folders_by_project: HashMap<String, Vec<_>> = HashMap::new();
-    for f in AppState::get(cx).projects.iter() {
-        if here_ids.contains(f.project_id.as_str()) {
-            folders_by_project
-                .entry(f.project_id.clone())
-                .or_default()
-                .push(f.clone());
-        }
-    }
     let manual_drag = project_sort == ProjectSort::Manual;
     let mut projects = div().mx(px(-8.)).flex_none();
     if projects_open {
@@ -516,18 +646,23 @@ pub(crate) fn tasks_view(
             }
         }
     }
-    let has_pinned = here.iter().any(|p| p.pinned);
-    for (project_ix, p) in here.iter().enumerate().filter(|_| projects_open) {
+    let has_pinned = projection.has_pinned;
+    for (project_ix, proj) in projection
+        .projects
+        .iter()
+        .enumerate()
+        .filter(|_| projects_open)
+    {
+        let p = &proj.project;
         let open = !w.collapsed.contains(&p.id);
-        let first_unpinned =
-            has_pinned && !p.pinned && project_ix > 0 && here[project_ix - 1].pinned;
-        let tasks: Vec<&Arc<Chat>> = tasks_by_project
-            .get(p.id.as_str())
-            .cloned()
-            .unwrap_or_default();
-        let pinned: Vec<&&Arc<Chat>> = tasks.iter().filter(|th| th.pinned).collect();
-        let unpinned: Vec<&&Arc<Chat>> = tasks.iter().filter(|th| !th.pinned).collect();
-        let folders: Vec<_> = folders_by_project.get(&p.id).cloned().unwrap_or_default();
+        let first_unpinned = has_pinned
+            && !p.pinned
+            && project_ix > 0
+            && projection.projects[project_ix - 1].project.pinned;
+        let tasks = &proj.all_tasks;
+        let pinned = &proj.pinned;
+        let folders = &proj.folders;
+        let unfoldered = &proj.unfoldered;
         let id = p.id.clone();
         let caret_id = p.id.clone();
         let target = Row::Project(p.id.clone());
@@ -537,8 +672,6 @@ pub(crate) fn tasks_view(
         let probe = w.cursor_probe(&target);
         let pick = target.clone();
         let group = SharedString::from(format!("project-row:{}", p.id));
-        let hover_id = format!("project:{}", p.id);
-        let hovered = w.hovered_row.as_deref() == Some(hover_id.as_str());
         let collapsed_status = if open {
             RowStatus::Idle
         } else {
@@ -559,11 +692,8 @@ pub(crate) fn tasks_view(
                     flex_1: false,
                     offset: false,
                     bold_idle: true,
-                    idle_color: Some(if open || hovered {
-                        t.text
-                    } else {
-                        t.text_muted
-                    }),
+                    idle_color: Some(if open { t.text } else { t.text_muted }),
+                    hover_group: (!open).then(|| group.clone()),
                 },
                 p.name.clone(),
                 collapsed_status,
@@ -571,7 +701,7 @@ pub(crate) fn tasks_view(
                 cx,
             )
         });
-        let sorted = folders.iter().any(|f| f.sorted_by.is_some());
+        let sorted = proj.sorted_by_provider;
         let task_id = p.id.clone();
         let key = SharedString::from(format!("project:{}", p.id));
         let undo_id = p.id.clone();
@@ -654,9 +784,6 @@ pub(crate) fn tasks_view(
             .child(name)
             .when(!is_renaming, |row| row.child(div().flex_1()))
             .child(actions)
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                hover_row(this, *over, &hover_id, cx);
-            }))
             .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                 if !this.pick_row(&pick, e.modifiers(), cx) {
                     this.toggle_collapsed(&id, cx);
@@ -716,16 +843,13 @@ pub(crate) fn tasks_view(
 
         let proj_phase = w.motion.disclosure_phase(&p.id, open, now, reduce_motion);
         let proj_slot = w.motion.measure_disclosure_slot(&p.id);
-        let est_rows = (pinned.len()
-            + folders.len()
-            + unpinned.iter().filter(|th| th.folder_id.is_none()).count())
-        .max(1);
+        let est_rows = (pinned.len() + folders.len() + unfoldered.len()).max(1);
         let proj_est_h = f32::from(u16::try_from(est_rows).unwrap_or(u16::MAX))
             * patchwork_ui::roomy(TREE_ROW_H);
         let folder_phases: Vec<_> = folders
             .iter()
-            .map(|f| {
-                let fkey = format!("folder:{}", f.id);
+            .map(|pf| {
+                let fkey = format!("folder:{}", pf.folder.id);
                 let fopen = !w.collapsed.contains(&fkey);
                 let phase = w.motion.disclosure_phase(&fkey, fopen, now, reduce_motion);
                 let slot = w.motion.measure_disclosure_slot(&fkey);
@@ -737,13 +861,15 @@ pub(crate) fn tasks_view(
             if tasks.is_empty() && folders.is_empty() {
                 children = children.child(empty_row("No tasks yet", &t).pl(px(22.)));
             }
-            for th in &pinned {
+            for th in pinned {
                 if open {
                     rows.push(Row::Chat(th.id.clone()));
                 }
                 children = children.child(chat_row(w, th, 1, selected.as_deref(), cx));
             }
-            for (f, (fkey, fopen, fphase, fslot)) in folders.iter().zip(folder_phases) {
+            for (pf, (fkey, fopen, fphase, fslot)) in folders.iter().zip(folder_phases) {
+                let f = &pf.folder;
+                let folder_tasks = &pf.tasks;
                 let toggle_key = fkey.clone();
                 let target = Row::Folder(f.id.clone());
                 if open {
@@ -753,19 +879,16 @@ pub(crate) fn tasks_view(
                 let cursor = !picked && w.is_cursor(&target);
                 let probe = w.cursor_probe(&target);
                 let pick = target.clone();
-                let collapsed_status = if fopen {
-                    RowStatus::Idle
-                } else {
-                    RowStatus::highest(
-                        unpinned
-                            .iter()
-                            .filter(|th| th.folder_id.as_ref() == Some(&f.id))
-                            .map(|th| {
-                                RowStatus::of(th, selected.as_deref() == Some(th.id.as_str()))
-                            }),
-                    )
-                };
+                let collapsed_status =
+                    if fopen {
+                        RowStatus::Idle
+                    } else {
+                        RowStatus::highest(folder_tasks.iter().map(|th| {
+                            RowStatus::of(th, selected.as_deref() == Some(th.id.as_str()))
+                        }))
+                    };
                 let row_label = status_label(&f.name, collapsed_status);
+                let group = SharedString::from(format!("folder-row:{}", f.id));
                 let name = w.rename_field(&target, cx).unwrap_or_else(|| {
                     status_name(
                         NameStyle {
@@ -775,6 +898,7 @@ pub(crate) fn tasks_view(
                             offset: true,
                             bold_idle: false,
                             idle_color: None,
+                            hover_group: None,
                         },
                         f.name.clone(),
                         collapsed_status,
@@ -786,18 +910,15 @@ pub(crate) fn tasks_view(
                 let (drop_project, drop_folder) = (p.id.clone(), f.id.clone());
                 let drop_bg = t.bg_hover;
                 let key = SharedString::from(fkey);
-                let group = SharedString::from(format!("folder-row:{}", f.id));
-                let folder_hover = format!("folder:{}", f.id);
-                let lit = w.hovered_row.as_deref() == Some(folder_hover.as_str());
                 let folder = tree_row(key, row_label, 2, fopen, picked, &t)
                     .group(group.clone())
                     .when(cursor, |s| s.bg(t.tree_hover))
                     .children(probe)
                     .pl(px(18.))
                     .pr_1()
-                    .child(group_icon(IconName::FolderSimple, lit, &t))
+                    .child(group_icon(IconName::FolderSimple, group.clone(), &t))
                     .child(name)
-                    .child(fold_caret(fopen, lit, &t))
+                    .child(fold_caret(fopen, group.clone(), &t))
                     .child(
                         plus_button(
                             &format!("folder-task:{}", f.id),
@@ -812,9 +933,6 @@ pub(crate) fn tasks_view(
                             this.new_chat_in(Some(project), Some(folder), cx);
                         })),
                     )
-                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                        hover_row(this, *over, &folder_hover, cx);
-                    }))
                     .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                         if !this.pick_row(&pick, e.modifiers(), cx) {
                             this.toggle_collapsed(&toggle_key, cx);
@@ -827,16 +945,12 @@ pub(crate) fn tasks_view(
                     }));
                 let folder = w.with_menu(folder, target, true, cx);
                 children = children.child(folder);
-                let folder_tasks: Vec<_> = unpinned
-                    .iter()
-                    .filter(|th| th.folder_id.as_ref() == Some(&f.id))
-                    .collect();
                 let fest_h =
                     f32::from(u16::try_from(folder_tasks.len().max(1)).unwrap_or(u16::MAX))
                         * patchwork_ui::roomy(TREE_ROW_H);
                 if let Some(inside_box) = disclosure_box(fphase, Some(fslot), fest_h, || {
                     let mut inside = div().py(px(1.));
-                    for th in &folder_tasks {
+                    for th in folder_tasks {
                         if open && fopen {
                             rows.push(Row::Chat(th.id.clone()));
                         }
@@ -847,7 +961,7 @@ pub(crate) fn tasks_view(
                     children = children.child(inside_box);
                 }
             }
-            for th in unpinned.iter().filter(|th| th.folder_id.is_none()) {
+            for th in unfoldered {
                 if open {
                     rows.push(Row::Chat(th.id.clone()));
                 }
@@ -882,11 +996,4 @@ pub(crate) fn tasks_view(
                 .child(tree),
         )
         .vertical_scrollbar(&w.tree_scroll)
-}
-
-fn hover_row(w: &mut Sidebar, over: bool, key: &str, cx: &mut Context<Sidebar>) {
-    if over || w.hovered_row.as_deref() == Some(key) {
-        w.hovered_row = over.then(|| key.to_string());
-        cx.notify();
-    }
 }
