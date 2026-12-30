@@ -55,6 +55,7 @@ impl TextArea {
     pub fn default_value(mut self, value: impl Into<SharedString>) -> Self {
         let value = value.into();
         self.content = value.to_string();
+        self.bump_content();
         self.place_caret_for_value();
         self
     }
@@ -100,13 +101,13 @@ impl TextArea {
         cx: &mut Context<Self>,
     ) {
         self.placeholder = placeholder.into();
-        cx.notify();
+        self.notify(cx);
     }
 
     /// Draws the text as dots, or as typed.
     pub fn set_masked(&mut self, masked: bool, _: &mut Window, cx: &mut Context<Self>) {
         self.masked = masked;
-        cx.notify();
+        self.notify(cx);
     }
 
     /// Gives the field the keyboard focus.

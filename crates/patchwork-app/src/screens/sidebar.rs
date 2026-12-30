@@ -137,10 +137,13 @@ impl Workspace {
             })
             .detach();
             let ws_for_composer = workspace.clone();
-            cx.observe(&composer, move |_, _, cx| {
-                ws_for_composer.update(cx, Workspace::queue_draft_save);
-                if Shown::sync(&seen, &ws_for_composer, cx) {
-                    cx.notify();
+            let mut draft_seen = composer.read(cx).draft_stamp(cx);
+            cx.observe(&composer, move |_, composer, cx| {
+                if composer.read(cx).sync_draft_stamp(&mut draft_seen, cx) {
+                    ws_for_composer.update(cx, Workspace::queue_draft_save);
+                    if Shown::sync(&seen, &ws_for_composer, cx) {
+                        cx.notify();
+                    }
                 }
             })
             .detach();

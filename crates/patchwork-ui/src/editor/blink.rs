@@ -67,7 +67,7 @@ impl TextArea {
                     if !window.is_window_active() {
                         this.blink.stop();
                     }
-                    cx.notify();
+                    this.notify(cx);
                 }));
         }
         let interval = policy(cx);
@@ -93,6 +93,8 @@ impl TextArea {
                     if this
                         .update(cx, |this, cx| {
                             this.blink.visible = !this.blink.visible;
+                            // Intentionally omit `this.notify(cx)`: pure caret-blink ticks must
+                            // not advance `state_rev` or wake parent observers like `Composer`.
                             cx.notify();
                         })
                         .is_err()
