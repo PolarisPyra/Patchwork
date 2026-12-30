@@ -1,14 +1,13 @@
 //! Commits: staging and writing one, and reading the log.
 
 use crate::platform::Error;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::git::model::{CommitDetail, CommitOptions, GitCommit, GitRef};
 
 use super::branches::branch_base;
+use super::compare::parse_raw_numstat;
 use super::run::{explained, git, git_branch, git_raw, git_succeeds, has_head};
-use super::changes::parse_numstat;
-use super::compare::name_status;
 
 /// Stages every change under `root`, untracked files included, for a commit of everything there.
 /// The rest of the repository stays as it is when `root` is one of its folders. Refused while a
@@ -154,28 +153,28 @@ pub fn commit(root: &str, message: &str, options: CommitOptions) -> Result<Strin
 ///
 /// Returns an error when `git show` fails, as for a hash the repository lacks.
 pub fn commit_detail(root: &str, hash: &str) -> Result<CommitDetail, Error> {
-    let said = git(root, &["show", "-s", "--format=%aE%x1f%b", hash, "--"])?;
-    let (email, body) = said.split_once('\x1f').unwrap_or_default();
-    let show = |what: &str| {
-        git(
-            root,
-            &[
-                "show",
-                "--format=",
-                "-z",
-                "-M",
-                "--diff-merges=first-parent",
-                what,
-                hash,
-                "--",
-            ],
-        )
-    };
-    let counts: HashMap<String, (u32, u32)> = parse_numstat(&show("--numstat")?)
-        .into_iter()
-        .map(|(path, added, deleted)| (path, (added, deleted)))
-        .collect();
-    let files = name_status(&show("--name-status")?, &counts);
+    let out = git(
+        root,
+        &[
+            "show",
+            "--no-show-signature",
+            "--format=%aE%x1f%b",
+            "-z",
+            "-M",
+            "--diff-merges=first-parent",
+            "--raw",
+            "--numstat",
+            hash,
+            "--",
+        ],
+    )?;
+    let (header, diff) = out.split_once('\0').unwrap_or((&out, ""));
+    let (email, body) = header.split_once('\x1f').unwrap_or_default();
+    let diff = diff
+        .strip_prefix("\r\n")
+        .or_else(|| diff.strip_prefix('\n'))
+        .unwrap_or(diff);
+    let files = parse_raw_numstat(diff);
     Ok(CommitDetail {
         body: body.trim().to_string(),
         email: email.to_string(),

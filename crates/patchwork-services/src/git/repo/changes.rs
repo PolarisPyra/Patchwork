@@ -13,7 +13,7 @@ use super::run::{git, git_failed, git_output, git_raw, git_succeeds, has_head, i
 
 /// Parses `git diff --numstat -z` into (path, additions, deletions). Renames
 /// carry an extra NUL-separated origin path before the new path.
-pub(super) fn parse_numstat(out: &str) -> Vec<(String, u32, u32)> {
+fn parse_numstat(out: &str) -> Vec<(String, u32, u32)> {
     let mut entries = Vec::new();
     let mut tokens = out.split('\0');
     while let Some(token) = tokens.next() {
@@ -273,6 +273,67 @@ pub fn git_changes(root: &str) -> Result<Vec<FileChange>, Error> {
         forget_counts(Path::new(root), &untracked);
     }
     changes.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(changes)
+}
+
+/// Untracked files under `root`, named from it, with their line counts.
+///
+/// # Errors
+///
+/// Returns an error when `git ls-files` or remote line counting fails.
+pub(super) fn untracked_changes(root: &str) -> Result<Vec<FileChange>, Error> {
+    let out = git(
+        root,
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".",
+        ],
+    )?;
+    let mut paths: Vec<&str> = out
+        .split('\0')
+        .filter(|path| !path.is_empty() && !path.ends_with('/'))
+        .collect();
+    if paths.is_empty() {
+        if crate::platform::ssh::split(root).is_none() {
+            forget_counts(Path::new(root), &HashSet::new());
+        }
+        return Ok(Vec::new());
+    }
+    paths.sort_unstable();
+    let remote_counts = match crate::platform::ssh::split(root) {
+        Some(at) => {
+            let owned: Vec<String> = paths.iter().map(|&p| p.to_string()).collect();
+            Some(crate::platform::ssh::fs::line_counts(
+                at.host, at.path, &owned,
+            )?)
+        }
+        None => None,
+    };
+    let mut changes = Vec::with_capacity(paths.len());
+    let mut untracked = HashSet::new();
+    for path in paths {
+        let additions = if let Some(counts) = &remote_counts {
+            counts.get(path).copied().unwrap_or(0)
+        } else {
+            let file = Path::new(root).join(path);
+            let count = line_count(&file);
+            untracked.insert(file);
+            count
+        };
+        changes.push(FileChange {
+            path: path.to_string(),
+            status: "untracked".into(),
+            additions,
+            ..FileChange::default()
+        });
+    }
+    if remote_counts.is_none() {
+        forget_counts(Path::new(root), &untracked);
+    }
     Ok(changes)
 }
 
