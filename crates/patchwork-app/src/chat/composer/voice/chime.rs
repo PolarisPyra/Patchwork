@@ -6,7 +6,9 @@
 
 use std::f32::consts::TAU;
 use std::num::{NonZeroU16, NonZeroU32};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use patchwork_client::local::core::settings::VoiceSettings;
 use rodio::{Player, buffer::SamplesBuffer};
@@ -173,6 +175,21 @@ impl Chime {
             });
         if let Err(error) = spawned {
             log::debug!("couldn't play the call sound: {error}");
+        }
+    }
+
+    /// Plays the sound and waits up to `guard` (stopping early when `stop` is set) so speech
+    /// recognition does not open while the loud chime attack is still ringing.
+    pub(crate) fn play_and_wait(
+        self,
+        settings: &VoiceSettings,
+        stop: &AtomicBool,
+        guard: Duration,
+    ) {
+        self.play(settings);
+        let until = Instant::now() + guard;
+        while Instant::now() < until && !stop.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(20));
         }
     }
 }

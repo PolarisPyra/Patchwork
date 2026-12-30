@@ -30,8 +30,20 @@ const SILENCE: f32 = 3.;
 const SILENT_FRAMES: u32 = 60;
 /// How loud the user has to be, from 0 to 1, to count as talking over the agent.
 const DUCK_AT: f32 = 0.35;
-/// How loud the agent's echo can be at the microphone, against its own playback level.
-const ECHO: f32 = 0.6;
+/// How loud the agent's echo can be at the microphone, against its recent peak playback level.
+const ECHO: f32 = 0.85;
+/// How many 50ms playback frames (300ms) of speaker output to peak-hold for acoustic echo delay.
+const ECHO_WINDOW_FRAMES: usize = 6;
+/// How much recent microphone PCM (1 second at 48kHz) to retain during playback for barge-in.
+const BARGE_IN_PREROLL_SAMPLES: usize = RATE as usize;
+/// Maximum retained utterance length (60 seconds at 16kHz) for retry decoding on ASR failure.
+const MAX_RETRY_SAMPLES_16K: usize = 60 * 16_000;
+/// Minimum retained 16kHz samples (0.25s) worth retrying when ASR returns empty.
+const MIN_RETRY_SAMPLES_16K: usize = 4_000;
+/// How long to wait after triggering the call start chime before opening ASR.
+const START_CHIME_GUARD: Duration = Duration::from_millis(380);
+/// Brief pause between microphone reopen attempts while a Bluetooth route settles.
+const MIC_RETRY_WAIT: Duration = Duration::from_millis(250);
 /// The share of its volume the agent keeps while the user talks over it.
 const DUCKED: f32 = 0.25;
 /// How long the agent stays quiet after the user last talked over it.
@@ -105,6 +117,8 @@ pub(crate) enum Event {
     CutShort,
     /// Whether the microphone has given nothing but silence for a while, as when it is unplugged.
     Silent(bool),
+    /// A non-fatal notice to surface during an active voice session (e.g., mic fallback).
+    Notice(String),
     Error(String),
 }
 
@@ -249,7 +263,7 @@ impl Audio {
                     Job::Read(text) => worker.run(&mut rx, Some(&text)),
                     Job::Typed => Speaker::load(&worker).and_then(|voice| {
                         worker.tx.send(Event::Status(Phase::Waiting))?;
-                        worker.read_reply(&voice, &mut rx, false)
+                        worker.read_reply(&voice, &mut rx, None).map(|_| ())
                     }),
                     Job::Conversation => worker.run(&mut rx, None),
                     Job::Test => worker.transcribe(None),
@@ -621,6 +635,15 @@ pub(crate) fn prefetch_inputs() {
     }
 }
 
+/// Returns the most recently cached microphone names without starting a background lookup.
+pub(crate) fn inputs_snapshot() -> Vec<String> {
+    INPUTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .1
+        .clone()
+}
+
 pub(crate) fn devices() -> (Vec<String>, Vec<String>) {
     use rodio::cpal::traits::HostTrait as _;
     let tidy = |mut names: Vec<String>| {
@@ -632,7 +655,14 @@ pub(crate) fn devices() -> (Vec<String>, Vec<String>) {
         .output_devices()
         .map(|devices| devices.filter_map(|d| device_name(&d)).collect())
         .unwrap_or_default();
-    (microphone_names(), tidy(outputs))
+    let inputs = microphone_names();
+    let mut cached = INPUTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cached.0 = Some(Instant::now());
+    cached.1.clone_from(&inputs);
+    drop(cached);
+    (inputs, tidy(outputs))
 }
 
 /// Clause break used only for the very first spoken chunk so playback starts quickly.
@@ -1182,6 +1212,115 @@ fn decode_offline(recognizer: &OfflineRecognizer, samples: &[f32], sample_rate: 
         .unwrap_or_default()
 }
 
+/// Retries decoding retained 16kHz mono PCM on a fresh online recognizer stream.
+fn retry_online_decode(recognizer: &OnlineRecognizer, pcm_16k: &[f32]) -> Option<String> {
+    if pcm_16k.len() < MIN_RETRY_SAMPLES_16K {
+        return None;
+    }
+    let stream = recognizer.create_stream();
+    stream.accept_waveform(16_000, pcm_16k);
+    // Append 0.4s of trailing silence so tail frames flush through the streaming decoder.
+    let tail = vec![0.0_f32; 6_400];
+    stream.accept_waveform(16_000, &tail);
+    while recognizer.is_ready(&stream) {
+        recognizer.decode(&stream);
+    }
+    recognizer
+        .get_result(&stream)
+        .map(|result| tidy_streaming_text(&result.text))
+        .filter(|text| !text.is_empty())
+}
+
+/// A persistent 48kHz mono microphone stream kept open across live-call turns so Bluetooth
+/// headsets do not renegotiate HFP/A2DP on every turn transition.
+struct LiveMic {
+    source: UniformSourceIterator<Microphone>,
+}
+
+impl LiveMic {
+    fn from_microphone(mic: Microphone) -> Result<Self> {
+        let rate = NonZeroU32::new(RATE).context("Invalid sample rate")?;
+        Ok(Self {
+            source: UniformSourceIterator::new(mic, NonZeroU16::MIN, rate),
+        })
+    }
+
+    /// Reopens the configured microphone after a mid-call disconnect, falling back to the system
+    /// default input with a non-fatal notice when the saved device is no longer connected.
+    fn recover(&mut self, worker: &Worker) -> Result<()> {
+        let configured = worker.mic.name();
+        for attempt in 0..2 {
+            if worker.stop.load(Ordering::Relaxed) {
+                anyhow::bail!("Voice session stopped");
+            }
+            if attempt > 0 {
+                thread::sleep(MIC_RETRY_WAIT);
+            }
+            if let Ok(mic) = open_microphone(configured.as_deref()) {
+                *self = Self::from_microphone(mic)?;
+                return Ok(());
+            }
+        }
+        if configured.is_some()
+            && let Ok(mic) = open_microphone(None)
+        {
+            log::warn!("configured microphone disconnected; falling back to system default");
+            *self = Self::from_microphone(mic)?;
+            let _ = worker.tx.send(Event::Notice(
+                "Microphone disconnected. Switched to the system default.".into(),
+            ));
+            return Ok(());
+        }
+        anyhow::bail!("Your microphone was disconnected.")
+    }
+}
+
+/// Borrows a persistent `LiveMic` for one listening pass, optionally replaying buffered barge-in
+/// audio before reading live samples and recovering automatically on mid-turn disconnects.
+struct RecoveringMic<'a> {
+    mic: &'a mut LiveMic,
+    worker: &'a Worker,
+    preroll: VecDeque<f32>,
+}
+
+impl Iterator for RecoveringMic<'_> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if let Some(sample) = self.preroll.pop_front() {
+            return Some(sample);
+        }
+        if let Some(sample) = self.mic.source.next() {
+            return Some(sample);
+        }
+        if self.worker.stop.load(Ordering::Relaxed)
+            || self.worker.mic.changed.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        self.mic.recover(self.worker).ok()?;
+        self.mic.source.next()
+    }
+}
+
+impl rodio::Source for RecoveringMic<'_> {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> NonZeroU16 {
+        NonZeroU16::MIN
+    }
+
+    fn sample_rate(&self) -> NonZeroU32 {
+        NonZeroU32::new(RATE).unwrap_or(NonZeroU32::MIN)
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
 enum OfflineDecode {
     Segment(Vec<f32>),
     Reset,
@@ -1198,23 +1337,33 @@ impl Worker {
             let voice = Speaker::load(self)?;
             let text = prose(reply);
             ensure!(!text.trim().is_empty(), "This reply has no spoken text");
-            return self.speak(&voice, std::iter::once(SpokenChunk::reply(text)), false);
+            return self
+                .speak(&voice, std::iter::once(SpokenChunk::reply(text)), None)
+                .map(|_| ());
         }
-        drop(self.microphone()?);
+        let mut mic = self.open_live_mic()?;
         let voice = Speaker::load(self)?;
         let recognizer = super::models::recognizer(self.settings.pause_ms, &self.tx)?;
+        if self.stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        super::chime::Chime::Start.play_and_wait(&self.settings, &self.stop, START_CHIME_GUARD);
+        let mut preroll = Vec::new();
         while !self.stop.load(Ordering::Relaxed) {
             self.skip.store(false, Ordering::Relaxed);
-            match self.listen(&recognizer, self.microphone()?)? {
+            match self.listen(&recognizer, &mut mic, std::mem::take(&mut preroll))? {
                 Heard::Said(text) => {
                     self.tx.send(Event::Status(Phase::Waiting))?;
                     self.tx.send(Event::Transcript(text))?;
                 }
                 Heard::Typed => {}
-                Heard::Reopen => continue,
+                Heard::Reopen => {
+                    mic = self.open_live_mic()?;
+                    continue;
+                }
                 Heard::Stopped => break,
             }
-            self.read_reply(&voice, replies, true)?;
+            preroll = self.read_reply(&voice, replies, Some(&mut mic))?;
             if self.stop.load(Ordering::Relaxed) || !self.settings.hands_free {
                 break;
             }
@@ -1231,8 +1380,9 @@ impl Worker {
         if let Some(language) = language.filter(|language| *language != "en") {
             let whisper = super::models::whisper(language, &self.tx)?;
             let vad = super::models::silero_vad(self.settings.pause_ms, &self.tx)?;
+            let mut mic = self.open_live_mic()?;
             loop {
-                match self.listen_offline(&vad, &whisper, self.microphone()?)? {
+                match self.listen_offline(&vad, &whisper, &mut mic)? {
                     Heard::Said(text) => {
                         if text.is_empty() {
                             continue;
@@ -1240,14 +1390,18 @@ impl Worker {
                         self.tx.send(Event::Transcript(text))?;
                         return Ok(());
                     }
-                    Heard::Reopen | Heard::Typed => {}
+                    Heard::Reopen => {
+                        mic = self.open_live_mic()?;
+                    }
+                    Heard::Typed => {}
                     Heard::Stopped => return Ok(()),
                 }
             }
         }
         let recognizer = super::models::recognizer(self.settings.pause_ms, &self.tx)?;
+        let mut mic = self.open_live_mic()?;
         loop {
-            match self.listen(&recognizer, self.microphone()?)? {
+            match self.listen(&recognizer, &mut mic, Vec::new())? {
                 Heard::Said(streaming) => {
                     if streaming.is_empty() {
                         continue;
@@ -1255,49 +1409,102 @@ impl Worker {
                     self.tx.send(Event::Transcript(streaming))?;
                     return Ok(());
                 }
-                Heard::Reopen | Heard::Typed => {}
+                Heard::Reopen => {
+                    mic = self.open_live_mic()?;
+                }
+                Heard::Typed => {}
                 Heard::Stopped => return Ok(()),
             }
         }
     }
 
-    fn microphone(&self) -> Result<Microphone> {
-        open_microphone(self.mic.name().as_deref())
+    /// Opens the configured microphone as a persistent `LiveMic`, briefly retrying and falling
+    /// back to the system default input with a non-fatal notice if the saved device is missing.
+    fn open_live_mic(&self) -> Result<LiveMic> {
+        let configured = self.mic.name();
+        match open_microphone(configured.as_deref()) {
+            Ok(mic) => LiveMic::from_microphone(mic),
+            Err(first_err) if configured.is_some() => {
+                if !self.stop.load(Ordering::Relaxed) {
+                    thread::sleep(MIC_RETRY_WAIT);
+                }
+                if let Ok(mic) = open_microphone(configured.as_deref()) {
+                    return LiveMic::from_microphone(mic);
+                }
+                if let Ok(mic) = open_microphone(None) {
+                    log::warn!(
+                        "saved microphone unavailable ({first_err:#}); using system default"
+                    );
+                    let _ = self.tx.send(Event::Notice(
+                        "Picked microphone isn't connected. Switched to the system default.".into(),
+                    ));
+                    return LiveMic::from_microphone(mic);
+                }
+                Err(first_err)
+            }
+            Err(err) => Err(err),
+        }
     }
 
-    /// Speaks the reply arriving on `replies`, until it ends.
+    /// Speaks the reply arriving on `replies`, until it ends, returning any buffered barge-in PCM.
     ///
-    /// `monitor` listens on the microphone meanwhile, so the agent's voice drops while the user
-    /// talks over it.
+    /// When `mic` is present, it is monitored so the agent's voice drops while the user talks
+    /// over it and the opening words spoken during barge-in are replayed into ASR.
     fn read_reply(
         &self,
         voice: &Speaker,
         replies: &mut Receiver<Option<SpokenChunk>>,
-        monitor: bool,
-    ) -> Result<()> {
+        mic: Option<&mut LiveMic>,
+    ) -> Result<Vec<f32>> {
         let mut chunks = std::iter::from_fn(move || replies.recv().ok().flatten()).peekable();
         if chunks.peek().is_some() {
             self.tx.send(Event::Status(Phase::Synthesizing))?;
-            self.speak(voice, chunks, monitor)?;
+            return self.speak(voice, chunks, mic);
         }
-        Ok(())
+        Ok(Vec::new())
     }
 
-    /// Keeps `heard` at the microphone's loudness, from 0 to 1, until `done` is set.
-    fn monitor(&self, mic: Microphone, heard: &AtomicU32, done: &AtomicBool) {
-        let Some(rate) = NonZeroU32::new(RATE) else {
-            return;
-        };
-        let mut mic = UniformSourceIterator::new(mic, NonZeroU16::MIN, rate);
+    /// Keeps `heard` at the microphone's loudness, from 0 to 1, until `done` is set, while
+    /// retaining the last second of PCM so barge-in can replay the user's opening words into ASR.
+    fn monitor(
+        &self,
+        mic: &mut LiveMic,
+        heard: &AtomicU32,
+        done: &AtomicBool,
+        barge_in: &AtomicBool,
+    ) -> Vec<f32> {
         let mut samples = vec![0.; RATE as usize / 20];
+        let mut ring = VecDeque::<f32>::with_capacity(BARGE_IN_PREROLL_SAMPLES);
         while !done.load(Ordering::Relaxed) && !self.stop.load(Ordering::Relaxed) {
             for sample in &mut samples {
-                let Some(next) = mic.next() else {
-                    return;
+                let next = if let Some(sample) = mic.source.next() {
+                    sample
+                } else {
+                    if self.stop.load(Ordering::Relaxed) || mic.recover(self).is_err() {
+                        return Vec::new();
+                    }
+                    let Some(sample) = mic.source.next() else {
+                        return Vec::new();
+                    };
+                    sample
                 };
                 *sample = next;
             }
             heard.store(level(&samples).to_bits(), Ordering::Relaxed);
+            if !self.muted.load(Ordering::Relaxed) {
+                if ring.len() + samples.len() > BARGE_IN_PREROLL_SAMPLES {
+                    let drop_count = ring.len() + samples.len() - BARGE_IN_PREROLL_SAMPLES;
+                    ring.drain(..drop_count);
+                }
+                ring.extend(samples.iter().copied());
+            } else if !ring.is_empty() {
+                ring.clear();
+            }
+        }
+        if barge_in.load(Ordering::Relaxed) {
+            ring.into_iter().collect()
+        } else {
+            Vec::new()
         }
     }
 
@@ -1310,7 +1517,7 @@ impl Worker {
         &self,
         vad: &VoiceActivityDetector,
         whisper: &OfflineRecognizer,
-        mic: Microphone,
+        live_mic: &mut LiveMic,
     ) -> Result<Heard> {
         const VAD_RATE: u32 = super::models::VAD_RATE;
         const WINDOW: usize = super::models::VAD_WINDOW_SAMPLES;
@@ -1323,11 +1530,11 @@ impl Worker {
         self.mic.changed.store(false, Ordering::Relaxed);
         vad.reset();
 
-        let mic = UniformSourceIterator::new(
-            mic,
-            NonZeroU16::MIN,
-            NonZeroU32::new(RATE).context("Invalid sample rate")?,
-        );
+        let mic = RecoveringMic {
+            mic: live_mic,
+            worker: self,
+            preroll: VecDeque::new(),
+        };
         let mut gain = mic
             .high_pass(80)
             .automatic_gain_control(AutomaticGainControlSettings {
@@ -1363,10 +1570,18 @@ impl Worker {
             let (seg_tx, seg_rx) = mpsc::channel::<OfflineDecode>();
             scope.spawn(move || {
                 let mut parts = Vec::<String>::new();
+                let mut retained = Vec::<f32>::new();
                 while let Ok(cmd) = seg_rx.recv() {
                     match cmd {
                         OfflineDecode::Segment(pcm) => {
-                            let text = decode_offline(whisper, &pcm, VAD_RATE.cast_signed());
+                            if retained.len() < MAX_RETRY_SAMPLES_16K {
+                                let take = pcm.len().min(MAX_RETRY_SAMPLES_16K - retained.len());
+                                retained.extend_from_slice(&pcm[..take]);
+                            }
+                            let mut text = decode_offline(whisper, &pcm, VAD_RATE.cast_signed());
+                            if text.is_empty() && pcm.len() >= MIN_RETRY_SAMPLES_16K {
+                                text = decode_offline(whisper, &pcm, VAD_RATE.cast_signed());
+                            }
                             if !text.is_empty() {
                                 parts.push(text);
                                 let _ = self.tx.send(Event::Caption(parts.join(" ")));
@@ -1374,10 +1589,15 @@ impl Worker {
                         }
                         OfflineDecode::Reset => {
                             parts.clear();
+                            retained.clear();
                             let _ = self.tx.send(Event::Caption(String::new()));
                         }
                         OfflineDecode::Finish(reply) => {
-                            let joined = std::mem::take(&mut parts).join(" ");
+                            let mut joined = std::mem::take(&mut parts).join(" ");
+                            if joined.is_empty() && retained.len() >= MIN_RETRY_SAMPLES_16K {
+                                joined = decode_offline(whisper, &retained, VAD_RATE.cast_signed());
+                            }
+                            retained.clear();
                             let _ = reply.send(joined);
                         }
                     }
@@ -1420,9 +1640,14 @@ impl Worker {
                     return Ok(Heard::Typed);
                 }
                 let mut loudest = 0_f32;
-                for block in samples.chunks_exact_mut(input.len()) {
+                let mut stream_ended = false;
+                'read: for block in samples.chunks_exact_mut(input.len()) {
                     for sample in &mut input {
-                        *sample = mic.next().context("Your microphone was disconnected.")? * 32768.;
+                        let Some(next) = mic.next() else {
+                            stream_ended = true;
+                            break 'read;
+                        };
+                        *sample = next * 32768.;
                         loudest = loudest.max(sample.abs());
                     }
                     if self.settings.noise_suppression {
@@ -1434,6 +1659,20 @@ impl Worker {
                 if self.mic.changed.swap(false, Ordering::Relaxed) {
                     self.publish_level(0.);
                     return Ok(Heard::Reopen);
+                }
+                if stream_ended {
+                    if self.stop.load(Ordering::Relaxed) {
+                        self.publish_level(0.);
+                        return Ok(Heard::Stopped);
+                    }
+                    if has_segments || !vad_pending.is_empty() {
+                        let heard = flush_and_collect(&mut vad_pending, true, &seg_tx)?;
+                        if !heard.is_empty() {
+                            self.publish_level(0.);
+                            return Ok(Heard::Said(heard));
+                        }
+                    }
+                    anyhow::bail!("Your microphone was disconnected.");
                 }
                 // Letting go of the microphone flushes and sends everything captured so far.
                 let holding = self.holding.load(Ordering::Relaxed);
@@ -1574,16 +1813,21 @@ impl Worker {
     }
 
     /// Listens until something is said, then returns its words.
-    fn listen(&self, recognizer: &OnlineRecognizer, mic: Microphone) -> Result<Heard> {
+    fn listen(
+        &self,
+        recognizer: &OnlineRecognizer,
+        live_mic: &mut LiveMic,
+        preroll: Vec<f32>,
+    ) -> Result<Heard> {
         if self.typed.swap(false, Ordering::Relaxed) {
             return Ok(Heard::Typed);
         }
         self.mic.changed.store(false, Ordering::Relaxed);
-        let mic = UniformSourceIterator::new(
-            mic,
-            NonZeroU16::MIN,
-            NonZeroU32::new(RATE).context("Invalid sample rate")?,
-        );
+        let mic = RecoveringMic {
+            mic: live_mic,
+            worker: self,
+            preroll: preroll.into(),
+        };
         let mut gain = mic
             .high_pass(80)
             .automatic_gain_control(AutomaticGainControlSettings {
@@ -1598,6 +1842,8 @@ impl Worker {
         let mut denoiser = nnnoiseless::DenoiseState::new();
         let mut input = [0.; nnnoiseless::DenoiseState::FRAME_SIZE];
         let mut samples = [0.; nnnoiseless::DenoiseState::FRAME_SIZE * 5];
+        let mut captured_16k = Vec::<f32>::new();
+        let mut speech_seen = false;
         let mut was_muted = self.muted.load(Ordering::Relaxed);
         self.tx.send(Event::Status(if was_muted {
             Phase::Muted
@@ -1614,9 +1860,14 @@ impl Worker {
                 return Ok(Heard::Typed);
             }
             let mut loudest = 0_f32;
-            for block in samples.chunks_exact_mut(input.len()) {
+            let mut stream_ended = false;
+            'read: for block in samples.chunks_exact_mut(input.len()) {
                 for sample in &mut input {
-                    *sample = mic.next().context("Your microphone was disconnected.")? * 32768.;
+                    let Some(next) = mic.next() else {
+                        stream_ended = true;
+                        break 'read;
+                    };
+                    *sample = next * 32768.;
                     loudest = loudest.max(sample.abs());
                 }
                 if self.settings.noise_suppression {
@@ -1629,6 +1880,22 @@ impl Worker {
                 self.publish_level(0.);
                 return Ok(Heard::Reopen);
             }
+            if stream_ended {
+                if self.stop.load(Ordering::Relaxed) {
+                    self.publish_level(0.);
+                    return Ok(Heard::Stopped);
+                }
+                let recovered = if previous.is_empty() {
+                    retry_online_decode(recognizer, &captured_16k)
+                } else {
+                    Some(std::mem::take(&mut previous))
+                };
+                if let Some(text) = recovered {
+                    self.publish_level(0.);
+                    return Ok(Heard::Said(text));
+                }
+                anyhow::bail!("Your microphone was disconnected.");
+            }
             // Letting go of the microphone sends what was said, without waiting for a pause.
             let holding = self.holding.load(Ordering::Relaxed);
             if was_holding && !holding {
@@ -1639,11 +1906,14 @@ impl Worker {
                     .get_result(&stream)
                     .map(|result| tidy_streaming_text(&result.text))
                     .filter(|text| !text.is_empty())
-                    .unwrap_or_else(|| std::mem::take(&mut previous));
-                if !heard.is_empty() {
+                    .or_else(|| (!previous.is_empty()).then(|| std::mem::take(&mut previous)))
+                    .or_else(|| retry_online_decode(recognizer, &captured_16k));
+                if let Some(heard) = heard {
                     self.publish_level(0.);
                     return Ok(Heard::Said(heard));
                 }
+                captured_16k.clear();
+                speech_seen = false;
             }
             was_holding = holding;
             let is_muted = self.muted.load(Ordering::Relaxed);
@@ -1651,6 +1921,8 @@ impl Worker {
                 if !was_muted {
                     was_muted = true;
                     previous.clear();
+                    captured_16k.clear();
+                    speech_seen = false;
                     stream = recognizer.create_stream();
                     self.publish_level(0.);
                     self.tx.send(Event::Status(Phase::Muted))?;
@@ -1661,6 +1933,8 @@ impl Worker {
                 was_muted = false;
                 quiet = 0;
                 previous.clear();
+                captured_16k.clear();
+                speech_seen = false;
                 stream = recognizer.create_stream();
                 self.tx.send(Event::Status(Phase::Listening))?;
             }
@@ -1685,33 +1959,81 @@ impl Worker {
             let rms = level(&samples);
             self.publish_level(rms);
             self.tx.send(Event::Level(rms))?;
+            if rms > 0.03 {
+                speech_seen = true;
+            }
+            if speech_seen && captured_16k.len() < MAX_RETRY_SAMPLES_16K {
+                for chunk in samples.as_chunks::<3>().0 {
+                    if captured_16k.len() >= MAX_RETRY_SAMPLES_16K {
+                        break;
+                    }
+                    captured_16k.push((chunk[0] + chunk[1] + chunk[2]) / 3.0);
+                }
+            }
             stream.accept_waveform(RATE as i32, &samples);
             if !recognizer.is_ready(&stream) {
-                if self.skip.swap(false, Ordering::Relaxed) && !previous.is_empty() {
-                    self.publish_level(0.);
-                    return Ok(Heard::Said(previous));
+                if self.skip.swap(false, Ordering::Relaxed) {
+                    let recovered = if previous.is_empty() {
+                        retry_online_decode(recognizer, &captured_16k)
+                    } else {
+                        Some(std::mem::take(&mut previous))
+                    };
+                    if let Some(text) = recovered {
+                        self.publish_level(0.);
+                        return Ok(Heard::Said(text));
+                    }
                 }
                 continue;
             }
             while recognizer.is_ready(&stream) {
                 recognizer.decode(&stream);
             }
-            let result = recognizer
-                .get_result(&stream)
-                .context("Speech recognition failed")?;
-            let text = tidy_streaming_text(&result.text);
-            if self.skip.swap(false, Ordering::Relaxed) && !text.is_empty() {
-                self.publish_level(0.);
-                return Ok(Heard::Said(text));
+            let text = if let Some(result) = recognizer.get_result(&stream) {
+                tidy_streaming_text(&result.text)
+            } else {
+                let recovered = retry_online_decode(recognizer, &captured_16k)
+                    .or_else(|| (!previous.is_empty()).then(|| std::mem::take(&mut previous)));
+                stream = recognizer.create_stream();
+                captured_16k.clear();
+                speech_seen = false;
+                if let Some(text) = recovered {
+                    self.publish_level(0.);
+                    return Ok(Heard::Said(text));
+                }
+                let _ = self.tx.send(Event::Notice(
+                    "Couldn't recognize that utterance. Try again.".into(),
+                ));
+                continue;
+            };
+            if self.skip.swap(false, Ordering::Relaxed) {
+                let recovered = if text.is_empty() {
+                    retry_online_decode(recognizer, &captured_16k)
+                } else {
+                    Some(text)
+                };
+                if let Some(text) = recovered {
+                    self.publish_level(0.);
+                    return Ok(Heard::Said(text));
+                }
+                continue;
             }
             if !holding && recognizer.is_endpoint(&stream) {
-                if text.is_empty() {
-                    stream = recognizer.create_stream();
-                    previous.clear();
-                    continue;
+                let finalized = if !text.is_empty() {
+                    Some(text)
+                } else if speech_seen {
+                    retry_online_decode(recognizer, &captured_16k)
+                } else {
+                    None
+                };
+                if let Some(finalized) = finalized {
+                    self.publish_level(0.);
+                    return Ok(Heard::Said(finalized));
                 }
-                self.publish_level(0.);
-                return Ok(Heard::Said(text));
+                stream = recognizer.create_stream();
+                previous.clear();
+                captured_16k.clear();
+                speech_seen = false;
+                continue;
             }
             if text != previous {
                 self.tx.send(Event::Caption(text.clone()))?;
@@ -1726,8 +2048,8 @@ impl Worker {
         &self,
         voice: &Speaker,
         chunks: impl Iterator<Item = SpokenChunk> + Send,
-        monitor: bool,
-    ) -> Result<()> {
+        mic: Option<&mut LiveMic>,
+    ) -> Result<Vec<f32>> {
         let mut output = speakers(self.settings.speakers.as_deref())?;
         output.log_on_drop(false);
         let output_rate = output.config().sample_rate();
@@ -1736,14 +2058,14 @@ impl Worker {
         player.set_volume(f32::from(self.settings.volume) / 100.);
         let heard = AtomicU32::new(0.0_f32.to_bits());
         let done = AtomicBool::new(false);
+        let barge_in = AtomicBool::new(false);
         let profile = CadenceProfile::for_cadence(self.settings.cadence);
         let user_speed = f32::from(self.settings.speed) / 100.;
         // Without a microphone to follow, the agent simply speaks at full volume.
-        let mic = monitor.then(|| self.microphone().ok()).flatten();
-        thread::scope(|scope| -> Result<()> {
+        thread::scope(|scope| -> Result<Vec<f32>> {
             let listening = mic.map(|mic| {
-                let (heard, done) = (&heard, &done);
-                scope.spawn(move || self.monitor(mic, heard, done))
+                let (heard, done, barge_in) = (&heard, &done, &barge_in);
+                scope.spawn(move || self.monitor(mic, heard, done, barge_in))
             });
             let (ready, playback) = mpsc::sync_channel(0);
             let synthesis = thread::Builder::new()
@@ -1801,26 +2123,35 @@ impl Worker {
                     }
                     Ok(())
                 })?;
-            let outcome = self.play_queue(&player, playback, listening.is_some().then_some(&heard));
+            let outcome = self.play_queue(
+                &player,
+                playback,
+                listening.is_some().then_some((&heard, &barge_in)),
+            );
             done.store(true, Ordering::Relaxed);
+            let preroll = listening
+                .and_then(|handle| handle.join().ok())
+                .unwrap_or_default();
             outcome?;
             synthesis
                 .join()
-                .map_err(|_panic| anyhow::anyhow!("Speech synthesis stopped unexpectedly"))?
+                .map_err(|_panic| anyhow::anyhow!("Speech synthesis stopped unexpectedly"))??;
+            Ok(preroll)
         })
     }
 
     /// Plays each phrase as it is ready, until the reply ends or is cut short.
     ///
-    /// With `heard`, the user's loudness, the agent's voice drops while the user talks over it,
+    /// With `barge`, the user's loudness, the agent's voice drops while the user talks over it,
     /// and stops for them once they keep talking.
     fn play_queue(
         &self,
         player: &Player,
         playback: Receiver<Speech>,
-        heard: Option<&AtomicU32>,
+        barge: Option<(&AtomicU32, &AtomicBool)>,
     ) -> Result<()> {
         let mut cues = VecDeque::<Cue>::with_capacity(2);
+        let mut recent_speaker = VecDeque::<f32>::with_capacity(ECHO_WINDOW_FRAMES);
         let mut started = Instant::now();
         let mut finished = false;
         let full = f32::from(self.settings.volume) / 100.;
@@ -1861,17 +2192,23 @@ impl Worker {
                 let position = player.get_pos();
                 let index = position.as_millis() / FRAME.as_millis();
                 let rms = cue.levels.get(index as usize).copied().unwrap_or_default();
-                if let Some(heard) = heard {
+                if recent_speaker.len() == ECHO_WINDOW_FRAMES {
+                    recent_speaker.pop_front();
+                }
+                recent_speaker.push_back(rms * volume);
+                if let Some((heard, barge_in)) = barge {
                     let mine = f32::from_bits(heard.load(Ordering::Relaxed));
-                    // The agent's own voice reaches the microphone too, so the user has to be
-                    // louder than its echo would be.
-                    let talking = !self.muted.load(Ordering::Relaxed)
-                        && mine > DUCK_AT.max(rms * volume * ECHO);
+                    // Peak-hold the last 300ms of playback output so acoustic and buffer delay
+                    // do not cause self-interruptions during brief inter-syllable dips.
+                    let echo_ref = recent_speaker.iter().copied().fold(0.0_f32, f32::max);
+                    let talking =
+                        !self.muted.load(Ordering::Relaxed) && mine > DUCK_AT.max(echo_ref * ECHO);
                     let now = Instant::now();
                     if talking {
                         talked = Some(now);
                         let since = *talking_since.get_or_insert(now);
                         if now - since >= TALK_OVER {
+                            barge_in.store(true, Ordering::Relaxed);
                             self.skip.store(true, Ordering::Relaxed);
                         }
                     } else {

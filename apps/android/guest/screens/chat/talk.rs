@@ -161,9 +161,40 @@ pub(super) fn end(state: &mut State, cx: &mut App) {
     hang_up(state, "end", cx);
 }
 
+/// Preserves any partial or held speech from a listening turn into the composer draft so
+/// recognition errors or interruptions never discard what the user already said.
+fn preserve_heard_in_draft(state: &mut State, cx: &mut Cx<'_>) -> bool {
+    let caption = match &mut state.talk {
+        Some(Talk::Listening { caption }) => std::mem::take(caption),
+        _ => String::new(),
+    };
+    let held = std::mem::take(&mut state.live.heard);
+    let recovered = if caption.trim().is_empty() {
+        held
+    } else {
+        caption
+    };
+    if recovered.trim().is_empty() {
+        return false;
+    }
+    let next = super::joined(&state.draft, &recovered);
+    if next != state.draft {
+        state.draft = next;
+        state.seq += 1;
+        super::share_draft(state, cx);
+    }
+    true
+}
+
 /// Pauses active voice I/O without dropping the call or showing a TTS error, e.g. when another app
 /// takes audio focus, a headset disconnects, or the activity pauses.
-pub(super) fn interrupt(state: &mut State, cx: &mut App) {
+pub(super) fn interrupt(state: &mut State, cx: &mut Cx<'_>) {
+    if state.talk.is_none() {
+        return;
+    }
+    if matches!(state.talk, Some(Talk::Listening { .. })) {
+        preserve_heard_in_draft(state, cx);
+    }
     let Some(was) = state.talk.as_ref() else {
         return;
     };
@@ -320,13 +351,23 @@ pub(super) fn ended(shell: &mut Shell, notice: Option<&'static str>, fatal: bool
     if notice.is_none() {
         let live = &shell.screens.chat.live;
         if live.hold && !live.talking {
-            // Let go with nothing more heard: send what the hold heard before.
-            heard(shell, "", cx);
+            // Let go with nothing more heard: send what the hold heard before, including any
+            // unfinalized partial caption when `live.heard` is still empty.
+            let partial = if live.heard.trim().is_empty() {
+                match &shell.screens.chat.talk {
+                    Some(Talk::Listening { caption }) => caption.clone(),
+                    _ => String::new(),
+                }
+            } else {
+                String::new()
+            };
+            heard(shell, &partial, cx);
         } else {
             listen(&mut shell.screens.chat);
         }
         return;
     }
+    preserve_heard_in_draft(&mut shell.screens.chat, cx);
     if fatal {
         hang_up(&mut shell.screens.chat, "lost", cx);
     } else {
