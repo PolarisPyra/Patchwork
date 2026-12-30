@@ -20,8 +20,8 @@ pub(crate) fn heard(speech: Speech, cx: &mut App) {
     crate::screens::chat::heard(speech, cx);
 }
 
-pub(crate) fn picked(name: String, data: Option<Vec<u8>>, cx: &mut App) {
-    crate::screens::chat::picked(name, data, cx);
+pub(crate) fn picked(token: u64, name: String, data: Option<Vec<u8>>, cx: &mut App) {
+    crate::screens::chat::picked(token, name, data, cx);
 }
 
 pub(crate) fn installing(step: Install, cx: &mut App) {

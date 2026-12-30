@@ -34,6 +34,8 @@ pub enum HostEvent {
     Speech(Speech),
     /// The person picked a file. `data` is None when it could not be read whole.
     File {
+        /// The pick launch token tying this file to the chat that opened the picker.
+        token: u64,
         /// The file's name, such as `photo.jpg`.
         name: String,
         /// What it holds.

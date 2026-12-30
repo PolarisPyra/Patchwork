@@ -33,11 +33,12 @@ use super::{
 /// Maps `item/started` / `item/completed`.
 pub(super) fn codex_item(
     completed: bool,
-    item: &Value,
+    params: &Value,
     spec: &TurnSpec,
     message_id: &str,
     out: &mut Vec<Parsed>,
 ) {
+    let item = &params["item"];
     let root = spec.root;
     let id = item["id"].as_str().unwrap_or_default();
     let failed = matches!(
@@ -149,6 +150,30 @@ pub(super) fn codex_item(
             }
         }
         Some("agentMessage") if completed => {
+            if item["delivery"].as_str() == Some("async") {
+                let questions = codex_async_questions(&item["questions"]);
+                if !questions.is_empty() {
+                    let detail = questions
+                        .first()
+                        .map(|q| q.question.clone())
+                        .unwrap_or_default();
+                    let thread_id = params["threadId"].as_str().unwrap_or_default();
+                    let turn_id = params["turnId"].as_str().unwrap_or_default();
+                    let item_key = if id.is_empty() { detail.as_str() } else { id };
+                    let call_id = format!("codex-async:{thread_id}:{turn_id}:{item_key}");
+                    out.push(Parsed::Approval {
+                        title: "Question".into(),
+                        detail,
+                        reply: json!({
+                            crate::core::provider::antigravity::BY_MESSAGE: true,
+                            "call_id": call_id,
+                        }),
+                        questions,
+                        target: None,
+                    });
+                    return;
+                }
+            }
             let text = item["text"].as_str().unwrap_or_default();
             if !text.is_empty() {
                 out.push(text_delta(message_id, text));
@@ -354,6 +379,61 @@ fn codex_questions(questions: &Value) -> Vec<Question> {
                     })
                     .collect(),
                 multi_select: false,
+            })
+        })
+        .collect()
+}
+
+/// Structured questions carried on a completed async `agentMessage` (`delivery == "async"`).
+fn codex_async_questions(questions: &Value) -> Vec<Question> {
+    let questions = questions.as_array().map_or(&[][..], Vec::as_slice);
+    questions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, q)| {
+            let text = q["title"]
+                .as_str()
+                .or_else(|| q["question"].as_str())?
+                .trim();
+            if text.is_empty() {
+                return None;
+            }
+            let id = q["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| index.to_string(), str::to_owned);
+            let header = q["header"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Question")
+                .to_owned();
+            let options = q["options"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter_map(|o| {
+                    if let Some(label) = o.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        return Some(QuestionOption {
+                            label: label.to_owned(),
+                            description: String::new(),
+                        });
+                    }
+                    let label = o["label"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?;
+                    Some(QuestionOption {
+                        label: label.to_owned(),
+                        description: o["description"].as_str().unwrap_or_default().to_owned(),
+                    })
+                })
+                .collect();
+            Some(Question {
+                id,
+                header,
+                question: text.to_owned(),
+                options,
+                multi_select: q["multiSelect"].as_bool().unwrap_or(false),
             })
         })
         .collect()
@@ -567,13 +647,7 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
             out.push(Parsed::Compacted(None));
         }
         (None, Some(kind @ ("item/started" | "item/completed"))) => {
-            codex_item(
-                kind == "item/completed",
-                &params["item"],
-                spec,
-                message_id,
-                &mut out,
-            );
+            codex_item(kind == "item/completed", params, spec, message_id, &mut out);
         }
         (None, Some("item/reasoning/summaryTextDelta")) => {
             let delta = params["delta"].as_str().unwrap_or_default();

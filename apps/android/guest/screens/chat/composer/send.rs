@@ -8,6 +8,7 @@ use crate::shell::{Shell};
 use crate::ui::Cx;
 
 struct FailedSend {
+    target_chat: Option<String>,
     draft: String,
     files: Vec<Picked>,
     picked_chats: Vec<(String, String)>,
@@ -15,17 +16,33 @@ struct FailedSend {
 
 fn restore_failed(shell: &mut Shell, failed: FailedSend) {
     let state = &mut shell.screens.chat;
-    if state.draft.trim().is_empty() && !failed.draft.trim().is_empty() {
-        state.draft = failed.draft;
-        state.seq += 1;
-    }
-    if state.picked_chats.is_empty() {
-        state.picked_chats = failed.picked_chats;
-    }
-    if !failed.files.is_empty() {
-        let mut merged = failed.files;
-        merged.append(&mut state.files);
-        state.files = merged;
+    if state.chat == failed.target_chat {
+        if state.draft.trim().is_empty() && !failed.draft.trim().is_empty() {
+            state.draft = failed.draft;
+            state.synced.clear();
+            state.seq += 1;
+        }
+        if state.picked_chats.is_empty() {
+            state.picked_chats = failed.picked_chats;
+        }
+        if !failed.files.is_empty() {
+            let mut merged = failed.files;
+            merged.append(&mut state.files);
+            state.files = merged;
+        }
+    } else {
+        let saved = state.drafts.entry(failed.target_chat).or_default();
+        if saved.draft.trim().is_empty() && !failed.draft.trim().is_empty() {
+            saved.draft = failed.draft;
+        }
+        if saved.picked_chats.is_empty() {
+            saved.picked_chats = failed.picked_chats;
+        }
+        if !failed.files.is_empty() {
+            let mut merged = failed.files;
+            merged.append(&mut saved.files);
+            saved.files = merged;
+        }
     }
 }
 
@@ -74,6 +91,7 @@ pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
     }
     haptic(Haptic::VirtualKey, cx);
     let state = &mut shell.screens.chat;
+    let target_chat = state.chat.clone();
     let raw_draft = state.draft.clone();
     let (ready, kept): (Vec<Picked>, Vec<Picked>) = std::mem::take(&mut state.files)
         .into_iter()
@@ -92,6 +110,7 @@ pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
     files.extend(context);
     let restore_chats = std::mem::take(&mut state.picked_chats);
     let failed = Rc::new(RefCell::new(Some(FailedSend {
+        target_chat,
         draft: raw_draft,
         files: restore_picked,
         picked_chats: restore_chats,
