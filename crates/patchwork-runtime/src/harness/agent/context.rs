@@ -266,10 +266,34 @@ impl Agent {
     fn model_window(&mut self) -> Option<u64> {
         let window = match std::mem::replace(&mut self.model_window, ModelWindow::Known(None)) {
             ModelWindow::Known(window) => window,
-            ModelWindow::Pending(handle) => handle.join().ok().flatten(),
+            ModelWindow::Pending(handle) => {
+                let probed = handle.join().ok().flatten().filter(|&n| n > 0);
+                if let Some(tokens) = probed {
+                    self.emit_context_window(tokens);
+                }
+                probed
+            }
         };
         self.model_window = ModelWindow::Known(window);
         window
+    }
+
+    /// Publishes the background probe's context window if it has already finished, without
+    /// blocking turn exit when a slow endpoint is still probing.
+    pub(super) fn publish_resolved_window(&mut self) {
+        let finished = matches!(&self.model_window, ModelWindow::Pending(h) if h.is_finished());
+        if finished {
+            let _ = self.model_window();
+        }
+    }
+
+    fn emit_context_window(&self, tokens: u64) {
+        emit(&json!({
+            "type": "api.context_window",
+            "baseUrl": self.request.base_url,
+            "model": self.request.model,
+            "tokens": tokens,
+        }));
     }
 
     /// The size of the next request, estimated from its text. The endpoint's own count comes only

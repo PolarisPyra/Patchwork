@@ -306,6 +306,11 @@ const CATEGORIES: &[Category] = &[
         tools: artifacts::tools,
     },
     Category {
+        name: "board",
+        summary: "list, add, claim, finish, release, read, and comment on project task board items",
+        tools: crate::core::board::listed,
+    },
+    Category {
         name: "browser",
         summary: "drive the built-in browser: navigate, read pages, click, type, screenshot, console/network",
         tools: browser::tools,
@@ -413,7 +418,7 @@ fn direct_tools() -> &'static [Value] {
             .collect();
         out.push(spec(
             FIND_TOOL,
-            "Search Patchwork's workspace tools and get their exact JSON parameter schemas before calling them with call_patchwork_tool. Categories: artifacts, browser, computer, delivery, desktop, history, media, plugins, preview, review, schedule, session, terminal, upkeep, workspace. Call with no arguments for a compact directory of all categories.",
+            "Search Patchwork's workspace tools and get their exact JSON parameter schemas before calling them with call_patchwork_tool. Categories: artifacts, board, browser, computer, delivery, desktop, history, media, plugins, preview, review, schedule, session, terminal, upkeep, workspace. Call with no arguments for a compact directory of all categories.",
             json!({
                 "category": {"type": "string", "description": "Category name to list all tools in that group"},
                 "query": {"type": "string", "description": "Space-separated keywords to match tool names and descriptions"},
@@ -513,6 +518,9 @@ pub(crate) fn is_tool(tool: &str) -> bool {
     static NAMES: OnceLock<HashSet<String>> = OnceLock::new();
     if matches!(tool, FIND_TOOL | CALL_TOOL) {
         return true;
+    }
+    if crate::core::board::is_tool(tool) {
+        return false;
     }
     NAMES
         .get_or_init(|| {
@@ -667,6 +675,9 @@ impl BuiltinToolSet for AgentTools {
                 Some(Value::Null) | None => json!({}),
                 Some(_) => return Err("arguments must be a JSON object".into()),
             };
+            if crate::core::board::is_tool(inner) {
+                return ctx.core.run_board_tool(ctx.chat_id, inner, &inner_args);
+            }
             return dispatch(&cx, inner, &inner_args);
         }
         dispatch(&cx, tool, args)

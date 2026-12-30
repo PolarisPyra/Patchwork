@@ -322,6 +322,16 @@ pub fn parse(v: &Value, message_id: &str) -> Vec<Parsed> {
                 model: None,
             }]
         }
+        Some("api.context_window") => {
+            if let Some(tokens) = v["tokens"].as_u64().filter(|&n| n > 0) {
+                crate::providers::api::remember_context_window(
+                    text("baseUrl"),
+                    text("model"),
+                    tokens,
+                );
+            }
+            Vec::new()
+        }
         Some("api.compacting") => vec![Parsed::Compacting],
         Some("api.compacted") => vec![Parsed::Compacted(v["summary"].as_str().map(str::to_string))],
         Some("api.retry") => vec![Parsed::Retrying {

@@ -1,10 +1,11 @@
 //! The models the saved providers offer, and the connection a turn makes to one.
 
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::providers::core::ModelOption;
 use crate::harness::error_text;
-use crate::platform::Error;
+use crate::platform::{Error, Locked};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -220,6 +221,37 @@ fn parse_api_context_window(model: &Value) -> Option<u64> {
     .filter(|&n| n > 0)
 }
 
+/// How long a probed endpoint context window is reused across turns before re-probing, balancing
+/// avoided per-turn HTTP probes against a local server reloading with a new `n_ctx`.
+const PROBED_WINDOW_TTL: Duration = Duration::from_secs(60);
+const PROBED_WINDOW_CAP: usize = 32;
+
+static PROBED_WINDOWS: Mutex<Vec<(String, String, u64, Instant)>> = Mutex::new(Vec::new());
+
+/// Remembers a context window reported by an endpoint probe for `(base_url, model)`.
+pub fn remember_context_window(base_url: &str, model: &str, tokens: u64) {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() || model.is_empty() || tokens == 0 {
+        return;
+    }
+    let now = Instant::now();
+    let mut cache = PROBED_WINDOWS.locked();
+    cache.retain(|(b, m, _, at)| !(b == base && m == model) && at.elapsed() < PROBED_WINDOW_TTL);
+    if cache.len() >= PROBED_WINDOW_CAP {
+        cache.remove(0);
+    }
+    cache.push((base.to_owned(), model.to_owned(), tokens, now));
+}
+
+fn cached_probed_window(base_url: &str, model: &str) -> Option<u64> {
+    let base = base_url.trim().trim_end_matches('/');
+    PROBED_WINDOWS
+        .locked()
+        .iter()
+        .find(|(b, m, _, at)| b == base && m == model && at.elapsed() < PROBED_WINDOW_TTL)
+        .map(|(_, _, tokens, _)| *tokens)
+}
+
 /// The request line the API bridge reads first: everything a turn needs, key included, so
 /// the key never appears in the bridge's arguments or environment.
 ///
@@ -253,7 +285,8 @@ pub fn connection(model: Option<&str>) -> Result<Value, Error> {
                 .and_then(|m| m.context_window)
                 .filter(|&n| n > 0)
         })
-        .flatten();
+        .flatten()
+        .or_else(|| cached_probed_window(&provider.base_url, &model_id));
     let headers: serde_json::Map<String, Value> = provider
         .headers
         .iter()

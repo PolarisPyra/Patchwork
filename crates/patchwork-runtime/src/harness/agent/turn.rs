@@ -194,7 +194,9 @@ pub fn run() -> i32 {
         }
     });
     let mut agent = Agent::new(request, rx, stop);
-    match agent.turn() {
+    let outcome = agent.turn();
+    agent.publish_resolved_window();
+    match outcome {
         Ok(()) => 0,
         // What the stop cut short is no error.
         Err(_) if agent.stopped() => 0,
@@ -296,12 +298,9 @@ impl Agent {
             .http_status_as_error(false)
             .build()
             .into();
-        // Reuse saved context windows for non-local providers; local servers can reload a model
-        // with a different context length, so probe them in the background instead.
-        let saved_window = (!request.local)
-            .then_some(request.model_context_window)
-            .flatten()
-            .filter(|&n| n > 0);
+        // Reuse saved context windows for non-local providers, or a recently cached probe
+        // supplied by Patchwork for local endpoints; otherwise probe in the background.
+        let saved_window = request.model_context_window.filter(|&n| n > 0);
         let model_window = if let Some(window) = saved_window {
             ModelWindow::Known(Some(window))
         } else if session_lost {

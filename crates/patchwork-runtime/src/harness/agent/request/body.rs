@@ -34,13 +34,26 @@ impl Serialize for Messages<'_> {
             let strip = self.strip_prior_reasoning
                 && i < self.last_user
                 && m.get("reasoning_content").is_some();
-            if !strip && Some(i) != marked {
+            // Keep non-empty string messages in content-part array shape whenever cache marks are
+            // active, so prior turns keep an identical JSON prefix after the breakpoint moves on.
+            let normalize = self.mark.is_some()
+                && m.get("content")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !t.is_empty());
+            if !strip && !normalize && Some(i) != marked {
                 seq.serialize_element(m)?;
                 continue;
             }
             let mut m = m.clone();
             if strip && let Some(obj) = m.as_object_mut() {
                 obj.remove("reasoning_content");
+            }
+            if normalize
+                && Some(i) != marked
+                && let Some(content) = m.get_mut("content")
+                && let Some(text) = content.as_str().filter(|t| !t.is_empty())
+            {
+                *content = json!([{"type": "text", "text": text}]);
             }
             if Some(i) == marked
                 && let Some(mark) = self.mark
