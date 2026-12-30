@@ -4,11 +4,15 @@
 //! are read by `agy` and imported along with these.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
+use serde::Deserialize;
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
-use super::{Session, SessionMessage, agy, ilog, push_merged};
+use super::{LenientStringSeed, Session, SessionMessage, agy, ilog, lenient_string, push_merged};
 use crate::core::provider;
 use crate::core::system::time::parse_rfc3339_ms;
 use crate::core::provider::AgentKind;
@@ -51,19 +55,32 @@ fn gemini_cli_sessions() -> Vec<Session> {
             .flatten()
             .flatten();
         for chat in chats.map(|c| c.path()).filter(|p| p.is_file()) {
-            let text = match std::fs::read_to_string(&chat) {
-                Ok(text) => text,
-                Err(e) => {
-                    ilog!("Antigravity: couldn't read {}: {e}", chat.display());
-                    continue;
-                }
-            };
             let parsed = if chat.extension().is_some_and(|e| e == "json") {
+                let text = match std::fs::read_to_string(&chat) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        ilog!("Antigravity: couldn't read {}: {e}", chat.display());
+                        continue;
+                    }
+                };
                 serde_json::from_str(&text)
                     .ok()
                     .and_then(|v| parse_document(&v, &cwd))
             } else {
-                parse_jsonl(&text, &cwd)
+                let file = match File::open(&chat) {
+                    Ok(file) => file,
+                    Err(e) => {
+                        ilog!("Antigravity: couldn't read {}: {e}", chat.display());
+                        continue;
+                    }
+                };
+                match parse_jsonl(BufReader::new(file), &cwd) {
+                    Ok(parsed) => parsed,
+                    Err(e) => {
+                        ilog!("Antigravity: couldn't read {}: {e}", chat.display());
+                        continue;
+                    }
+                }
             };
             if parsed.is_none() {
                 ilog!(
@@ -140,20 +157,200 @@ fn session(meta: &Value, cwd: &str, messages: Vec<SessionMessage>) -> Option<Ses
     })
 }
 
+struct TextPart(Option<String>);
+
+impl<'de> Deserialize<'de> for TextPart {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PartVisitor;
+
+        impl<'de> Visitor<'de> for PartVisitor {
+            type Value = TextPart;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut text = None;
+                while let Some(key) = map.next_key::<&str>()? {
+                    if key == "text" {
+                        text = map.next_value_seed(LenientStringSeed)?;
+                    } else {
+                        let _: IgnoredAny = map.next_value()?;
+                    }
+                }
+                Ok(TextPart(text))
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(TextPart(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(TextPart(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(TextPart(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(TextPart(None))
+            }
+
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(TextPart(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(TextPart(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(TextPart(None))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(TextPart(None))
+            }
+        }
+
+        deserializer.deserialize_any(PartVisitor)
+    }
+}
+
+#[derive(Default)]
+struct GeminiContent(String);
+
+impl<'de> Deserialize<'de> for GeminiContent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ContentVisitor;
+
+        impl<'de> Visitor<'de> for ContentVisitor {
+            type Value = GeminiContent;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("string, part array, or any JSON value")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(GeminiContent(v.to_owned()))
+            }
+
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(GeminiContent(v))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut text = String::new();
+                while let Some(part) = seq.next_element::<TextPart>()? {
+                    if let Some(chunk) = part.0 {
+                        text.push_str(&chunk);
+                    }
+                }
+                Ok(GeminiContent(text))
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(GeminiContent::default())
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(GeminiContent::default())
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(GeminiContent::default())
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(GeminiContent::default())
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(GeminiContent::default())
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(GeminiContent::default())
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(GeminiContent::default())
+            }
+        }
+
+        deserializer.deserialize_any(ContentVisitor)
+    }
+}
+
+#[derive(Deserialize)]
+struct GeminiRecord {
+    #[serde(default, rename = "type", deserialize_with = "lenient_string")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "lenient_string")]
+    timestamp: Option<String>,
+    #[serde(default)]
+    content: GeminiContent,
+}
+
 /// Current format: a metadata line, then one record per line. Update and
 /// rewind operations (`$set`, `$patch`, `$rewindTo`) are not replayed.
-fn parse_jsonl(text: &str, cwd: &str) -> Option<Session> {
-    let mut lines = text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok());
-    let meta = lines.next()?;
+fn parse_jsonl(mut reader: impl BufRead, cwd: &str) -> std::io::Result<Option<Session>> {
+    let mut line = String::new();
+    let meta = loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            return Ok(None);
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(&line) {
+            break v;
+        }
+    };
+    let Some(session_id) = meta["sessionId"].as_str().map(String::from) else {
+        return Ok(None);
+    };
     let start = meta["startTime"]
         .as_str()
         .and_then(parse_rfc3339_ms)
         .unwrap_or(0);
     let mut messages = Vec::new();
-    lines.for_each(|record| push_record(&mut messages, &record, start));
-    session(&meta, cwd, messages)
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        if !line.contains("\"user\"") && !line.contains("\"gemini\"") {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<GeminiRecord>(&line) else {
+            continue;
+        };
+        let role = match record.kind.as_deref() {
+            Some("user") => Role::User,
+            Some("gemini") => Role::Assistant,
+            _ => continue,
+        };
+        let at = record
+            .timestamp
+            .as_deref()
+            .and_then(parse_rfc3339_ms)
+            .unwrap_or(start);
+        push_merged(&mut messages, role, &record.content.0, at);
+    }
+    Ok(Some(Session {
+        agent: AgentKind::Antigravity,
+        session_id,
+        imported: false,
+        cwd: cwd.to_string(),
+        title: None,
+        model: None,
+        created_at: start,
+        messages,
+        subagent: false,
+    }))
 }
 
 /// Older format: one JSON document with a `messages` array.
