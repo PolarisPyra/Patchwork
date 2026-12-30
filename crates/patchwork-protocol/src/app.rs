@@ -8,6 +8,19 @@ use serde::{Deserialize, Serialize};
 use crate::capability::{Capabilities, Features};
 use crate::chats::{AccessMode, wire_access_mode};
 
+/// Monotonic per-resource change counters that advance on the server even while no WebSocket
+/// client is connected, letting a resuming client detect stale state without reloading unchanged
+/// collections.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncVersions {
+    pub chats: u64,
+    pub approvals: u64,
+    pub projects: u64,
+    pub settings: u64,
+    pub updates: u64,
+}
+
 /// The answer to `server.info`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +36,12 @@ pub struct ServerInfo {
     /// an older app.
     #[serde(default)]
     pub capabilities: Capabilities,
+    /// Opaque identifier generated once per server run; changes across server restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<String>,
+    /// Monotonic per-resource counters for verified resume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versions: Option<SyncVersions>,
 }
 
 impl ServerInfo {

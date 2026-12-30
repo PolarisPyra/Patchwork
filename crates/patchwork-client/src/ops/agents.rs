@@ -14,17 +14,32 @@ use crate::session::Session;
 impl Session {
     /// Loads the agents and the default one. A Patchwork without them leaves the pickers empty.
     pub fn load_agents(cx: &mut App) {
+        Self::load_agent_list(cx);
+        Self::load_settings(cx);
+    }
+
+    pub(crate) fn load_agent_list(cx: &mut App) {
         Self::call_then::<ListAgents>(NoParams {}, cx, |session, answer| {
             if let Ok(list) = answer {
                 session.agents.list = list;
             }
         });
-        Self::call_then::<GetSettings>(NoParams {}, cx, |session, answer| {
+    }
+
+    pub(crate) fn load_settings(cx: &mut App) {
+        let target = Self::get(cx)
+            .sync_target
+            .as_ref()
+            .map(|(generation, versions)| (generation.clone(), versions.settings));
+        Self::call_then::<GetSettings>(NoParams {}, cx, move |session, answer| {
             if let Ok(settings) = answer {
                 session.agents.default_agent = Some(settings.default_agent);
                 session.agents.default_models = settings.default_models;
                 session.agents.show_thoughts = settings.show_thoughts;
                 session.projects.sort = settings.project_sort;
+                if let Some((generation, version)) = target {
+                    session.commit_sync(&generation, |cp| cp.settings = Some(version));
+                }
             }
         });
     }

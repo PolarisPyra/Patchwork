@@ -32,6 +32,17 @@ pub enum HostEvent {
     Attach,
     /// Android asked the app to release cached memory.
     LowMemory,
+    /// Android reported that default network availability or transport changed.
+    NetworkChanged {
+        /// Whether a default network is currently available.
+        available: bool,
+    },
+    /// Android started or stopped the activity (`onStart`/`onStop`), distinguishing true
+    /// backgrounding from transient `onPause` overlays such as permission dialogs.
+    Background {
+        /// True when stopped in the background; false when started in the foreground.
+        backgrounded: bool,
+    },
     /// Speech recognition moved on.
     Speech(Speech),
     /// The person picked a file. `data` is None when it could not be read whole.

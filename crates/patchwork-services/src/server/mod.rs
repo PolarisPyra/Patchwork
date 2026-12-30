@@ -180,17 +180,30 @@ impl Server {
     /// Passes what the core signals on to the open sockets: a chat event, or a message the window
     /// saved without one.
     fn observe(&self, signal: &Signal<'_>) {
-        let touched = match *signal {
-            Signal::Event(envelope) => events::touched_by(&envelope.chat_id, &envelope.event),
+        let (touched, options_changed) = match *signal {
+            Signal::Event(envelope) => (
+                events::touched_by(&envelope.chat_id, &envelope.event),
+                matches!(
+                    envelope.event,
+                    crate::core::events::ChatEvent::OptionsChanged
+                ),
+            ),
             Signal::MessageAdded {
                 chat_id,
                 message_id,
-            } => Touched {
-                chat_id: chat_id.to_string(),
-                messages: vec![message_id.to_string()],
-                ..Touched::default()
-            },
+            } => (
+                Touched {
+                    chat_id: chat_id.to_string(),
+                    messages: vec![message_id.to_string()],
+                    ..Touched::default()
+                },
+                false,
+            ),
         };
+        // Advance monotonic resource versions even when no socket is connected so returning
+        // clients can verify whether their cached state is still fresh.
+        self.listener
+            .bump_chat(touched.approval_changed || touched.deleted || options_changed);
         self.push(touched);
     }
 
@@ -206,6 +219,11 @@ impl Server {
 /// The one server in this process, which every core's methods below share.
 static SERVER: LazyLock<Server> = LazyLock::new(Server::default);
 
+/// Returns this server instance's generation identifier and monotonic resource versions.
+pub(super) fn sync_state() -> (String, patchwork_protocol::app::SyncVersions) {
+    SERVER.listener.sync_state()
+}
+
 /// Whether the server already hears the core's signals, so a second start adds no second observer.
 static OBSERVING: Once = Once::new();
 
@@ -220,6 +238,7 @@ impl Core {
     /// Tells the open sockets where updating stands, so a paired device hears of a release at
     /// once.
     pub(crate) fn push_update(&self) {
+        SERVER.listener.bump_updates();
         if SERVER.listener.has_sockets() {
             let update = requests::desktop_update(self.update_status());
             SERVER.listener.broadcast(&Push::UpdateChanged(update));
@@ -227,12 +246,14 @@ impl Core {
     }
 
     pub(crate) fn push_projects_changed() {
+        SERVER.listener.bump_projects();
         if SERVER.listener.has_sockets() {
             SERVER.listener.broadcast(&Push::ProjectsChanged);
         }
     }
 
     pub(crate) fn push_settings(&self) {
+        SERVER.listener.bump_settings();
         if SERVER.listener.has_sockets() {
             SERVER
                 .listener

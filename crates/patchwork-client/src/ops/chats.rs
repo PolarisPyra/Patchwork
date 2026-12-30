@@ -10,11 +10,15 @@ use crate::session::{Loaded, Session, now_ms};
 impl Session {
     /// Loads the chat list anew.
     pub fn reload_chats(cx: &mut App) {
+        let target = Self::get(cx)
+            .sync_target
+            .as_ref()
+            .map(|(generation, versions)| (generation.clone(), versions.chats));
         Self::load::<ListChats>(
             NoParams {},
             Loaded::Chats,
             cx,
-            |session, answer| match answer {
+            move |session, answer| match answer {
                 Ok((mut chats, at)) => {
                     if at >= session.order.chats_at {
                         session.order.chats_at = at;
@@ -23,6 +27,9 @@ impl Session {
                         }
                         session.chats.replace(chats);
                         session.prune_archived_approvals();
+                    }
+                    if let Some((generation, version)) = target {
+                        session.commit_sync(&generation, |cp| cp.chats = Some(version));
                     }
                 }
                 Err(e) => session.connection.error = Some(e.short()),

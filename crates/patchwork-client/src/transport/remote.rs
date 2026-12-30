@@ -423,7 +423,10 @@ impl Taking<'_> {
             match Push::from_json(&name, data) {
                 Ok(Some(push)) => self.shared.hand(Arrival::Push { at: self.at, push }),
                 Ok(None) => {}
-                Err(error) => log::warn!("the push {name} did not read: {error}"),
+                Err(error) => {
+                    log::warn!("the push {name} did not read: {error}");
+                    self.shared.hand(Arrival::Gap);
+                }
             }
             return;
         }
