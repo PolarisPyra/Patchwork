@@ -357,6 +357,7 @@ mod android {
                 session,
                 silent: value > 0.5,
             },
+            10 => Speech::Interrupted,
             _ => return,
         };
         post(HostEvent::Speech(speech));

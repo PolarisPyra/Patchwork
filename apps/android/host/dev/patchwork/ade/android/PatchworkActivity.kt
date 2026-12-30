@@ -4,17 +4,21 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -75,13 +79,47 @@ class PatchworkActivity : Activity() {
     private var backCallback: OnBackInvokedCallback? = null
     private var waitingScanner: Scanner? = null
     private var activeDialog: AlertDialog? = null
+    private var showingMicPicker = false
     private var activeToast: Toast? = null
     /** Set while a touch that closed a text selection runs, so it reaches no view. */
     private var dismissingSelection = false
+    private var activityResumed = false
+    private var voiceFocusRequest: AudioFocusRequest? = null
+    private var hasVoiceFocus = false
+    private var noisyReceiverRegistered = false
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+
+    private val audioFocusListener =
+        AudioManager.OnAudioFocusChangeListener { change ->
+            when (change) {
+                AudioManager.AUDIOFOCUS_LOSS,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    interruptVoice(clearCommunicationRoute = false)
+                }
+            }
+        }
+
+    private val noisyReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                    return
+                }
+                mainHandler.post {
+                    if (isVoiceActive()) {
+                        interruptVoice(clearCommunicationRoute = true)
+                    } else {
+                        clearCommunicationDevice()
+                    }
+                }
+            }
+        }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         window.setDecorFitsSystemWindows(false)
+        registerAudioMonitors()
         setContentView(Loom.attach(this))
         Loom.nativeStart(this, filesDir.absolutePath, dark(resources.configuration))
     }
@@ -138,12 +176,17 @@ class PatchworkActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         Loom.send(0, Loom.RESUME, null, 0f, 0f)
     }
 
     override fun onPause() {
         super.onPause()
+        activityResumed = false
         setKeepScreenOn(false)
+        if (!listenWhenAllowed && isVoiceActive()) {
+            interruptVoice(clearCommunicationRoute = false)
+        }
         Loom.send(0, Loom.PAUSE, null, 0f, 0f)
     }
 
@@ -241,6 +284,7 @@ class PatchworkActivity : Activity() {
     private fun dismissPopup() {
         activeDialog?.dismiss()
         activeDialog = null
+        showingMicPicker = false
     }
 
     private fun showToast(arg: String?) {
@@ -308,16 +352,156 @@ class PatchworkActivity : Activity() {
         dialog.setOnDismissListener {
             if (activeDialog === dialog) {
                 activeDialog = null
+                showingMicPicker = false
             }
         }
         activeDialog = dialog
+        showingMicPicker = true
         dialog.show()
     }
 
     /** Hands the microphone back to the phone's own once a call ends. */
     private fun releaseMic() {
+        clearCommunicationDevice()
+        abandonVoiceAudioFocusIfIdle()
+    }
+
+    private fun clearCommunicationDevice() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (getSystemService(Context.AUDIO_SERVICE) as AudioManager?)?.clearCommunicationDevice()
+        }
+    }
+
+    private fun voiceAudioAttributes(): AudioAttributes =
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+    private fun isVoiceActive(): Boolean =
+        listeningActive ||
+            pendingListen != null ||
+            activeListenId != 0L ||
+            recognizerListenId != 0L ||
+            streamSpeaking ||
+            streamClosed ||
+            activeUtterance != null ||
+            pendingChunks.isNotEmpty()
+
+    private fun requestVoiceAudioFocus(): Boolean {
+        if (hasVoiceFocus) {
+            return true
+        }
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager? ?: return true
+        val request =
+            voiceFocusRequest
+                ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    .setAudioAttributes(voiceAudioAttributes())
+                    .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                    .setWillPauseWhenDucked(true)
+                    .build()
+                    .also { voiceFocusRequest = it }
+        val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        hasVoiceFocus = granted
+        return granted
+    }
+
+    private fun abandonVoiceAudioFocus() {
+        val request = voiceFocusRequest ?: return
+        if (!hasVoiceFocus) {
+            return
+        }
+        hasVoiceFocus = false
+        (getSystemService(Context.AUDIO_SERVICE) as AudioManager?)?.abandonAudioFocusRequest(request)
+    }
+
+    private fun abandonVoiceAudioFocusIfIdle() {
+        if (!isVoiceActive()) {
+            abandonVoiceAudioFocus()
+        }
+    }
+
+    private fun interruptVoice(clearCommunicationRoute: Boolean) {
+        val hadVoice = isVoiceActive()
+        pendingListen?.let { mainHandler.removeCallbacks(it) }
+        pendingListen = null
+        listenWhenAllowed = false
+        listeningActive = false
+        activeListenId = 0L
+        recognizerListenId = 0L
+        busyRetries = 0
+        recognizer?.cancel()
+
+        pendingChunks.clear()
+        streamClosed = false
+        streamSpeaking = false
+        activeUtterance = null
+        activeSession += 1
+        pieceWords.clear()
+        voice?.stop()
+
+        Loom.voiceLevel(0f)
+        if (clearCommunicationRoute) {
+            clearCommunicationDevice()
+        }
+        abandonVoiceAudioFocus()
+        if (hadVoice) {
+            speech(SPEECH_INTERRUPTED, null, 0f)
+        }
+    }
+
+    @Suppress("DEPRECATION") // Two-arg registerReceiver is required on API 30-32.
+    private fun registerAudioMonitors() {
+        val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(noisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(noisyReceiver, noisyFilter)
+        }
+        noisyReceiverRegistered = true
+
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager? ?: return
+        val callback =
+            object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
+                    handleAudioDevicesChanged(addedDevices, removed = false)
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) {
+                    handleAudioDevicesChanged(removedDevices, removed = true)
+                }
+            }
+        audio.registerAudioDeviceCallback(callback, mainHandler)
+        audioDeviceCallback = callback
+    }
+
+    private fun unregisterAudioMonitors() {
+        if (noisyReceiverRegistered) {
+            noisyReceiverRegistered = false
+            try {
+                unregisterReceiver(noisyReceiver)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered.
+            }
+        }
+        val callback = audioDeviceCallback
+        if (callback != null) {
+            audioDeviceCallback = null
+            (getSystemService(Context.AUDIO_SERVICE) as AudioManager?)
+                ?.unregisterAudioDeviceCallback(callback)
+        }
+    }
+
+    private fun handleAudioDevicesChanged(devices: Array<AudioDeviceInfo>, removed: Boolean) {
+        if (removed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager?
+            val currentId = audio?.communicationDevice?.id
+            if (currentId != null && devices.any { it.id == currentId }) {
+                audio.clearCommunicationDevice()
+            }
+        }
+        if (showingMicPicker && devices.any { it.type in HEADSET_TYPES }) {
+            dismissPopup()
         }
     }
 
@@ -797,6 +981,7 @@ class PatchworkActivity : Activity() {
             }
             Loom.voiceLevel(0f)
             recognizer?.cancel()
+            abandonVoiceAudioFocusIfIdle()
         }
     }
 
@@ -841,6 +1026,13 @@ class PatchworkActivity : Activity() {
         if (id != activeListenId) {
             return
         }
+        if (!requestVoiceAudioFocus()) {
+            if (activeListenId == id) {
+                activeListenId = 0L
+            }
+            speech(SPEECH_ERROR, null, SpeechRecognizer.ERROR_AUDIO.toFloat(), id)
+            return
+        }
         val canOnDevice =
             preferOnDevice &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -850,6 +1042,7 @@ class PatchworkActivity : Activity() {
             if (activeListenId == id) {
                 activeListenId = 0L
             }
+            abandonVoiceAudioFocusIfIdle()
             speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat(), id)
             return
         }
@@ -876,6 +1069,7 @@ class PatchworkActivity : Activity() {
                     if (activeListenId == id) {
                         activeListenId = 0L
                     }
+                    abandonVoiceAudioFocusIfIdle()
                     speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat(), id)
                     return
                 }
@@ -922,6 +1116,7 @@ class PatchworkActivity : Activity() {
             if (activeListenId == id) {
                 activeListenId = 0L
             }
+            abandonVoiceAudioFocusIfIdle()
             speech(SPEECH_ERROR, null, SpeechRecognizer.ERROR_CLIENT.toFloat(), id)
         }
     }
@@ -937,7 +1132,14 @@ class PatchworkActivity : Activity() {
             streamSpeaking = false
             if (text.isEmpty()) {
                 streamClosed = false
+                abandonVoiceAudioFocusIfIdle()
                 speech(SPEECH_SPOKEN, null, 1f)
+                return@runOnUiThread
+            }
+            if (!activityResumed || isFinishing || isDestroyed || !requestVoiceAudioFocus()) {
+                streamClosed = false
+                abandonVoiceAudioFocusIfIdle()
+                speech(SPEECH_INTERRUPTED, null, 0f)
                 return@runOnUiThread
             }
             streamClosed = true
@@ -950,6 +1152,19 @@ class PatchworkActivity : Activity() {
         runOnUiThread {
             val text = (words ?: "").trim()
             if (text.isEmpty()) {
+                return@runOnUiThread
+            }
+            if (!activityResumed || isFinishing || isDestroyed || !requestVoiceAudioFocus()) {
+                pendingChunks.clear()
+                streamClosed = false
+                streamSpeaking = false
+                activeUtterance = null
+                activeSession += 1
+                pieceWords.clear()
+                voice?.stop()
+                Loom.voiceLevel(0f)
+                abandonVoiceAudioFocusIfIdle()
+                speech(SPEECH_INTERRUPTED, null, 0f)
                 return@runOnUiThread
             }
             if (!streamSpeaking) {
@@ -968,17 +1183,25 @@ class PatchworkActivity : Activity() {
 
     fun speakDone() {
         runOnUiThread {
+            if (!streamSpeaking) {
+                abandonVoiceAudioFocusIfIdle()
+                return@runOnUiThread
+            }
             streamClosed = true
             val engine = voice
             if (engine == null && pendingChunks.isEmpty()) {
+                streamClosed = false
                 streamSpeaking = false
+                abandonVoiceAudioFocusIfIdle()
                 speech(SPEECH_SPOKEN, null, 1f)
                 return@runOnUiThread
             }
             if (engine != null && voiceReady) {
                 drainSpeech(engine)
                 if (activeUtterance == null && pendingChunks.isEmpty()) {
+                    streamClosed = false
                     streamSpeaking = false
+                    abandonVoiceAudioFocusIfIdle()
                     speech(SPEECH_SPOKEN, null, 1f)
                 }
             }
@@ -995,6 +1218,7 @@ class PatchworkActivity : Activity() {
             pieceWords.clear()
             Loom.voiceLevel(0f)
             voice?.stop()
+            abandonVoiceAudioFocusIfIdle()
         }
     }
 
@@ -1018,22 +1242,20 @@ class PatchworkActivity : Activity() {
             streamClosed = false
             streamSpeaking = false
             activeUtterance = null
+            abandonVoiceAudioFocusIfIdle()
             if (hadWork) {
                 speech(SPEECH_SPOKEN, null, 0f)
             }
             return
         }
-        engine.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-        )
+        engine.setAudioAttributes(voiceAudioAttributes())
         voiceReady = true
         engine.setOnUtteranceProgressListener(Reader())
         drainSpeech(engine)
         if (streamClosed && activeUtterance == null && pendingChunks.isEmpty()) {
+            streamClosed = false
             streamSpeaking = false
+            abandonVoiceAudioFocusIfIdle()
             speech(SPEECH_SPOKEN, null, 1f)
         }
     }
@@ -1121,6 +1343,7 @@ class PatchworkActivity : Activity() {
                     if (streamClosed) {
                         streamClosed = false
                         streamSpeaking = false
+                        abandonVoiceAudioFocusIfIdle()
                         speech(SPEECH_SPOKEN, null, 1f)
                     }
                 }
@@ -1145,6 +1368,7 @@ class PatchworkActivity : Activity() {
                     streamClosed = false
                     streamSpeaking = false
                     Loom.voiceLevel(0f)
+                    abandonVoiceAudioFocusIfIdle()
                     speech(SPEECH_SPOKEN, null, 0f)
                 }
             }
@@ -1183,7 +1407,9 @@ class PatchworkActivity : Activity() {
         voice = null
         voiceReady = false
         pieceWords.clear()
-        releaseMic()
+        unregisterAudioMonitors()
+        abandonVoiceAudioFocus()
+        clearCommunicationDevice()
         Loom.detach(this)
         super.onDestroy()
     }
@@ -1276,6 +1502,7 @@ class PatchworkActivity : Activity() {
                 activeListenId = 0L
             }
             recognizerListenId = 0L
+            abandonVoiceAudioFocusIfIdle()
             speech(SPEECH_ERROR, null, error.toFloat(), id)
         }
 
@@ -1284,12 +1511,14 @@ class PatchworkActivity : Activity() {
             listeningActive = false
             Loom.voiceLevel(0f)
             if (id == 0L) {
+                abandonVoiceAudioFocusIfIdle()
                 return
             }
             if (activeListenId == id) {
                 activeListenId = 0L
             }
             recognizerListenId = 0L
+            abandonVoiceAudioFocusIfIdle()
             speech(SPEECH_FINAL, best(results), 0f, id)
         }
 
@@ -1324,6 +1553,7 @@ class PatchworkActivity : Activity() {
         private const val SPEECH_HOLD = 7
         private const val SPEECH_SPEAK = 8
         private const val SPEECH_SILENT = 9
+        private const val SPEECH_INTERRUPTED = 10
         /** How long the microphone's level must stay unchanged to count as silent. */
         private const val SILENT_MS = 3_000L
         private const val HOLD_SILENCE_MS = 10_000L

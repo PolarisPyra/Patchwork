@@ -161,6 +161,28 @@ pub(super) fn end(state: &mut State, cx: &mut App) {
     hang_up(state, "end", cx);
 }
 
+/// Pauses active voice I/O without dropping the call or showing a TTS error, e.g. when another app
+/// takes audio focus, a headset disconnects, or the activity pauses.
+pub(super) fn interrupt(state: &mut State, cx: &mut App) {
+    let Some(was) = state.talk.as_ref() else {
+        return;
+    };
+    let session = state.live.speech_id.take();
+    if session.is_some() {
+        clear_device(session, cx);
+    }
+    state.live.voiced = false;
+    state.live.talking = false;
+    state.live.pressed = None;
+    state.live.silent = false;
+    match was {
+        Talk::Listening { .. } | Talk::Speaking { .. } => {
+            state.talk = Some(Talk::Muted);
+        }
+        Talk::Muted | Talk::Thinking { .. } => {}
+    }
+}
+
 /// Ends the call with `chime`: `end` when the person hangs up, `lost` when the phone can't hear.
 fn hang_up(state: &mut State, chime: &str, cx: &mut App) {
     let Some(was) = state.talk.take() else {

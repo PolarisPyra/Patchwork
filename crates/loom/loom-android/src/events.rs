@@ -112,6 +112,8 @@ pub enum Speech {
     Speak(bool),
     /// The microphone began sending only silence, or stopped.
     Silent { session: u64, silent: bool },
+    /// Voice input or playback was interrupted by audio focus loss, route change, or backgrounding.
+    Interrupted,
 }
 
 static INBOX: Mutex<VecDeque<HostEvent>> = Mutex::new(VecDeque::new());
