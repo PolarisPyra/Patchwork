@@ -21,7 +21,7 @@ pub use chips::{chip_spans, plain_with_chips, with_chips, word_spans};
 #[doc(inline)]
 pub use find::{Found, find_in};
 #[doc(inline)]
-pub use parts::parts_of;
+pub use parts::{extend_parts, parts_of};
 #[doc(inline)]
 pub use plain::plain_text;
 #[doc(inline)]

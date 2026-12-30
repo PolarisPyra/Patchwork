@@ -12,6 +12,37 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 #[must_use]
 pub fn parts_of(text: &str, size: usize) -> Vec<Range<usize>> {
     let mut parts = Vec::new();
+    push_parts(text, 0, size, &mut parts);
+    parts
+}
+
+/// Updates `parts` for `text` after more text was appended to its end, parsing only the last
+/// part when its start is still a column-0 block boundary.
+///
+/// Falls back to [`parts_of`] when `parts` has fewer than two parts, `text` shrank, or the last
+/// cut no longer sits directly after a newline.
+pub fn extend_parts(text: &str, parts: &mut Vec<Range<usize>>, size: usize) {
+    if let Some(last) = parts.last()
+        && parts.len() >= 2
+        && text.len() >= last.end
+        && last.start > 0
+        && last.start <= text.len()
+        && text.is_char_boundary(last.start)
+        && text.as_bytes()[last.start - 1] == b'\n'
+    {
+        if text.len() == last.end {
+            return;
+        }
+        let tail_start = last.start;
+        parts.pop();
+        push_parts(&text[tail_start..], tail_start, size, parts);
+        return;
+    }
+    parts.clear();
+    push_parts(text, 0, size, parts);
+}
+
+fn push_parts(text: &str, offset: usize, size: usize, parts: &mut Vec<Range<usize>>) {
     let mut from = 0;
     if text.len() > size {
         let options =
@@ -24,7 +55,7 @@ pub fn parts_of(text: &str, size: usize) -> Vec<Range<usize>> {
                     if depth == 0 {
                         if cuttable && range.start - from >= size && !matches!(tag, Tag::HtmlBlock)
                         {
-                            parts.push(from..range.start);
+                            parts.push((offset + from)..(offset + range.start));
                             from = range.start;
                         }
                         cuttable = matches!(
@@ -45,6 +76,5 @@ pub fn parts_of(text: &str, size: usize) -> Vec<Range<usize>> {
             }
         }
     }
-    parts.push(from..text.len());
-    parts
+    parts.push((offset + from)..(offset + text.len()));
 }
