@@ -47,6 +47,11 @@ pub struct FindState {
     reveal: bool,
     /// The matches as of the last frame drawn.
     found: Vec<Match>,
+    /// Cached per-text match map passed to [`mark_found`], rebuilt only when `found` or
+    /// `current` changes.
+    by_text: Arc<HashMap<SharedString, Found>>,
+    /// The `current` index baked into `by_text`, if any.
+    marked_current: Option<usize>,
     /// Whether any text has matches marked.
     marked: bool,
     /// What each shown message matched, for the query, chat and notes they were found with.
@@ -81,8 +86,9 @@ struct Match {
     range: Range<usize>,
 }
 
-/// Every match of `needle` in the chat's texts as the transcript draws them, in order: a user's
-/// message as it shows, and each part of a reply's text steps.
+/// Updates `searched` with every match of `needle` in the chat's texts as the transcript draws
+/// them, in order: a user's message as it shows, and each part of a reply's text steps. Returns
+/// whether any row changed.
 fn matches(
     searched: &mut Searched,
     chat: &Chat,
@@ -90,15 +96,17 @@ fn matches(
     expanded: &HashSet<String>,
     needle: &str,
     cx: &mut App,
-) -> Vec<Match> {
+) -> bool {
+    let mut changed = false;
     if searched.needle != needle || searched.chat != chat.id || searched.notes != notes {
         searched.needle.clear();
         searched.needle.push_str(needle);
         searched.chat.clone_from(&chat.id);
         searched.notes = notes;
         searched.rows.clear();
+        changed = true;
     }
-    let root = project_root(chat, cx);
+    let mut root: Option<Option<std::path::PathBuf>> = None;
     let mut shown = 0;
     for (row, m) in chat.messages.iter().filter(|m| !m.queued).enumerate() {
         shown = row + 1;
@@ -111,6 +119,8 @@ fn matches(
         if kept {
             continue;
         }
+        changed = true;
+        let root = root.get_or_insert_with(|| project_root(chat, cx));
         let found = matches_in(row, m, root.as_deref(), notes, open, needle, cx);
         let settled = !m.is_streaming() && !found.1;
         let next = RowFound {
@@ -124,12 +134,11 @@ fn matches(
             None => searched.rows.push(next),
         }
     }
-    searched.rows.truncate(shown);
-    searched
-        .rows
-        .iter()
-        .flat_map(|r| r.found.iter().cloned())
-        .collect()
+    if searched.rows.len() != shown {
+        searched.rows.truncate(shown);
+        changed = true;
+    }
+    changed
 }
 
 /// Every match of `needle` in the shown message `m` at `row`, whether any of its texts is still
@@ -274,36 +283,62 @@ impl ChatView {
         expanded: &HashSet<String>,
         cx: &mut App,
     ) {
-        let needle = self.find_query(cx);
-        self.find.found = match chat {
-            Some(chat) if self.find.open && !needle.trim().is_empty() => {
-                matches(&mut self.find.searched, chat, notes, expanded, &needle, cx)
-            }
-            _ => {
-                if !self.find.searched.needle.is_empty() {
-                    self.find.searched = Searched::default();
-                    patchwork_ui::text::markdown::clear_search_cache(cx);
-                }
-                Vec::new()
-            }
+        let needle = if self.find.open {
+            self.find_query(cx)
+        } else {
+            String::new()
         };
-        if self.find.found.is_empty() {
+        let active = match chat {
+            Some(chat) if self.find.open && !needle.trim().is_empty() => Some(chat),
+            _ => None,
+        };
+        let Some(chat) = active else {
+            if !self.find.searched.needle.is_empty() {
+                self.find.searched = Searched::default();
+                patchwork_ui::text::markdown::clear_search_cache(cx);
+            }
+            self.find.found.clear();
+            self.find.by_text = Arc::default();
+            self.find.marked_current = None;
             if self.find.marked {
-                mark_found("", &HashMap::new(), cx);
+                mark_found("", &self.find.by_text, cx);
+                self.find.marked = false;
+            }
+            return;
+        };
+        let changed = matches(&mut self.find.searched, chat, notes, expanded, &needle, cx);
+        if changed {
+            self.find.found = self
+                .find
+                .searched
+                .rows
+                .iter()
+                .flat_map(|r| r.found.iter().cloned())
+                .collect();
+        }
+        if self.find.found.is_empty() {
+            self.find.by_text = Arc::default();
+            self.find.marked_current = None;
+            if self.find.marked {
+                mark_found("", &self.find.by_text, cx);
                 self.find.marked = false;
             }
             return;
         }
         self.find.current = self.find.current.min(self.find.found.len() - 1);
-        let mut by_text: HashMap<SharedString, Found> = HashMap::new();
-        for (i, m) in self.find.found.iter().enumerate() {
-            let found = by_text.entry(m.key.clone()).or_default();
-            if i == self.find.current {
-                found.current = Some(found.ranges.len());
+        if changed || self.find.marked_current != Some(self.find.current) || !self.find.marked {
+            let mut by_text: HashMap<SharedString, Found> = HashMap::new();
+            for (i, m) in self.find.found.iter().enumerate() {
+                let found = by_text.entry(m.key.clone()).or_default();
+                if i == self.find.current {
+                    found.current = Some(found.ranges.len());
+                }
+                found.ranges.push(m.range.clone());
             }
-            found.ranges.push(m.range.clone());
+            self.find.by_text = Arc::new(by_text);
+            self.find.marked_current = Some(self.find.current);
         }
-        mark_found(&needle, &by_text, cx);
+        mark_found(&needle, &self.find.by_text, cx);
         self.find.marked = true;
     }
 }
@@ -488,10 +523,10 @@ pub fn find_field(v: &ChatView, t: &Theme, cx: &mut Context<Workspace>) -> State
     let Some(field) = v.find.field.clone().filter(|_| open) else {
         return frame;
     };
-    let query = v.find_query(cx);
+    let empty = field.read(cx).value().is_empty();
     let count = v.find.found.len();
     let at = v.find.current.min(count.saturating_sub(1));
-    let status = if query.is_empty() {
+    let status = if empty {
         String::new()
     } else if count == 0 {
         "No results".into()

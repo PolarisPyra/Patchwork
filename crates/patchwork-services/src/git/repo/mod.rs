@@ -25,12 +25,14 @@ pub use branches::{
 };
 #[doc(inline)]
 pub use changes::{
-    accept_file, discard_unstaged, git_changes, git_file_diff, has_conflict_markers, ignore,
-    list_files, revert_file, unstage_all, unstage_file,
+    GitBranchStatus, accept_file, discard_unstaged, git_changes, git_changes_with_branch,
+    git_changes_with_status, git_file_diff, has_conflict_markers, ignore, list_files, revert_file,
+    unstage_all, unstage_file,
 };
 #[doc(inline)]
 pub use commits::{
-    commit, commit_detail, committed_since, search_log, stage_for_commit, staged_summary, truncated,
+    commit, commit_detail, committed_since, committed_since_known_head, search_log,
+    stage_for_commit, staged_summary, truncated,
 };
 #[doc(inline)]
 pub use compare::{changes_since, diff_since};
@@ -44,8 +46,8 @@ pub use operation::{
 #[doc(inline)]
 pub use remote::{
     CheckState, base_ref, branch_summary, check_state, create_pull_request, fetch_base_ref,
-    fetch_remote, gh, git_sync_state, landed, pr_merged, pull_request_checks, pull_request_view,
-    unattended_ssh,
+    fetch_remote, gh, git_sync_state, git_sync_state_with, landed, pr_merged, pr_merged_cached,
+    pull_request_checks, pull_request_view, unattended_ssh,
 };
 #[doc(inline)]
 pub use run::{git, git_branch, git_stdin, own_commands, warning_message};

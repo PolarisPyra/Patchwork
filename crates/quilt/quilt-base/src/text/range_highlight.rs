@@ -26,7 +26,7 @@ use std::{
     time::Duration,
 };
 #[cfg(target_family = "wasm")]
-use web_time::Instant;
+use std::time::Instant;
 
 use gpui::{Bounds, EntityId, Hsla, Pixels, SharedString};
 

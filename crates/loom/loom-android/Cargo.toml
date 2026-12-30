@@ -16,11 +16,11 @@ doctest = false
 
 [dependencies]
 anyhow = { workspace = true, default-features = true }
-futures = { workspace = true, default-features = true }
+futures = { workspace = true, features = ["std"] }
 gpui.workspace = true
 log = { workspace = true, default-features = true }
 loom-core.workspace = true
-resvg = { workspace = true, default-features = false }
+resvg.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { workspace = true, default-features = true }

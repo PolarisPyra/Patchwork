@@ -1,11 +1,13 @@
 //! The servers in `mcp/`: reading and saving them, their stored secrets, and matching a CLI's servers against them.
 
-use crate::core::system::Locked;
 use crate::core::Error;
+use crate::core::system::Locked;
 use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,6 +38,35 @@ pub(super) const POLL: Duration = Duration::from_millis(200);
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Serializes changes to the config files.
 static WRITE: Mutex<()> = Mutex::new(());
+static CONFIG_CACHE: OnceLock<Mutex<ConfigCache>> = OnceLock::new();
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+#[derive(Default)]
+struct ConfigCache {
+    version: u64,
+    folder: PathBuf,
+    stamps: BTreeMap<String, FileStamp>,
+    servers: Arc<BTreeMap<String, McpServer>>,
+}
+
+fn config_cache() -> std::sync::MutexGuard<'static, ConfigCache> {
+    CONFIG_CACHE.get_or_init(Default::default).locked()
+}
+
+fn invalidate_config_cache() {
+    let mut cache = config_cache();
+    cache.version = cache.version.wrapping_add(1);
+    cache.folder.clear();
+    cache.stamps.clear();
+    cache.servers = Arc::default();
+}
 
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -148,6 +179,7 @@ pub struct TurnTool {
 /// Sets the config folder and starts the enabled servers; called once when the server opens.
 pub fn init(config_dir: &Path) {
     let _ = DIR.set(config_dir.to_path_buf());
+    invalidate_config_cache();
     std::thread::spawn(|| {
         let _ = live_servers();
     });
@@ -157,6 +189,7 @@ pub fn init(config_dir: &Path) {
 /// launcher a CLI outside Patchwork starts a server through.
 pub(crate) fn set_dir(config_dir: &Path) {
     let _ = DIR.set(config_dir.to_path_buf());
+    invalidate_config_cache();
 }
 
 /// The folder Patchwork's own servers are configured in, a file each.
@@ -171,7 +204,64 @@ fn file(name: &str) -> PathBuf {
 /// Each `.json` file in `mcp/`, by its name without `.json`; a file that is not valid JSON is
 /// left out.
 pub(crate) fn read_config() -> Config {
-    read_config_in(&dir())
+    Config {
+        mcp_servers: (*read_config_arc()).clone(),
+    }
+}
+
+fn read_config_arc() -> Arc<BTreeMap<String, McpServer>> {
+    let folder = dir();
+    let start_version = config_cache().version;
+    let mut stamps = BTreeMap::new();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".json"))
+            .filter(|n| {
+                *n != crate::core::mcp::OWN_SERVER
+                    && crate::core::system::files::paths::is_plain_file_name(n)
+            })
+        else {
+            continue;
+        };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let stamp = FileStamp {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+            #[cfg(unix)]
+            ino: meta.ino(),
+        };
+        let name = name.to_string();
+        stamps.insert(name.clone(), stamp);
+        files.push((name, path));
+    }
+    {
+        let cache = config_cache();
+        if cache.version == start_version && cache.folder == folder && cache.stamps == stamps {
+            return Arc::clone(&cache.servers);
+        }
+    }
+    let mut mcp_servers = BTreeMap::new();
+    for (name, path) in files {
+        if let Some(server) =
+            crate::core::system::files::paths::read_json_or_default::<Option<McpServer>>(&path)
+        {
+            mcp_servers.insert(name, server);
+        }
+    }
+    let servers = Arc::new(mcp_servers);
+    let mut cache = config_cache();
+    if cache.version == start_version {
+        cache.folder = folder;
+        cache.stamps = stamps;
+        cache.servers = Arc::clone(&servers);
+    }
+    servers
 }
 
 /// How many servers `config_dir` configures, how many of them are on, and how many of those are
@@ -210,67 +300,85 @@ fn read_config_in(folder: &Path) -> Config {
 
 #[must_use]
 pub fn list() -> Vec<ServerView> {
-    let servers = read_config().mcp_servers;
-    let pool = pool();
-    let needs_sync = servers.iter().any(|(name, s)| {
-        if !super::oauth::runs_here(name, s) {
-            return false;
-        }
-        let config = resolved(name, s);
-        !pool.get(name).is_some_and(|e| e.config == config)
-    }) || pool.keys().any(|name| {
-        !servers
-            .get(name)
-            .is_some_and(|s| super::oauth::runs_here(name, s))
-    });
-    if needs_sync {
-        restart_changed();
-    }
-    servers
-        .into_iter()
-        .map(|(name, mut server)| {
-            let config = resolved(&name, &server);
-            let identity = identity(&config);
-            let file = file(&name).display().to_string();
-            let running = pool.get(&name).filter(|e| e.config == config);
-            for value in server.env.values_mut().chain(server.headers.values_mut()) {
-                value.clear();
-            }
-            let (status, tools, error) = match running {
-                _ if server.disabled => ("off", Vec::new(), None),
-                _ if !super::oauth::runs_here(&name, &server) => ("cli", Vec::new(), None),
-                None => ("starting", Vec::new(), None),
-                Some(entry) => match &*entry.state.locked() {
-                    super::ConnState::Idle | super::ConnState::Starting => {
-                        ("starting", Vec::new(), None)
-                    }
-                    super::ConnState::Ready(conn) if !conn.alive() => {
-                        ("error", Vec::new(), Some("The server exited".into()))
-                    }
-                    super::ConnState::Ready(conn) => ("ready", conn.tool_infos(), None),
-                    super::ConnState::Failed(e, _)
-                        if server.url.is_some() && super::http::needs_sign_in(&e.to_string()) =>
-                    {
-                        ("signin", Vec::new(), Some(e.to_string()))
-                    }
-                    super::ConnState::Failed(e, _) => ("error", Vec::new(), Some(e.to_string())),
-                },
-            };
+    let servers = read_config_arc();
+    let prepared: Vec<_> = servers
+        .iter()
+        .map(|(name, server)| {
+            let runs_here = super::oauth::runs_here(name, server);
+            let config = resolved(name, server);
             let signed_in = server
                 .url
                 .as_deref()
-                .is_some_and(|url| super::oauth::signed_in(&name, url));
-            ServerView {
-                name,
-                server,
-                status,
-                tools,
-                error,
-                signed_in,
-                identity,
-                file,
-            }
+                .is_some_and(|url| super::oauth::signed_in(name, url));
+            (name.clone(), server.clone(), runs_here, config, signed_in)
         })
+        .collect();
+    let (needs_sync, states): (bool, Vec<_>) = {
+        let pool = pool();
+        let needs_sync = prepared.iter().any(|(name, _, runs_here, config, _)| {
+            *runs_here && !pool.get(name).is_some_and(|e| e.config == *config)
+        }) || pool.keys().any(|name| {
+            prepared
+                .binary_search_by(|(n, ..)| n.as_str().cmp(name.as_str()))
+                .ok()
+                .is_none_or(|i| !prepared[i].2)
+        });
+        let states = prepared
+            .iter()
+            .map(|(name, server, runs_here, config, _)| {
+                let running = pool.get(name).filter(|e| e.config == *config);
+                match running {
+                    _ if server.disabled => ("off", Vec::new(), None),
+                    _ if !*runs_here => ("cli", Vec::new(), None),
+                    None => ("starting", Vec::new(), None),
+                    Some(entry) => match &*entry.state.locked() {
+                        super::ConnState::Idle | super::ConnState::Starting => {
+                            ("starting", Vec::new(), None)
+                        }
+                        super::ConnState::Ready(conn) if !conn.alive() => {
+                            ("error", Vec::new(), Some("The server exited".into()))
+                        }
+                        super::ConnState::Ready(conn) => ("ready", conn.tool_infos(), None),
+                        super::ConnState::Failed(e, _)
+                            if server.url.is_some()
+                                && super::http::needs_sign_in(&e.to_string()) =>
+                        {
+                            ("signin", Vec::new(), Some(e.to_string()))
+                        }
+                        super::ConnState::Failed(e, _) => {
+                            ("error", Vec::new(), Some(e.to_string()))
+                        }
+                    },
+                }
+            })
+            .collect();
+        (needs_sync, states)
+    };
+    if needs_sync {
+        restart_changed();
+    }
+    prepared
+        .into_iter()
+        .zip(states)
+        .map(
+            |((name, mut server, _, config, signed_in), (status, tools, error))| {
+                let identity = identity(&config);
+                let file = file(&name).display().to_string();
+                for value in server.env.values_mut().chain(server.headers.values_mut()) {
+                    value.clear();
+                }
+                ServerView {
+                    name,
+                    server,
+                    status,
+                    tools,
+                    error,
+                    signed_in,
+                    identity,
+                    file,
+                }
+            },
+        )
         .collect()
 }
 
@@ -302,34 +410,33 @@ pub fn save(name: &str, previous: Option<String>, server: McpServer) -> Result<(
         (None, Some(_)) => return Err("The URL must start with http:// or https://".into()),
         _ => return Err("Give a command or a URL".into()),
     }
-    {
-        let _guard = WRITE.locked();
-        let old = previous.clone().unwrap_or_else(|| name.clone());
-        // An empty value keeps the one the server has now, from the store or the file.
-        let kept = read_config()
-            .mcp_servers
-            .get(&old)
-            .map(|s| resolved(&old, s))
-            .unwrap_or_default();
-        let mut server = server;
-        let secrets = Secrets {
-            env: take_values(&mut server.env, &kept.env),
-            headers: take_values(&mut server.headers, &kept.headers),
-        };
-        if secrets.env.is_empty() && secrets.headers.is_empty() {
-            crate::core::provider::api::delete_secret(&secret_name(&name));
-        } else {
-            let text = serde_json::to_string(&secrets).map_err(|e| e.to_string())?;
-            crate::core::provider::api::store_secret(&secret_name(&name), &text)?;
-        }
-        write_server(&name, &server)?;
-        if let Some(previous) = previous.filter(|p| *p != name) {
-            remove_file(&previous)?;
-            pool().remove(&previous);
-            crate::core::provider::api::delete_secret(&secret_name(&previous));
-            super::oauth::forget(&previous);
-        }
+    let guard = WRITE.locked();
+    let old = previous.clone().unwrap_or_else(|| name.clone());
+    // An empty value keeps the one the server has now, from the store or the file.
+    let kept = read_config_arc()
+        .get(&old)
+        .map(|s| resolved(&old, s))
+        .unwrap_or_default();
+    let mut server = server;
+    let secrets = Secrets {
+        env: take_values(&mut server.env, &kept.env),
+        headers: take_values(&mut server.headers, &kept.headers),
+    };
+    if secrets.env.is_empty() && secrets.headers.is_empty() {
+        crate::core::provider::api::delete_secret(&secret_name(&name));
+    } else {
+        let text = serde_json::to_string(&secrets).map_err(|e| e.to_string())?;
+        crate::core::provider::api::store_secret(&secret_name(&name), &text)?;
     }
+    write_server(&name, &server)?;
+    if let Some(previous) = previous.filter(|p| *p != name) {
+        remove_file(&previous)?;
+        pool().remove(&previous);
+        crate::core::provider::api::delete_secret(&secret_name(&previous));
+        super::oauth::forget(&previous);
+    }
+    invalidate_config_cache();
+    drop(guard);
     restart_changed();
     crate::core::mcp::bridge::export::resync();
     Ok(())
@@ -398,6 +505,7 @@ pub(crate) fn resolved(name: &str, server: &McpServer) -> McpServer {
 pub fn remove(name: &str) -> Result<(), Error> {
     let _guard = WRITE.locked();
     remove_file(name)?;
+    invalidate_config_cache();
     pool().remove(name);
     crate::core::provider::api::delete_secret(&secret_name(name));
     super::oauth::forget(name);
@@ -407,6 +515,7 @@ pub fn remove(name: &str) -> Result<(), Error> {
 
 /// Stops a server and starts it again, e.g. after it failed.
 pub fn restart(name: &str) {
+    invalidate_config_cache();
     pool().remove(name);
     restart_changed();
 }
@@ -432,20 +541,19 @@ pub(crate) fn restart_changed() {
 
 #[must_use]
 pub(crate) fn server_names() -> Vec<String> {
-    read_config().mcp_servers.into_keys().collect()
+    read_config_arc().keys().cloned().collect()
 }
 
 /// Patchwork's enabled servers set to be shared that run as a command, as they run, for a
 /// CLI's servers to be matched against.
 #[must_use]
 pub fn shared_servers() -> Vec<(String, McpServer)> {
-    read_config()
-        .mcp_servers
-        .into_iter()
+    read_config_arc()
+        .iter()
         .filter(|(_, s)| s.share && !s.disabled && s.command.is_some())
         .map(|(name, s)| {
-            let server = resolved(&name, &s);
-            (name, server)
+            let server = resolved(name, s);
+            (name.clone(), server)
         })
         .collect()
 }
@@ -453,13 +561,12 @@ pub fn shared_servers() -> Vec<(String, McpServer)> {
 /// Names of enabled Patchwork MCP servers that run in Patchwork and can be relayed to ACP agents.
 #[must_use]
 pub(crate) fn relay_server_names() -> Vec<String> {
-    read_config()
-        .mcp_servers
-        .into_iter()
+    read_config_arc()
+        .iter()
         .filter(|(name, s)| {
-            name != crate::core::mcp::OWN_SERVER && super::oauth::runs_here(name, s)
+            name.as_str() != crate::core::mcp::OWN_SERVER && super::oauth::runs_here(name, s)
         })
-        .map(|(name, _)| name)
+        .map(|(name, _)| name.clone())
         .collect()
 }
 

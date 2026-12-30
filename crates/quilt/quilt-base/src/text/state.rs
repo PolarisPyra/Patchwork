@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 #[cfg(target_family = "wasm")]
-use web_time::Instant;
+use std::time::Instant;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, CursorStyle, EntityId, FocusHandle, IntoElement,
@@ -202,16 +202,31 @@ pub struct TextViewState {
 impl TextViewState {
     /// Create a Markdown TextViewState.
     pub fn markdown(text: &str, cx: &mut Context<Self>) -> Self {
-        Self::new(TextViewFormat::Markdown, text, cx)
+        Self::new(TextViewFormat::Markdown, text, Arc::default(), cx)
+    }
+
+    /// Create a Markdown TextViewState with an existing extension registry so the initial parse
+    /// already includes those extensions instead of parsing twice.
+    pub fn markdown_with_extensions(
+        text: &str,
+        markdown_extensions: Arc<MarkdownExtensions>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new(TextViewFormat::Markdown, text, markdown_extensions, cx)
     }
 
     /// Create a HTML TextViewState.
     pub fn html(text: &str, cx: &mut Context<Self>) -> Self {
-        Self::new(TextViewFormat::Html, text, cx)
+        Self::new(TextViewFormat::Html, text, Arc::default(), cx)
     }
 
     /// Create a new TextViewState.
-    fn new(format: TextViewFormat, text: &str, cx: &mut Context<Self>) -> Self {
+    fn new(
+        format: TextViewFormat,
+        text: &str,
+        markdown_extensions: Arc<MarkdownExtensions>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus_handle = cx.focus_handle();
         let selection_adapter = TextViewSelectionAdapter::new(cx.entity().downgrade(), cx);
 
@@ -276,7 +291,7 @@ impl TextViewState {
             link_tooltip_target: None,
             task_toggle_handler: None,
             image_source: None,
-            markdown_extensions: Arc::default(),
+            markdown_extensions,
             is_selecting: false,
             preserve_inline_selection: false,
             auto_scroll: AutoScroll::default(),
@@ -451,7 +466,9 @@ impl TextViewState {
         markdown_extensions: Arc<MarkdownExtensions>,
         cx: &mut Context<Self>,
     ) {
-        if self.markdown_extensions.revision() == markdown_extensions.revision() {
+        if Arc::ptr_eq(&self.markdown_extensions, &markdown_extensions)
+            || self.markdown_extensions.revision() == markdown_extensions.revision()
+        {
             return;
         }
 
@@ -627,30 +644,43 @@ impl TextViewState {
         // the exact content height. Larger replacements use the existing
         // background parser, bounding synchronous parser input on the UI thread.
         if parse_synchronously {
-            match parse_content(self.format, ParsedContent::default(), &update_options) {
-                Ok(content) => {
-                    self.reconcile_range_highlights(&content.document, self.revision, false);
-                    self.stream_fade.record(
-                        &self.parsed_content.document,
-                        &content.document,
-                        Instant::now(),
-                    );
-                    self.parsed_content = content;
-                    self.parsed_error = None;
-                    self.invalidate_measured_heights();
-                    if !self.is_selecting {
-                        self.reset_selection_and_adapter(cx);
+            let sync_options =
+                match parse_content(self.format, ParsedContent::default(), &update_options) {
+                    Ok(content) => {
+                        self.reconcile_range_highlights(&content.document, self.revision, false);
+                        self.stream_fade.record(
+                            &self.parsed_content.document,
+                            &content.document,
+                            Instant::now(),
+                        );
+                        let baseline = content.clone();
+                        self.parsed_content = content;
+                        self.parsed_error = None;
+                        self.invalidate_measured_heights();
+                        if !self.is_selecting {
+                            self.reset_selection_and_adapter(cx);
+                        }
+                        // Hand the already-parsed document to the background parser as
+                        // its baseline so it does not re-parse the same text off the
+                        // UI thread; `append: true` ensures any coalesced delta extends
+                        // this baseline rather than replacing the document.
+                        UpdateOptions {
+                            append: true,
+                            pending_text: String::new(),
+                            baseline: Some(baseline),
+                            ..update_options
+                        }
                     }
-                }
-                Err(err) => {
-                    self.stream_fade.discard_pending();
-                    self.parsed_error = Some(err);
-                }
-            }
+                    Err(err) => {
+                        self.stream_fade.discard_pending();
+                        self.parsed_error = Some(err);
+                        update_options
+                    }
+                };
             // Keep the background parser's accumulated document in sync so a
             // later append extends this baseline instead of parsing the delta
             // as a standalone document.
-            _ = self.tx.try_send(update_options);
+            _ = self.tx.try_send(sync_options);
             cx.notify();
             return;
         }
@@ -1623,6 +1653,9 @@ struct UpdateOptions {
 impl UpdateOptions {
     fn merge(&mut self, next: UpdateOptions) {
         if next.append && next.baseline.is_none() {
+            if self.baseline.is_some() {
+                self.append = true;
+            }
             self.pending_text.push_str(&next.pending_text);
             self.revision = next.revision;
             if self.mode != ParseMode::Replace {

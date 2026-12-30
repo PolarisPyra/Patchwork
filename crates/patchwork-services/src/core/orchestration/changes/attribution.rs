@@ -101,10 +101,35 @@ pub(in crate::core::orchestration) struct Candidate {
     cover: Cover,
 }
 
+/// `HEAD` commit state observed alongside a `git status --porcelain=v2 --branch` snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::core::orchestration) enum HeadState {
+    /// `HEAD` OID reported by `git status`, including `"(initial)"` on an unborn branch.
+    Known(String),
+    /// Confirmed non-git folder (or `git` absent) with an `Ok` status result.
+    NotRepo,
+    /// `git status` failed before reporting `HEAD`; callers must fall back to `committed_since`.
+    Unknown,
+}
+
+impl HeadState {
+    fn from_status(status: source_control::GitBranchStatus, changes_ok: bool) -> Self {
+        if let Some(oid) = status.head_oid {
+            Self::Known(oid)
+        } else if changes_ok && status.branch.is_none() {
+            Self::NotRepo
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
 /// What a reply under way has to go on to claim the files it changed.
 pub(in crate::core::orchestration) struct Attribution {
     /// `git status` when the reply started.
     baseline: Vec<FileChange>,
+    /// `HEAD` state when the reply started, used to skip `committed_since` when `HEAD` did not move.
+    head: HeadState,
     /// Calls under way, by id, with when each started and what it can write. A background
     /// command counts until it ends.
     running: HashMap<String, (Instant, Reach)>,
@@ -120,13 +145,25 @@ pub(in crate::core::orchestration) struct Attribution {
 }
 
 impl Attribution {
-    pub(in crate::core::orchestration) fn shared(baseline: Vec<FileChange>) -> SharedAttribution {
-        Arc::new(Mutex::new(Self::new(baseline)))
+    /// Captures working-tree changes and `HEAD` state in one `git status --porcelain=v2 --branch`
+    /// call.
+    pub(in crate::core::orchestration) fn snapshot(root: &str) -> (Vec<FileChange>, HeadState) {
+        let (status, changes) = source_control::git_changes_with_status(root);
+        let head = HeadState::from_status(status, changes.is_ok());
+        (changes.unwrap_or_default(), head)
     }
 
-    fn new(baseline: Vec<FileChange>) -> Self {
+    pub(in crate::core::orchestration) fn shared(
+        baseline: Vec<FileChange>,
+        head: HeadState,
+    ) -> SharedAttribution {
+        Arc::new(Mutex::new(Self::new(baseline, head)))
+    }
+
+    fn new(baseline: Vec<FileChange>, head: HeadState) -> Self {
         Self {
             baseline,
+            head,
             running: HashMap::new(),
             ran: Vec::new(),
             pending: HashMap::new(),
@@ -259,9 +296,21 @@ impl Attribution {
         &mut self,
         root: &str,
         after: Vec<FileChange>,
+        after_head: HeadState,
     ) -> Vec<String> {
         let mut paths = changed_paths(&self.baseline, &after);
-        for path in source_control::committed_since(root, self.since) {
+        let committed = match (&self.head, &after_head) {
+            (_, HeadState::NotRepo) => Vec::new(),
+            (_, HeadState::Known(oid)) if oid == "(initial)" => Vec::new(),
+            (HeadState::Known(before), HeadState::Known(after_oid)) if before == after_oid => {
+                Vec::new()
+            }
+            (_, HeadState::Known(_)) => {
+                source_control::committed_since_known_head(root, self.since)
+            }
+            (_, HeadState::Unknown) => source_control::committed_since(root, self.since),
+        };
+        for path in committed {
             if !paths.contains(&path) {
                 paths.push(path);
             }
@@ -270,13 +319,17 @@ impl Attribution {
             .into_iter()
             .filter(|path| !self.pending.contains_key(path) && !self.taken.contains(path))
             .collect();
-        self.restart(after);
+        self.restart(after, after_head);
         paths
     }
 
     /// Starts over from `after`, the files as they are now, for the next reply.
-    pub(in crate::core::orchestration) fn restart(&mut self, after: Vec<FileChange>) {
-        *self = Self::new(after);
+    pub(in crate::core::orchestration) fn restart(
+        &mut self,
+        after: Vec<FileChange>,
+        head: HeadState,
+    ) {
+        *self = Self::new(after, head);
     }
 }
 

@@ -33,6 +33,34 @@ pub enum CanvasTab {
 /// A load's result: the value, or the error it hit.
 pub(super) type Loaded<T> = Option<Result<T, String>>;
 
+/// Whether syntax highlighting for the currently loaded file is ready, in flight, or deferred
+/// until the user views the Code tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunsState {
+    Pending,
+    Loading(usize),
+    Ready,
+}
+
+enum TextUpdate {
+    /// Preview media (image/video/PDF): text analysis is skipped.
+    Preview,
+    /// Same path and identical text as already loaded; keep existing lines/widest/conflicts.
+    Unchanged {
+        /// Highlights computed because Code tab became active while text stayed unchanged.
+        runs: Option<Vec<Vec<Run>>>,
+    },
+    /// File text changed or failed to read.
+    Replaced {
+        file: Result<String, String>,
+        lines: Vec<usize>,
+        runs: Vec<Vec<Run>>,
+        runs_ready: bool,
+        widest: Option<usize>,
+        conflicts: Vec<patchwork_client::local::core::source_control::Conflict>,
+    },
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is a separate fact about what the panel shows"
@@ -46,9 +74,13 @@ pub struct Canvas {
     pub(super) message: Option<Message>,
     pub(super) tab: CanvasTab,
     pub(super) file: Loaded<SharedString>,
+    /// The path whose text is currently cached in `file`/`lines`/`runs`/`widest`/`conflicts`.
+    pub(super) cached_file_path: Option<String>,
     /// Byte ends in the original file, excluding each newline.
     pub(super) lines: Vec<usize>,
     pub(super) runs: Vec<Vec<Run>>,
+    pub(super) runs_state: RunsState,
+    pub(super) runs_seq: usize,
     pub(super) widest: Option<usize>,
     pub(super) diff: Loaded<SharedString>,
     pub(super) staged: Vec<bool>,
@@ -181,8 +213,11 @@ impl Canvas {
             message,
             tab,
             file: None,
+            cached_file_path: None,
             lines: Vec::new(),
             runs: Vec::new(),
+            runs_state: RunsState::Pending,
+            runs_seq: 0,
             widest: None,
             diff: None,
             staged: Vec::new(),
@@ -268,6 +303,37 @@ impl Canvas {
         .detach();
     }
 
+    /// Starts syntax highlighting in the background when the Code tab is active and highlights
+    /// were deferred on initial load.
+    pub(super) fn ensure_highlights(&mut self, cx: &mut Context<Self>) {
+        if self.runs_state != RunsState::Pending || self.active_tab() != CanvasTab::Code {
+            return;
+        }
+        let (Some(path), Some(Ok(text))) = (self.path.clone(), self.file.clone()) else {
+            return;
+        };
+        if self.lines.len() > MAX_HIGHLIGHT_LINES {
+            self.runs.clear();
+            self.runs_state = RunsState::Ready;
+            return;
+        }
+        self.runs_seq += 1;
+        let seq = self.runs_seq;
+        self.runs_state = RunsState::Loading(seq);
+        let task = cx.background_spawn(async move { highlight_text(&path, &text) });
+        cx.spawn(async move |this, cx| {
+            let runs = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.runs_state == RunsState::Loading(seq) {
+                    this.runs = runs;
+                    this.runs_state = RunsState::Ready;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Reads the file, its diff, which of its changes are staged, and whether it is an image or a
     /// video, off the main thread.
     pub(super) fn load_now(&mut self, cx: &mut Context<Self>) {
@@ -276,10 +342,19 @@ impl Canvas {
         };
         self.load_seq += 1;
         let seq = self.load_seq;
-        let (root, turn, side) = (self.root.clone(), self.turn(cx), self.side);
+        let (root, turn, side, outside) =
+            (self.root.clone(), self.turn(cx), self.side, self.outside());
         let revision = self.revision.clone();
         let since = self.since.clone();
-        let renamed_from = {
+        let want_runs = self.active_tab() == CanvasTab::Code;
+        let same_cached_path = self.cached_file_path.as_deref() == Some(path.as_str());
+        let prev_text = same_cached_path
+            .then(|| self.file.as_ref().and_then(|f| f.as_ref().ok()).cloned())
+            .flatten();
+        let prev_runs_ready = same_cached_path && self.runs_state == RunsState::Ready;
+        let renamed_from = if outside {
+            None
+        } else {
             let git = patchwork_client::GitModel::read(cx);
             (git.git_root.as_deref() == Some(root.as_str()))
                 .then(|| {
@@ -290,93 +365,174 @@ impl Canvas {
                 })
                 .flatten()
         };
+        let path_for_apply = path.clone();
         let task = cx.background_spawn(async move {
             use patchwork_client::local::core::orchestration::changes::turn_files::turn_file_diff;
             use patchwork_client::local::core::source_control as ws;
-            let file = patchwork_client::local::core::projects::read_file(&root, &path)
-                .map_err(|e| e.to_string());
-            // One part of a file staged in part, while it still has that part.
-            let part = match (&turn, side) {
-                _ if revision.is_some() || since.is_some() => None,
-                (Some(_), _) | (None, ws::DiffSide::All) => None,
-                (None, side) => ws::git_file_diff(&root, &path, side, renamed_from.as_deref())
-                    .ok()
-                    .filter(|diff| !diff.trim().is_empty()),
-            };
-            let staged = match &part {
-                None if revision.is_some() || since.is_some() => Vec::new(),
-                Some(diff) => {
-                    let changes = diff.lines().filter(|l| l.starts_with("@@")).count();
-                    vec![side == ws::DiffSide::Staged; changes]
-                }
-                None => ws::staged_hunks(&root, &path, turn.as_ref()).unwrap_or_default(),
-            };
-            let diff = match (&revision, &since, &turn, part) {
-                (Some(shown), _, _, _) => ws::commit_file_diff(&root, &shown.hash, &shown.path),
-                (None, Some(since), _, _) => ws::diff_since(&root, &path, since),
-                (None, None, _, Some(part)) => Ok(part),
-                (None, None, Some(turn), None) => turn_file_diff(&root, turn, &path),
-                (None, None, None, None) => {
-                    ws::git_file_diff(&root, &path, ws::DiffSide::All, renamed_from.as_deref())
-                }
-            }
-            .map_err(|e| e.to_string());
             let media = patchwork_client::local::core::projects::file_media(
                 &root,
                 std::slice::from_ref(&path),
             )
             .ok()
             .and_then(|m| m.into_iter().find(|m| m.path == path));
-            let text = file.as_deref().unwrap_or_default();
-            let lines = line_ends(text);
-            let runs = if lines.len() <= MAX_HIGHLIGHT_LINES {
-                let display: Vec<_> = text.split_terminator('\n').map(display_line).collect();
-                let refs: Vec<&str> = display.iter().map(AsRef::as_ref).collect();
-                highlight_file(&path, &refs)
+            let is_preview = media.as_ref().is_some_and(|m| {
+                matches!(
+                    m.kind,
+                    PreviewKind::Image | PreviewKind::Video | PreviewKind::Pdf
+                )
+            });
+            if is_preview {
+                let pdf = media
+                    .as_ref()
+                    .filter(|m| m.kind == PreviewKind::Pdf)
+                    .map(|m| {
+                        patchwork_client::local::core::projects::pdf_pages(std::path::Path::new(
+                            &m.absolute,
+                        ))
+                        .map_err(|e| e.to_string())
+                    });
+                return (
+                    TextUpdate::Preview,
+                    Ok(String::new()),
+                    Vec::new(),
+                    media,
+                    pdf,
+                );
+            }
+            let file = patchwork_client::local::core::projects::read_file(&root, &path)
+                .map_err(|e| e.to_string());
+            let (diff, staged) = if outside {
+                (Ok(String::new()), Vec::new())
             } else {
-                Vec::new()
+                // One part of a file staged in part, while it still has that part.
+                let part = match (&turn, side) {
+                    _ if revision.is_some() || since.is_some() => None,
+                    (Some(_), _) | (None, ws::DiffSide::All) => None,
+                    (None, side) => ws::git_file_diff(&root, &path, side, renamed_from.as_deref())
+                        .ok()
+                        .filter(|diff| !diff.trim().is_empty()),
+                };
+                let part_used = part.is_some();
+                let diff = match (&revision, &since, &turn, part) {
+                    (Some(shown), _, _, _) => ws::commit_file_diff(&root, &shown.hash, &shown.path),
+                    (None, Some(since), _, _) => ws::diff_since(&root, &path, since),
+                    (None, None, _, Some(part)) => Ok(part),
+                    (None, None, Some(turn), None) => turn_file_diff(&root, turn, &path),
+                    (None, None, None, None) => {
+                        ws::git_file_diff(&root, &path, ws::DiffSide::All, renamed_from.as_deref())
+                    }
+                }
+                .map_err(|e| e.to_string());
+                let staged = if revision.is_some() || since.is_some() {
+                    Vec::new()
+                } else if part_used {
+                    let changes = diff
+                        .as_deref()
+                        .map_or(0, |d| d.lines().filter(|l| l.starts_with("@@")).count());
+                    vec![side == ws::DiffSide::Staged; changes]
+                } else if turn.is_none()
+                    && renamed_from.is_none()
+                    && let Ok(diff_text) = diff.as_deref()
+                {
+                    ws::staged_hunks_in_diff(&root, &path, diff_text).unwrap_or_default()
+                } else {
+                    ws::staged_hunks(&root, &path, turn.as_ref()).unwrap_or_default()
+                };
+                (diff, staged)
             };
-            let conflicts = file.as_deref().map(ws::conflicts_in).unwrap_or_default();
-            let widest = text
-                .split_terminator('\n')
-                .map(|line| {
-                    line.chars()
-                        .map(|c| if c == '\t' { 2 } else { 1 })
-                        .sum::<usize>()
-                })
-                .enumerate()
-                .max_by_key(|&(_, width)| width)
-                // A conflict's first line also holds its buttons, which a file of short lines
-                // would otherwise cut off.
-                .map(|(i, width)| match conflicts.first() {
-                    Some(first) if width < CONFLICT_ROW_CHARS => first.opens,
-                    _ => i,
+            let text_update = if let (Ok(text), Some(prev)) = (&file, &prev_text)
+                && text.as_str() == prev.as_ref()
+            {
+                let runs = (!prev_runs_ready && want_runs).then(|| {
+                    if line_ends(text).len() <= MAX_HIGHLIGHT_LINES {
+                        highlight_text(&path, text)
+                    } else {
+                        Vec::new()
+                    }
                 });
-            let pdf = media
-                .as_ref()
-                .filter(|m| m.kind == PreviewKind::Pdf)
-                .map(|m| {
-                    patchwork_client::local::core::projects::pdf_pages(std::path::Path::new(
-                        &m.absolute,
-                    ))
-                    .map_err(|e| e.to_string())
-                });
-            (
-                file, diff, staged, media, lines, runs, widest, conflicts, pdf,
-            )
+                TextUpdate::Unchanged { runs }
+            } else {
+                let text = file.as_deref().unwrap_or_default();
+                let lines = line_ends(text);
+                let (runs, runs_ready) = if lines.len() > MAX_HIGHLIGHT_LINES {
+                    (Vec::new(), true)
+                } else if want_runs {
+                    (highlight_text(&path, text), true)
+                } else {
+                    (Vec::new(), false)
+                };
+                let conflicts = file.as_deref().map(ws::conflicts_in).unwrap_or_default();
+                let widest = text
+                    .split_terminator('\n')
+                    .map(|line| {
+                        line.chars()
+                            .map(|c| if c == '\t' { 2 } else { 1 })
+                            .sum::<usize>()
+                    })
+                    .enumerate()
+                    .max_by_key(|&(_, width)| width)
+                    // A conflict's first line also holds its buttons, which a file of short lines
+                    // would otherwise cut off.
+                    .map(|(i, width)| match conflicts.first() {
+                        Some(first) if width < CONFLICT_ROW_CHARS => first.opens,
+                        _ => i,
+                    });
+                TextUpdate::Replaced {
+                    file,
+                    lines,
+                    runs,
+                    runs_ready,
+                    widest,
+                    conflicts,
+                }
+            };
+            (text_update, diff, staged, media, None)
         });
         cx.spawn(async move |this, cx| {
-            let (file, diff, staged, media, lines, runs, widest, conflicts, pdf) = task.await;
+            let (text_update, diff, staged, media, pdf) = task.await;
             this.update(cx, |this, cx| {
                 if this.load_seq != seq {
                     return;
                 }
-                this.lines = lines;
-                this.runs = runs;
-                this.widest = widest;
-                this.conflicts = conflicts;
-                this.conflict_shown = None;
-                this.file = Some(file.map(SharedString::from));
+                match text_update {
+                    TextUpdate::Preview => {
+                        this.cached_file_path = None;
+                        this.file = None;
+                        this.lines.clear();
+                        this.runs.clear();
+                        this.runs_state = RunsState::Ready;
+                        this.widest = None;
+                        this.conflicts.clear();
+                        this.conflict_shown = None;
+                    }
+                    TextUpdate::Unchanged { runs } => {
+                        if let Some(runs) = runs {
+                            this.runs = runs;
+                            this.runs_state = RunsState::Ready;
+                        }
+                    }
+                    TextUpdate::Replaced {
+                        file,
+                        lines,
+                        runs,
+                        runs_ready,
+                        widest,
+                        conflicts,
+                    } => {
+                        this.cached_file_path = file.is_ok().then_some(path_for_apply);
+                        this.lines = lines;
+                        this.runs = runs;
+                        this.runs_state = if runs_ready {
+                            RunsState::Ready
+                        } else {
+                            RunsState::Pending
+                        };
+                        this.widest = widest;
+                        this.conflicts = conflicts;
+                        this.conflict_shown = None;
+                        this.file = Some(file.map(SharedString::from));
+                    }
+                }
                 let diff = diff.map(SharedString::from);
                 // Only a diff that changed is read again, as the project's watcher reloads on
                 // every burst of changes.
@@ -399,6 +555,8 @@ impl Canvas {
                 if this.history.is_some() {
                     this.load_history(false, cx);
                 }
+                // If the user switched to Code while this load was in flight, highlight now.
+                this.ensure_highlights(cx);
                 cx.notify();
             })
         })
@@ -411,7 +569,11 @@ impl Canvas {
         let Some(path) = &self.path else {
             return;
         };
-        if paths.iter().any(|p| p == path || p.starts_with(".git/")) {
+        let git_matters = self.preview().is_none() && !self.outside();
+        if paths
+            .iter()
+            .any(|p| p == path || (git_matters && p.starts_with(".git/")))
+        {
             self.load(cx);
         }
     }
@@ -449,6 +611,12 @@ impl Canvas {
             path.is_absolute() && !path.starts_with(&self.root)
         })
     }
+}
+
+fn highlight_text(path: &str, text: &str) -> Vec<Vec<Run>> {
+    let display: Vec<_> = text.split_terminator('\n').map(display_line).collect();
+    let refs: Vec<&str> = display.iter().map(AsRef::as_ref).collect();
+    highlight_file(path, &refs)
 }
 
 fn line_ends(text: &str) -> Vec<usize> {

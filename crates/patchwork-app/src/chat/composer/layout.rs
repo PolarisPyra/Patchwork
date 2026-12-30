@@ -65,6 +65,7 @@ impl Composer {
                 AppState::get(cx).settings.vision.is_some(),
             )
         };
+        self.ensure_models(agent, cx);
         // A reply ending may have changed what the model's server serves.
         if working != self.was_working {
             self.recheck_model();

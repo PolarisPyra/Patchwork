@@ -215,12 +215,12 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
 }
 
 /// The `app_state` key under which a chat's running agent process is noted.
-fn agent_key(chat_id: &str) -> String {
+pub(in crate::core::orchestration) fn agent_key(chat_id: &str) -> String {
     format!("agent-process:{chat_id}")
 }
 
-/// Notes the agent process a chat's turn runs in: its pid, when it started, its scope, and the
-/// Patchwork that started it, by pid and start.
+/// Builds the `(key, value)` `app_state` entry noting the agent process a chat's turn runs in:
+/// its pid, when it started, its scope, and the Patchwork that started it, by pid and start.
 ///
 /// A Patchwork that is killed cannot stop its agents, and one keeps working until its next write
 /// fails. The note lets the next launch end it first, so a resumed turn never runs beside it.
@@ -228,15 +228,12 @@ fn agent_key(chat_id: &str) -> String {
 /// The Patchwork is noted because the data can be copied, or opened by a second Patchwork, while
 /// this one runs: to that one the note reads as an agent left behind, and it is this one's live
 /// work.
-pub(in crate::core::orchestration) fn note_agent(
-    store: &Store,
+pub(in crate::core::orchestration) fn agent_note_entry(
     chat_id: &str,
     pid: u32,
     scope: Option<&str>,
-) {
-    let Some(process) = i32::try_from(pid).ok().and_then(running::find) else {
-        return;
-    };
+) -> Option<(String, String)> {
+    let process = i32::try_from(pid).ok().and_then(running::find)?;
     let owner = i32::try_from(std::process::id())
         .ok()
         .and_then(running::find)
@@ -247,9 +244,7 @@ pub(in crate::core::orchestration) fn note_agent(
         process.started,
         scope.unwrap_or_default()
     );
-    if let Err(e) = store.set_state(&agent_key(chat_id), &note) {
-        log::warn!(error:% = e; "could not note a turn's agent process: {{error}}");
-    }
+    Some((agent_key(chat_id), note))
 }
 
 /// Drops the note for the agent process `pid`, which has exited. A note a newer turn of the

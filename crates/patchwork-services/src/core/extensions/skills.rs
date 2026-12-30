@@ -551,9 +551,15 @@ const AGENT_SKILLS: [&str; 8] = [
 /// folders, and the real folder of each skill reached through a link.
 #[must_use]
 pub fn folders(settings: &Settings) -> Vec<PathBuf> {
-    let skills_dir = dir(settings);
+    folders_in(&dir(settings))
+}
+
+/// Same as [`folders`], taking the resolved skills folder directly so callers do not need to
+/// clone [`Settings`].
+#[must_use]
+pub fn folders_in(skills_dir: &Path) -> Vec<PathBuf> {
     let home = home();
-    let mut out = vec![skills_dir.clone()];
+    let mut out = vec![skills_dir.to_path_buf()];
     out.extend(
         ["claude", "codex", "opencode"]
             .iter()
@@ -562,7 +568,7 @@ pub fn folders(settings: &Settings) -> Vec<PathBuf> {
     if let Some(home) = &home {
         out.extend(AGENT_SKILLS.iter().map(|folder| home.join(folder)));
     }
-    with_gathered(&skills_dir, home.as_deref(), |skills| {
+    with_gathered(skills_dir, home.as_deref(), |skills| {
         for skill in skills {
             if let Some(folder) = Path::new(&skill.path).parent()
                 && !out.iter().any(|f| folder.starts_with(f))

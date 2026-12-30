@@ -10,6 +10,23 @@ use crate::core::chats::{Chat, Message};
 use super::state::{forget_state, write_state};
 use super::{WRITE_DELAY, Held, err, Store};
 
+/// How a single-message write updates the chat's `unread` flag in the same transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnreadChange {
+    Keep,
+    Mark,
+    Clear,
+}
+
+/// How a single-message write updates an `app_state` entry in the same SQLite transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StateChange<'a> {
+    None,
+    Set(&'a str, &'a str),
+    /// Clears `key` only if its stored first line matches `expected`.
+    ClearIfFirstLine(&'a str, &'a str),
+}
+
 impl Store {
     /// Edit only chat fields. The closure sees no messages, and the existing
     /// transcript and its output cache stay untouched even if the write fails.
@@ -41,12 +58,20 @@ impl Store {
         edit: impl FnOnce(&mut Chat) -> Result<R, Error>,
     ) -> Result<Option<R>, Error> {
         let mut db = self.writer();
-        let (before, index) = {
+        let (before, index, present_forget) = {
             let inner = self.lock();
             let Some(index) = inner.index(id) else {
                 return Ok(None);
             };
-            (inner.chats[index].with_messages(Vec::new()), index)
+            let present_forget: Vec<&String> = forget
+                .iter()
+                .filter(|key| inner.state.contains_key(key.as_str()))
+                .collect();
+            (
+                inner.chats[index].with_messages(Vec::new()),
+                index,
+                present_forget,
+            )
         };
         let mut next = before.clone();
         let result = edit(&mut next)?;
@@ -54,19 +79,19 @@ impl Store {
             return Err("A metadata update cannot replace the chat or its messages".into());
         }
         let diff = ChatRowDiff::between(&before, &next);
-        if !diff.any_metadata() && forget.is_empty() {
+        if !diff.any_metadata() && present_forget.is_empty() {
             return Ok(Some(result));
         }
-        if diff.any_persisted() || !forget.is_empty() {
+        if diff.any_persisted() || !present_forget.is_empty() {
             let tx = db.transaction().map_err(err)?;
             save_chat_row(&tx, &next, Some(&before)).map_err(err)?;
-            for key in forget {
+            for key in &present_forget {
                 forget_state(&tx, key).map_err(err)?;
             }
             tx.commit().map_err(err)?;
         }
         let mut inner = self.lock();
-        for key in forget {
+        for key in present_forget {
             inner.remove_state_value(key);
         }
         let held = &mut inner.chats[index];
@@ -347,11 +372,97 @@ impl Store {
         message_id: &str,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
+        self.update_message_inner(
+            id,
+            message_id,
+            UnreadChange::Keep,
+            StateChange::None,
+            false,
+            f,
+        )
+    }
+
+    /// Like [`update_message`](Self::update_message), but always persists `message_id` even when
+    /// `f` makes no further change (for example, when earlier `update_unsaved` writes must be
+    /// flushed in the same transaction).
+    pub(crate) fn update_message_forced(
+        &self,
+        id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut Chat),
+    ) -> Result<(), Error> {
+        self.update_message_inner(
+            id,
+            message_id,
+            UnreadChange::Keep,
+            StateChange::None,
+            true,
+            f,
+        )
+    }
+
+    /// Like `update_message`, and also applies `unread` and an optional `app_state` change in the
+    /// same SQLite transaction without copying the whole chat.
+    pub(crate) fn update_message_with_state(
+        &self,
+        id: &str,
+        message_id: &str,
+        unread: UnreadChange,
+        state: StateChange<'_>,
+        f: impl FnOnce(&mut Chat),
+    ) -> Result<(), Error> {
+        self.update_message_inner(id, message_id, unread, state, false, f)
+    }
+
+    fn update_message_inner(
+        &self,
+        id: &str,
+        message_id: &str,
+        unread: UnreadChange,
+        state: StateChange<'_>,
+        force_write: bool,
+        f: impl FnOnce(&mut Chat),
+    ) -> Result<(), Error> {
         let mut db = self.writer();
         let key = (id.to_owned(), message_id.to_owned());
-        let (message, index) = {
+        let (message, index, unread_write, state_write) = {
             let Some((mut inner, index)) = self.whole(id, Some(&db)).transpose()? else {
+                // If the chat was deleted concurrently, still clear a matching process note so it
+                // never leaks in `app_state`, while never writing a new orphan key.
+                if let StateChange::ClearIfFirstLine(state_key, expected) = state {
+                    let matches = self
+                        .lock()
+                        .state
+                        .get(state_key)
+                        .is_some_and(|v| v.lines().next() == Some(expected));
+                    if matches {
+                        let tx = db.transaction().map_err(err)?;
+                        forget_state(&tx, state_key).map_err(err)?;
+                        tx.commit().map_err(err)?;
+                        self.lock().remove_state_value(state_key);
+                    }
+                }
                 return Ok(());
+            };
+            let unread_write = match unread {
+                UnreadChange::Mark
+                    if inner.chats[index].parent.is_none() && !inner.chats[index].unread =>
+                {
+                    Some(true)
+                }
+                UnreadChange::Clear if inner.chats[index].unread => Some(false),
+                UnreadChange::Keep | UnreadChange::Mark | UnreadChange::Clear => None,
+            };
+            let state_write = match state {
+                StateChange::None => None,
+                StateChange::Set(k, v) => {
+                    (inner.state.get(k).map(String::as_str) != Some(v)).then_some((k, Some(v)))
+                }
+                StateChange::ClearIfFirstLine(k, expected) => inner
+                    .state
+                    .get(k)
+                    .is_some_and(|v| v.lines().next() == Some(expected))
+                    .then_some((k, None)),
             };
             let before = inner.chats[index]
                 .messages
@@ -370,7 +481,12 @@ impl Store {
                 (None, None) => true,
                 _ => false,
             };
-            if unchanged && !inner.unwritten.contains_key(&key) {
+            if unchanged
+                && !force_write
+                && !inner.unwritten.contains_key(&key)
+                && unread_write.is_none()
+                && state_write.is_none()
+            {
                 if let Some(was) = before
                     && let Some((position, now)) = after
                     && !Arc::ptr_eq(&was, &now)
@@ -379,16 +495,35 @@ impl Store {
                 }
                 return Ok(());
             }
-            (after, index)
+            if let Some(next_unread) = unread_write {
+                inner.chats[index].unread = next_unread;
+            }
+            (after, index, unread_write, state_write)
         };
-        let Some((position, message)) = message else {
+        let row = message.as_ref().map(|(position, msg)| {
+            let saved = self.lock().saved_tools(&key);
+            let row = MessageRow::new(msg, &saved);
+            drop(saved);
+            (*position, Arc::clone(msg), row)
+        });
+        if row.is_none() && unread_write.is_none() && state_write.is_none() {
             return Ok(());
-        };
-        let saved = self.lock().saved_tools(&key);
-        let row = MessageRow::new(&message, &saved);
-        drop(saved);
+        }
         let written = db.transaction().and_then(|tx| {
-            write_message(&tx, id, position, &row)?;
+            if let Some((position, _, row)) = &row {
+                write_message(&tx, id, *position, row)?;
+            }
+            match unread_write {
+                Some(true) => write_state(&tx, &format!("unread:{id}"), "1")?,
+                Some(false) => forget_state(&tx, &format!("unread:{id}"))?,
+                None => {}
+            }
+            if let Some((state_key, state_value)) = state_write {
+                match state_value {
+                    Some(value) => write_state(&tx, state_key, value)?,
+                    None => forget_state(&tx, state_key)?,
+                }
+            }
             tx.commit()
         });
         if let Err(e) = written {
@@ -400,6 +535,15 @@ impl Store {
             return Err(err(e).into());
         }
         let mut inner = self.lock();
+        if let Some((state_key, state_value)) = state_write {
+            match state_value {
+                Some(value) => inner.set_state_value(state_key.to_owned(), value.to_owned()),
+                None => inner.remove_state_value(state_key),
+            }
+        }
+        let Some((_, message, row)) = row else {
+            return Ok(());
+        };
         inner.unwritten.remove(&key);
         let note_msg = inner.chats[index]
             .messages
@@ -430,6 +574,28 @@ impl Store {
         message_id: &str,
         f: impl FnOnce(&mut Chat),
     ) {
+        self.update_message_pending(id, message_id, f, true);
+    }
+
+    /// Changes one message in memory and marks it unwritten without flushing while it is still
+    /// unfinished; an already-finished message is written immediately. Used for metadata like
+    /// `TurnRecorded` that is immediately followed by `TurnCompleted` on active replies.
+    pub(crate) fn update_message_deferred(
+        &self,
+        id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut Chat),
+    ) {
+        self.update_message_pending(id, message_id, f, false);
+    }
+
+    fn update_message_pending(
+        &self,
+        id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut Chat),
+        flush_on_delay: bool,
+    ) {
         let due = {
             let db = self.writer();
             let (mut inner, index) = match self.whole(id, Some(&db)) {
@@ -447,7 +613,7 @@ impl Store {
                 .find(|m| m.id == message_id)
                 .is_none_or(|m| m.finished_at.is_some());
             let key = (id.to_owned(), message_id.to_owned());
-            let may_rewrite = inner.may_rewrite(&key);
+            let may_rewrite = flush_on_delay && inner.may_rewrite(&key);
             let since = *inner.unwritten.entry(key).or_insert_with(Instant::now);
             finished || (may_rewrite && since.elapsed() >= WRITE_DELAY.max(inner.write_cost * 4))
         };
@@ -525,13 +691,14 @@ impl Store {
         }
     }
 
-    /// Writes every message of the chat `id` that changed in memory only.
-    pub(crate) fn write_chat_now(&self, id: &str) {
+    /// Writes every message of the chat `id` that changed in memory only, except those in `skip`
+    /// (which the caller is about to flush synchronously via `TurnCompleted`).
+    pub(crate) fn write_chat_now_except(&self, id: &str, skip: &[String]) {
         let pending: Vec<String> = self
             .lock()
             .unwritten
             .keys()
-            .filter(|(chat, _)| chat == id)
+            .filter(|(chat, message)| chat == id && !skip.contains(message))
             .map(|(_, message)| message.clone())
             .collect();
         for message_id in pending {

@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use db::Database;
 use super::chats::{light_facts, light_keeps, load_whole, save_message, slim, slims, without_output};
+use super::settings::PersistedSettings;
 use crate::core::projects::Folder;
 use crate::core::scheduled::Task;
 use crate::core::settings::Settings;
@@ -29,10 +30,11 @@ use crate::core::chats::{Chat, Message, ToolCall};
 use crate::core::system::Locked;
 
 pub(super) use codec::{dec, decode_list, enc, err, from_json, json};
-use state::DraftCache;
+use state::{DraftCache, GatewayCache};
 pub(super) use state::{forget_state, write_state};
 pub(crate) use open::DB_FILE;
 pub use open::{DatabaseCompaction, DatabaseStorageStats};
+pub(crate) use write::{StateChange, UnreadChange};
 
 #[derive(Debug)]
 pub struct Store {
@@ -52,6 +54,7 @@ pub struct Store {
 #[derive(Debug)]
 pub(super) struct Inner {
     pub(super) settings: Settings,
+    pub(super) persisted_settings: PersistedSettings,
     pub(super) chats: Vec<Held>,
     pub(super) folders: Vec<Folder>,
     pub(super) scheduled_tasks: Vec<Task>,
@@ -59,6 +62,16 @@ pub(super) struct Inner {
     state: BTreeMap<String, String>,
     /// Parsed composer draft maps cached from `state`, invalidated on raw state writes.
     drafts: DraftCache,
+    /// Parsed gateway lists cached from `state`, invalidated on raw state writes.
+    gateway: GatewayCache,
+    /// Monotonic version bumped on every folder list mutation.
+    pub(super) folders_version: u64,
+    /// Monotonic version bumped on persisted gateway binding or dispatcher changes.
+    pub(super) chat_apps_state_version: u64,
+    /// Monotonic version bumped on persisted task board or worktree state changes.
+    pub(super) board_state_version: u64,
+    /// Monotonic version bumped on persisted `worktree:` or `worktree-failed:` state changes.
+    pub(super) worktree_state_version: u64,
     /// Messages changed in memory and not yet written, by chat and message id, with when each
     /// was first left unwritten.
     unwritten: HashMap<(String, String), Instant>,
@@ -135,6 +148,11 @@ impl Held {
         }
     }
 
+    /// Whether all the chat's messages, with their tool outputs, are in memory.
+    pub(crate) fn is_whole(&self) -> bool {
+        self.whole
+    }
+
     /// Makes the chat whole with `messages`, all of it as stored.
     fn install(&mut self, messages: Vec<Arc<Message>>) {
         self.chat.messages = messages;
@@ -209,7 +227,7 @@ impl Inner {
 
     /// Notes that `message`, at `key`, was written as a row of `size` bytes.
     fn note_write(&mut self, key: (String, String), message: &Message, size: usize) {
-        if message.finished_at.is_some() {
+        if message.finished_at.is_some() || !message.is_streaming() {
             self.rewrites.remove(&key);
         } else {
             let last = Rewrite {

@@ -130,6 +130,7 @@ impl TextArea {
     /// Puts `snapshot` on screen.
     fn restore(&mut self, snapshot: Snapshot, window: &Window, cx: &mut Context<Self>) {
         self.content = snapshot.content;
+        self.bump_content();
         let len = self.content.len();
         self.selected = snapshot.selected.start.min(len)..snapshot.selected.end.min(len);
         self.reversed = false;
@@ -137,6 +138,6 @@ impl TextArea {
         self.history.typing_at = None;
         Self::changed(cx);
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 }

@@ -17,41 +17,34 @@ gpui.workspace = true
 patchwork-clipboard.workspace = true
 gpui_macros.workspace = true
 sum-tree.workspace = true
-aho-corasick = "1.1.3"
-anyhow = "1"
-data-url = "0.3"
-futures = "0.3"
-html5ever = "0.27"
-itertools = "0.14.0"
-lsp-types = { version = "0.97.0", features = ["proposed"] }
-markdown = { version = "1.0.0", features = ["serde"] }
-markup5ever_rcdom = "0.3.0"
-num-traits = "0.2"
-regex = "1"
-ropey = { version = "=2.0.0-beta.1", features = ["metric_chars", "metric_lines_lf", "metric_utf16"] }
-schemars = "1"
-serde = { version = "1.0.219", features = ["derive"] }
-serde_json = "1"
-smallvec = "1"
-sys-locale = "0.3"
-tracing = "0.1.41"
-unicode-bidi = "0.3.18"
-unicode-linebreak = "0.1.5"
-unicode-segmentation = "1.12.0"
-web-time = "1"
-
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-smol = "2"
-
+aho-corasick = { workspace = true, default-features = true }
+anyhow = { workspace = true, default-features = true }
+async-channel.workspace = true
+data-url = { workspace = true, default-features = true }
+futures = { workspace = true, features = ["std"] }
+html5ever = { workspace = true, default-features = true }
+itertools = { workspace = true, default-features = true }
+log = { workspace = true, default-features = true }
+lsp-types = { workspace = true, default-features = true, features = ["proposed"] }
+markdown = { workspace = true, default-features = true }
+markup5ever_rcdom = { workspace = true, default-features = true }
+num-traits = { workspace = true, default-features = true }
+regex = { workspace = true, default-features = true }
+ropey = { workspace = true, default-features = true, features = ["metric_chars", "metric_lines_lf", "metric_utf16"] }
+schemars = { workspace = true, default-features = true }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, default-features = true }
+smallvec = { workspace = true, default-features = true }
+sys-locale = { workspace = true, default-features = true }
+unicode-bidi = { workspace = true, default-features = true }
+unicode-linebreak = { workspace = true, default-features = true }
+unicode-segmentation = { workspace = true, default-features = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSAccessibility", "NSEvent", "NSView", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSString"] }
-raw-window-handle = "0.6.2"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62", features = ["Wdk", "Wdk_System", "Wdk_System_SystemServices", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSAccessibility", "NSEvent", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { workspace = true, features = ["NSGeometry", "NSString"] }
+raw-window-handle.workspace = true
 
 # Adapted code keeps the lints it was written to; the workspace's pedantic set is for Patchwork's own.
 [lints.clippy]

@@ -63,11 +63,13 @@ pub(super) fn screen(turn: &Turn, unsaved: &mut Unsaved, item: Parsed) -> Option
                 &turn.stdin,
                 &provider::approval_reply(turn.agent, &reply, false, &HashMap::new()),
             );
-            turn.save_text(unsaved);
-            turn.publish(ChatEvent::ApprovalRequested {
-                message_id: turn.message_id.clone(),
-                approval,
-            });
+            turn.publish_after_text(
+                unsaved,
+                ChatEvent::ApprovalRequested {
+                    message_id: turn.message_id.clone(),
+                    approval,
+                },
+            );
             return None;
         }
         if let Err((other_id, other, what)) =
@@ -95,11 +97,13 @@ pub(super) fn screen(turn: &Turn, unsaved: &mut Unsaved, item: Parsed) -> Option
                 &turn.stdin,
                 &provider::approval_reply(turn.agent, &reply, false, &HashMap::new()),
             );
-            turn.save_text(unsaved);
-            turn.publish(ChatEvent::ApprovalRequested {
-                message_id: turn.message_id.clone(),
-                approval,
-            });
+            turn.publish_after_text(
+                unsaved,
+                ChatEvent::ApprovalRequested {
+                    message_id: turn.message_id.clone(),
+                    approval,
+                },
+            );
             return None;
         }
         write_line(
@@ -212,11 +216,13 @@ pub(super) fn request_approval(
                 &turn.chat_id,
                 "by_message_question",
             );
-            turn.save_text(unsaved);
-            turn.publish(ChatEvent::ApprovalRequested {
-                message_id: turn.message_id.clone(),
-                approval,
-            });
+            turn.publish_after_text(
+                unsaved,
+                ChatEvent::ApprovalRequested {
+                    message_id: turn.message_id.clone(),
+                    approval,
+                },
+            );
         }
         return;
     }
@@ -256,11 +262,13 @@ pub(super) fn request_approval(
         approval.detail = format!("{reason}: {}", approval.detail);
         approval.status = ApprovalStatus::Denied;
         approval.auto = true;
-        turn.save_text(unsaved);
-        turn.publish(ChatEvent::ApprovalRequested {
-            message_id: turn.message_id.clone(),
-            approval,
-        });
+        turn.publish_after_text(
+            unsaved,
+            ChatEvent::ApprovalRequested {
+                message_id: turn.message_id.clone(),
+                approval,
+            },
+        );
         return;
     }
     let decision = target
@@ -282,11 +290,13 @@ pub(super) fn request_approval(
         approval.status = ApprovalStatus::Denied;
         approval.rule = Some(decision.rule.clone());
         approval.auto = true;
-        turn.save_text(unsaved);
-        turn.publish(ChatEvent::ApprovalRequested {
-            message_id: turn.message_id.clone(),
-            approval,
-        });
+        turn.publish_after_text(
+            unsaved,
+            ChatEvent::ApprovalRequested {
+                message_id: turn.message_id.clone(),
+                approval,
+            },
+        );
         return;
     }
     if target.as_ref().is_some_and(|t| {
@@ -330,11 +340,13 @@ pub(super) fn request_approval(
             approval.detail = format!("\"{other}\" is working on {what}");
             approval.status = ApprovalStatus::Denied;
             approval.auto = true;
-            turn.save_text(unsaved);
-            turn.publish(ChatEvent::ApprovalRequested {
-                message_id: turn.message_id.clone(),
-                approval,
-            });
+            turn.publish_after_text(
+                unsaved,
+                ChatEvent::ApprovalRequested {
+                    message_id: turn.message_id.clone(),
+                    approval,
+                },
+            );
             return;
         }
         crate::core::orchestration::approvals::diagnostics::note_decision(
@@ -350,11 +362,13 @@ pub(super) fn request_approval(
         approval.status = ApprovalStatus::Allowed;
         approval.rule = Some(decision.rule);
         approval.auto = true;
-        turn.save_text(unsaved);
-        turn.publish(ChatEvent::ApprovalRequested {
-            message_id: turn.message_id.clone(),
-            approval,
-        });
+        turn.publish_after_text(
+            unsaved,
+            ChatEvent::ApprovalRequested {
+                message_id: turn.message_id.clone(),
+                approval,
+            },
+        );
         return;
     }
     crate::core::orchestration::approvals::diagnostics::note_requested(
@@ -375,9 +389,11 @@ pub(super) fn request_approval(
             root: turn.root.clone(),
         },
     );
-    turn.save_text(unsaved);
-    turn.publish(ChatEvent::ApprovalRequested {
-        message_id: turn.message_id.clone(),
-        approval,
-    });
+    turn.publish_after_text(
+        unsaved,
+        ChatEvent::ApprovalRequested {
+            message_id: turn.message_id.clone(),
+            approval,
+        },
+    );
 }

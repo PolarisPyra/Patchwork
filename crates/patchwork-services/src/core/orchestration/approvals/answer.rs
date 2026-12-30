@@ -34,13 +34,20 @@ pub(in crate::core::orchestration) fn decide(
     target: &Target,
 ) -> Option<Decision> {
     let (project_id, attachments) = chat_scope(core, chat_id);
-    let settings = core.store.settings();
+    // Copy only the permission rules and skills folder so the store lock is released before
+    // `readable` touches the skills cache or filesystem.
+    let (permissions, skills_dir) = core.store.with_settings(|s| {
+        (
+            s.permissions.clone(),
+            crate::core::extensions::skills::dir(s),
+        )
+    });
     permissions::decide(
-        &settings.permissions,
+        &permissions,
         project_id.as_deref(),
         std::path::Path::new(root),
         target,
-        &readable(attachments, &settings),
+        &readable(attachments, &skills_dir),
     )
 }
 
@@ -54,13 +61,20 @@ pub(in crate::core::orchestration) fn unasked(
     asks: bool,
 ) -> permissions::Unasked {
     let (project_id, attachments) = chat_scope(core, chat_id);
-    let settings = core.store.settings();
+    // Copy only the permission rules and skills folder so the store lock is released before
+    // `readable` touches the skills cache or filesystem.
+    let (permissions, skills_dir) = core.store.with_settings(|s| {
+        (
+            s.permissions.clone(),
+            crate::core::extensions::skills::dir(s),
+        )
+    });
     permissions::unasked(
-        &settings.permissions,
+        &permissions,
         project_id.as_deref(),
         std::path::Path::new(root),
         target,
-        &readable(attachments, &settings),
+        &readable(attachments, &skills_dir),
         asks,
     )
 }
@@ -85,9 +99,9 @@ fn chat_scope(core: &Core, chat_id: &str) -> (Option<String>, Vec<std::path::Pat
 /// attached in the chat.
 fn readable(
     attachments: Vec<std::path::PathBuf>,
-    settings: &crate::core::settings::Settings,
+    skills_dir: &std::path::Path,
 ) -> Vec<std::path::PathBuf> {
-    let mut folders = crate::core::extensions::skills::folders(settings);
+    let mut folders = crate::core::extensions::skills::folders_in(skills_dir);
     folders.extend(attachments);
     folders
 }

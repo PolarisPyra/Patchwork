@@ -1,6 +1,7 @@
 //! How a shell's screen is drawn: its rows of styled cells, the selection over them and the
 //! cursor, in the colours xterm gives them.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use gpui::{FontStyle, HighlightStyle, Hsla, StyledText, UnderlineStyle, div, prelude::*, px, rgb};
@@ -91,6 +92,19 @@ pub(crate) fn line_at(screen: &vt100::Screen, row: u16) -> ((u16, u16), (u16, u1
     ((row, 0), (row, screen.size().1))
 }
 
+/// Maximum distinct cell attribute styles kept cached across frames before clearing.
+const MAX_CACHED_STYLES: usize = 512;
+
+fn pack_color(color: vt100::Color) -> u64 {
+    match color {
+        vt100::Color::Default => 0,
+        vt100::Color::Idx(i) => (1 << 24) | u64::from(i),
+        vt100::Color::Rgb(r, g, b) => {
+            (2 << 24) | (u64::from(r) << 16) | (u64::from(g) << 8) | u64::from(b)
+        }
+    }
+}
+
 /// A cell's attributes, which runs of equal ones share.
 #[derive(Clone, Copy, PartialEq)]
 #[expect(
@@ -120,6 +134,15 @@ impl Attrs {
         }
     }
 
+    fn key(self) -> u64 {
+        let flags = u64::from(self.bold)
+            | (u64::from(self.dim) << 1)
+            | (u64::from(self.italic) << 2)
+            | (u64::from(self.underline) << 3)
+            | (u64::from(self.inverse) << 4);
+        pack_color(self.fg) | (pack_color(self.bg) << 26) | (flags << 52)
+    }
+
     fn plain(&self) -> bool {
         *self
             == Self {
@@ -131,6 +154,65 @@ impl Attrs {
                 underline: false,
                 inverse: false,
             }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StyleCacheKey {
+    fg: [u32; 4],
+    bg: [u32; 4],
+    contrast: u32,
+    bright_bold: bool,
+    bold_weight: u32,
+}
+
+impl StyleCacheKey {
+    fn new(t: &Theme, settings: &TerminalSettings, metrics: &Metrics) -> Self {
+        let bits = |c: Hsla| [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()];
+        Self {
+            fg: bits(t.text),
+            bg: bits(t.bg_editor),
+            contrast: settings.minimum_contrast_ratio.to_bits(),
+            bright_bold: settings.draw_bold_text_in_bright_colors,
+            bold_weight: metrics.bold.0.to_bits(),
+        }
+    }
+}
+
+/// Resolved terminal cell styles cached across runs and frames for the active theme and settings.
+#[derive(Default)]
+pub(crate) struct StyleCache {
+    key: Option<StyleCacheKey>,
+    palette: Option<Palette>,
+    styles: HashMap<u64, HighlightStyle>,
+}
+
+impl StyleCache {
+    fn prepare(&mut self, t: &Theme, settings: &TerminalSettings, metrics: &Metrics) -> Hsla {
+        let key = StyleCacheKey::new(t, settings, metrics);
+        if self.key != Some(key) {
+            self.key = Some(key);
+            self.palette = Some(Palette::new(t, settings.minimum_contrast_ratio));
+            self.styles.clear();
+        }
+        self.palette.as_ref().expect("palette initialized above").fg
+    }
+
+    fn style(&mut self, attrs: Attrs, bright_bold: bool, metrics: &Metrics) -> HighlightStyle {
+        let key = attrs.key();
+        if let Some(style) = self.styles.get(&key) {
+            return *style;
+        }
+        let style = self
+            .palette
+            .as_ref()
+            .expect("StyleCache::prepare called before style")
+            .style(attrs, bright_bold, metrics);
+        if self.styles.len() >= MAX_CACHED_STYLES {
+            self.styles.clear();
+        }
+        self.styles.insert(key, style);
+        style
     }
 }
 
@@ -208,7 +290,7 @@ fn row_text(
     screen: &vt100::Screen,
     row: u16,
     cols: u16,
-    palette: &Palette,
+    cache: &mut StyleCache,
     bright_bold: bool,
     metrics: &Metrics,
 ) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
@@ -242,7 +324,7 @@ fn row_text(
     text.truncate(trimmed);
     let runs = runs
         .into_iter()
-        .map(|(range, attrs)| (range, palette.style(attrs, bright_bold, metrics)))
+        .map(|(range, attrs)| (range, cache.style(attrs, bright_bold, metrics)))
         .collect();
     (text, runs)
 }
@@ -259,27 +341,30 @@ pub(crate) fn draw_screen(
     matches: &[(u16, u16, u16, bool)],
     metrics: &Metrics,
     settings: &TerminalSettings,
+    cache: &mut StyleCache,
     focused: bool,
     cursor_shown: bool,
     t: &Theme,
 ) -> impl IntoElement + use<> {
     let (rows, cols) = screen.size();
-    let palette = Palette::new(t, settings.minimum_contrast_ratio);
+    let default_fg = cache.prepare(t, settings, metrics);
     let (cell_w, line_h) = (metrics.cell_w, metrics.line_h);
-    let lines = (0..rows).map(|row| {
-        let (text, runs) = row_text(
-            screen,
-            row,
-            cols,
-            &palette,
-            settings.draw_bold_text_in_bright_colors,
-            metrics,
-        );
-        div()
-            .h(px(line_h))
-            .whitespace_nowrap()
-            .child(StyledText::new(text).with_highlights(runs))
-    });
+    let lines: Vec<_> = (0..rows)
+        .map(|row| {
+            let (text, runs) = row_text(
+                screen,
+                row,
+                cols,
+                cache,
+                settings.draw_bold_text_in_bright_colors,
+                metrics,
+            );
+            div()
+                .h(px(line_h))
+                .whitespace_nowrap()
+                .child(StyledText::new(text).with_highlights(runs))
+        })
+        .collect();
     let selection = selection.iter().map(|&(row, from, to)| {
         div()
             .absolute()
@@ -345,7 +430,7 @@ pub(crate) fn draw_screen(
         .text_size(metrics.size)
         .line_height(px(line_h))
         .font_weight(metrics.weight)
-        .text_color(palette.fg)
+        .text_color(default_fg)
         .children(matches)
         .children(selection)
         .child(div().flex().flex_col().children(lines))

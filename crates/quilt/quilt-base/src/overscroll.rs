@@ -10,7 +10,7 @@ use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use std::time::Instant;
 #[cfg(target_family = "wasm")]
-pub(crate) use web_time::Instant;
+pub(crate) use std::time::Instant;
 
 /// A pause without packets that ends a gesture.
 ///

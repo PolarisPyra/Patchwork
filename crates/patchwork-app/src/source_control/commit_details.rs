@@ -103,8 +103,16 @@ impl ChangesView {
 
     /// Shows the commit's message and files under its row, or hides them again.
     pub fn toggle_detail(&mut self, hash: &str, cx: &mut Context<Self>) {
+        let prev_ix = self
+            .detail
+            .as_ref()
+            .and_then(|(open, _)| self.commits.iter().position(|c| c.hash == *open));
+        let target_ix = self.commits.iter().position(|c| c.hash == hash);
         if self.detail_open(hash) {
             self.detail = None;
+            if let Some(ix) = target_ix {
+                self.graph_list.remeasure_items(ix..ix + 1);
+            }
             return cx.notify();
         }
         let Some(root) = self.root.clone() else {
@@ -112,6 +120,12 @@ impl ChangesView {
         };
         let hash = hash.to_string();
         self.detail = Some((hash.clone(), None));
+        if let Some(ix) = prev_ix {
+            self.graph_list.remeasure_items(ix..ix + 1);
+        }
+        if let Some(ix) = target_ix {
+            self.graph_list.remeasure_items(ix..ix + 1);
+        }
         cx.notify();
         let wanted = hash.clone();
         let read = cx.background_spawn(async move {
@@ -125,6 +139,9 @@ impl ChangesView {
                     && *open == hash
                 {
                     *slot = Some(detail);
+                    if let Some(ix) = this.commits.iter().position(|c| c.hash == hash) {
+                        this.graph_list.remeasure_items(ix..ix + 1);
+                    }
                     cx.notify();
                 }
             });

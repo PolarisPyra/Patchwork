@@ -388,6 +388,7 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
             patchwork_ui::action_button("hooks-refresh")
                 .label("Refresh")
                 .on_click(cx.listener(|d, _, _, cx| {
+                    hooks::invalidate_cache();
                     d.extensions.error = None;
                     d.list_bundles(cx);
                 })),

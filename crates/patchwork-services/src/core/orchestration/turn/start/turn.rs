@@ -151,6 +151,33 @@ impl Turn {
     }
 
     pub(in crate::core::orchestration) fn publish(&self, event: ChatEvent) {
+        self.publish_inner(event, false, false);
+    }
+
+    /// Publishes `event`, coalescing any unsaved streamed text/reasoning on `self.message_id` into
+    /// the same store write when `event` persists that same message. Otherwise flushes `unsaved`
+    /// first.
+    pub(in crate::core::orchestration) fn publish_after_text(
+        &self,
+        unsaved: &mut Unsaved,
+        event: ChatEvent,
+    ) {
+        if (unsaved.thinking || unsaved.text)
+            && !crate::core::orchestration::output::stream::can_coalesce_unsaved(
+                &event,
+                &self.message_id,
+            )
+        {
+            self.save_text(unsaved);
+            self.publish_inner(event, false, false);
+            return;
+        }
+        let thinking = std::mem::take(&mut unsaved.thinking);
+        let text = std::mem::take(&mut unsaved.text);
+        self.publish_inner(event, thinking, text);
+    }
+
+    fn publish_inner(&self, event: ChatEvent, thinking: bool, text: bool) {
         // Changes that waited for a call to cover them, which this finished one does.
         let covered = match &event {
             ChatEvent::ToolStarted { tool, .. } => {
@@ -182,7 +209,18 @@ impl Turn {
             }
             _ => None,
         };
-        publish(&self.core, &self.chat_id, event);
+        if thinking || text {
+            crate::core::orchestration::output::stream::publish_coalesced(
+                &self.core,
+                &self.chat_id,
+                event,
+                &self.message_id,
+                thinking,
+                text,
+            );
+        } else {
+            publish(&self.core, &self.chat_id, event);
+        }
         if let Some((message_id, paths)) = covered {
             for path in paths {
                 let touched = ChatEvent::FileTouched {
@@ -233,6 +271,9 @@ impl Turn {
     /// message, so the answer follows that message instead of growing the reply above it.
     pub(in crate::core::orchestration) fn next_segment(&mut self, unsaved: &mut Unsaved) {
         self.save_text(unsaved);
+        self.core
+            .store
+            .write_message_soon(&self.chat_id, &self.message_id);
         let message = assistant_message();
         self.message_id.clone_from(&message.id);
         self.active_message.locked().clone_from(&message.id);

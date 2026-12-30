@@ -228,7 +228,8 @@ object Loom {
 
     @JvmStatic
     fun image(key: String, data: ByteArray) {
-        val bitmap: Bitmap? = decodeBitmap(data, key.startsWith("chat-file-thumb-"))
+        val isThumb = key.startsWith("chat-file-thumb-") || key.startsWith("chat-att-thumb-")
+        val bitmap: Bitmap? = decodeBitmap(data, isThumb)
         UI.post {
             if (bitmap == null) {
                 IMAGES.remove(key)

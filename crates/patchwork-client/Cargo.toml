@@ -19,8 +19,10 @@ patchwork-socket.workspace = true
 gpui.workspace = true
 # Files a phone sends with a message travel as base64.
 base64 = { workspace = true, default-features = true }
-futures = { workspace = true, default-features = true }
+futures = { workspace = true, features = ["std"] }
 log = { workspace = true, default-features = true }
+# Verifies release latest.json manifests against Patchwork's release signing key.
+minisign-verify = { workspace = true }
 rusqlite = { workspace = true, features = ["bundled"] }
 # Desktop versions, nightly prereleases among them, compared with the app's.
 semver = { workspace = true, default-features = true }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use super::seal::sealed;
 use super::types::Settings;
-use crate::core::extensions::skills;
+use crate::core::extensions::{hooks, skills};
 use crate::core::permissions;
 use crate::core::{Error, Core};
 
@@ -133,6 +133,15 @@ impl Core {
         self.store.set_state(key, value)
     }
 
+    /// Keeps each `(key, value)` pair in `entries` in the app state in a single transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database write fails.
+    pub fn set_states(&self, entries: &[(&str, &str)]) -> Result<(), Error> {
+        self.store.set_states(entries)
+    }
+
     pub fn saved_prompts(&self) -> Vec<String> {
         self.store.saved_prompts()
     }
@@ -188,6 +197,9 @@ impl Core {
             if let Some(core) = &core {
                 core.follow_skills();
             }
+        }
+        if old.hooks_dir != new.hooks_dir {
+            hooks::invalidate_cache();
         }
         // Keeping or dropping the key that opens a vault that never locks waits on the keychain.
         if old.vault.timeout != new.vault.timeout {

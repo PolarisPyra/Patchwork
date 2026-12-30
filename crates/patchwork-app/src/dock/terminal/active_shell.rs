@@ -109,25 +109,29 @@ impl Dock {
         let matches = self.find_marks(cx);
         self.sync_scrollbar(metrics.line_h);
         let shift = self.view_shift();
-        let screen = self.active_shell().map(|shell| {
-            let screen = shell.parser.screen();
-            // While a shorter size settles, the rows above the cursor's are drawn above the
-            // panel, so the prompt stays in sight.
-            div()
-                .absolute()
-                .left_0()
-                .top(px(-f32::from(shift) * metrics.line_h))
-                .child(draw_screen(
-                    screen,
-                    &selection,
-                    &matches,
-                    &metrics,
-                    &self.settings,
-                    focused,
-                    shown,
-                    &t,
-                ))
-        });
+        let active_id = self.active_shell().map(|s| s.id);
+        let screen = active_id
+            .and_then(|id| self.shells.iter().find(|s| s.id == id))
+            .map(|shell| {
+                let screen = shell.parser.screen();
+                // While a shorter size settles, the rows above the cursor's are drawn above the
+                // panel, so the prompt stays in sight.
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(-f32::from(shift) * metrics.line_h))
+                    .child(draw_screen(
+                        screen,
+                        &selection,
+                        &matches,
+                        &metrics,
+                        &self.settings,
+                        &mut self.style_cache,
+                        focused,
+                        shown,
+                        &t,
+                    ))
+            });
         // A shell asked for has not come up yet.
         let waiting =
             (screen.is_none() && (self.starting || self.pending_start.is_some())).then(|| {

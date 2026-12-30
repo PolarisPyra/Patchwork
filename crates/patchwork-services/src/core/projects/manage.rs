@@ -35,6 +35,25 @@ pub fn folder_found(root: &str) -> Option<bool> {
 const COLLAPSED_KEY: &str = "collapsed_sections";
 
 impl Core {
+    /// Keeps the existing project watcher if it is already watching `(project_id, root)` at a
+    /// sequence no newer than `seq`, atomically advancing its `seq` so an older in-flight
+    /// `watch_project` call cannot replace it later.
+    #[must_use]
+    pub fn keep_watching_project(&self, project_id: &str, root: &str, seq: u64) -> bool {
+        let mut current = self.project_watch.locked();
+        let Some(watching) = current.as_mut() else {
+            return false;
+        };
+        if watching.seq > seq {
+            return false;
+        }
+        if watching.project_id == project_id && watching.folder == root {
+            watching.seq = seq;
+            return true;
+        }
+        false
+    }
+
     /// Watches the folder Source Control shows for the project, which is the open task
     /// `chat_id`'s worktree when it has one, in place of any folder watched before. After each
     /// settled burst it runs one `git status` and passes the result to `on_change`. What changes
@@ -75,7 +94,8 @@ impl Core {
             let Some(core) = core.upgrade() else {
                 return;
             };
-            let changes = source_control::git_changes(&folder).ok();
+            let (status, changes) = source_control::git_changes_with_status(&folder);
+            let changes = changes.ok();
             if let Some(changes) = changes.as_ref() {
                 core.note_project_changes(&id, &folder, changes, &burst);
             }
@@ -83,7 +103,9 @@ impl Core {
                 project_id: id.clone(),
                 root: folder.clone(),
                 paths: burst.into_iter().map(|c| c.path).collect(),
-                branch: source_control::git_branch(&folder),
+                branch: status.branch,
+                head_oid: status.head_oid,
+                branch_ab: status.branch_ab,
                 changes,
             });
         })?;
@@ -561,6 +583,11 @@ impl Core {
 
     pub fn list_folders(&self) -> Vec<Folder> {
         self.store.folders()
+    }
+
+    #[must_use]
+    pub fn folders_version(&self) -> u64 {
+        self.store.folders_version()
     }
 
     pub(crate) fn folder(&self, id: &str) -> Result<Folder, Error> {

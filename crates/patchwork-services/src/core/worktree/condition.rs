@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::git::{git, listed};
+use super::git::{git, listed, top_and_common};
 use super::state::Worktree;
 
 /// What became of a task's worktree, as its record, its folder and its repository tell.
@@ -28,6 +28,16 @@ pub(super) enum Condition {
 
 /// What became of `worktree` of the repository whose main folder is `repo`.
 pub(in crate::core::worktree) fn condition(worktree: &Worktree, repo: &str) -> Condition {
+    condition_with_common(worktree, repo, None)
+}
+
+/// [`condition`], reusing `repo_common` (the repository's absolute `--git-common-dir`) when the
+/// caller already resolved it.
+pub(super) fn condition_with_common(
+    worktree: &Worktree,
+    repo: &str,
+    repo_common: Option<&str>,
+) -> Condition {
     if worktree.parked {
         return Condition::Parked;
     }
@@ -42,7 +52,7 @@ pub(in crate::core::worktree) fn condition(worktree: &Worktree, repo: &str) -> C
             Condition::Unregistered
         };
     }
-    if listed && linked(worktree, repo) {
+    if listed && linked(worktree, repo, repo_common) {
         Condition::Present
     } else {
         Condition::Broken
@@ -51,29 +61,41 @@ pub(in crate::core::worktree) fn condition(worktree: &Worktree, repo: &str) -> C
 
 /// [`condition`], after `git worktree repair` once for a worktree that seems broken, which links
 /// a folder and its repository again when either moved.
-pub(super) fn repaired_condition(worktree: &Worktree, repo: &str) -> Condition {
-    let found = condition(worktree, repo);
+pub(super) fn repaired_condition(
+    worktree: &Worktree,
+    repo: &str,
+    repo_common: Option<&str>,
+) -> Condition {
+    let found = condition_with_common(worktree, repo, repo_common);
     if found != Condition::Broken {
         return found;
     }
     if let Err(e) = git(repo, &["worktree", "repair", "--", &worktree.top]) {
         log::warn!(branch:% = worktree.branch, error:% = e; "could not repair the worktree on {{branch}}: {{error}}");
     }
-    condition(worktree, repo)
+    condition_with_common(worktree, repo, repo_common)
 }
 
 /// Whether git, run in `worktree`'s folder, finds that folder as its top and `repo`'s
 /// repository, rather than failing or walking up into a repository around it.
-fn linked(worktree: &Worktree, repo: &str) -> bool {
-    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    let (Ok(ours), Ok(theirs), Ok(shown)) = (
-        git(&worktree.top, &args),
-        git(repo, &args),
-        git(&worktree.top, &["rev-parse", "--show-toplevel"]),
-    ) else {
+fn linked(worktree: &Worktree, repo: &str, repo_common: Option<&str>) -> bool {
+    let Ok((shown, ours)) = top_and_common(&worktree.top) else {
         return false;
     };
-    same_folder(&ours, &theirs) && same_folder(&shown, &worktree.top)
+    let fetched;
+    let theirs = if let Some(common) = repo_common {
+        common
+    } else {
+        let Ok(out) = git(
+            repo,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        ) else {
+            return false;
+        };
+        fetched = out;
+        fetched.as_str()
+    };
+    same_folder(&ours, theirs) && same_folder(&shown, &worktree.top)
 }
 
 /// Whether `a` and `b` name the same folder, through links; one that is gone by its parent's

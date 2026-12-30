@@ -229,7 +229,24 @@ impl DebugLog {
     /// own level. Copies the line only when it is logged.
     pub fn line(&self, event: &'static str, source: &Source, line: &str) {
         let mut error_hint = None;
-        let mut has_error = || *error_hint.get_or_insert_with(|| may_report_error(line));
+        self.line_with(event, source, line, || {
+            *error_hint.get_or_insert_with(|| may_report_error(line))
+        });
+    }
+
+    /// Logs a line an agent sent or printed using an already-evaluated structural error check
+    /// instead of scanning the raw line text.
+    pub fn line_checked(&self, event: &'static str, source: &Source, line: &str, is_error: bool) {
+        self.line_with(event, source, line, || is_error);
+    }
+
+    fn line_with(
+        &self,
+        event: &'static str,
+        source: &Source,
+        line: &str,
+        mut has_error: impl FnMut() -> bool,
+    ) {
         if let Some((level, data)) = line_record(|level| self.logs(level), line, &mut has_error) {
             self.send(level, event, source, data);
         }

@@ -115,10 +115,12 @@ impl Compaction {
                 } else {
                     Then::End
                 };
-                turn.save_text(unsaved);
-                turn.publish(ChatEvent::Compacting {
-                    message_id: turn.message_id.clone(),
-                });
+                turn.publish_after_text(
+                    unsaved,
+                    ChatEvent::Compacting {
+                        message_id: turn.message_id.clone(),
+                    },
+                );
                 *self = Self::Compacting(then);
                 After::Compact(antigravity::prompt_input(session_id, "/compact", &[], &[]))
             }
