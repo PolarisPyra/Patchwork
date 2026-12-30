@@ -169,6 +169,8 @@ pub enum Parsed {
     /// The agent refused a steering message, so it waits for the turn to end.
     SteerRejected(String),
     SubagentsKilled(Option<Vec<String>>),
+    /// The agent stopped answering a setup or turn-start request; retire its process cleanly.
+    Retire,
     /// The turn is over; stdin is closed so the agent exits.
     Finished,
 }

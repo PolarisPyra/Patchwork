@@ -210,6 +210,7 @@ impl Reading {
             }
             // Answered above.
             Parsed::Check { .. } => {}
+            Parsed::Retire => self.retire_hung(),
             Parsed::Finished => self.reply_finished(value),
             Parsed::ControlResponse(id) => {
                 let waiting = self.turn.controls.locked().remove(&id);
@@ -517,7 +518,27 @@ impl Reading {
             None,
         );
         self.checked_plan = true;
-        write_line(&self.turn.stdin, &request)
+        if write_line(&self.turn.stdin, &request) {
+            self.reader.on_woken();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Retires an agent process whose setup or turn-start request timed out without a reply.
+    fn retire_hung(&mut self) {
+        self.ended = true;
+        self.turn.settings.locked().chain.clear();
+        self.open_calls.clear();
+        // If the agent had already idled after an earlier reply, open a reply segment so `finish`
+        // attaches the timeout error to it while `hold_unanswered` keeps any pending follow-up
+        // from being resent automatically.
+        if self.completed == self.segments.len() {
+            self.start_segment();
+        }
+        self.turn.stdin.locked().take();
+        terminate(self.pid, Arc::clone(&self.turn.exited));
     }
 
     /// The agent ended its reply: the turn goes idle, answers steers, compacts or ends.
