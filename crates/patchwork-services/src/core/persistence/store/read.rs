@@ -30,6 +30,51 @@ impl Store {
         f(&self.lock().chats)
     }
 
+    /// Search newest first without filling the recent-chat cache with tool outputs.
+    /// Whole chats can have unsaved messages. Take a snapshot before scanning those.
+    pub(crate) fn find_message_text(
+        &self,
+        id: &str,
+        matches: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        let messages = {
+            let inner = self.lock();
+            let held = &inner.chats[inner.index(id)?];
+            held.whole.then(|| held.messages.clone())
+        };
+        let messages = match messages {
+            Some(messages) => messages,
+            None => match self.find_saved_text(id, &matches) {
+                Ok(found) => return found,
+                // Fall back to the usual chat read, which can still supply held messages.
+                Err(_) => self.chat(id)?.messages,
+            },
+        };
+        messages
+            .iter()
+            .rev()
+            .find(|m| matches(&m.text))
+            .map(|m| m.text.clone())
+    }
+
+    fn find_saved_text(
+        &self,
+        id: &str,
+        matches: impl Fn(&str) -> bool,
+    ) -> rusqlite::Result<Option<String>> {
+        let conn = self.database.reader()?;
+        let mut stmt =
+            conn.prepare("SELECT text FROM messages WHERE chat_id = ?1 ORDER BY position DESC")?;
+        let mut rows = stmt.query([id])?;
+        while let Some(row) = rows.next()? {
+            let text = row.get_ref(0)?.as_str()?;
+            if matches(text) {
+                return Ok(Some(text.to_owned()));
+            }
+        }
+        Ok(None)
+    }
+
     /// A copy of the chat `id`, whole.
     pub fn chat(&self, id: &str) -> Option<Chat> {
         self.with_chat(id, Chat::clone)
