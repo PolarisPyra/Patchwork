@@ -139,8 +139,12 @@ pub(crate) fn preview(file: &ThemeFile) -> Result<Vec<u8>, Error> {
     }
     page.push_str("</svg>");
 
-    let tree = resvg::usvg::Tree::from_str(&page, &resvg::usvg::Options::default())
-        .map_err(|e| format!("Patchwork could not draw the preview: {e}"))?;
+    let tree = resvg::usvg::Tree::from_str(
+        &page,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    )
+    .map_err(|e| format!("Patchwork could not draw the preview: {e}"))?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(WIDTH, HEIGHT)
         .ok_or("Patchwork could not draw the preview")?;
     resvg::render(

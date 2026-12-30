@@ -193,7 +193,7 @@ pub(crate) fn dispatch(
     method: &str,
     params: &Value,
 ) -> Result<Value, Error> {
-    let _span = tracing::debug_span!("server.rpc.dispatch", method).entered();
+    log::debug!(method; "server.rpc.dispatch");
     let store = backend.store();
     if method == CLAIM {
         return Err("A pairing code is claimed over POST /rpc".into());

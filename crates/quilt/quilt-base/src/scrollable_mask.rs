@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use web_time::Instant;
+use std::time::Instant;
 
 use gpui::{
     App, Axis, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, Hsla,

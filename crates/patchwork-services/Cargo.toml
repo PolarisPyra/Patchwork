@@ -24,10 +24,8 @@ base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["alloc", "clock"] }
 globset = { workspace = true, default-features = true }
 ignore = { workspace = true, default-features = true }
-libc = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
 memchr = { workspace = true, default-features = true }
-tracing = { workspace = true, features = ["std", "log"] }
 regex = { workspace = true, default-features = true }
 # Release versions, nightly prereleases among them, in the order the updater follows.
 semver = { workspace = true, default-features = true }
@@ -36,11 +34,10 @@ serde_json = { workspace = true, default-features = true, features = ["preserve_
 sha2 = { workspace = true, default-features = true }
 similar = { workspace = true, features = ["text"] }
 ureq = { workspace = true, default-features = true, features = ["json"] }
-uuid = { workspace = true, default-features = true, features = ["v4"] }
+uuid = { workspace = true, features = ["v4"] }
 dirs.workspace = true
 url = { workspace = true, default-features = true }
 toml = { workspace = true, default-features = true }
-toml_edit = { workspace = true, default-features = true }
 portable-pty = { workspace = true, default-features = true }
 rusqlite = { workspace = true, features = ["bundled", "cache", "fallible_uint"] }
 zeroize = { workspace = true, default-features = true }
@@ -56,6 +53,9 @@ argon2 = { workspace = true, features = ["alloc", "zeroize"] }
 arboard.workspace = true
 vt100 = { workspace = true, default-features = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true, default-features = true }
+
 [target.'cfg(windows)'.dependencies]
 winreg = { workspace = true, default-features = true }
 junction = { workspace = true }
@@ -68,8 +68,8 @@ windows = { workspace = true, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-io = { workspace = true }
-futures = { workspace = true, default-features = true }
-zbus = { workspace = true, default-features = true }
+futures = { workspace = true, features = ["std"] }
+zbus = { workspace = true, features = ["default-rt"] }
 # Wayland compositors that offer data control serve the clipboard without the window in focus.
 arboard = { workspace = true, features = ["wayland-data-control"] }
 

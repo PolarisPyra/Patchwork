@@ -51,8 +51,7 @@ impl Core {
         new: &NewChat,
         attachments: &[Attachment],
     ) -> Result<Dispatched, Error> {
-        let _span =
-            tracing::debug_span!("core.dispatch_to", attachments = attachments.len()).entered();
+        log::debug!(attachments = attachments.len(); "core.dispatch_to");
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Err("Write what to do".into());

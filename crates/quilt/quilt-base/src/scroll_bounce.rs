@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 #[cfg(target_family = "wasm")]
-use web_time::Instant;
+use std::time::Instant;
 
 /// Motion tokens for [`ScrollBounce`]: how far a drag stretches the viewport
 /// past an edge, and how quickly a released edge returns.
