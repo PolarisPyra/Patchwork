@@ -3,7 +3,7 @@
 
 use std::backtrace::Backtrace;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
+use std::sync::OnceLock;
 
 /// The file in the app's data folder that keeps the crash log.
 const CRASH_FILE: &str = "crashes.log";
@@ -11,13 +11,26 @@ const CRASH_FILE: &str = "crashes.log";
 /// How much of the log is kept: the newest crashes, up to this many bytes.
 const KEPT_BYTES: usize = 32 * 1024;
 
-/// Whether the crash log's panic hook is set, which happens once however often the app starts.
-static HOOKED: Once = Once::new();
+static LOG: OnceLock<PathBuf> = OnceLock::new();
 
-/// Writes each panic to the crash log in `dir`, after the panic hook already set runs.
 pub(crate) fn keep(dir: &Path) {
-    let path = dir.join(CRASH_FILE);
-    HOOKED.call_once(|| hook(path));
+    LOG.get_or_init(|| {
+        let path = dir.join(CRASH_FILE);
+        hook(path.clone());
+        path
+    });
+}
+
+pub(crate) fn read() -> String {
+    let Some(path) = LOG.get() else {
+        return "Crash log unavailable".into();
+    };
+    match std::fs::read_to_string(path) {
+        Ok(log) if !log.is_empty() => log,
+        Ok(_) => "No crashes recorded".into(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "No crashes recorded".into(),
+        Err(_) => "Could not read the crash log".into(),
+    }
 }
 
 fn hook(path: PathBuf) {

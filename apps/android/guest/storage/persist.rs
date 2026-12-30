@@ -21,14 +21,14 @@ pub(crate) fn keep_prefs(dir: PathBuf, cx: &mut App) {
     let path = dir.join(PREFS_FILE);
     let kept = std::fs::read_to_string(&path)
         .map_or_else(|_| MobilePrefs::default(), |t| MobilePrefs::from_text(&t));
-    MobilePrefs::set(kept, cx);
+    MobilePrefs::set(kept.clone(), cx);
     let mut last = kept;
     cx.observe_global::<MobilePrefs>(move |cx| {
         let prefs = MobilePrefs::get(cx);
         if prefs == last {
             return;
         }
-        last = prefs;
+        last = prefs.clone();
         if let Err(error) =
             std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, prefs.to_text()))
         {

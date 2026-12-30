@@ -1,5 +1,6 @@
 //! The approvals waiting across chats, each with the chat it is in, and Allow and Deny.
 
+use crate::shared::prefs::MobilePrefs;
 use std::collections::{BTreeMap, HashMap};
 
 use gpui::App;
@@ -499,7 +500,24 @@ pub(crate) fn questionnaire(
             if let Some(answers_map) = all_ready {
                 let submitted = approval.clone();
                 submit_btn = submit_btn.press(t.accent_hover).tap(move |shell, cx| {
-                    submit_questions(shell, &submitted, answers_map.clone(), cx);
+                    if MobilePrefs::get(cx).confirm_answers {
+                        let request = submitted.clone();
+                        let answers = answers_map.clone();
+                        shell.show_confirm(
+                            crate::shell::Confirm {
+                                title: "Send your answers?".into(),
+                                message: None,
+                                action: "Send".into(),
+                                danger: false,
+                                act: std::rc::Rc::new(move |shell, cx| {
+                                    submit_questions(shell, &request, answers.clone(), cx);
+                                }),
+                            },
+                            cx,
+                        );
+                    } else {
+                        submit_questions(shell, &submitted, answers_map.clone(), cx);
+                    }
                 });
             }
             actions = actions.with_child(submit_btn);
@@ -567,7 +585,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let waiting = &Session::get(cx).approvals.list;
     let mut list = col()
-        .prop("animate_rows", true)
+        .prop("animate_rows", !MobilePrefs::get(cx).reduce_motion)
         .pad_h(16.0)
         .pad_top(8.0)
         .pad_bottom(24.0)

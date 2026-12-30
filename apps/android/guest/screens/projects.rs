@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::shared::prefs::MobilePrefs;
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
@@ -136,7 +137,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let session = Session::get(cx);
     let now = now_ms();
     let query = state.query.trim();
-    let mut list = col().prop("animate_rows", true);
+    let mut list = col().prop("animate_rows", !MobilePrefs::get(cx).reduce_motion);
     if let Some(banner) = compat_banner(cx) {
         list = list.with_child(col().pad_h(16.0).pad_top(8.0).with_child(banner));
     }
@@ -147,7 +148,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let mut listed = project_rows(
         &session.projects,
         &session.chats.list,
-        session.projects.sort,
+        MobilePrefs::get(cx).project_sort,
     );
     if !query.is_empty() {
         listed.retain(|row| matches(&row.name, query));

@@ -244,6 +244,10 @@ class PatchworkActivity : Activity() {
             "speak_chunk" -> speakChunk(arg)
             "speak_done" -> speakDone()
             "speak_stop" -> speakStop()
+            "offline_recognition" -> offlineRecognition = arg == "1"
+            "speech_pause" -> speechPause = (arg?.toLongOrNull() ?: 0L).coerceIn(0L, 5000L)
+            "speech_rate" -> speechRate = (arg?.toIntOrNull() ?: 100).coerceIn(50, 200) / 100f
+            "speech_volume" -> speechVolume = (arg?.toIntOrNull() ?: 100).coerceIn(0, 100) / 100f
             "speak_warm" -> warmVoice()
             "mic_picker" -> showMicPicker(arg?.getOrNull(0) == '1', arg?.getOrNull(1) != '0')
             "voice_chime" -> {
@@ -853,6 +857,7 @@ class PatchworkActivity : Activity() {
     private var recognizer: SpeechRecognizer? = null
     private var recognizerOnDevice = false
     private var preferOnDevice = true
+    private var offlineRecognition = false
     private var listeningActive = false
     private var activeListenId = 0L
     private var recognizerListenId = 0L
@@ -861,6 +866,9 @@ class PatchworkActivity : Activity() {
     private var pendingListen: Runnable? = null
     private var voice: TextToSpeech? = null
     private var voiceReady = false
+    private var speechPause = 0L
+    private var speechRate = 1f
+    private var speechVolume = 1f
     private var voiceLanguage: String? = null
     private val pendingChunks = ArrayDeque<String>()
     private var streamClosed = false
@@ -1212,10 +1220,10 @@ class PatchworkActivity : Activity() {
             return
         }
         val canOnDevice =
-            preferOnDevice &&
+            (offlineRecognition || preferOnDevice) &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-        val canDefault = SpeechRecognizer.isRecognitionAvailable(this)
+        val canDefault = !offlineRecognition && SpeechRecognizer.isRecognitionAvailable(this)
         if (!canOnDevice && !canDefault) {
             if (activeListenId == id) {
                 activeListenId = 0L
@@ -1273,6 +1281,9 @@ class PatchworkActivity : Activity() {
                 RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
                 HOLD_SILENCE_MS,
             )
+        } else if (speechPause > 0L) {
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, speechPause)
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, speechPause)
         }
         if (canOnDevice) {
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
@@ -1689,7 +1700,11 @@ class PatchworkActivity : Activity() {
                 activeUtterance = id
                 val queued =
                     try {
-                        engine.speak(piece, mode, null, id)
+                        engine.setSpeechRate(speechRate)
+                        val params = Bundle().apply {
+                            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, speechVolume)
+                        }
+                        engine.speak(piece, mode, params, id)
                     } catch (failed: RuntimeException) {
                         Log.w("Patchwork", "text-to-speech failed to queue piece", failed)
                         TextToSpeech.ERROR
@@ -1877,7 +1892,7 @@ class PatchworkActivity : Activity() {
                         error == SpeechRecognizer.ERROR_CLIENT ||
                         error == SpeechRecognizer.ERROR_SERVER ||
                         error == SpeechRecognizer.ERROR_NETWORK)
-            if (onDeviceFailed && SpeechRecognizer.isRecognitionAvailable(this@PatchworkActivity)) {
+            if (!offlineRecognition && onDeviceFailed && SpeechRecognizer.isRecognitionAvailable(this@PatchworkActivity)) {
                 if (id != activeListenId) {
                     return
                 }

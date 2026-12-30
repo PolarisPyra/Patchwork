@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use crate::shared::prefs::MobilePrefs;
 use gpui::App;
 use patchwork_client::{Features, Session};
 use patchwork_domain::projects::ProjectSort;
@@ -238,15 +239,15 @@ pub(crate) fn restore_projects(shell: &mut Shell, ids: Vec<String>, cx: &mut Cx<
 
 /// Opens the native menu to pick how active projects are sorted.
 pub(crate) fn project_sort_menu(shell: &mut Shell, cx: &App) {
-    let current = Session::get(cx).projects.sort;
+    let current = MobilePrefs::get(cx).project_sort;
     let items = ProjectSort::ALL
         .into_iter()
         .map(|choice| {
-            MenuItem::new(choice.label(), move |shell, cx| {
-                if Session::get(cx).projects.sort != choice
-                    && gate(shell, "sort projects", Features::CHATS, cx)
-                {
-                    Session::set_project_sort(choice, cx);
+            MenuItem::new(choice.label(), move |_, cx| {
+                let mut prefs = MobilePrefs::get(cx);
+                if prefs.project_sort != choice {
+                    prefs.project_sort = choice;
+                    MobilePrefs::set(prefs, cx);
                     haptic(Haptic::VirtualKey, cx);
                 }
             })

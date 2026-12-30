@@ -3,7 +3,7 @@
 
 use gpui::App;
 use loom_core::Element;
-use patchwork_client::{Features, Session};
+use patchwork_client::Session;
 use patchwork_ui::text::effort_label;
 use patchwork_ui::{fs_lg, fs_md, radius_lg, theme};
 
@@ -12,7 +12,7 @@ use crate::shared::{Haptic, ModelTarget, agent_kind, haptic};
 use crate::shell::Shell;
 use crate::ui::{Cx, Ui as _, col, icon, row, scroll, text};
 
-use super::{Sheet, close_sheet, gate};
+use super::{Sheet, close_sheet};
 
 /// The height of a level's row.
 const ROW: f32 = 48.0;
@@ -27,19 +27,14 @@ fn choice(cx: &App) -> Option<(ModelTarget, Option<String>)> {
         return Some((ModelTarget::Chat(chat.id.clone()), chat.effort.clone()));
     }
     let draft = session.chats.draft.as_ref()?;
-    let effort = draft.effort.clone().or_else(|| {
-        let (_, agent, model) = models::choice(cx)?;
-        saved(&agent, model.as_deref(), cx)
-    });
-    Some((ModelTarget::Draft, effort))
+    Some((ModelTarget::Draft, draft.effort.clone()))
 }
 
 /// The thinking level saved as model `model`'s default on agent `agent`.
 fn saved(agent: &str, model: Option<&str>, cx: &App) -> Option<String> {
-    Session::get(cx)
-        .agents
-        .default_effort(agent, model)
-        .map(String::from)
+    crate::shared::prefs::MobilePrefs::get(cx)
+        .chats
+        .effort(agent, model)
 }
 
 /// The levels the chat's model takes: its own, as the Patchwork lists them, else its agent's.
@@ -93,7 +88,9 @@ fn pick(shell: &mut Shell, effort: Option<String>, cx: &mut Cx<'_>) {
 /// puts the sheet away.
 fn keep(shell: &mut Shell, agent: String, model: String, effort: Option<String>, cx: &mut Cx<'_>) {
     haptic(Haptic::VirtualKey, cx);
-    Session::set_default_effort(agent, model, effort, cx);
+    let mut prefs = crate::shared::prefs::MobilePrefs::get(cx);
+    std::sync::Arc::make_mut(&mut prefs.chats).set_effort(agent, model, effort);
+    crate::shared::prefs::MobilePrefs::set(prefs, cx);
     close_sheet(shell);
 }
 
@@ -163,9 +160,7 @@ pub(super) fn rows(cx: &App) -> Vec<Element> {
                     .label(name)
                     .with_child(text(name).size(fs_md()).fg(t.text).lines(1).grow(1.0))
                     .tap(move |shell, cx| {
-                        if gate(shell, "save a default effort", Features::EFFORT, cx) {
-                            keep(shell, agent.clone(), model.clone(), level.clone(), cx);
-                        }
+                        keep(shell, agent.clone(), model.clone(), level.clone(), cx);
                     }),
             );
         }

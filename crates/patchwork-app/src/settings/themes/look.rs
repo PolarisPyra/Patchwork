@@ -5,32 +5,13 @@
 
 use gpui::{AnyElement, SharedString, Window, div, prelude::*, px, rgb};
 use patchwork_client::local::core::themes::{Follow, ProjectLook, clock_minutes, clock_text};
-use patchwork_domain::themes::{Color, Density};
+use patchwork_domain::themes::{ACCENTS, Color, DENSITIES};
 
 use super::cards::{Extras, card, grid};
 use super::reading::titled;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{RadioSet, radio, segmented, token_row};
 use patchwork_ui::theme;
-
-/// The accents offered in place of a color scheme's own.
-const ACCENTS: [(&str, u32); 9] = [
-    ("Blue", 0x003b_82f6),
-    ("Indigo", 0x0063_66f1),
-    ("Violet", 0x008b_5cf6),
-    ("Pink", 0x00ec_4899),
-    ("Red", 0x00ef_4444),
-    ("Orange", 0x00f9_7316),
-    ("Amber", 0x00f5_9e0b),
-    ("Green", 0x0022_c55e),
-    ("Teal", 0x0014_b8a6),
-];
-
-const DENSITIES: [(Density, &str); 3] = [
-    (Density::Compact, "Compact"),
-    (Density::Comfortable, "Comfortable"),
-    (Density::Roomy, "Roomy"),
-];
 
 /// The built-in color schemes a project can be drawn in, by the id the settings keep.
 const BUILT_IN: [(&str, &str); 3] = [("light", "Light"), ("dark", "Dark"), ("oled", "OLED")];

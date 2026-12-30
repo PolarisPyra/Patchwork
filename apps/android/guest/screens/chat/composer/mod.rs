@@ -138,6 +138,15 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
                 shell.refresh();
             }
         });
+    let field = if crate::shared::prefs::MobilePrefs::get(cx).send_enter {
+        field.prop("action", "send").on_submit(|shell, cx| {
+            if !shell.screens.chat.handoff_held {
+                send::send(shell, cx);
+            }
+        })
+    } else {
+        field
+    };
     let chats: Vec<String> = state
         .picked_chats
         .iter()

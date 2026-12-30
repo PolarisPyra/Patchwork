@@ -159,6 +159,10 @@ fn form(state: &State, connecting: bool, reason: Option<String>, t: &Theme) -> E
                 .pad_top(24.0)
                 .gap(12.0)
                 .with_child(pair_button)
+                .with_child(
+                    plain_button("Phone settings", t)
+                        .tap(|shell, cx| shell.go_to(crate::shell::Place::Settings, cx)),
+                )
                 .with_children(
                     reason.map(|reason| text(reason).size(fs_sm()).fg(t.danger).prop("live", true)),
                 ),

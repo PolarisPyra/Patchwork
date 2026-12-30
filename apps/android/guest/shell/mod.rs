@@ -158,6 +158,10 @@ impl Shell {
         shell
     }
 
+    pub(crate) fn paired(&self) -> bool {
+        self.paired
+    }
+
     /// Draws the screen again on the next turn of the loop.
     pub(crate) fn refresh(&mut self) {
         self.dirty = true;
@@ -217,6 +221,9 @@ impl Shell {
     }
 
     fn announce_update(&mut self, cx: &mut Cx<'_>) {
+        if !MobilePrefs::get(cx).notify_updates {
+            return;
+        }
         let Some(version) = screens::settings::offered_update(cx) else {
             return;
         };
@@ -276,11 +283,12 @@ impl Shell {
         if self.paused_at.is_some() {
             return;
         }
-        if new_approval {
+        let prefs = MobilePrefs::get(cx);
+        if new_approval && prefs.notify_asks {
             haptic(Haptic::NotificationWarning, cx);
-        } else if finished_error {
+        } else if finished_error && prefs.notify_failed {
             haptic(Haptic::NotificationError, cx);
-        } else if finished_idle {
+        } else if finished_idle && prefs.notify_finished {
             haptic(Haptic::NotificationSuccess, cx);
         }
     }

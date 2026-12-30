@@ -812,7 +812,10 @@ object Loom {
                 return
             }
             "animate_rows" -> {
-                if (view is Flex && view.rows == null && (true == value || value is Number)) {
+                if (view is Flex && value == false) {
+                    view.layoutTransition = null
+                    view.rows = null
+                } else if (view is Flex && view.rows == null && (true == value || value is Number)) {
                     val transition = LayoutTransition()
                     transition.disableTransitionType(LayoutTransition.APPEARING)
                     transition.disableTransitionType(LayoutTransition.CHANGE_APPEARING)

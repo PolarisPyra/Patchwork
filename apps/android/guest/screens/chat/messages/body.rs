@@ -339,5 +339,18 @@ pub(super) fn message_row(
             ),
         );
     }
-    Some(out.with_child(body(shell, m, cx)))
+    let mut row = out.with_child(body(shell, m, cx));
+    if let Some(usage) = &m.usage
+        && crate::shared::prefs::MobilePrefs::get(cx).show_tokens
+    {
+        row = row.with_child(
+            text(format!(
+                "{} input · {} output tokens",
+                usage.input, usage.output
+            ))
+            .size(fs_xs())
+            .fg(t.text_muted),
+        );
+    }
+    Some(row)
 }
