@@ -23,7 +23,7 @@ use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, row, text};
 /// The list's sections, top to bottom.
 pub(super) fn view(cx: &App) -> Vec<Element> {
     let t = theme(cx);
-    let mut rows = Vec::with_capacity(6);
+    let mut rows = Vec::with_capacity(5);
     rows.push(connection_card(cx, t));
     if let Some(banner) = compat_banner(cx) {
         rows.push(banner);
@@ -160,30 +160,32 @@ fn connection_links(cx: &App, t: &Theme) -> Vec<Element> {
     let shared = server.map(|server| (local.check(server.capabilities), server.capabilities));
     let (capabilities, capabilities_ink) = match shared {
         Some((Compatibility::Compatible, peer)) => (
-            format!(
+            Some(format!(
                 "v{} \u{b7} {} of {}",
                 local.current.0,
                 local.negotiated_features(peer).count(),
                 Features::ALL_NAMED.len()
-            ),
+            )),
             t.text_muted,
         ),
-        Some(_) => ("Mismatch".to_string(), t.warning),
-        None => ("\u{2026}".to_string(), t.text_muted),
+        Some(_) => (Some("Mismatch".to_string()), t.warning),
+        None => (None, t.text_muted),
     };
-    let device_count = if devices.loaded {
-        devices.list.len().to_string()
-    } else {
-        "\u{2026}".to_string()
-    };
+    let device_count = devices.loaded.then(|| devices.list.len().to_string());
     vec![
-        link("devices", "Paired devices", &device_count, t.text_muted, t)
-            .with_key("computer-devices")
-            .tap(|shell, cx| open(shell, Page::Devices, cx)),
+        link(
+            "devices",
+            "Paired devices",
+            device_count.as_deref(),
+            t.text_muted,
+            t,
+        )
+        .with_key("computer-devices")
+        .tap(|shell, cx| open(shell, Page::Devices, cx)),
         link(
             "shield-check",
             "Capabilities",
-            &capabilities,
+            capabilities.as_deref(),
             capabilities_ink,
             t,
         )
@@ -455,11 +457,10 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
             None => ("Checking for updates".to_string(), Tone::Muted, false),
         },
     };
-    let version = version.unwrap_or_else(|| "\u{2026}".to_string());
     let item = version_item(
         "desktop",
         "Patchwork on your computer",
-        &version,
+        version.as_deref(),
         &detail,
         ink(tone, t),
         t,
@@ -506,7 +507,7 @@ fn version_row(cx: &App, t: &Theme) -> Element {
     let item = version_item(
         "device-mobile",
         "Patchwork for Android",
-        &shown,
+        Some(&shown),
         &detail,
         ink(tone, t),
         t,

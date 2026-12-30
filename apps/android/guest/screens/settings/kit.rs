@@ -106,20 +106,26 @@ pub(super) fn item(
         .with_children(trailing)
 }
 
-/// A row that opens a sub-page: its leading icon badge, title, value, and chevron.
-pub(super) fn link(glyph: &str, title: &str, value: &str, value_ink: Hsla, t: &Theme) -> Element {
-    item(
-        glyph,
-        title,
-        Vec::new(),
-        vec![
-            text(value).size(fs_sm()).fg(value_ink).lines(1),
-            icon("caret-right", 16.0, t.text_muted),
-        ],
-        t,
-    )
-    .label(&format!("{title}, {value}"))
-    .press(t.bg_hover)
+/// A row that opens a sub-page: its leading icon badge, title, optional value, and chevron.
+pub(super) fn link(
+    glyph: &str,
+    title: &str,
+    value: Option<&str>,
+    value_ink: Hsla,
+    t: &Theme,
+) -> Element {
+    let mut trailing = Vec::with_capacity(2);
+    if let Some(value) = value {
+        trailing.push(text(value).size(fs_sm()).fg(value_ink).lines(1));
+    }
+    trailing.push(icon("caret-right", 16.0, t.text_muted));
+    let label = match value {
+        Some(value) => format!("{title}, {value}"),
+        None => title.to_string(),
+    };
+    item(glyph, title, Vec::new(), trailing, t)
+        .label(&label)
+        .press(t.bg_hover)
 }
 
 /// A muted line of text inside a group, such as a list's empty state.
@@ -187,38 +193,45 @@ pub(super) fn switch(on: bool, t: &Theme) -> Element {
     }
 }
 
-/// A row titled `title` with a leading icon badge over `version` and `detail` in `detail_ink`.
+/// A row titled `title` with a leading icon badge over an optional `version` and `detail` in
+/// `detail_ink`.
 pub(super) fn version_item(
     glyph: &str,
     title: &str,
-    version: &str,
+    version: Option<&str>,
     detail: &str,
     detail_ink: Hsla,
     t: &Theme,
 ) -> Element {
+    let label = match version {
+        Some(version) => format!("{title}, {version}, {detail}"),
+        None => format!("{title}, {detail}"),
+    };
+    let subtitle = match version {
+        Some(version) => row()
+            .with_child(
+                text(format!("{version} \u{b7} "))
+                    .size(fs_sm())
+                    .fg(t.text_muted)
+                    .lines(1),
+            )
+            .with_child(text(detail).size(fs_sm()).fg(detail_ink).lines(2).grow(1.0)),
+        None => text(detail).size(fs_sm()).fg(detail_ink).lines(2),
+    };
     row()
         .min_h(60.0)
         .pad_h(16.0)
         .pad_v(12.0)
         .gap(14.0)
         .align("center")
-        .label(&format!("{title}, {version}, {detail}"))
+        .label(&label)
         .with_child(icon_badge(glyph, t.text_muted, t.bg_hover))
         .with_child(
             col()
                 .grow(1.0)
                 .gap(2.0)
                 .with_child(text(title).size(fs_md()).fg(t.text).lines(2))
-                .with_child(
-                    row()
-                        .with_child(
-                            text(format!("{version} \u{b7} "))
-                                .size(fs_sm())
-                                .fg(t.text_muted)
-                                .lines(1),
-                        )
-                        .with_child(text(detail).size(fs_sm()).fg(detail_ink).lines(2).grow(1.0)),
-                ),
+                .with_child(subtitle),
         )
 }
 
