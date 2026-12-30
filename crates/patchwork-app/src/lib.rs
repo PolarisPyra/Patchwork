@@ -755,6 +755,8 @@ pub fn run() -> i32 {
                 }),
                 window_decorations: Some(gpui::WindowDecorations::Client),
                 app_owns_titlebar_drag: true,
+                // Keep visible animations smooth when another window has focus.
+                inactive_frame_interval: None,
                 // The launcher entry's name, which a Wayland desktop finds the window's icon by.
                 app_id: Some("dev.patchwork.ade".into()),
                 ..Default::default()

@@ -352,13 +352,8 @@ pub(super) fn time_of(step: u64) -> f32 {
 }
 
 /// Draws the view being painted again at `step`, when its picture next changes, instead of on
-/// every frame the screen shows, which would draw the window up to the screen's rate. While
-/// another window is active the picture holds still; the window draws itself again when it is
-/// active.
+/// every frame the screen shows, which would draw the window up to the screen's rate.
 pub(super) fn draw_again_at(step: u64, window: &Window, cx: &App) {
-    if !window.is_window_active() {
-        return;
-    }
     thread_local! {
         /// The views waiting for a picture's next change, and the step each waits for. A view
         /// with several pictures waits for the first of them to change.
