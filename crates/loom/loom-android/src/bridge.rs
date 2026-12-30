@@ -125,7 +125,7 @@ mod android {
                 },
                 NativeMethod {
                     name: "nativeFile".into(),
-                    sig: "(Ljava/lang/String;[B)V".into(),
+                    sig: "(JLjava/lang/String;[B)V".into(),
                     fn_ptr: native_file as *mut std::ffi::c_void,
                 },
                 NativeMethod {
@@ -350,16 +350,18 @@ mod android {
     extern "system" fn native_file(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
+        token: jlong,
         name: JString<'_>,
         data: JByteArray<'_>,
     ) {
+        let token = u64::try_from(token).unwrap_or(0);
         let name = read(&mut env, &name);
         let data = if data.is_null() {
             None
         } else {
             env.convert_byte_array(&data).ok()
         };
-        post(HostEvent::File { name, data });
+        post(HostEvent::File { token, name, data });
     }
 
     extern "system" fn native_install(

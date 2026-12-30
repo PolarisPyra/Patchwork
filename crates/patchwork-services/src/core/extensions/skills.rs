@@ -108,6 +108,8 @@ pub enum Source {
     Agents,
     /// `~/.codex/skills`, which Codex reads.
     Codex,
+    /// `<project>/.agents/skills`, checked into a repository.
+    Project,
 }
 
 impl Source {
@@ -117,13 +119,16 @@ impl Source {
     /// The folder under the home folder, for the CLIs' sources.
     fn home_folder(self) -> Option<&'static str> {
         match self {
-            Self::Patchwork => None,
+            Self::Patchwork | Self::Project => None,
             Self::Claude => Some(".claude/skills"),
             Self::Agents => Some(".agents/skills"),
             Self::Codex => Some(".codex/skills"),
         }
     }
 }
+
+/// The project-local folder where repository skills live.
+const PROJECT_DIR: &str = ".agents/skills";
 
 /// The user folders `cli` loads skills from by itself, without Patchwork handing them over.
 fn own_sources(cli: &str) -> &'static [Source] {
@@ -313,6 +318,59 @@ pub fn enabled(settings: &Settings) -> Vec<Skill> {
     all(settings).into_iter().filter(|s| s.enabled).collect()
 }
 
+/// Patchwork's skills, the CLIs' user skills, and project-level `.agents/skills` under `root`.
+/// Project skills override global skills of the same name and record them as conflicts.
+#[must_use]
+pub fn all_in_project(settings: &Settings, root: Option<&Path>) -> Vec<Skill> {
+    let mut skills = all(settings);
+    let Some(root) = root else {
+        return skills;
+    };
+    if crate::core::system::ssh::is_remote(&root.to_string_lossy()) {
+        return skills;
+    }
+    let project_dir = root.join(PROJECT_DIR);
+    if !project_dir.is_dir() {
+        return skills;
+    }
+    let mut project_skills = list_in(&project_dir, Source::Project);
+    if project_skills.is_empty() {
+        return skills;
+    }
+    for skill in &mut project_skills {
+        skill.enabled = !settings.disabled_skills.contains(&skill.name);
+    }
+    let mut changed = false;
+    for mut skill in project_skills {
+        if skills.iter().any(|existing| existing.path == skill.path) {
+            continue;
+        }
+        changed = true;
+        if let Some(existing) = skills.iter_mut().find(|s| s.name == skill.name) {
+            skill
+                .conflicts
+                .push((existing.source, existing.path.clone()));
+            skill.conflicts.extend(existing.conflicts.iter().cloned());
+            *existing = skill;
+        } else {
+            skills.push(skill);
+        }
+    }
+    if changed {
+        skills.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    skills
+}
+
+/// Enabled global and project-level `.agents/skills` under `root`.
+#[must_use]
+pub fn enabled_in_project(settings: &Settings, root: Option<&Path>) -> Vec<Skill> {
+    all_in_project(settings, root)
+        .into_iter()
+        .filter(|s| s.enabled)
+        .collect()
+}
+
 /// `name` and `description` from the `---` block at the top of a `SKILL.md`.
 pub(crate) fn frontmatter(text: &str) -> (Option<String>, Option<String>) {
     (field(text, "name"), field(text, "description"))
@@ -371,6 +429,12 @@ pub fn invoked<'a>(text: &'a str, skills: &[Skill]) -> Option<(Skill, &'a str)> 
 #[must_use]
 pub fn invocation(agent: AgentKind, skill: &Skill, rest: &str) -> String {
     let text = match agent.capabilities().skill_call {
+        SkillCall::PluginCommand if skill.source == Source::Project => {
+            format!(
+                "Use the {} skill: read {} and follow it.\n\n{rest}",
+                skill.name, skill.path
+            )
+        }
         SkillCall::PluginCommand if skill.found_by("claude", home().as_deref()) => {
             format!("/{} {rest}", skill.name)
         }

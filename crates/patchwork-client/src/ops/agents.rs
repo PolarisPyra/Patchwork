@@ -50,6 +50,13 @@ impl Session {
     }
 
     fn fetch_models(agent: String, cx: &mut App) {
+        let generation = {
+            let session = Self::get(cx);
+            if session.connection.transport.is_none() {
+                return;
+            }
+            session.connection.connection_id
+        };
         cx.update_global::<Self, _>(|session, _| {
             session.agents.loading.insert(agent.clone());
         });
@@ -57,6 +64,9 @@ impl Session {
             agent: agent.clone(),
         };
         Self::call_then::<ListModels>(params, cx, move |session, answer| {
+            if session.connection.connection_id != generation {
+                return;
+            }
             session.agents.loading.remove(&agent);
             match answer {
                 Ok(models) => {

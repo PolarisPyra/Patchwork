@@ -106,16 +106,27 @@ pub fn put(name: &str, value: &str) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// Returns an error when the database cannot be written.
+/// Returns an error when the database cannot be read or written.
 pub fn remove(name: &str) -> Result<(), Error> {
     let state = state();
     let State::Open(vault) = &*state else {
         return Ok(());
     };
-    vault
+    let exists = vault
+        .conn
+        .query_row("SELECT 1 FROM secrets WHERE name = ?1", [name], |_| Ok(()))
+        .optional()
+        .map_err(err)?
+        .is_some();
+    if !exists {
+        return Ok(());
+    }
+    let deleted = vault
         .conn
         .execute("DELETE FROM secrets WHERE name = ?1", [name])
         .map_err(err)?;
-    known::refresh(vault);
+    if deleted > 0 {
+        known::refresh(vault);
+    }
     Ok(())
 }
