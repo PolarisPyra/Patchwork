@@ -15,7 +15,9 @@ use rodio::{
     microphone::{Microphone, MicrophoneBuilder},
     source::{UniformSourceIterator, AutomaticGainControlSettings, LimitSettings},
 };
-use patchwork_client::local::core::settings::{VoiceCadence, VoiceEngine, VoiceSettings};
+use patchwork_client::local::core::settings::{
+    ReplyVoice, VoiceCadence, VoiceEngine, VoiceGender, VoiceSettings,
+};
 use sherpa_onnx::{
     GenerationConfig, LinearResampler, OfflineRecognizer, OfflineTts, OnlineRecognizer,
     VoiceActivityDetector,
@@ -261,9 +263,9 @@ impl Audio {
                         .into_iter()
                         .try_for_each(|pack| pack.install(&worker.stop, &worker.tx)),
                     Job::Read(text) => worker.run(&mut rx, Some(&text)),
-                    Job::Typed => Speaker::load(&worker).and_then(|voice| {
+                    Job::Typed => Speaker::load(&worker).and_then(|mut voice| {
                         worker.tx.send(Event::Status(Phase::Waiting))?;
-                        worker.read_reply(&voice, &mut rx, None).map(|_| ())
+                        worker.read_reply(&mut voice, &mut rx, None).map(|_| ())
                     }),
                     Job::Conversation => worker.run(&mut rx, None),
                     Job::Test => worker.transcribe(None),
@@ -1335,17 +1337,57 @@ impl Worker {
     ) -> Result<()> {
         if let Some(reply) = playback {
             self.tx.send(Event::Status(Phase::Synthesizing))?;
-            let voice = Speaker::load(self)?;
+            let mut voice = Speaker::load(self)?;
             let text = prose(reply);
             ensure!(!text.trim().is_empty(), "This reply has no spoken text");
             return self
-                .speak(&voice, std::iter::once(SpokenChunk::reply(text)), None)
+                .speak(&mut voice, std::iter::once(SpokenChunk::reply(text)), None)
                 .map(|_| ());
         }
         let mut mic = self.open_live_mic()?;
         self.tx.send(Event::Status(Phase::Starting))?;
         let pause_ms = self.settings.pause_ms;
-        let (voice, recognizer) = thread::scope(|scope| -> Result<_> {
+        let language = self.settings.dictation_language.as_str();
+        if language != "en" {
+            let (mut voice, whisper, vad) = thread::scope(|scope| -> Result<_> {
+                let whisper = scope.spawn(move || super::models::whisper(language));
+                let vad = scope.spawn(move || super::models::silero_vad(pause_ms));
+                let voice = Speaker::load(self)?;
+                let whisper = whisper
+                    .join()
+                    .map_err(|_panic| anyhow::anyhow!("Dictation failed to load"))??;
+                let vad = vad.join().map_err(|_panic| {
+                    anyhow::anyhow!("Voice activity detection failed to load")
+                })??;
+                Ok((voice, whisper, vad))
+            })?;
+            if self.stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            super::chime::Chime::Start.play_and_wait(&self.settings, &self.stop, START_CHIME_GUARD);
+            let mut preroll = Vec::new();
+            while !self.stop.load(Ordering::Relaxed) {
+                self.skip.store(false, Ordering::Relaxed);
+                match self.listen_offline(&vad, &whisper, &mut mic, std::mem::take(&mut preroll))? {
+                    Heard::Said(text) => {
+                        self.tx.send(Event::Status(Phase::Waiting))?;
+                        self.tx.send(Event::Transcript(text))?;
+                    }
+                    Heard::Typed => {}
+                    Heard::Reopen => {
+                        mic = self.open_live_mic()?;
+                        continue;
+                    }
+                    Heard::Stopped => break,
+                }
+                preroll = self.read_reply(&mut voice, replies, Some(&mut mic))?;
+                if self.stop.load(Ordering::Relaxed) || !self.settings.hands_free {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        let (mut voice, recognizer) = thread::scope(|scope| -> Result<_> {
             let asr = scope.spawn(move || super::models::recognizer(pause_ms));
             let voice = Speaker::load(self)?;
             let recognizer = asr
@@ -1372,7 +1414,7 @@ impl Worker {
                 }
                 Heard::Stopped => break,
             }
-            preroll = self.read_reply(&voice, replies, Some(&mut mic))?;
+            preroll = self.read_reply(&mut voice, replies, Some(&mut mic))?;
             if self.stop.load(Ordering::Relaxed) || !self.settings.hands_free {
                 break;
             }
@@ -1399,7 +1441,7 @@ impl Worker {
             })?;
             let mut mic = self.open_live_mic()?;
             loop {
-                match self.listen_offline(&vad, &whisper, &mut mic)? {
+                match self.listen_offline(&vad, &whisper, &mut mic, Vec::new())? {
                     Heard::Said(text) => {
                         if text.is_empty() {
                             continue;
@@ -1470,7 +1512,7 @@ impl Worker {
     /// over it and the opening words spoken during barge-in are replayed into ASR.
     fn read_reply(
         &self,
-        voice: &Speaker,
+        voice: &mut Speaker,
         replies: &mut Receiver<Option<SpokenChunk>>,
         mic: Option<&mut LiveMic>,
     ) -> Result<Vec<f32>> {
@@ -1536,6 +1578,7 @@ impl Worker {
         vad: &VoiceActivityDetector,
         whisper: &OfflineRecognizer,
         live_mic: &mut LiveMic,
+        preroll: Vec<f32>,
     ) -> Result<Heard> {
         const VAD_RATE: u32 = super::models::VAD_RATE;
         const WINDOW: usize = super::models::VAD_WINDOW_SAMPLES;
@@ -1551,7 +1594,7 @@ impl Worker {
         let mic = RecoveringMic {
             mic: live_mic,
             worker: self,
-            preroll: VecDeque::new(),
+            preroll: preroll.into(),
         };
         let mut gain = mic
             .high_pass(80)
@@ -2064,7 +2107,7 @@ impl Worker {
 
     fn speak(
         &self,
-        voice: &Speaker,
+        voice: &mut Speaker,
         chunks: impl Iterator<Item = SpokenChunk> + Send,
         mic: Option<&mut LiveMic>,
     ) -> Result<Vec<f32>> {
@@ -2282,12 +2325,19 @@ impl Worker {
 }
 
 enum SpeakerBackend {
-    Pocket { reference: Arc<(Vec<f32>, i32)> },
-    Kokoro { sid: i32 },
+    Pocket {
+        reference: Arc<(Vec<f32>, i32)>,
+    },
+    Kokoro {
+        voice: ReplyVoice,
+        gender: VoiceGender,
+        configured_lang: Option<&'static str>,
+        active_lang: &'static str,
+    },
 }
 
 struct Speaker {
-    tts: super::models::CachedModel<VoiceEngine, OfflineTts>,
+    tts: super::models::CachedModel<super::models::TtsCacheKey, OfflineTts>,
     backend: SpeakerBackend,
 }
 
@@ -2306,17 +2356,25 @@ impl Speaker {
                     backend: SpeakerBackend::Pocket { reference },
                 })
             }
-            VoiceEngine::Kokoro => Ok(Self {
-                tts: super::models::kokoro()?,
-                backend: SpeakerBackend::Kokoro {
-                    sid: super::models::kokoro_sid(chosen.voice),
-                },
-            }),
+            VoiceEngine::Kokoro => {
+                let configured_lang =
+                    super::models::kokoro_supported_lang(&worker.settings.dictation_language);
+                let active_lang = configured_lang.unwrap_or("en");
+                Ok(Self {
+                    tts: super::models::kokoro(active_lang)?,
+                    backend: SpeakerBackend::Kokoro {
+                        voice: chosen.reply(),
+                        gender: chosen.gender,
+                        configured_lang,
+                        active_lang,
+                    },
+                })
+            }
         }
     }
 
     fn generate(
-        &self,
+        &mut self,
         text: &str,
         speed: f32,
         user_speed: f32,
@@ -2324,7 +2382,7 @@ impl Speaker {
         pocket_temperature: f32,
     ) -> Result<(NonZeroU32, Vec<f32>)> {
         let is_pocket = matches!(self.backend, SpeakerBackend::Pocket { .. });
-        let config = match &self.backend {
+        let config = match &mut self.backend {
             SpeakerBackend::Pocket { reference } => {
                 let mut extra = HashMap::new();
                 extra.insert(
@@ -2344,12 +2402,41 @@ impl Speaker {
                     ..Default::default()
                 }
             }
-            SpeakerBackend::Kokoro { sid } => GenerationConfig {
-                silence_scale,
-                sid: *sid,
-                speed,
-                ..Default::default()
-            },
+            SpeakerBackend::Kokoro {
+                voice,
+                gender,
+                configured_lang,
+                active_lang,
+            } => {
+                let target_lang = super::models::detect_spoken_language(text)
+                    .and_then(super::models::kokoro_supported_lang)
+                    .or(*configured_lang)
+                    .unwrap_or(*active_lang);
+                if super::models::kokoro_espeak_lang(target_lang)
+                    == super::models::kokoro_espeak_lang(active_lang)
+                {
+                    *active_lang = target_lang;
+                } else {
+                    match super::models::kokoro(target_lang) {
+                        Ok(next_tts) => {
+                            self.tts = next_tts;
+                            *active_lang = target_lang;
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "could not switch Kokoro to {target_lang}, keeping {active_lang}: {error:#}"
+                            );
+                        }
+                    }
+                }
+                let sid = super::models::kokoro_sid_for_language(active_lang, voice, *gender);
+                GenerationConfig {
+                    silence_scale,
+                    sid,
+                    speed,
+                    ..Default::default()
+                }
+            }
         };
         let audio = self
             .tts

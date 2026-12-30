@@ -290,6 +290,45 @@ pub(crate) fn resolve_voice(
         .unwrap_or(VOICES[0])
 }
 
+/// Returns the base lowercase language tag (e.g. `"pt-BR"` -> `"pt"`).
+pub(super) fn base_language(language: &str) -> String {
+    language
+        .trim()
+        .split(['-', '_'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// Normalizes a language tag to one of the languages Kokoro v1.0 natively speaks.
+pub(super) fn kokoro_supported_lang(language: &str) -> Option<&'static str> {
+    match base_language(language).as_str() {
+        "en" => Some("en"),
+        "es" => Some("es"),
+        "fr" => Some("fr"),
+        "hi" => Some("hi"),
+        "it" => Some("it"),
+        "ja" => Some("ja"),
+        "pt" => Some("pt"),
+        "zh" => Some("zh"),
+        _ => None,
+    }
+}
+
+/// Returns the `espeak-ng` language code needed by `kokoro-multi-lang-v1_0` for languages that
+/// bypass the built-in English/Chinese lexicon frontend.
+pub(super) fn kokoro_espeak_lang(language: &str) -> Option<&'static str> {
+    match kokoro_supported_lang(language)? {
+        "es" => Some("es"),
+        "fr" => Some("fr"),
+        "hi" => Some("hi"),
+        "it" => Some("it"),
+        "ja" => Some("ja"),
+        "pt" => Some("pt"),
+        _ => None,
+    }
+}
+
 /// Kokoro v1.0 speaker id (`sid`) in `kokoro-multi-lang-v1_0`.
 pub(crate) fn kokoro_sid(voice: &ReplyVoice) -> i32 {
     match voice {
@@ -311,6 +350,170 @@ pub(crate) fn kokoro_sid(voice: &ReplyVoice) -> i32 {
         ReplyVoice::George => 26,
         ReplyVoice::Lewis => 27,
         _ => 3,
+    }
+}
+
+/// Picks a Kokoro v1.0 speaker id matching `language` and preserving the chosen voice's gender.
+///
+/// Speaker indices match `speaker_names` embedded in `kokoro-multi-lang-v1_0/model.onnx`.
+pub(super) fn kokoro_sid_for_language(
+    language: &str,
+    voice: &ReplyVoice,
+    gender: VoiceGender,
+) -> i32 {
+    let male = gender == VoiceGender::Male;
+    match kokoro_supported_lang(language) {
+        Some("es") => {
+            if male {
+                29 // em_alex
+            } else {
+                28 // ef_dora
+            }
+        }
+        Some("fr") => 30, // ff_siwis (only French speaker in Kokoro v1.0)
+        Some("hi") => {
+            if male {
+                33 // hm_omega
+            } else {
+                31 // hf_alpha
+            }
+        }
+        Some("it") => {
+            if male {
+                36 // im_nicola
+            } else {
+                35 // if_sara
+            }
+        }
+        Some("ja") => {
+            if male {
+                41 // jm_kumo
+            } else {
+                37 // jf_alpha
+            }
+        }
+        Some("pt") => {
+            if male {
+                43 // pm_alex
+            } else {
+                42 // pf_dora
+            }
+        }
+        Some("zh") => {
+            if male {
+                50 // zm_yunxi
+            } else {
+                47 // zf_xiaoxiao
+            }
+        }
+        _ => kokoro_sid(voice),
+    }
+}
+
+/// Lightweight script and stopword detector for routing spoken replies to a language-matched TTS
+/// voice. Returns `None` when text is too short or ambiguous so English prose never false-triggers.
+pub(super) fn detect_spoken_language(text: &str) -> Option<&'static str> {
+    let mut kana = 0usize;
+    let mut cjk = 0usize;
+    let mut devanagari = 0usize;
+    let mut latin = 0usize;
+    let mut es_marks = 0usize;
+    let mut fr_marks = 0usize;
+    let mut pt_marks = 0usize;
+
+    for ch in text.chars() {
+        match ch {
+            '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' => kana += 1,
+            '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}' => cjk += 1,
+            '\u{0900}'..='\u{097F}' => devanagari += 1,
+            '¿' | '¡' | 'ñ' | 'Ñ' => {
+                es_marks += 1;
+                latin += 1;
+            }
+            'ã' | 'Ã' | 'õ' | 'Õ' => {
+                pt_marks += 1;
+                latin += 1;
+            }
+            'œ' | 'Œ' | 'ê' | 'Ê' | 'è' | 'È' | 'ù' | 'Ù' | 'â' | 'Â' | 'î' | 'Î' | 'ô' | 'Ô' =>
+            {
+                fr_marks += 1;
+                latin += 1;
+            }
+            _ if ch.is_alphabetic() => latin += 1,
+            _ => {}
+        }
+    }
+
+    if kana >= 2 {
+        return Some("ja");
+    }
+    if devanagari >= 3 && devanagari * 2 >= latin {
+        return Some("hi");
+    }
+    if cjk >= 2 && cjk * 2 >= latin {
+        return Some("zh");
+    }
+    if latin < 6 {
+        return None;
+    }
+
+    let mut en = 0usize;
+    let mut es = es_marks * 2;
+    let mut fr = fr_marks;
+    let mut pt = pt_marks * 2;
+    let mut it = 0usize;
+
+    for raw in text.split(|c: char| !c.is_alphabetic() && c != '\'') {
+        if raw.len() < 2 {
+            continue;
+        }
+        let word = raw.to_lowercase();
+        if word.starts_with("c'")
+            || word.starts_with("qu'")
+            || word.starts_with("l'")
+            || word.starts_with("d'")
+            || word.starts_with("j'")
+        {
+            fr += 2;
+        }
+        match word.as_str() {
+            "the" | "and" | "that" | "this" | "with" | "from" | "have" | "your" | "are" | "was"
+            | "for" | "not" | "you" | "can" | "will" | "here" | "there" | "what" | "when"
+            | "which" => en += 1,
+            "los" | "las" | "una" | "pero" | "más" | "están" | "este" | "esta" | "también"
+            | "puede" | "porque" | "hola" | "gracias" | "muy" | "sin" | "con" | "del" => es += 1,
+            "les" | "des" | "dans" | "pour" | "pas" | "avec" | "vous" | "nous" | "très" | "est"
+            | "sont" | "cette" | "bonjour" | "merci" | "aussi" | "tout" | "être" => {
+                fr += 1;
+            }
+            "não" | "você" | "vocês" | "uma" | "também" | "isso" | "olá" | "obrigado"
+            | "obrigada" | "pelo" | "pela" | "muito" | "aqui" | "agora" | "então" | "com" => {
+                pt += 1;
+            }
+            "che" | "non" | "sono" | "della" | "delle" | "degli" | "questo" | "questa"
+            | "anche" | "perché" | "più" | "ciao" | "grazie" | "tutto" | "molto" | "dove"
+            | "quando" => it += 1,
+            "mais" => {
+                fr += 1;
+                pt += 1;
+            }
+            "que" | "por" | "para" | "como" | "está" | "sobre" => {
+                es += 1;
+                pt += 1;
+            }
+            _ => {}
+        }
+    }
+
+    let best = [("es", es), ("fr", fr), ("pt", pt), ("it", it)]
+        .into_iter()
+        .max_by_key(|&(_, score)| score)?;
+    if best.1 >= 2 && best.1 > en {
+        Some(best.0)
+    } else if en >= 2 && en > best.1 {
+        Some("en")
+    } else {
+        None
     }
 }
 
@@ -754,6 +957,9 @@ struct CacheEntry<K, T> {
     last_used: Instant,
 }
 
+/// Cache key for loaded TTS engines: `(engine, espeak_lang_or_empty)`.
+pub(super) type TtsCacheKey = (VoiceEngine, String);
+
 #[derive(Default)]
 struct ModelCache {
     generation: u64,
@@ -761,7 +967,7 @@ struct ModelCache {
     online_asr: Option<CacheEntry<u16, OnlineRecognizer>>,
     whisper: Option<CacheEntry<String, OfflineRecognizer>>,
     vad: Option<CacheEntry<u16, VoiceActivityDetector>>,
-    tts: Option<CacheEntry<VoiceEngine, OfflineTts>>,
+    tts: Option<CacheEntry<TtsCacheKey, OfflineTts>>,
     pocket_ref: Option<CacheEntry<ReplyVoice, PocketReference>>,
 }
 
@@ -957,7 +1163,7 @@ fn evict_pack(pack: Pack) {
                 vad: None,
                 tts: cache
                     .tts
-                    .take_if(|e| e.key == VoiceEngine::Pocket)
+                    .take_if(|e| e.key.0 == VoiceEngine::Pocket)
                     .map(|e| e.value),
                 pocket_ref: cache.pocket_ref.take().map(|e| e.value),
             },
@@ -967,7 +1173,7 @@ fn evict_pack(pack: Pack) {
                 vad: None,
                 tts: cache
                     .tts
-                    .take_if(|e| e.key == VoiceEngine::Kokoro)
+                    .take_if(|e| e.key.0 == VoiceEngine::Kokoro)
                     .map(|e| e.value),
                 pocket_ref: None,
             },
@@ -1001,7 +1207,7 @@ fn checkin_vad(
 
 fn checkin_tts(
     cache: &mut ModelCache,
-    entry: CacheEntry<VoiceEngine, OfflineTts>,
+    entry: CacheEntry<TtsCacheKey, OfflineTts>,
 ) -> Option<OfflineTts> {
     cache.tts.replace(entry).map(|e| e.value)
 }
@@ -1172,18 +1378,27 @@ fn download_silero_vad(stop: &AtomicBool, events: &std::sync::mpsc::Sender<Event
     Ok(())
 }
 
-/// Loads Kokoro v1.0 (`kokoro-multi-lang-v1_0`), reusing the warm cached session when available.
-pub(super) fn kokoro() -> Result<CachedModel<VoiceEngine, OfflineTts>> {
+/// Loads Kokoro v1.0 (`kokoro-multi-lang-v1_0`) configured for `language`, reusing the warm
+/// cached session when available.
+///
+/// English and Mandarin share the built-in lexicon frontend (`lexicon-us-en.txt,lexicon-zh.txt`);
+/// Spanish, French, Hindi, Italian, Japanese, and Portuguese route directly through `espeak-ng`
+/// with `kokoro.lang` set so foreign text is phonemized natively instead of hitting English rules.
+pub(super) fn kokoro(language: &str) -> Result<CachedModel<TtsCacheKey, OfflineTts>> {
     let output = KOKORO_ARCHIVE.installed_path("Kokoro v1.0")?;
+    let espeak = output.join("espeak-ng-data");
+    let has_espeak = espeak.join("phondata").is_file();
+    let espeak_lang = has_espeak.then(|| kokoro_espeak_lang(language)).flatten();
+    let cache_key = (
+        VoiceEngine::Kokoro,
+        espeak_lang.unwrap_or_default().to_owned(),
+    );
     let (generation, cached) = {
         let (lock, _) = model_cache();
         let mut cache = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let hit = cache
-            .tts
-            .take_if(|e| e.key == VoiceEngine::Kokoro)
-            .map(|e| e.value);
+        let hit = cache.tts.take_if(|e| e.key == cache_key).map(|e| e.value);
         (cache.generation, hit)
     };
     let model = if let Some(model) = cached {
@@ -1198,27 +1413,30 @@ pub(super) fn kokoro() -> Result<CachedModel<VoiceEngine, OfflineTts>> {
         tts.model.kokoro.model = Some(output.join("model.onnx").display().to_string());
         tts.model.kokoro.voices = Some(output.join("voices.bin").display().to_string());
         tts.model.kokoro.tokens = Some(output.join("tokens.txt").display().to_string());
-        let espeak = output.join("espeak-ng-data");
-        if espeak.join("phondata").is_file() {
+        if has_espeak {
             tts.model.kokoro.data_dir = Some(espeak.display().to_string());
         }
-        let lexicons: Vec<String> = ["lexicon-us-en.txt", "lexicon-zh.txt"]
-            .into_iter()
-            .map(|name| output.join(name))
-            .filter(|path| path.is_file())
-            .map(|path| path.display().to_string())
-            .collect();
-        if !lexicons.is_empty() {
-            tts.model.kokoro.lexicon = Some(lexicons.join(","));
-        }
-        let dict = output.join("dict");
-        if dict.is_dir() {
-            tts.model.kokoro.dict_dir = Some(dict.display().to_string());
+        if let Some(lang) = espeak_lang {
+            tts.model.kokoro.lang = Some(lang.to_owned());
+        } else {
+            let lexicons: Vec<String> = ["lexicon-us-en.txt", "lexicon-zh.txt"]
+                .into_iter()
+                .map(|name| output.join(name))
+                .filter(|path| path.is_file())
+                .map(|path| path.display().to_string())
+                .collect();
+            if !lexicons.is_empty() {
+                tts.model.kokoro.lexicon = Some(lexicons.join(","));
+            }
+            let dict = output.join("dict");
+            if dict.is_dir() {
+                tts.model.kokoro.dict_dir = Some(dict.display().to_string());
+            }
         }
         OfflineTts::create(&tts).context("Could not load Kokoro v1.0")?
     };
     Ok(CachedModel {
-        key: Some(VoiceEngine::Kokoro),
+        key: Some(cache_key),
         value: Some(model),
         generation,
         checkin: checkin_tts,
@@ -1229,18 +1447,16 @@ pub(super) fn kokoro() -> Result<CachedModel<VoiceEngine, OfflineTts>> {
 /// reference audio clip for `voice`, reusing warm cached instances when available.
 pub(super) fn pocket(
     voice: &ReplyVoice,
-) -> Result<(CachedModel<VoiceEngine, OfflineTts>, PocketReference)> {
+) -> Result<(CachedModel<TtsCacheKey, OfflineTts>, PocketReference)> {
     let output = POCKET_ARCHIVE.installed_path("Pocket TTS")?;
     let wav_path = pocket_reference_path(&output, voice);
+    let cache_key = (VoiceEngine::Pocket, String::new());
     let (generation, cached_tts, cached_ref) = {
         let (lock, _) = model_cache();
         let mut cache = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let hit_tts = cache
-            .tts
-            .take_if(|e| e.key == VoiceEngine::Pocket)
-            .map(|e| e.value);
+        let hit_tts = cache.tts.take_if(|e| e.key == cache_key).map(|e| e.value);
         let hit_ref = cache.pocket_ref.as_mut().and_then(|entry| {
             (&entry.key == voice).then(|| {
                 entry.last_used = Instant::now();
@@ -1299,7 +1515,7 @@ pub(super) fn pocket(
     };
     Ok((
         CachedModel {
-            key: Some(VoiceEngine::Pocket),
+            key: Some(cache_key),
             value: Some(engine),
             generation,
             checkin: checkin_tts,
