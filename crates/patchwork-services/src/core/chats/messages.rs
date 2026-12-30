@@ -45,9 +45,17 @@ impl AttachmentExt for Attachment {
         crate::harness::images::attachment(path)
     }
 }
+/// `text` with the saved secrets in it replaced, or `None` when it holds none.
+fn hidden(text: &str) -> Option<String> {
+    match crate::core::logging::hide(text) {
+        std::borrow::Cow::Owned(hidden) => Some(hidden),
+        std::borrow::Cow::Borrowed(_) => None,
+    }
+}
+
 /// `text` with the saved secrets in it replaced, left as it is when it holds none.
 fn hide(text: &mut String) {
-    if let std::borrow::Cow::Owned(hidden) = crate::core::logging::hide(text) {
+    if let Some(hidden) = hidden(text) {
         *text = hidden;
     }
 }
@@ -97,9 +105,17 @@ impl MessageExt for Message {
         hide(&mut self.text);
         self.error.iter_mut().for_each(hide);
         for tool in &mut self.tools {
-            let tool = Arc::make_mut(tool);
-            hide(&mut tool.summary);
-            tool.output.iter_mut().for_each(hide);
+            let summary = hidden(&tool.summary);
+            let output = tool.output.as_deref().and_then(hidden);
+            if summary.is_some() || output.is_some() {
+                let tool = Arc::make_mut(tool);
+                if let Some(summary) = summary {
+                    tool.summary = summary;
+                }
+                if let Some(output) = output {
+                    tool.output = Some(output);
+                }
+            }
         }
         for task in &mut self.background {
             task.summary.iter_mut().for_each(hide);
@@ -108,13 +124,22 @@ impl MessageExt for Message {
         for approval in &mut self.approvals {
             hide(&mut approval.detail);
         }
-        for part in self.parts.iter_mut() {
-            match part {
+        for part in self.parts.shared_mut() {
+            let next = match part.as_ref() {
                 Part::Text { text } | Part::Thinking { text, .. } | Part::Plan { text } => {
-                    hide(text);
+                    hidden(text)
                 }
-                Part::Compaction { summary, .. } => summary.iter_mut().for_each(hide),
-                Part::Tool { .. } | Part::Approval { .. } => {}
+                Part::Compaction { summary, .. } => summary.as_deref().and_then(hidden),
+                Part::Tool { .. } | Part::Approval { .. } => None,
+            };
+            if let Some(next) = next {
+                match Arc::make_mut(part) {
+                    Part::Text { text } | Part::Thinking { text, .. } | Part::Plan { text } => {
+                        *text = next;
+                    }
+                    Part::Compaction { summary, .. } => *summary = Some(next),
+                    Part::Tool { .. } | Part::Approval { .. } => {}
+                }
             }
         }
     }
