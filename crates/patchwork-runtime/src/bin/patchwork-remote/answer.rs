@@ -152,19 +152,25 @@ fn dir(path: &Path) -> Result<String, Error> {
     Ok(portable(&real))
 }
 
+/// `rel` under canonical `root` with its links resolved; [`Error::OutsideProject`] when it leaves
+/// `root`.
+fn inside_root(root: &Path, rel: &str) -> Result<PathBuf, Error> {
+    let path = root
+        .join(rel.trim_start_matches('/'))
+        .canonicalize()
+        .map_err(|e| format!("{rel}: {e}"))?;
+    if path == root || !path.starts_with(root) {
+        return Err(Error::OutsideProject);
+    }
+    Ok(path)
+}
+
 /// `rel` under `dir` with its links resolved; [`Error::OutsideProject`] when it leaves `dir`.
 fn inside(dir: &str, rel: &str) -> Result<PathBuf, Error> {
     let root = Path::new(dir)
         .canonicalize()
         .map_err(|e| format!("{dir}: {e}"))?;
-    let path = root
-        .join(rel.trim_start_matches('/'))
-        .canonicalize()
-        .map_err(|e| format!("{rel}: {e}"))?;
-    if path == root || !path.starts_with(&root) {
-        return Err(Error::OutsideProject);
-    }
-    Ok(path)
+    inside_root(&root, rel)
 }
 
 fn create_dir(parent: &str, name: &str) -> Result<String, Error> {
@@ -215,12 +221,14 @@ fn read(dir: &str, rel: &str, max: u64) -> Result<String, Error> {
 }
 
 fn sizes(dir: &str, rels: &[String]) -> Vec<Option<u64>> {
+    let base = Path::new(dir);
+    let root = base.canonicalize().ok();
     rels.iter()
         .map(|rel| {
-            std::fs::symlink_metadata(Path::new(dir).join(rel)).ok()?;
+            std::fs::symlink_metadata(base.join(rel)).ok()?;
             Some(
-                inside(dir, rel)
-                    .ok()
+                root.as_deref()
+                    .and_then(|root| inside_root(root, rel).ok())
                     .and_then(|p| std::fs::metadata(p).ok())
                     .filter(std::fs::Metadata::is_file)
                     .map_or(0, |m| m.len()),
