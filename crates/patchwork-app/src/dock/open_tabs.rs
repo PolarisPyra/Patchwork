@@ -69,6 +69,7 @@ pub struct Dock {
     /// Where the active shell's view is in its kept lines, as the terminal's scrollbar reads it.
     pub(crate) term_scroll: crate::dock::terminal::TermScroll,
     pub(crate) find: crate::dock::terminal::FindState,
+    pub(crate) style_cache: crate::dock::terminal::StyleCache,
     /// A drag selecting on the screen is under way, and how it goes.
     pub(crate) selecting: bool,
     pub(crate) drag: crate::dock::terminal::Drag,
@@ -138,6 +139,7 @@ impl Dock {
             resize_timer: None,
             term_scroll: crate::dock::terminal::TermScroll::default(),
             find: crate::dock::terminal::FindState::default(),
+            style_cache: crate::dock::terminal::StyleCache::default(),
             selecting: false,
             drag: crate::dock::terminal::Drag::default(),
             mouse_held: None,
