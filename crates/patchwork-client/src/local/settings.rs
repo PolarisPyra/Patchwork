@@ -41,5 +41,30 @@ impl AppState {
     /// Reads the settings again, after a change to them.
     pub fn reload_settings(&mut self) {
         self.settings = SettingsStore::read(&self.core);
+        if let Some((_, ref pending)) = self.pending_active_project {
+            self.settings
+                .make_mut()
+                .window
+                .active_project_id
+                .clone_from(pending);
+        }
+    }
+
+    /// Applies `id` optimistically while a background save with sequence `seq` is in flight.
+    pub fn set_pending_active_project(&mut self, seq: u64, id: Option<String>) {
+        self.pending_active_project = Some((seq, id.clone()));
+        self.settings.make_mut().window.active_project_id = id;
+    }
+
+    /// Clears the pending active project if `seq` is still the latest save and reloads from core.
+    pub fn finish_pending_active_project(&mut self, seq: u64) {
+        if self
+            .pending_active_project
+            .as_ref()
+            .is_some_and(|(s, _)| *s == seq)
+        {
+            self.pending_active_project = None;
+        }
+        self.reload_settings();
     }
 }

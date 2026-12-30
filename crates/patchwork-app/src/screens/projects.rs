@@ -238,18 +238,50 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Makes `id` the project new tasks go in.
-    pub(crate) fn remember_project(&mut self, id: Option<String>, cx: &mut gpui::App) {
+    /// Makes `id` the project new tasks go in, updating `AppState` immediately and persisting
+    /// off the UI thread with single-flight coalescing so rapid switches never write out of order.
+    pub(crate) fn remember_project(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if AppState::get(cx).settings.window.active_project_id == id {
             return;
         }
-        if let Err(e) = self
-            .core
-            .update_settings(|s| s.window.active_project_id = id)
-        {
-            log::warn!(error:% = e; "could not record the active project: {{error}}");
+        self.active_project_save.seq = self.active_project_save.seq.wrapping_add(1);
+        let seq = self.active_project_save.seq;
+        AppState::update(cx, |s| s.set_pending_active_project(seq, id.clone()));
+        if self.active_project_save.saving {
+            self.active_project_save.queued = Some((seq, id));
+            return;
         }
-        AppState::update(cx, AppState::reload_settings);
+        self.active_project_save.saving = true;
+        let core = Arc::clone(&self.core);
+        cx.spawn(async move |this, cx| {
+            let mut next = (seq, id);
+            loop {
+                let (save_seq, save_id) = next;
+                let core_save = Arc::clone(&core);
+                let result = cx
+                    .background_spawn(async move {
+                        core_save.update_settings(|s| s.window.active_project_id = save_id)
+                    })
+                    .await;
+                if let Err(e) = result {
+                    log::warn!(error:% = e; "could not record the active project: {{error}}");
+                }
+                let followup = this.update(cx, |this, cx| {
+                    if let Some(queued) = this.active_project_save.queued.take() {
+                        Some(queued)
+                    } else {
+                        this.active_project_save.saving = false;
+                        AppState::update(cx, |s| s.finish_pending_active_project(save_seq));
+                        None
+                    }
+                });
+                match followup {
+                    Ok(Some(more)) => next = more,
+                    Ok(None) | Err(_) => break,
+                }
+            }
+        })
+        .detach();
     }
 
     /// Opens the project's newest chat, or an empty one in it when it has none.
