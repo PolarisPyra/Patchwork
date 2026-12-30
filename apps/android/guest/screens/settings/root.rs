@@ -451,10 +451,10 @@ fn version_row(cx: &App, t: &Theme) -> Element {
     let item = version_item("Patchwork for Android", &shown, &detail, ink(tone, t), t);
     match release {
         Some(release) => {
-            let url = release.download_url.clone();
+            let release = release.clone();
             item.press(t.bg_hover).tap(move |_, cx| {
                 haptic(Haptic::Confirm, cx);
-                install::start(&url, cx);
+                install::start(&release, cx);
             })
         }
         None => item,

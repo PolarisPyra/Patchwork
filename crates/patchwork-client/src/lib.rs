@@ -23,7 +23,7 @@ pub mod transport;
 #[cfg(feature = "local")]
 pub mod local;
 
-pub use app_update::{AppRelease, ChannelBuild, channel_build, is_newer};
+pub use app_update::{AppRelease, ChannelBuild, channel_build, is_newer, verified_release};
 pub use cache::{Cache, CacheError, Cached};
 pub use composer::SendIntent;
 pub use diagnostics::ConnectionLog;
