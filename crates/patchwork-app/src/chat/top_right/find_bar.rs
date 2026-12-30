@@ -26,7 +26,9 @@ use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::icons::icon;
-use patchwork_ui::text::markdown::{Found, found_in, is_parsing, mark_found, parts_of, reveal};
+use patchwork_ui::text::markdown::{
+    Found, found_in, is_cached, is_parsing, mark_found, parts_of, reveal,
+};
 use patchwork_ui::{Theme, fs_sm, fs_xs, radius, radius_sm};
 use patchwork_ui::chat::{turn_contents::Step, turn_contents::steps_of};
 
@@ -60,11 +62,13 @@ struct Searched {
     rows: Vec<RowFound>,
 }
 
-/// What one shown message matched. One settled and unchanged since is not searched again; one
-/// still streaming, or with a text still parsing, keeps no message and is searched every frame.
+/// What one shown message matched. One settled and unchanged since is not searched again unless an
+/// off-screen match's text later enters the rendered cache; one still streaming, or with a text
+/// still parsing, keeps no message and is searched every frame.
 struct RowFound {
     of: Option<Arc<Message>>,
     expanded: bool,
+    live: bool,
     found: Vec<Match>,
 }
 
@@ -100,7 +104,9 @@ fn matches(
         shown = row + 1;
         let open = expanded.contains(&m.id);
         let kept = searched.rows.get(row).is_some_and(|r| {
-            r.expanded == open && r.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, m))
+            r.expanded == open
+                && r.of.as_ref().is_some_and(|of| Arc::ptr_eq(of, m))
+                && (r.live || !r.found.iter().any(|hit| is_cached(&hit.key, cx)))
         });
         if kept {
             continue;
@@ -110,6 +116,7 @@ fn matches(
         let next = RowFound {
             of: settled.then(|| Arc::clone(m)),
             expanded: open,
+            live: found.2,
             found: found.0,
         };
         match searched.rows.get_mut(row) {
@@ -125,8 +132,8 @@ fn matches(
         .collect()
 }
 
-/// Every match of `needle` in the shown message `m` at `row`, and whether any of its texts is
-/// still parsing.
+/// Every match of `needle` in the shown message `m` at `row`, whether any of its texts is still
+/// parsing, and whether every matched text came from a live cached `TextViewState`.
 fn matches_in(
     row: usize,
     m: &Message,
@@ -135,11 +142,15 @@ fn matches_in(
     expanded: bool,
     needle: &str,
     cx: &mut App,
-) -> (Vec<Match>, bool) {
+) -> (Vec<Match>, bool, bool) {
     let mut found = Vec::new();
     let mut parsing = false;
+    let mut live = true;
     let mut add = |key: SharedString, ranges: Vec<Range<usize>>, cx: &App| {
         parsing |= is_parsing(&key, cx);
+        if !ranges.is_empty() && !is_cached(&key, cx) {
+            live = false;
+        }
         found.extend(ranges.into_iter().map(|range| Match {
             row,
             key: key.clone(),
@@ -151,17 +162,17 @@ fn matches_in(
         if patchwork_ui::chat::turns::is_goal_upkeep(&m.text)
             || upkeep(&m.text) == Some(Upkeep::Compact)
         {
-            return (found, false);
+            return (found, false, true);
         }
         let key = user_text_key(&m.id);
         let text = shown_text(m, root, expanded, cx);
         let ranges = found_in(&key, &text, expanded, needle, cx);
         add(key, ranges, cx);
-        return (found, parsing);
+        return (found, parsing, live);
     }
     let steps = steps_of(m, notes);
     if clears_goal(&steps) {
-        return (found, false);
+        return (found, false, true);
     }
     for (i, step) in steps.iter().enumerate() {
         match step {
@@ -181,7 +192,7 @@ fn matches_in(
             _ => {}
         }
     }
-    (found, parsing)
+    (found, parsing, live)
 }
 
 impl ChatView {
@@ -278,7 +289,7 @@ impl ChatView {
         };
         if self.find.found.is_empty() {
             if self.find.marked {
-                mark_found(&HashMap::new(), cx);
+                mark_found("", &HashMap::new(), cx);
                 self.find.marked = false;
             }
             return;
@@ -292,7 +303,7 @@ impl ChatView {
             }
             found.ranges.push(m.range.clone());
         }
-        mark_found(&by_text, cx);
+        mark_found(&needle, &by_text, cx);
         self.find.marked = true;
     }
 }
