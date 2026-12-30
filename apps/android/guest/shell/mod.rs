@@ -273,6 +273,9 @@ impl Shell {
         }
         prev.running_chats = running;
         prev.seen_approvals = approvals;
+        if self.paused_at.is_some() {
+            return;
+        }
         if new_approval {
             haptic(Haptic::NotificationWarning, cx);
         } else if finished_error {
