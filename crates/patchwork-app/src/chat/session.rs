@@ -80,7 +80,7 @@ impl Workspace {
                 self.load_git(cx);
             } else {
                 // Another task of the project may work in a worktree of its own.
-                self.read_git(false, cx);
+                self.read_git_if_moved(cx);
             }
             self.load_worktree(cx);
             // A task known to have a worktree syncs the terminal once its worktree root loads,
@@ -330,10 +330,18 @@ impl Workspace {
             }
             // A finished reply adds to what Costs counts, and Source Control shows where its
             // files ended, whether or not the file watcher saw every change.
-            ChatEvent::TurnCompleted { status, .. } => {
+            ChatEvent::TurnCompleted {
+                message_id, status, ..
+            } => {
                 let visible = self.is_chat_visible(&envelope.chat_id);
-                if self.chat.as_ref().is_some_and(|t| t.id == envelope.chat_id) {
-                    self.read_git(false, cx);
+                if let Some(chat) = self.chat.as_ref().filter(|t| t.id == envelope.chat_id) {
+                    let files = chat
+                        .messages
+                        .iter()
+                        .find(|m| m.id == *message_id)
+                        .map(|m| m.files.clone())
+                        .unwrap_or_default();
+                    self.read_git_after_turn(message_id.clone(), files, cx);
                 }
                 if visible
                     && matches!(status, MessageStatus::Complete | MessageStatus::Error)

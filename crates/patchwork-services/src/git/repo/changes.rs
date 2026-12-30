@@ -132,10 +132,21 @@ fn v2_code(byte: u8) -> char {
 /// One parsed status entry: `(index_code, worktree_code, path, optional_origin_path)`.
 type StatusEntry = (char, char, String, Option<String>);
 
-/// Parses `git status --porcelain=v2 --branch -z` output into the checked-out branch name (or
-/// `"HEAD"` when detached) and raw `(x, y, path, origin)` tuples still carrying any repo prefix.
-fn parse_porcelain_v2(status: &str) -> (Option<String>, Vec<StatusEntry>) {
-    let mut branch = None;
+/// Branch and commit-head summary parsed from `git status --porcelain=v2 --branch -z`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitBranchStatus {
+    /// Checked-out branch name, or `"HEAD"` when detached; `None` outside a git repository.
+    pub branch: Option<String>,
+    /// Current `HEAD` commit OID (`# branch.oid`), or `"(initial)"` on an unborn branch.
+    pub head_oid: Option<String>,
+    /// Upstream ahead/behind counts (`# branch.ab`, e.g. `"+1 -0"`), when an upstream is configured.
+    pub branch_ab: Option<String>,
+}
+
+/// Parses `git status --porcelain=v2 --branch -z` output into branch/head metadata and raw
+/// `(x, y, path, origin)` tuples still carrying any repo prefix.
+fn parse_porcelain_v2(status: &str) -> (GitBranchStatus, Vec<StatusEntry>) {
+    let mut info = GitBranchStatus::default();
     let mut raw = Vec::new();
     let mut entries = status.split('\0');
     while let Some(entry) = entries.next() {
@@ -144,9 +155,21 @@ fn parse_porcelain_v2(status: &str) -> (Option<String>, Vec<StatusEntry>) {
         }
         if let Some(head) = entry.strip_prefix("# branch.head ") {
             if head == "(detached)" {
-                branch = Some("HEAD".to_string());
+                info.branch = Some("HEAD".to_string());
             } else if !head.is_empty() {
-                branch = Some(head.to_string());
+                info.branch = Some(head.to_string());
+            }
+            continue;
+        }
+        if let Some(oid) = entry.strip_prefix("# branch.oid ") {
+            if !oid.is_empty() {
+                info.head_oid = Some(oid.to_string());
+            }
+            continue;
+        }
+        if let Some(ab) = entry.strip_prefix("# branch.ab ") {
+            if !ab.is_empty() {
+                info.branch_ab = Some(ab.to_string());
             }
             continue;
         }
@@ -196,7 +219,7 @@ fn parse_porcelain_v2(status: &str) -> (Option<String>, Vec<StatusEntry>) {
             raw.push((v2_code(bytes[0]), v2_code(bytes[1]), path.to_string(), None));
         }
     }
-    (branch, raw)
+    (info, raw)
 }
 
 /// The project's uncommitted changes with their line counts: `git status`, plus one
@@ -271,12 +294,12 @@ pub fn git_changes(root: &str) -> Result<Vec<FileChange>, Error> {
     finish_git_changes(root, parsed)
 }
 
-/// Like [`git_changes`], reading the checked-out branch name from the same `git status`
-/// invocation (`--porcelain=v2 --branch -z`) instead of spawning a separate branch probe.
+/// Like [`git_changes`], reading branch, `HEAD` OID, and upstream ahead/behind counts from the
+/// same `git status --porcelain=v2 --branch -z` invocation instead of spawning separate probes.
 ///
-/// The branch name is returned alongside the changes result so a later diff or line-count error
-/// preserves the branch already reported by `git status`.
-pub fn git_changes_with_branch(root: &str) -> (Option<String>, Result<Vec<FileChange>, Error>) {
+/// The branch metadata is returned alongside the changes result so a later diff or line-count
+/// error preserves the header already reported by `git status`.
+pub fn git_changes_with_status(root: &str) -> (GitBranchStatus, Result<Vec<FileChange>, Error>) {
     let out = match git_output(
         root,
         &[
@@ -291,25 +314,30 @@ pub fn git_changes_with_branch(root: &str) -> (Option<String>, Result<Vec<FileCh
     ) {
         Ok(out) => out,
         // Without git installed, a folder has no changes, as one that is not a repository.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (None, Ok(vec![])),
-        Err(e) => return (None, Err(git_failed(e))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (GitBranchStatus::default(), Ok(vec![]));
+        }
+        Err(e) => return (GitBranchStatus::default(), Err(git_failed(e))),
     };
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         // A folder that is not a git repository has no changes.
         if err.contains("not a git repository") {
-            return (None, Ok(vec![]));
+            return (GitBranchStatus::default(), Ok(vec![]));
         }
-        return (None, Err(Error::Git(format!("git status: {}", err.trim()))));
+        return (
+            GitBranchStatus::default(),
+            Err(Error::Git(format!("git status: {}", err.trim()))),
+        );
     }
     let status = String::from_utf8_lossy(&out.stdout);
-    let (branch, raw) = parse_porcelain_v2(&status);
+    let (info, raw) = parse_porcelain_v2(&status);
     let prefix = if raw.is_empty() {
         String::new()
     } else {
         match repo_prefix(root) {
             Ok(prefix) => prefix,
-            Err(e) => return (branch, Err(e)),
+            Err(e) => return (info, Err(e)),
         }
     };
     let mut parsed = Vec::with_capacity(raw.len());
@@ -330,7 +358,17 @@ pub fn git_changes_with_branch(root: &str) -> (Option<String>, Result<Vec<FileCh
         }
         parsed.push((x, y, path, origin));
     }
-    (branch, finish_git_changes(root, parsed))
+    (info, finish_git_changes(root, parsed))
+}
+
+/// Like [`git_changes`], reading the checked-out branch name from the same `git status`
+/// invocation (`--porcelain=v2 --branch -z`) instead of spawning a separate branch probe.
+///
+/// The branch name is returned alongside the changes result so a later diff or line-count error
+/// preserves the branch already reported by `git status`.
+pub fn git_changes_with_branch(root: &str) -> (Option<String>, Result<Vec<FileChange>, Error>) {
+    let (info, changes) = git_changes_with_status(root);
+    (info.branch, changes)
 }
 
 fn finish_git_changes(root: &str, parsed: Vec<StatusEntry>) -> Result<Vec<FileChange>, Error> {

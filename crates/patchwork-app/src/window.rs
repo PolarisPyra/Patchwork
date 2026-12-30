@@ -115,10 +115,9 @@ pub struct Workspace {
     pub devices_view: Option<Entity<crate::machines::DevicesView>>,
     /// Where git's state arrives from the project watcher's chat.
     pub(crate) project_events: mpsc::UnboundedSender<ProjectChanged>,
-    /// A read of git asked for while handling the current event, and whether it syncs. The
-    /// reads asked for together (opening a chat, restoring the place, showing the window) run
-    /// once, at the end.
-    pub(crate) git_read_queued: Option<bool>,
+    /// A read of git asked for while handling the current event. Reads asked for together
+    /// (opening a chat, restoring the place, showing the window) coalesce and run once at the end.
+    pub(crate) git_read_queued: Option<crate::screens::projects::GitReadRequest>,
     /// Where changes to files outside the project arrive from their watcher.
     pub(crate) outside_events: mpsc::UnboundedSender<Vec<String>>,
     pub(crate) outside_watch: crate::screens::outside::OutsideWatch,
@@ -374,7 +373,7 @@ impl Workspace {
             this.toolbar_region.update(cx, |_, cx| cx.notify());
             if window.is_window_active() {
                 this.reload_worktree_marks(cx);
-                this.read_git(false, cx);
+                this.read_git_on_focus(cx);
                 if this.page == Page::Orchestrator {
                     this.orchestrator.update(cx, Orchestrator::refresh_board);
                 }
