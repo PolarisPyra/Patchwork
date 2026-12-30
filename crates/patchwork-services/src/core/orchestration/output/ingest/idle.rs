@@ -135,16 +135,22 @@ pub(super) fn go_idle(
             .flat_map(|f| f.ids().collect::<Vec<_>>())
             .collect();
         hold_unanswered(turn, &unanswered);
-        let (core, chat_id, root, agent) = (
-            Arc::clone(&turn.core),
-            turn.chat_id.clone(),
-            turn.root.clone(),
-            turn.agent,
-        );
-        std::thread::spawn(move || {
-            let status = Some(MessageStatus::Cancelled);
-            turn_hooks(&core, HookEvent::Interrupt, &chat_id, &root, agent, status);
-        });
+        if crate::core::orchestration::turn::end::has_turn_hooks(
+            &turn.core,
+            &turn.chat_id,
+            &[HookEvent::Interrupt],
+        ) {
+            let (core, chat_id, root, agent) = (
+                Arc::clone(&turn.core),
+                turn.chat_id.clone(),
+                turn.root.clone(),
+                turn.agent,
+            );
+            std::thread::spawn(move || {
+                let status = Some(MessageStatus::Cancelled);
+                turn_hooks(&core, HookEvent::Interrupt, &chat_id, &root, agent, status);
+            });
+        }
     }
     // Under the runner's lock, where `steer` reads these flags: a message sent while the reply
     // was wrapping up is in the queue taken here, not left in one nobody drains.

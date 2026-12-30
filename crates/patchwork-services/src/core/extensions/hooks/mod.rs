@@ -24,6 +24,6 @@ pub use agent_hooks::{AgentHook, HookAction, agent_hooks, run_tool_hook};
 #[doc(inline)]
 pub use bundle::{Bundle, BundleApp, Hook, HookEvent, HookHandler};
 #[doc(inline)]
-pub use folder::{dir, init, list};
+pub use folder::{dir, dir_for, has_turn_hook_for, init, invalidate_cache, list, list_for};
 #[doc(inline)]
-pub use turn_hooks::{HookContext, run_hooks};
+pub use turn_hooks::{HookContext, run_hooks, run_hooks_for};

@@ -25,14 +25,6 @@ pub fn agent_hooks(settings: &Settings) -> Vec<AgentHook> {
                 | HookHandler::Agent
                 | HookHandler::Unsupported { .. } => return None,
             };
-            if let Some(matcher) = &hook.matcher
-                && let Err(e) = regex::Regex::new(&format!("^(?:{matcher})$"))
-            {
-                log::warn!(
-                    matcher:% = matcher, error:% = e;
-                    "hook matcher {{matcher}} is not a valid pattern and matches no tool: {{error}}"
-                );
-            }
             Some(AgentHook {
                 event: hook.event,
                 matcher: hook.matcher,
