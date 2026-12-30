@@ -372,7 +372,33 @@ impl Store {
         message_id: &str,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
-        self.update_message_with_state(id, message_id, UnreadChange::Keep, StateChange::None, f)
+        self.update_message_inner(
+            id,
+            message_id,
+            UnreadChange::Keep,
+            StateChange::None,
+            false,
+            f,
+        )
+    }
+
+    /// Like [`update_message`](Self::update_message), but always persists `message_id` even when
+    /// `f` makes no further change (for example, when earlier `update_unsaved` writes must be
+    /// flushed in the same transaction).
+    pub(crate) fn update_message_forced(
+        &self,
+        id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut Chat),
+    ) -> Result<(), Error> {
+        self.update_message_inner(
+            id,
+            message_id,
+            UnreadChange::Keep,
+            StateChange::None,
+            true,
+            f,
+        )
     }
 
     /// Like `update_message`, and also applies `unread` and an optional `app_state` change in the
@@ -383,6 +409,18 @@ impl Store {
         message_id: &str,
         unread: UnreadChange,
         state: StateChange<'_>,
+        f: impl FnOnce(&mut Chat),
+    ) -> Result<(), Error> {
+        self.update_message_inner(id, message_id, unread, state, false, f)
+    }
+
+    fn update_message_inner(
+        &self,
+        id: &str,
+        message_id: &str,
+        unread: UnreadChange,
+        state: StateChange<'_>,
+        force_write: bool,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
         let mut db = self.writer();
@@ -444,6 +482,7 @@ impl Store {
                 _ => false,
             };
             if unchanged
+                && !force_write
                 && !inner.unwritten.contains_key(&key)
                 && unread_write.is_none()
                 && state_write.is_none()

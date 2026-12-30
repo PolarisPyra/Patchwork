@@ -149,6 +149,28 @@ impl Turn {
 
 /// Saves `event` onto the stored message, then streams it to the frontend.
 pub(crate) fn publish(core: &Core, chat_id: &str, event: ChatEvent) {
+    publish_inner(core, chat_id, event, None);
+}
+
+/// Saves `event` onto the stored message while coalescing unsaved streamed text/thinking on
+/// `message_id` into the same store update when `event` persists that same message.
+pub(in crate::core::orchestration) fn publish_coalesced(
+    core: &Core,
+    chat_id: &str,
+    event: ChatEvent,
+    message_id: &str,
+    thinking: bool,
+    text: bool,
+) {
+    publish_inner(
+        core,
+        chat_id,
+        event,
+        (thinking || text).then_some((message_id, thinking)),
+    );
+}
+
+fn publish_inner(core: &Core, chat_id: &str, event: ChatEvent, coalesced: Option<(&str, bool)>) {
     let event = settle_late(core, chat_id, event);
     if matches!(
         event,
@@ -159,7 +181,7 @@ pub(crate) fn publish(core: &Core, chat_id: &str, event: ChatEvent) {
     ) {
         core.bump_approvals_version();
     }
-    if let Err(e) = save_event(core, chat_id, &event) {
+    if let Err(e) = save_event(core, chat_id, &event, coalesced) {
         log::warn!(error:% = e; "failed to save agent event: {{error}}");
     }
     core.emit(ChatEventEnvelope {
@@ -256,15 +278,117 @@ pub(in crate::core::orchestration) struct Unsaved {
     pub(in crate::core::orchestration) thinking: bool,
 }
 
+#[derive(Clone, Copy)]
+enum MessageSaveMode {
+    Immediate,
+    Batched,
+    Deferred,
+}
+
+fn message_save_target(event: &ChatEvent) -> Option<(&str, MessageSaveMode)> {
+    match event {
+        // These come many to a reply, so they are written in batches.
+        ChatEvent::TextDelta { message_id, .. }
+        | ChatEvent::Thinking { message_id, .. }
+        | ChatEvent::ToolStarted { message_id, .. }
+        | ChatEvent::ToolFinished { message_id, .. }
+        | ChatEvent::FileTouched { message_id, .. }
+        | ChatEvent::PlanUpdated { message_id, .. }
+        | ChatEvent::Usage { message_id, .. }
+        | ChatEvent::Cursor { message_id, .. }
+        | ChatEvent::BackgroundTaskUpdated { message_id, .. }
+        | ChatEvent::Compacting { message_id } => Some((message_id, MessageSaveMode::Batched)),
+        // Always followed immediately by `TurnCompleted` on active replies, while already-finished
+        // steered segments flush right away.
+        ChatEvent::TurnRecorded { message_id, .. } => Some((message_id, MessageSaveMode::Deferred)),
+        ChatEvent::MessageStarted { message } | ChatEvent::MessageEdited { message } => {
+            Some((&message.id, MessageSaveMode::Immediate))
+        }
+        ChatEvent::ApprovalRequested { message_id, .. }
+        | ChatEvent::ApprovalResolved { message_id, .. }
+        | ChatEvent::SecretResolved { message_id, .. }
+        | ChatEvent::Compacted { message_id, .. }
+        | ChatEvent::PlanProposed { message_id, .. }
+        | ChatEvent::MessageCutOff { message_id }
+        | ChatEvent::Refused { message_id, .. }
+        | ChatEvent::BackgroundTaskStarted { message_id, .. }
+        | ChatEvent::BackgroundTaskEnded { message_id, .. }
+        | ChatEvent::ChecksRecorded { message_id, .. }
+        | ChatEvent::TurnCompleted { message_id, .. } => {
+            Some((message_id, MessageSaveMode::Immediate))
+        }
+        ChatEvent::MessageRemoved { .. }
+        | ChatEvent::MessageQueued { .. }
+        | ChatEvent::MessageSteered { .. }
+        | ChatEvent::GoalUpdated { .. }
+        | ChatEvent::SlashCommandsUpdated { .. }
+        | ChatEvent::RoleChanged { .. }
+        | ChatEvent::ModelChanged { .. }
+        | ChatEvent::TitleUpdated { .. }
+        | ChatEvent::Retrying { .. }
+        | ChatEvent::Quiet { .. }
+        | ChatEvent::ChatCreated { .. }
+        | ChatEvent::ChatDeleted
+        | ChatEvent::ChatAppsChanged
+        | ChatEvent::OptionsChanged
+        | ChatEvent::DraftChanged { .. } => None,
+    }
+}
+
+/// Whether `event` persists `message_id` through a single-message store write, so unsaved
+/// streamed text/thinking on `message_id` can be coalesced into the same write.
+pub(in crate::core::orchestration) fn can_coalesce_unsaved(
+    event: &ChatEvent,
+    message_id: &str,
+) -> bool {
+    message_save_target(event).is_some_and(|(target, _)| target == message_id)
+}
+
 /// Applies `event` to the stored chat. Removing a message, or taking one in or out of the queue,
 /// moves others, so that goes through `update_chat`; metadata-only events use
 /// `try_update_chat_metadata` so light chats stay light; no-op events skip the store; every other
 /// event changes at most one message in place.
-pub(in crate::core::orchestration) fn save_event(
+fn save_event(
     core: &Core,
     chat_id: &str,
     event: &ChatEvent,
+    coalesced: Option<(&str, bool)>,
 ) -> Result<(), Error> {
+    if let Some((message_id, mode)) = message_save_target(event) {
+        let same_message = coalesced.filter(|(id, _)| *id == message_id);
+        let finish_thinking = same_message.is_some_and(|(_, thinking)| thinking);
+        let mutate = |t: &mut Chat| {
+            if finish_thinking
+                && let Some(msg) = t
+                    .messages
+                    .iter_mut()
+                    .find(|m| m.id == message_id)
+                    .map(Arc::make_mut)
+            {
+                end_thinking(msg);
+            }
+            apply(t, event);
+        };
+        return match mode {
+            MessageSaveMode::Batched => {
+                core.store.update_message_later(chat_id, message_id, mutate);
+                Ok(())
+            }
+            MessageSaveMode::Deferred => {
+                core.store
+                    .update_message_deferred(chat_id, message_id, mutate);
+                Ok(())
+            }
+            MessageSaveMode::Immediate => {
+                if same_message.is_some() {
+                    core.store
+                        .update_message_forced(chat_id, message_id, mutate)
+                } else {
+                    core.store.update_message(chat_id, message_id, mutate)
+                }
+            }
+        };
+    }
     match event {
         ChatEvent::MessageRemoved { .. }
         | ChatEvent::MessageQueued { .. }
@@ -277,52 +401,7 @@ pub(in crate::core::orchestration) fn save_event(
             .store
             .try_update_chat_metadata(chat_id, |t| apply(t, event))
             .map(|_| ()),
-        ChatEvent::Retrying { .. }
-        | ChatEvent::Quiet { .. }
-        | ChatEvent::ChatCreated { .. }
-        | ChatEvent::ChatDeleted
-        | ChatEvent::ChatAppsChanged
-        | ChatEvent::OptionsChanged
-        | ChatEvent::DraftChanged { .. } => Ok(()),
-        // These come many to a reply, so they are written in batches.
-        ChatEvent::TextDelta { message_id, .. }
-        | ChatEvent::Thinking { message_id, .. }
-        | ChatEvent::ToolStarted { message_id, .. }
-        | ChatEvent::ToolFinished { message_id, .. }
-        | ChatEvent::FileTouched { message_id, .. }
-        | ChatEvent::PlanUpdated { message_id, .. }
-        | ChatEvent::Usage { message_id, .. }
-        | ChatEvent::Cursor { message_id, .. }
-        | ChatEvent::BackgroundTaskUpdated { message_id, .. }
-        | ChatEvent::Compacting { message_id } => {
-            core.store
-                .update_message_later(chat_id, message_id, |t| apply(t, event));
-            Ok(())
-        }
-        // Always followed immediately by `TurnCompleted` on active replies, while already-finished
-        // steered segments flush right away.
-        ChatEvent::TurnRecorded { message_id, .. } => {
-            core.store
-                .update_message_deferred(chat_id, message_id, |t| apply(t, event));
-            Ok(())
-        }
-        ChatEvent::MessageStarted { message } | ChatEvent::MessageEdited { message } => core
-            .store
-            .update_message(chat_id, &message.id, |t| apply(t, event)),
-        ChatEvent::ApprovalRequested { message_id, .. }
-        | ChatEvent::ApprovalResolved { message_id, .. }
-        | ChatEvent::SecretResolved { message_id, .. }
-        | ChatEvent::Compacted { message_id, .. }
-        | ChatEvent::PlanProposed { message_id, .. }
-        | ChatEvent::MessageCutOff { message_id }
-        | ChatEvent::Refused { message_id, .. }
-        | ChatEvent::BackgroundTaskStarted { message_id, .. }
-        | ChatEvent::BackgroundTaskEnded { message_id, .. }
-        | ChatEvent::ChecksRecorded { message_id, .. }
-        | ChatEvent::TurnCompleted { message_id, .. } => {
-            core.store
-                .update_message(chat_id, message_id, |t| apply(t, event))
-        }
+        _ => Ok(()),
     }
 }
 
