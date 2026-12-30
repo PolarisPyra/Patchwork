@@ -168,8 +168,9 @@ pub(crate) fn publish(core: &Core, chat_id: &str, event: ChatEvent) {
     });
 }
 
-/// Persists `TurnCompleted` (and optionally `unread = true` for top-level chats in the same
-/// SQLite transaction) before broadcasting the event.
+/// Persists `TurnCompleted` (and optionally `unread = true` for top-level chats and clearing a
+/// finished `agent-process:{chat_id}` note in the same SQLite transaction) before broadcasting
+/// the event.
 pub(crate) fn publish_turn_completed(
     core: &Core,
     chat_id: &str,
@@ -177,6 +178,7 @@ pub(crate) fn publish_turn_completed(
     status: MessageStatus,
     error: Option<String>,
     mark_unread: bool,
+    forget_pid: Option<u32>,
 ) {
     let event = ChatEvent::TurnCompleted {
         message_id: message_id.to_owned(),
@@ -184,9 +186,25 @@ pub(crate) fn publish_turn_completed(
         error,
     };
     core.bump_approvals_version();
+    let unread = if mark_unread {
+        crate::core::persistence::UnreadChange::Mark
+    } else {
+        crate::core::persistence::UnreadChange::Keep
+    };
+    let forget = forget_pid.map(|pid| {
+        (
+            crate::core::orchestration::turn::recovery::agent_key(chat_id),
+            pid.to_string(),
+        )
+    });
+    let state = forget
+        .as_ref()
+        .map_or(crate::core::persistence::StateChange::None, |(key, pid)| {
+            crate::core::persistence::StateChange::ClearIfFirstLine(key, pid)
+        });
     if let Err(e) = core
         .store
-        .update_message_with_unread(chat_id, message_id, mark_unread, |t| apply(t, &event))
+        .update_message_with_state(chat_id, message_id, unread, state, |t| apply(t, &event))
     {
         log::warn!(error:% = e; "failed to save agent event: {{error}}");
     }

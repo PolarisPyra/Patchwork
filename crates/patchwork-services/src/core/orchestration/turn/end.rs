@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::core::extensions::hooks::HookEvent;
 use crate::core::provider;
 use crate::core::Core;
-use crate::core::events::ChatEvent;
+use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::provider::AgentKind;
 use crate::core::chats::MessageStatus;
 use crate::core::chats::Role;
@@ -29,6 +29,8 @@ pub(in crate::core::orchestration) struct TurnEnd {
     /// The goal goes on in another turn once this one ends.
     pub(in crate::core::orchestration) goal_continues: bool,
     pub(in crate::core::orchestration) session_lost: bool,
+    /// Agent PID whose `agent-process:{chat_id}` note should be cleared once this turn finishes.
+    pub(in crate::core::orchestration) forget_pid: Option<u32>,
 }
 
 /// Pairs the turn's replies with the project's snapshots from before and after the turn, so their
@@ -96,14 +98,13 @@ pub(in crate::core::orchestration) fn hold_unanswered(turn: &Turn, ids: &[String
         run.handed_over.retain(|id| !ids.contains(id));
     });
     for id in ids {
-        publish(
-            &turn.core,
-            &turn.chat_id,
-            ChatEvent::MessageQueued {
+        turn.core.emit(ChatEventEnvelope {
+            chat_id: turn.chat_id.clone(),
+            event: ChatEvent::MessageQueued {
                 message_id: id.clone(),
                 queued: true,
             },
-        );
+        });
     }
 }
 
@@ -124,6 +125,7 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         cancelled,
         goal_continues,
         session_lost,
+        forget_pid,
     } = end;
     // Forget the turn before announcing it. Queued messages remain persisted in the
     // chat until the user explicitly resumes them; unanswered steers were already
@@ -210,7 +212,16 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
                 },
             );
             match started {
-                Ok(()) => return,
+                Ok(()) => {
+                    if let Some(pid) = forget_pid {
+                        crate::core::orchestration::turn::recovery::forget_agent(
+                            &core.store,
+                            &turn.chat_id,
+                            pid,
+                        );
+                    }
+                    return;
+                }
                 Err(e) => {
                     log::warn!(error:% = e; "failed to rerun the turn in a new session: {{error}}");
                     if let Some(message) = reply {
@@ -234,9 +245,18 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
                 MessageStatus::Complete,
                 None,
                 std::mem::take(&mut mark_unread),
+                None,
             );
         }
-        publish_turn_completed(&turn.core, &turn.chat_id, last, status, error, mark_unread);
+        publish_turn_completed(
+            &turn.core,
+            &turn.chat_id,
+            last,
+            status,
+            error,
+            mark_unread,
+            forget_pid,
+        );
         // A reply that failed on its agent's usage limit warns of it until the agent replies in
         // the chat again.
         if !cancelled && status == MessageStatus::Error {
@@ -250,6 +270,12 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         if crate::core::checks::worth_checking(&turn.core.store, &turn.chat_id, last, status) {
             turn.core.check_after_turn(&turn.chat_id, last);
         }
+    } else if let Some(pid) = forget_pid {
+        crate::core::orchestration::turn::recovery::forget_agent(
+            &turn.core.store,
+            &turn.chat_id,
+            pid,
+        );
     }
     for (approval_id, message_id) in lapsed {
         if cancelled {

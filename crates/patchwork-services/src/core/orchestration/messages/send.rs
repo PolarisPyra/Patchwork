@@ -529,7 +529,7 @@ impl Core {
             chat_id,
             &msg_id,
             crate::core::persistence::UnreadChange::Clear,
-            None,
+            crate::core::persistence::StateChange::None,
             |t| {
                 has_open_questions = t.messages.iter().any(|message| {
                     message.approvals.iter().any(|a| {
@@ -776,11 +776,13 @@ impl Core {
                 event: ChatEvent::GoalUpdated { goal: Some(goal) },
             });
         }
+        if !answered.is_empty() {
+            self.bump_approvals_version();
+        }
         for (message_id, approval_id) in answered {
-            orchestration::publish(
-                self,
-                chat_id,
-                ChatEvent::ApprovalResolved {
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.to_string(),
+                event: ChatEvent::ApprovalResolved {
                     message_id,
                     approval_id,
                     allowed: false,
@@ -789,7 +791,7 @@ impl Core {
                     auto: false,
                     expired: false,
                 },
-            );
+            });
         }
         Ok(msg)
     }

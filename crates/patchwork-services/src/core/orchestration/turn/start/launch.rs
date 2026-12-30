@@ -674,7 +674,11 @@ impl Runner {
             &turn.chat_id,
             &turn.message_id,
             crate::core::persistence::UnreadChange::Keep,
-            agent_note.as_ref().map(|(k, v)| (k.as_str(), v.as_str())),
+            agent_note
+                .as_ref()
+                .map_or(crate::core::persistence::StateChange::None, |(k, v)| {
+                    crate::core::persistence::StateChange::Set(k, v)
+                }),
             |t| crate::core::orchestration::output::stream::apply(t, &started),
         ) {
             log::warn!(error:% = e; "failed to save agent event: {{error}}");

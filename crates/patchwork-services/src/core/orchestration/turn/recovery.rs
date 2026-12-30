@@ -215,7 +215,7 @@ pub(crate) fn recover(store: &Store) -> Result<(), Error> {
 }
 
 /// The `app_state` key under which a chat's running agent process is noted.
-fn agent_key(chat_id: &str) -> String {
+pub(in crate::core::orchestration) fn agent_key(chat_id: &str) -> String {
     format!("agent-process:{chat_id}")
 }
 
