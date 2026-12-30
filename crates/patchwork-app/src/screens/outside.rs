@@ -71,7 +71,9 @@ impl Workspace {
         for path in paths {
             gpui::ImageSource::from(PathBuf::from(path)).remove_asset(cx);
         }
-        GitModel::update(cx, |git, _| git.changes_generation += 1);
+        GitModel::update(cx, |git, _| {
+            git.invalidate_paths(paths.iter().map(String::as_str), paths.is_empty());
+        });
         if let Some(canvas) = &self.canvas {
             canvas.update(cx, |c, cx| c.on_paths(paths, cx));
         }

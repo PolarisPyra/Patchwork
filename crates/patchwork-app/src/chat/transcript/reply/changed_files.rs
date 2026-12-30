@@ -2,6 +2,7 @@
 //! files and its changed files.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::Duration;
 
 use crate::nav::View;
 use crate::window::Workspace;
@@ -33,6 +34,13 @@ const BYTE_UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
 /// Replies whose files are kept, across the chats opened; past it, those of chats no pane shows
 /// are let go, and read again if their chat is opened again.
 const KEPT_REPLY_FILES: usize = 400;
+/// Recent messages always kept warm alongside the scrolled viewport, matching the initial open hold.
+const RECENT_REPLIES: usize = 10;
+/// Rows padded before and after the transcript scroll top when deciding which replies are in view.
+const VIEWPORT_BEFORE: usize = 12;
+const VIEWPORT_AFTER: usize = 48;
+/// Debounce window before re-reading already-loaded replies after a file-watcher burst.
+const REPLY_FILES_DEBOUNCE: Duration = Duration::from_millis(500);
 
 /// A reply whose files are to be read.
 struct StaleReply {
@@ -155,17 +163,58 @@ impl Workspace {
         let git = GitModel::read(cx);
         let generation = git.changes_generation;
         let chat_id = chat.id.clone();
+        let focus_message = git
+            .change_focus
+            .as_ref()
+            .filter(|(c, _)| c == &chat.id)
+            .map(|(_, m)| m.as_str());
+        let mut visible_ids: HashSet<&str> = HashSet::new();
+        if self.transcript.rows.0.as_deref() == Some(chat.id.as_str()) {
+            let rows = &self.transcript.rows.1;
+            if !rows.is_empty() {
+                let top = self
+                    .transcript
+                    .list
+                    .logical_scroll_top()
+                    .item_ix
+                    .min(rows.len().saturating_sub(1));
+                let start = top.saturating_sub(VIEWPORT_BEFORE);
+                let end = (top + VIEWPORT_AFTER).min(rows.len());
+                for row in &rows[start..end] {
+                    visible_ids.insert(row.id.as_str());
+                }
+            }
+        }
+        let recent_start = chat.messages.len().saturating_sub(RECENT_REPLIES);
+        let burst_remaining = git
+            .last_burst_at
+            .and_then(|at| REPLY_FILES_DEBOUNCE.checked_sub(at.elapsed()));
+        let mut deferred_for_burst = false;
         let stale: Vec<_> = chat
             .messages
             .iter()
             .enumerate()
-            .filter(|(_, m)| !m.files.is_empty())
-            .filter(|(_, m)| {
-                git.reply_files.get(&m.id).is_none_or(|f| {
-                    // One being read is looked at again when that read ends and draws the chat.
-                    let (files, loaded) = &f.loaded_for;
-                    !f.loading && (*files != m.files || *loaded != generation)
-                })
+            .filter(|(at, m)| {
+                !m.files.is_empty()
+                    && (m.is_streaming()
+                        || *at >= recent_start
+                        || focus_message == Some(m.id.as_str())
+                        || visible_ids.contains(m.id.as_str()))
+            })
+            .filter(|(_, m)| match git.reply_files.get(&m.id) {
+                None => true,
+                Some(loaded) => {
+                    if !git.reply_is_stale(&m.files, loaded) {
+                        return false;
+                    }
+                    // First loads and newly added files run immediately; only watcher-triggered
+                    // refreshes of already-loaded replies wait for rapid saves to settle.
+                    if loaded.loaded_for.0 == m.files && burst_remaining.is_some() {
+                        deferred_for_burst = true;
+                        return false;
+                    }
+                    true
+                }
             })
             .map(|(at, m)| {
                 // A reply still running has no end snapshot yet: it is compared with the files
@@ -189,6 +238,25 @@ impl Workspace {
                 }
             })
             .collect();
+        if deferred_for_burst
+            && let Some(wait) = burst_remaining
+            && git.reply_files_debounce_gen != Some(generation)
+        {
+            GitModel::entity(cx).update(cx, |git, _| {
+                git.reply_files_debounce_gen = Some(generation);
+            });
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(wait).await;
+                cx.update(|cx| {
+                    GitModel::update(cx, |git, _| {
+                        if git.reply_files_debounce_gen == Some(generation) {
+                            git.reply_files_debounce_gen = None;
+                        }
+                    });
+                });
+            })
+            .detach();
+        }
         if stale.is_empty() {
             return;
         }
