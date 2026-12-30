@@ -118,6 +118,7 @@ object Loom {
     private const val TAG = "Patchwork"
     private val UI = Handler(Looper.getMainLooper())
     private val VIEWS = HashMap<Long, View>()
+    private val IMAGE_VIEWS = HashMap<String, MutableSet<View>>()
     private val IMAGES = HashMap<String, Bitmap>()
     private val ICONS = HashMap<String, Bitmap>()
 
@@ -147,8 +148,13 @@ object Loom {
     @JvmStatic
     fun attach(owner: PatchworkActivity): View {
         activity = owner
-        density = owner.resources.displayMetrics.density
+        val newDensity = owner.resources.displayMetrics.density
+        if (density != newDensity) {
+            ICONS.clear()
+        }
+        density = newDensity
         VIEWS.clear()
+        IMAGE_VIEWS.clear()
         activeDots = null
         val root = Flex(owner)
         this.root = root
@@ -176,6 +182,7 @@ object Loom {
         frame = null
         activeDots = null
         VIEWS.clear()
+        IMAGE_VIEWS.clear()
     }
 
     /** Drops cached icon and image bitmaps under memory pressure, keeping any fullscreen image. */
@@ -228,11 +235,15 @@ object Loom {
             } else {
                 IMAGES[key] = bitmap
             }
-            for (view in VIEWS.values) {
-                val n = node(view)
-                if (n != null && ("data:" + key) == n.src) {
-                    n.dirtyImage = true
-                    finish(view, n)
+            val src = "data:$key"
+            val targets = IMAGE_VIEWS[src]?.toList()
+            if (targets != null) {
+                for (view in targets) {
+                    val n = node(view)
+                    if (n != null && src == n.src) {
+                        n.dirtyImage = true
+                        finish(view, n)
+                    }
                 }
             }
         }
@@ -467,6 +478,7 @@ object Loom {
         frame?.drop(view)
         val n = node(view)
         if (n != null) {
+            unindexImageView(view, n.src)
             VIEWS.remove(n.id)
             n.blurAnimator?.cancel()
             n.blurAnimator = null
@@ -884,7 +896,7 @@ object Loom {
         } else if (view is TextView) {
             textProp(view, n, name, value)
         } else if (view is ImageView) {
-            imageProp(n, name, value)
+            imageProp(view, n, name, value)
         } else if (n.inner != null) {
             scrollProp(view, n, name, value)
         }
@@ -1102,10 +1114,28 @@ object Loom {
         }
     }
 
-    private fun imageProp(n: N, name: String, value: Any?) {
+    private fun unindexImageView(view: View, src: String?) {
+        if (src == null) {
+            return
+        }
+        val views = IMAGE_VIEWS[src] ?: return
+        views.remove(view)
+        if (views.isEmpty()) {
+            IMAGE_VIEWS.remove(src)
+        }
+    }
+
+    private fun imageProp(view: View, n: N, name: String, value: Any?) {
         when (name) {
             "src" -> {
-                n.src = value as? String
+                val next = value as? String
+                if (n.src != next) {
+                    unindexImageView(view, n.src)
+                    n.src = next
+                    if (next != null) {
+                        IMAGE_VIEWS.getOrPut(next) { LinkedHashSet() }.add(view)
+                    }
+                }
                 n.dirtyImage = true
             }
             "tint" -> {
@@ -1630,7 +1660,7 @@ object Loom {
             edit.setSingleLine(true)
         }
         val want = n.value ?: ""
-        if (n.applying || !edit.hasFocus()) {
+        if (n.applying) {
             if (want != edit.text.toString()) {
                 val was = n.applying
                 n.applying = true
