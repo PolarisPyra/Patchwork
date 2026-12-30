@@ -16,6 +16,7 @@ use crate::core::provider::thinking;
 use crate::core::provider::tool_finished;
 use crate::core::provider::say_at_start;
 use crate::core::provider::tool_started;
+use super::server_events::subagent_of;
 use super::{parse_serve, uses_serve};
 
 pub fn turn_args(spec: &TurnSpec) -> Vec<String> {
@@ -120,10 +121,20 @@ pub(super) fn tool(part: &Value, root: &str, message_id: &str) -> Vec<Parsed> {
         Some(path) => relative(root, path),
         None => summarize(input, root),
     };
-    let mut started = tool_started(
-        message_id,
-        ToolStart::new(id, tool_name(name), one_line(&summary)),
-    );
+    let start = match subagent_of(name, input) {
+        Some(sub) => {
+            let summary = one_line(&sub.description);
+            ToolStart {
+                id,
+                name: "Agent",
+                summary,
+                subagent: Some(sub),
+                parent: None,
+            }
+        }
+        None => ToolStart::new(id, tool_name(name), one_line(&summary)),
+    };
+    let mut started = tool_started(message_id, start);
     // Reported only once done, the call keeps when it really started.
     if let (Parsed::Event(ChatEvent::ToolStarted { tool, .. }), Some(start)) =
         (&mut started, state["time"]["start"].as_u64())

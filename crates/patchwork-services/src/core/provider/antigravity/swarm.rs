@@ -718,38 +718,50 @@ pub(super) fn format_swarm_tool(name: &str, args: &Value) -> Option<(&'static st
     }
 }
 
-/// Builds a `SubAgent` descriptor for classic `invoke_subagent` calls when present.
 pub(super) fn invoke_subagent_descriptor(args: &Value) -> Option<SubAgent> {
-    if let Some(role) = args["Role"]
+    fn non_empty(v: &Value) -> Option<&str> {
+        v.as_str().map(str::trim).filter(|s| !s.is_empty())
+    }
+    let role = non_empty(&args["Role"])
+        .or_else(|| non_empty(&args["role"]))
+        .or_else(|| non_empty(&args["description"]));
+    let kind = non_empty(&args["TypeName"])
+        .or_else(|| non_empty(&args["subagent_type"]))
+        .or_else(|| non_empty(&args["agent"]));
+    let prompt = args["Prompt"]
         .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let prompt = args["Prompt"].as_str().map(String::from);
-        let model = args["Model"]
-            .as_str()
-            .filter(|m| !m.is_empty() && *m != "inherit")
-            .map(String::from);
+        .or_else(|| args["prompt"].as_str())
+        .map(String::from);
+    let model = non_empty(&args["Model"])
+        .or_else(|| non_empty(&args["model"]))
+        .filter(|m| *m != "inherit")
+        .map(String::from);
+
+    if let Some(description) = role.or(kind) {
         return Some(SubAgent {
-            kind: args["TypeName"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("subagent")
-                .into(),
-            description: role.into(),
+            kind: kind.unwrap_or("subagent").into(),
+            description: one_line(description),
+            model,
+            prompt,
+        });
+    }
+    if let Some(prompt_text) = prompt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(SubAgent {
+            kind: "subagent".into(),
+            description: one_line(prompt_text),
             model,
             prompt,
         });
     }
     let first = args["Subagents"].as_array()?.first()?;
-    let role = first["Role"].as_str()?.trim();
-    if role.is_empty() {
-        return None;
-    }
+    let role = non_empty(&first["Role"]).or_else(|| non_empty(&first["role"]))?;
     Some(SubAgent {
-        kind: "subagent".into(),
-        description: role.into(),
+        kind: non_empty(&first["TypeName"]).unwrap_or("subagent").into(),
+        description: one_line(role),
         model: None,
-        prompt: first["Prompt"].as_str().map(String::from),
+        prompt: first["Prompt"]
+            .as_str()
+            .or_else(|| first["prompt"].as_str())
+            .map(String::from),
     })
 }

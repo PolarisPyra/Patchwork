@@ -99,10 +99,14 @@ pub(super) fn claude_ended_status(status: &str) -> TaskStatus {
     }
 }
 
-/// Task calls carry a `subagent_type`; that is what starts a subagent.
-pub(super) fn subagent_of(input: &Value) -> Option<SubAgent> {
+pub(super) fn subagent_of(name: &str, input: &Value) -> Option<SubAgent> {
+    let kind = input["subagent_type"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| matches!(name, "Agent" | "Task").then_some("general-purpose"))?;
     Some(SubAgent {
-        kind: input["subagent_type"].as_str()?.into(),
+        kind: kind.into(),
         description: input["description"].as_str().unwrap_or_default().into(),
         model: input["model"].as_str().map(String::from),
         prompt: input["prompt"].as_str().map(String::from),

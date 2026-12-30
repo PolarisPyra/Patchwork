@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::platform::Error;
 use serde::Deserialize;
@@ -109,7 +109,10 @@ pub fn run() -> i32 {
 enum Msg {
     Input(String),
     Delivered(String),
+    ParentStarted,
     Ended,
+    ChildStarted(String),
+    ChildEnded(String),
     Reviewed(u64, Option<Value>),
     StepEnded(u64),
     CompactionStarted,
@@ -180,6 +183,9 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
     send(&api, &session_id, request)?;
 
     let mut steers = HashSet::new();
+    let mut active_children: HashSet<String> = HashSet::new();
+    let mut awaiting_wakeup_until: Option<Instant> = None;
+    let mut interrupted = false;
     let (mut compacting, mut ended, mut waiting) = (false, false, false);
     let mut compact_window = request.compact_window;
     let mut expect_post_compact_floor = false;
@@ -188,6 +194,24 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
     loop {
         let msg = if ended && compacting {
             rx.recv_timeout(COMPACTION_WAIT).ok()
+        } else if ended
+            && active_children.is_empty()
+            && !compacting
+            && !waiting
+            && let Some(until) = awaiting_wakeup_until
+        {
+            match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(msg) => Some(msg),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    awaiting_wakeup_until = None;
+                    if steers.is_empty() {
+                        waiting = true;
+                        request_review(&mut generation);
+                    }
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => None,
+            }
         } else {
             rx.recv().ok()
         };
@@ -214,10 +238,24 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
                     if value["type"] == "steer" {
                         generation = generation.saturating_add(1);
                         waiting = false;
+                        awaiting_wakeup_until = None;
                         compacted_floor = None;
+                    } else if value["type"] == "interrupt" {
+                        interrupted = true;
+                        awaiting_wakeup_until = None;
+                        for child_id in &active_children {
+                            let _ =
+                                api.post(&format!("/api/session/{child_id}/interrupt"), &json!({}));
+                        }
                     }
                     command(&api, &session_id, &line, &mut steers);
-                    if ended && !waiting && steers.is_empty() && !compacting {
+                    if ended
+                        && !waiting
+                        && steers.is_empty()
+                        && !compacting
+                        && (active_children.is_empty() || interrupted)
+                    {
+                        awaiting_wakeup_until = None;
                         waiting = true;
                         request_review(&mut generation);
                     }
@@ -227,7 +265,33 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
                 if steers.remove(&id) {
                     ended = false;
                     waiting = false;
+                    awaiting_wakeup_until = None;
                     emit(&json!({"type": "bridge.steered"}));
+                }
+            }
+            Msg::ParentStarted => {
+                ended = false;
+                waiting = false;
+                awaiting_wakeup_until = None;
+            }
+            Msg::ChildStarted(child_id) => {
+                active_children.insert(child_id);
+                awaiting_wakeup_until = None;
+            }
+            Msg::ChildEnded(child_id) => {
+                active_children.remove(&child_id);
+                if ended
+                    && active_children.is_empty()
+                    && !compacting
+                    && !waiting
+                    && steers.is_empty()
+                {
+                    if interrupted {
+                        waiting = true;
+                        request_review(&mut generation);
+                    } else {
+                        awaiting_wakeup_until = Some(Instant::now() + CHILD_WAKEUP_WAIT);
+                    }
                 }
             }
             Msg::StepEnded(context) => {
@@ -262,13 +326,24 @@ fn turn(request: &Request, tx: &Sender<Msg>, rx: &Receiver<Msg>) -> Result<(), E
                 if ok {
                     expect_post_compact_floor = true;
                 }
-                if ended && steers.is_empty() && !waiting {
+                if ended
+                    && steers.is_empty()
+                    && !waiting
+                    && (active_children.is_empty() || interrupted)
+                {
+                    awaiting_wakeup_until = None;
                     waiting = true;
                     request_review(&mut generation);
                 }
             }
-            Msg::Ended if steers.is_empty() && !compacting && !waiting => {
+            Msg::Ended
+                if steers.is_empty()
+                    && !compacting
+                    && !waiting
+                    && (active_children.is_empty() || interrupted) =>
+            {
                 ended = true;
+                awaiting_wakeup_until = None;
                 waiting = true;
                 request_review(&mut generation);
             }
@@ -304,6 +379,8 @@ fn request_review(generation: &mut u64) {
 }
 
 const COMPACTION_WAIT: Duration = Duration::from_secs(300);
+
+const CHILD_WAKEUP_WAIT: Duration = Duration::from_secs(3);
 
 fn review_goal(api: &Api, session_id: &str, objective: &str) -> Option<Value> {
     let prompt = crate::providers::core::goal_review_prompt(objective);
@@ -378,33 +455,34 @@ fn command(api: &Api, session_id: &str, line: &str, steers: &mut HashSet<String>
         return;
     };
     let request = v["requestID"].as_str().unwrap_or_default();
+    let target_session = v["sessionID"].as_str().unwrap_or(session_id);
     let result = match v["type"].as_str() {
         Some("permission") => api
             .post(
-                &format!("/api/session/{session_id}/permission/{request}/reply"),
+                &format!("/api/session/{target_session}/permission/{request}/reply"),
                 &json!({ "decision": v["decision"], "message": v["message"] }),
             )
             .map(drop),
         Some("question") => api
             .post(
-                &format!("/api/session/{session_id}/question/{request}/reply"),
+                &format!("/api/session/{target_session}/question/{request}/reply"),
                 &json!({ "answers": v["answers"] }),
             )
             .map(drop),
         Some("question_reject") => api
             .post(
-                &format!("/api/session/{session_id}/question/{request}/reject"),
+                &format!("/api/session/{target_session}/question/{request}/reject"),
                 &json!({}),
             )
             .map(drop),
         Some("form") => api
             .post(
-                &format!("/api/session/{session_id}/form/{request}/reply"),
+                &format!("/api/session/{target_session}/form/{request}/reply"),
                 &json!({ "answer": v["answer"] }),
             )
             .map(drop),
         Some("form_cancel") => api
-            .delete(&format!("/api/session/{session_id}/form/{request}"))
+            .delete(&format!("/api/session/{target_session}/form/{request}"))
             .map(drop),
         Some("steer") => {
             let files: Vec<String> = v["files"]
@@ -474,7 +552,8 @@ fn events(api: &Api, session_id: &str, tx: Sender<Msg>) -> Result<(), Error> {
     let response = api.stream("/api/event")?;
     let session_id = session_id.to_string();
     std::thread::spawn(move || {
-        let mut tools: HashMap<String, (String, Value)> = HashMap::new();
+        let mut tools: HashMap<(String, String), (String, Value)> = HashMap::new();
+        let mut child_to_tool: HashMap<String, String> = HashMap::new();
         for line in BufReader::new(response).lines() {
             let Ok(line) = line else { break };
             let Some(data) = line.strip_prefix("data:") else {
@@ -483,32 +562,65 @@ fn events(api: &Api, session_id: &str, tx: Sender<Msg>) -> Result<(), Error> {
             let Ok(mut event) = serde_json::from_str::<Value>(data.trim()) else {
                 continue;
             };
+            let kind = event["type"].as_str().unwrap_or_default().to_string();
             let owner = event["data"]["sessionID"]
                 .as_str()
-                .or_else(|| event["data"]["form"]["sessionID"].as_str());
-            if owner != Some(&session_id) {
+                .or_else(|| event["data"]["form"]["sessionID"].as_str())
+                .map(String::from);
+            let is_parent = owner.as_deref() == Some(session_id.as_str());
+            let parent_tool_id = if is_parent {
+                None
+            } else {
+                owner.as_deref().and_then(|o| child_to_tool.get(o)).cloned()
+            };
+            if !is_parent && parent_tool_id.is_none() {
                 continue;
             }
-            let kind = event["type"].as_str().unwrap_or_default().to_string();
+            let owner_key = owner.clone().unwrap_or_default();
             let call = event["data"]["id"].as_str().unwrap_or_default().to_string();
             match kind.as_str() {
                 "session.tool.input.started" => {
                     let name = event["data"]["name"].as_str().unwrap_or_default();
-                    tools.insert(call, (name.into(), Value::Null));
+                    tools.insert((owner_key, call), (name.into(), Value::Null));
                     continue;
                 }
                 "session.tool.called" => {
-                    let entry = tools.entry(call).or_default();
+                    let entry = tools.entry((owner_key, call)).or_default();
                     entry.1 = event["data"]["input"].clone();
                     event["data"]["name"] = json!(entry.0);
                 }
+                "session.tool.progress" if is_parent => {
+                    if let Some((name, _)) = tools.get(&(owner_key, call.clone())) {
+                        event["data"]["name"] = json!(name);
+                    }
+                    if let Some(child_id) = event["data"]["metadata"]["sessionID"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        && (event["data"]["metadata"]["status"] == "running"
+                            || matches!(event["data"]["name"].as_str(), Some("subagent" | "task")))
+                    {
+                        child_to_tool.insert(child_id.to_owned(), call);
+                        let _ = tx.send(Msg::ChildStarted(child_id.to_owned()));
+                    }
+                }
                 "session.tool.success" | "session.tool.failed" => {
-                    if let Some((name, input)) = tools.remove(&call) {
+                    if let Some((name, input)) = tools.remove(&(owner_key, call.clone())) {
                         event["data"]["name"] = json!(name);
                         event["data"]["input"] = input;
                     }
+                    if is_parent
+                        && kind == "session.tool.success"
+                        && let Some(child_id) = event["data"]["metadata"]["sessionID"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                        && (event["data"]["metadata"]["status"] == "running"
+                            || matches!(event["data"]["name"].as_str(), Some("subagent" | "task")))
+                    {
+                        child_to_tool.insert(child_id.to_owned(), call);
+                        let _ = tx.send(Msg::ChildStarted(child_id.to_owned()));
+                    }
                 }
-                "session.step.ended" => {
+                "session.step.ended" if is_parent => {
                     let tokens = &event["data"]["tokens"];
                     let count = |v: &Value| v.as_u64().unwrap_or(0);
                     let context = count(&tokens["input"])
@@ -516,21 +628,38 @@ fn events(api: &Api, session_id: &str, tx: Sender<Msg>) -> Result<(), Error> {
                         + count(&tokens["cache"]["write"]);
                     let _ = tx.send(Msg::StepEnded(context));
                 }
-                "session.compaction.started" => {
+                "session.compaction.started" if is_parent => {
                     let _ = tx.send(Msg::CompactionStarted);
                 }
-                "session.compaction.ended" => {
+                "session.compaction.ended" if is_parent => {
                     let _ = tx.send(Msg::CompactionEnded(true));
                 }
-                "session.compaction.failed" => {
+                "session.compaction.failed" if is_parent => {
                     let _ = tx.send(Msg::CompactionEnded(false));
                 }
-                "session.inbox.delivered" => {
+                "session.inbox.delivered" if is_parent => {
                     if let Some(id) = event["data"]["inboxID"].as_str() {
                         let _ = tx.send(Msg::Delivered(id.to_string()));
                     }
                 }
+                "session.execution.started" if is_parent => {
+                    let _ = tx.send(Msg::ParentStarted);
+                }
                 _ => {}
+            }
+            if let Some(tool_id) = parent_tool_id {
+                event["patchworkParentToolId"] = json!(tool_id);
+                if let Some(child_id) = &owner {
+                    event["patchworkChildSessionId"] = json!(child_id);
+                }
+                emit(&event);
+                if kind.starts_with("session.execution.")
+                    && kind != "session.execution.started"
+                    && let Some(child_id) = owner
+                {
+                    let _ = tx.send(Msg::ChildEnded(child_id));
+                }
+                continue;
             }
             emit(&event);
             if kind.starts_with("session.execution.") && kind != "session.execution.started" {

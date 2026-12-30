@@ -18,7 +18,7 @@ pub(crate) use agent::{ACP, AcpReader, Antigravity, resume_input};
 #[doc(inline)]
 pub use calls::ToolCalls;
 #[doc(inline)]
-pub use children::{Transcript, child_transcripts};
+pub use children::{ParentTranscriptTracker, Transcript, child_transcripts};
 #[doc(inline)]
 pub use cli::{antigravity_bin, command, home, info};
 #[doc(inline)]

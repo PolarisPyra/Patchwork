@@ -230,8 +230,14 @@ pub(super) fn steps_plan(name: &str, args: &Value, message_id: &str) -> Option<P
     })
 }
 
+fn is_subagent_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "invoke_subagent" | "start_subagent" | "agent" | "agentswarm" | "subagent" | "sub-agent"
+    )
+}
+
 fn is_subagent_call(update: &Value, name: &str) -> bool {
-    const NAMES: [&str; 2] = ["invoke_subagent", "start_subagent"];
     let titled = update["title"]
         .as_str()
         .and_then(|t| {
@@ -239,8 +245,8 @@ fn is_subagent_call(update: &Value, name: &str) -> bool {
                 .or_else(|| t.strip_prefix("Run "))
         })
         .map(|t| t.trim_end_matches('?'))
-        .is_some_and(|t| NAMES.contains(&t));
-    (NAMES.contains(&name) || titled) && update["_meta"]["is_mcp_tool_call"] != true
+        .is_some_and(is_subagent_name);
+    (is_subagent_name(name) || titled) && update["_meta"]["is_mcp_tool_call"] != true
 }
 
 fn is_manage_subagents_call(update: &Value, name: &str) -> bool {
