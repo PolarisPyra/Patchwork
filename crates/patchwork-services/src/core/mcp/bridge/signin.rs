@@ -175,9 +175,11 @@ pub fn sign_out(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(),
 /// project's for a project's server, so the CLI finds it, else the home folder.
 fn target(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(String, PathBuf), Error> {
     let found: Vec<Found> = match agent {
-        AgentKind::Claude => {
-            claude_servers(&crate::core::provider::claude::settings_file(), projects)
-        }
+        AgentKind::Claude => claude_servers(
+            &crate::core::provider::claude::settings_file(),
+            projects,
+            false,
+        ),
         AgentKind::Codex => codex_servers(&crate::core::provider::codex::config_file(), projects),
         _ => Vec::new(),
     };

@@ -92,7 +92,7 @@ pub fn list(projects: &[Project]) -> Vec<CliGroup> {
         (
             AgentKind::Claude,
             claude.clone(),
-            claude_servers(&claude, projects),
+            claude_servers(&claude, projects, true),
         ),
         (
             AgentKind::Codex,
@@ -158,7 +158,11 @@ pub fn is_config_file(path: &Path, projects: &[Project]) -> bool {
 
 fn all(projects: &[Project]) -> Vec<Found> {
     let codex = crate::core::provider::codex::config_file();
-    let mut found = claude_servers(&crate::core::provider::claude::settings_file(), projects);
+    let mut found = claude_servers(
+        &crate::core::provider::claude::settings_file(),
+        projects,
+        false,
+    );
     found.extend(codex_servers(&codex, projects));
     found
 }
@@ -290,7 +294,7 @@ fn env_var(name: &str) -> Option<String> {
 /// Claude Code's servers: its user servers, each project's local ones in `.claude.json`, and
 /// the project's shared `.mcp.json`, and the servers of the plugins the user turned on. A project
 /// server turned off in Claude Code shows as off.
-pub(super) fn claude_servers(file: &Path, projects: &[Project]) -> Vec<Found> {
+pub(super) fn claude_servers(file: &Path, projects: &[Project], check_sign_in: bool) -> Vec<Found> {
     type Check<'a> = &'a dyn Fn(&str) -> bool;
     let config: Value = std::fs::read_to_string(file)
         .ok()
@@ -332,10 +336,11 @@ pub(super) fn claude_servers(file: &Path, projects: &[Project]) -> Vec<Found> {
                 scope,
                 project: project.map(|p| p.name.clone()),
                 file: file.to_path_buf(),
-                signed_in: server
-                    .url
-                    .as_deref()
-                    .is_some_and(|url| signed_in(name, url)),
+                signed_in: check_sign_in
+                    && server
+                        .url
+                        .as_deref()
+                        .is_some_and(|url| signed_in(name, url)),
                 server,
                 approved: approved(name),
             });
