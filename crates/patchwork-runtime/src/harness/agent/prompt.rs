@@ -2,8 +2,36 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::Read as _;
 use std::path::Path;
 use super::Request;
+
+/// Maximum bytes of `AGENTS.md` / `CLAUDE.md` injected directly into every system prompt.
+/// Larger instruction files are truncated with a note directing the agent to `read_file`.
+const MAX_PROJECT_INSTRUCTIONS_BYTES: usize = 32 * 1024;
+
+fn read_project_instructions(path: &Path) -> Option<(String, bool)> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take((MAX_PROJECT_INSTRUCTIONS_BYTES + 4) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let truncated = bytes.len() > MAX_PROJECT_INSTRUCTIONS_BYTES;
+    if truncated {
+        bytes.truncate(MAX_PROJECT_INSTRUCTIONS_BYTES);
+    }
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(err) if truncated && err.utf8_error().error_len().is_none() => {
+            let valid = err.utf8_error().valid_up_to();
+            let mut bytes = err.into_bytes();
+            bytes.truncate(valid);
+            String::from_utf8(bytes).ok()?
+        }
+        Err(_) => return None,
+    };
+    Some((text, truncated))
+}
 
 pub(super) fn system_prompt(
     request: &Request,
@@ -50,11 +78,17 @@ pub(super) fn system_prompt(
         let _ = write!(prompt, "\n\n{instructions}");
     }
     for name in ["AGENTS.md", "CLAUDE.md"] {
-        if let Ok(text) = std::fs::read_to_string(root_dir.join(name)) {
+        if let Some((text, truncated)) = read_project_instructions(&root_dir.join(name)) {
             let _ = write!(
                 prompt,
                 "\n\nThe project's instructions, from {name}:\n\n{text}"
             );
+            if truncated {
+                let _ = write!(
+                    prompt,
+                    "\n\n[Truncated after 32 KiB. Use read_file on {name} if you need the remaining project instructions.]"
+                );
+            }
             break;
         }
     }
