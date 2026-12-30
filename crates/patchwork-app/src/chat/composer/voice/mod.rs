@@ -850,19 +850,7 @@ impl Composer {
         // A call keeps the draft focused too, so a message can be typed instead of said.
         self.focus(window, cx);
         if live {
-            cx.spawn(async move |this, cx| {
-                let inputs = cx
-                    .background_executor()
-                    .spawn(async { engine::devices().0 })
-                    .await;
-                let _ = this.update(cx, |composer, cx| {
-                    if let Some(session) = &mut composer.voice {
-                        session.inputs = inputs;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            self.refresh_voice_inputs(cx);
         }
         let task = cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -901,6 +889,25 @@ impl Composer {
         });
         cx.notify();
         cx.emit(ChatEvent::VoiceChanged);
+    }
+
+    /// Refreshes the list of available microphones on a background thread for an active call.
+    pub(super) fn refresh_voice_inputs(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let inputs = cx
+                .background_executor()
+                .spawn(async { engine::devices().0 })
+                .await;
+            let _ = this.update(cx, |composer, cx| {
+                if let Some(session) = &mut composer.voice
+                    && session.inputs != inputs
+                {
+                    session.inputs = inputs;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn download_voice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1098,9 +1105,8 @@ impl Session {
                 Event::Status(label) => {
                     if matches!(label, Phase::Listening | Phase::Muted) {
                         composer.keep_cut(self.said.take());
-                        if self.live && !self.greeted {
+                        if self.live {
                             self.greeted = true;
-                            chime::Chime::Start.play(&AppState::get(cx).settings.voice);
                         }
                     }
                     if label != Phase::Listening {
@@ -1108,6 +1114,12 @@ impl Session {
                     }
                     self.status(label, String::new());
                     changed_ui = true;
+                }
+                Event::Notice(message) => {
+                    patchwork_ui::push_toast(patchwork_ui::Toast::new(message), window, cx);
+                    if self.live {
+                        composer.refresh_voice_inputs(cx);
+                    }
                 }
                 Event::Caption(text) => {
                     self.caption = text;

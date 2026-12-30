@@ -694,8 +694,16 @@ impl Composer {
     ) -> AnyElement {
         use quilt::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
         let chosen = AppState::get(cx).settings.voice.microphone.clone();
+        let cached = super::engine::inputs_snapshot();
+        let inputs = if cached.is_empty() {
+            self.voice
+                .as_ref()
+                .map(|v| v.inputs.clone())
+                .unwrap_or_default()
+        } else {
+            cached
+        };
         let mut options: Vec<(Option<String>, String)> = vec![(None, "System default".into())];
-        let inputs = self.voice.as_ref().map_or(&[][..], |v| &*v.inputs);
         options.extend(inputs.iter().map(|name| (Some(name.clone()), name.clone())));
         if let Some(missing) = chosen.as_ref().filter(|c| !inputs.contains(c)) {
             options.push((Some(missing.clone()), format!("{missing} (not connected)")));
@@ -713,8 +721,25 @@ impl Composer {
             .child(patchwork_ui::icons::icon(IconName::CaretDown, 12.))
             .accessibility_label("Choose microphone")
             .tooltip("Choose microphone")
-            .dropdown_menu(move |menu, _, _| {
-                options
+            .dropdown_menu(move |menu, _, cx| {
+                let _ = composer.update(cx, |c, cx| c.refresh_voice_inputs(cx));
+                let live_inputs = super::engine::inputs();
+                let active_options = if live_inputs.is_empty() {
+                    options.clone()
+                } else {
+                    let mut fresh: Vec<(Option<String>, String)> =
+                        vec![(None, "System default".into())];
+                    fresh.extend(
+                        live_inputs
+                            .iter()
+                            .map(|name| (Some(name.clone()), name.clone())),
+                    );
+                    if let Some(missing) = chosen.as_ref().filter(|c| !live_inputs.contains(c)) {
+                        fresh.push((Some(missing.clone()), format!("{missing} (not connected)")));
+                    }
+                    fresh
+                };
+                active_options
                     .iter()
                     .map(|(name, label)| {
                         let composer = composer.clone();

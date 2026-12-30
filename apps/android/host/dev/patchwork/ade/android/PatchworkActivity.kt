@@ -88,6 +88,8 @@ class PatchworkActivity : Activity() {
     private var hasVoiceFocus = false
     private var noisyReceiverRegistered = false
     private var audioDeviceCallback: AudioDeviceCallback? = null
+    /** Monotonic deadline until the start chime attack finishes, so ASR does not capture it. */
+    private var startChimeUntilMs = 0L
 
     private val audioFocusListener =
         AudioManager.OnAudioFocusChangeListener { change ->
@@ -218,7 +220,12 @@ class PatchworkActivity : Activity() {
             "speak_done" -> speakDone()
             "speak_stop" -> speakStop()
             "mic_picker" -> showMicPicker(arg?.getOrNull(0) == '1', arg?.getOrNull(1) != '0')
-            "voice_chime" -> VoiceChime.play(arg)
+            "voice_chime" -> {
+                if (arg == "start") {
+                    startChimeUntilMs = SystemClock.uptimeMillis() + START_CHIME_GUARD_MS
+                }
+                VoiceChime.play(arg)
+            }
             "mic_release" -> releaseMic()
             "keep_screen_on" -> setKeepScreenOn("1" == arg)
             "pick_files" -> pickFiles(arg?.toLongOrNull() ?: 0L)
@@ -947,6 +954,18 @@ class PatchworkActivity : Activity() {
                 return@runOnUiThread
             }
             busyRetries = 0
+            val waitMs = startChimeUntilMs - SystemClock.uptimeMillis()
+            if (waitMs > 0L) {
+                val delayed = Runnable {
+                    pendingListen = null
+                    if (activeListenId == id) {
+                        listen(id)
+                    }
+                }
+                pendingListen = delayed
+                mainHandler.postDelayed(delayed, waitMs)
+                return@runOnUiThread
+            }
             listen(id)
         }
     }
@@ -1635,6 +1654,8 @@ class PatchworkActivity : Activity() {
         /** How long the microphone's level must stay unchanged to count as silent. */
         private const val SILENT_MS = 3_000L
         private const val HOLD_SILENCE_MS = 10_000L
+        /** How long to defer ASR start after the call start chime so the mic does not capture it. */
+        private const val START_CHIME_GUARD_MS = 380L
         /** How long to wait for TextToSpeech to start a queued utterance before recovering. */
         private const val SPEECH_START_TIMEOUT_MS = 8_000L
         private const val HOLD_PAD_DP = 16f
