@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use crate::core::system::Locked;
 use crate::core::{provider, Error, orchestration, Core};
 use crate::core::provider::ProviderKind;
-use crate::core::chats::{Attachment, Chat, Message, StepStatus};
+use crate::core::chats::{Attachment, Chat, Message, NOT_FOUND, StepStatus};
 use crate::core::orchestration::output::stream::mark_queued;
 use crate::core::orchestration::turn::process::write_to;
 use crate::core::orchestration::turn::runner::watch_steer;
@@ -296,12 +296,9 @@ impl Core {
         let key = (chat_id.to_owned(), id.to_owned());
         let mut holds = self.runner.queue_holds.locked();
         if holds.contains_key(&key)
-            || !self
-                .store
-                .chat(chat_id)?
-                .messages
-                .iter()
-                .any(|m| m.id == id && m.queued)
+            || !self.store.with_chat_as_held(chat_id, |t| {
+                t.messages.iter().any(|m| m.id == id && m.queued)
+            })?
         {
             return None;
         }
@@ -335,12 +332,37 @@ impl Core {
     /// Returns an error when the chat is unknown, when the message was already sent, or when the
     /// removal cannot be saved.
     pub fn remove_queued(&self, chat_id: &str, message_id: &str) -> Result<(), Error> {
-        let chat = self.chat(chat_id)?;
-        let Some(message) = chat.messages.iter().find(|m| m.id == message_id) else {
+        let held = self.store.with_chats(|chats| {
+            chats.iter().find(|t| t.id == chat_id).map(|t| {
+                let queued = t
+                    .messages
+                    .iter()
+                    .find(|m| m.id == message_id)
+                    .map(|m| m.queued);
+                (queued, t.is_whole())
+            })
+        });
+        let Some((queued, whole)) = held else {
+            return Err(NOT_FOUND.into());
+        };
+        let queued = match queued {
+            Some(queued) => Some(queued),
+            None if whole => None,
+            None => self
+                .store
+                .with_chat(chat_id, |t| {
+                    t.messages
+                        .iter()
+                        .find(|m| m.id == message_id)
+                        .map(|m| m.queued)
+                })
+                .ok_or(NOT_FOUND)?,
+        };
+        let Some(is_queued) = queued else {
             // Makes startup cleanup safe to retry if an app refresh overlaps another cleanup.
             return Ok(());
         };
-        if !message.queued {
+        if !is_queued {
             return Err("That message has already been sent".into());
         }
         let running = self.runner.is_running(chat_id);
@@ -372,11 +394,15 @@ impl Core {
         attachments: Vec<Attachment>,
     ) -> Result<(), Error> {
         let images = provider::load_images(&attachments)?;
-        let chat = self.chat(chat_id)?;
-        let original = chat
-            .messages
-            .iter()
-            .find(|m| m.id == message_id && m.queued)
+        let mut edited = self
+            .store
+            .with_chat_as_held(chat_id, |t| {
+                t.messages
+                    .iter()
+                    .find(|m| m.id == message_id && m.queued)
+                    .map(|m| m.as_ref().clone())
+            })
+            .ok_or(NOT_FOUND)?
             .ok_or("That message is no longer queued")?;
         // A message the running turn does not hold was queued before it started: after a Stop,
         // or before a restart. It waits in the chat alone, so the edit below is all of it.
@@ -395,7 +421,6 @@ impl Core {
         {
             return Err("That message has already been sent".into());
         }
-        let mut edited = original.as_ref().clone();
         edited.text = text;
         edited.attachments = attachments;
         self.store.update_chat(chat_id, |t| {
@@ -418,6 +443,14 @@ impl Core {
     /// Antigravity may already be at work by itself again. The message then waits for that work,
     /// whose end sends it.
     pub(crate) fn send_queued_later(self: &Arc<Self>, chat_id: &str) {
+        if self.runner.is_alone(chat_id)
+            || !self
+                .store
+                .with_chat_as_held(chat_id, |t| t.messages.iter().any(|m| m.queued))
+                .unwrap_or(false)
+        {
+            return;
+        }
         let core = Arc::clone(self);
         let chat_id = chat_id.to_string();
         std::thread::spawn(move || {
@@ -426,8 +459,8 @@ impl Core {
             }
             let queued = core
                 .store
-                .chat(&chat_id)
-                .is_some_and(|t| t.messages.iter().any(|m| m.queued));
+                .with_chat_as_held(&chat_id, |t| t.messages.iter().any(|m| m.queued))
+                .unwrap_or(false);
             if queued && let Err(e) = core.resume_queued(&chat_id) {
                 log::warn!(error:% = e; "failed to send queued messages: {{error}}");
             }
@@ -446,18 +479,29 @@ impl Core {
         if self.runner.is_running(chat_id) {
             return Err("This turn is already running".into());
         }
-        let chat = self.chat(chat_id)?;
-        let Some(next) = chat.messages.into_iter().find(|m| m.queued) else {
-            return Err("There are no queued messages to resume".into());
-        };
-        let Some(_hold) = self.claim_queued(chat_id, &next.id, true) else {
+        let next_id = self
+            .store
+            .with_chat_as_held(chat_id, |t| {
+                t.messages.iter().find(|m| m.queued).map(|m| m.id.clone())
+            })
+            .ok_or(NOT_FOUND)?
+            .ok_or("There are no queued messages to resume")?;
+        let Some(_hold) = self.claim_queued(chat_id, &next_id, true) else {
             return Ok(());
         };
-        let chat = self.chat(chat_id)?;
-        let Some(current) = chat.messages.into_iter().find(|m| m.queued) else {
+        let (current, session_id) = self
+            .store
+            .with_chat_as_held(chat_id, |t| {
+                (
+                    t.messages.iter().find(|m| m.queued).cloned(),
+                    t.session_id.clone(),
+                )
+            })
+            .ok_or(NOT_FOUND)?;
+        let Some(current) = current else {
             return Ok(());
         };
-        if current.id != next.id || self.runner.is_running(chat_id) {
+        if current.id != next_id || self.runner.is_running(chat_id) {
             return Ok(());
         }
         let queued = [current];
@@ -481,7 +525,7 @@ impl Core {
         };
         if !matches!(
             self.runner
-                .steer(chat_id, input, chat.session_id.as_deref(), &[]),
+                .steer(chat_id, input, session_id.as_deref(), &[]),
             Delivery::NotRunning
         ) {
             self.capture_checkpoint(chat_id, &next.id);
