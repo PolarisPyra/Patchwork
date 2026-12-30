@@ -403,7 +403,7 @@ impl Composer {
                 fading,
             });
         }
-        self.voice_cut.get(id).map(|(text, at)| Spoken {
+        self.voice_cut.peek(id).map(|(text, at)| Spoken {
             text,
             at: *at,
             fading: Vec::new(),
@@ -413,7 +413,7 @@ impl Composer {
     /// Keeps the unsaid words of `said` dim when it stopped before it was all said.
     fn keep_cut(&mut self, said: Option<Said>) {
         if let Some((id, text, at)) = said.and_then(Said::cut_short) {
-            self.voice_cut.insert(id, (text, at));
+            self.voice_cut.put(id, (text, at));
         }
     }
 

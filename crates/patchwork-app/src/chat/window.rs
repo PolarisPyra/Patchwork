@@ -89,13 +89,13 @@ pub struct ChatUi {
     /// whose options were answered or put away, and the one whose options show now.
     pub answering: Option<Answering>,
     pub choice_form: Option<ChoiceForm>,
-    pub dismissed_choices: HashSet<String>,
+    pub dismissed_choices: lru::LruCache<String, ()>,
     pub shown_choice: Option<String>,
     /// The open task's worktree and the strip that offers merging it.
     pub worktree: Option<WorktreeStrip>,
     /// The strips of tasks switched away from while a step ran or had something to say, by task
     /// id, so coming back shows it.
-    pub parked_worktrees: HashMap<String, WorktreeStrip>,
+    pub parked_worktrees: lru::LruCache<String, WorktreeStrip>,
     /// Whether the user was told where each project's tasks work, by project id; None while read.
     pub worktree_told: HashMap<String, Option<bool>>,
     /// What each task's worktree needs from the user, as the sidebar marks it.
@@ -162,10 +162,10 @@ impl ChatUi {
             in_cli: HashSet::new(),
             answering: None,
             choice_form: None,
-            dismissed_choices: HashSet::new(),
+            dismissed_choices: lru::LruCache::new(std::num::NonZeroUsize::MIN.saturating_add(255)),
             shown_choice: None,
             worktree: None,
-            parked_worktrees: HashMap::new(),
+            parked_worktrees: lru::LruCache::new(std::num::NonZeroUsize::MIN.saturating_add(31)),
             worktree_told: HashMap::new(),
             worktree_marks: HashMap::new(),
             worktree_marks_key: None,

@@ -7,8 +7,9 @@ use quilt::menu::DropdownMenu as _;
 use quilt::Sizable as _;
 use quilt::Tag;
 use patchwork_client::AppState;
-use std::collections::HashSet;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use lru::LruCache;
 
 use gpui::{
     Anchor, Div, FontWeight, SharedString, div, linear_color_stop, linear_gradient, prelude::*, px,
@@ -25,10 +26,19 @@ use patchwork_ui::text::slug_file_name;
 /// How tall a collapsed plan is drawn.
 const COLLAPSED_HEIGHT: f32 = 416.;
 
+const KEPT_PLANS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(127);
+
 /// The plans expanded, by card.
-#[derive(Default)]
 pub struct ProposedPlans {
-    pub(crate) expanded: HashSet<String>,
+    pub(crate) expanded: LruCache<String, ()>,
+}
+
+impl Default for ProposedPlans {
+    fn default() -> Self {
+        Self {
+            expanded: LruCache::new(KEPT_PLANS),
+        }
+    }
 }
 
 /// The plan without its title heading, and without a "Summary" heading right after it.
@@ -187,8 +197,8 @@ pub fn proposed_plan(
                         .aria_expanded(expanded)
                         .child(label)
                         .on_click(cx.listener(move |w, _, _, cx| {
-                            if !w.proposed.expanded.remove(&key) {
-                                w.proposed.expanded.insert(key.clone());
+                            if w.proposed.expanded.pop(&key).is_none() {
+                                w.proposed.expanded.put(key.clone(), ());
                             }
                             cx.notify();
                         })),

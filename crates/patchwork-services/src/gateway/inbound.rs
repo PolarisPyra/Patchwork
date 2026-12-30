@@ -226,7 +226,7 @@ impl Core {
             }
             return;
         }
-        let first = HUB.lock().told.insert((platform, message.sender.clone()));
+        let first = HUB.lock().record_told((platform, message.sender.clone()));
         if first {
             Self::say(
                 platform,
@@ -484,8 +484,8 @@ impl Core {
         let chosen = HUB
             .lock()
             .conversations
-            .get_mut(&(platform, conversation.to_string()))
-            .and_then(|c| c.project.take());
+            .remove(&(platform, conversation.to_string()))
+            .and_then(|c| c.project);
         if chosen.is_none()
             && let Some(id) = self.chat_app_chat(platform)
         {

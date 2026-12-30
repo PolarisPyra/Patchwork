@@ -12,8 +12,10 @@ use quilt::Collapsible;
 use patchwork_ui::icons::Spinner;
 use quilt::ScrollableElement as _;
 use patchwork_client::AppState;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use lru::LruCache;
 
 use gpui::{AnyElement, Div, Hsla, Role, SharedString, div, prelude::*, px};
 use patchwork_client::local::core::chats::{CheckStatus, Message, TurnChecks};
@@ -23,13 +25,26 @@ use patchwork_ui::{font_mono, fs_sm, fs_xs, radius, radius_sm, Theme};
 use patchwork_ui::text::full_elapsed;
 use patchwork_ui::icons::icon;
 
+const KEPT_CHECK_TOGGLES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
+const KEPT_CHECK_ERRORS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(127);
+
 /// The cards' open details and output, and the runs asked for, by reply.
-#[derive(Default)]
 pub struct ChecksState {
-    open: HashSet<String>,
-    output_open: HashSet<String>,
+    open: LruCache<String, ()>,
+    output_open: LruCache<String, ()>,
     rerunning: HashSet<String>,
-    errors: HashMap<String, String>,
+    errors: LruCache<String, String>,
+}
+
+impl Default for ChecksState {
+    fn default() -> Self {
+        Self {
+            open: LruCache::new(KEPT_CHECK_TOGGLES),
+            output_open: LruCache::new(KEPT_CHECK_TOGGLES),
+            rerunning: HashSet::new(),
+            errors: LruCache::new(KEPT_CHECK_ERRORS),
+        }
+    }
 }
 
 impl Workspace {
@@ -38,9 +53,9 @@ impl Workspace {
         let Some(chat_id) = self.chat.as_ref().map(|t| t.id.clone()) else {
             return;
         };
-        self.transcript.checks.errors.remove(&message_id);
+        self.transcript.checks.errors.pop(&message_id);
         self.transcript.checks.rerunning.insert(message_id.clone());
-        self.transcript.checks.open.insert(message_id.clone());
+        self.transcript.checks.open.put(message_id.clone(), ());
         let core = Arc::clone(&self.core);
         let id = message_id.clone();
         patchwork_ui::tasks::off_thread(
@@ -49,10 +64,7 @@ impl Workspace {
             move |this, started, cx| {
                 this.transcript.checks.rerunning.remove(&message_id);
                 if let Err(e) = started {
-                    this.transcript
-                        .checks
-                        .errors
-                        .insert(message_id, e.to_string());
+                    this.transcript.checks.errors.put(message_id, e.to_string());
                 }
                 cx.notify();
             },
@@ -220,8 +232,8 @@ pub fn checks_card(
         .on_click(cx.listener({
             let id = id.clone();
             move |w, _, _, cx| {
-                if !w.transcript.checks.open.remove(&id) {
-                    w.transcript.checks.open.insert(id.clone());
+                if w.transcript.checks.open.pop(&id).is_none() {
+                    w.transcript.checks.open.put(id.clone(), ());
                 }
                 cx.notify();
             }
@@ -317,8 +329,8 @@ pub fn checks_card(
                 .on_click(cx.listener({
                     let id = id.clone();
                     move |w, _, _, cx| {
-                        if !w.transcript.checks.output_open.remove(&id) {
-                            w.transcript.checks.output_open.insert(id.clone());
+                        if w.transcript.checks.output_open.pop(&id).is_none() {
+                            w.transcript.checks.output_open.put(id.clone(), ());
                         }
                         cx.notify();
                     }
@@ -380,7 +392,7 @@ pub fn checks_card(
             )
     });
 
-    let error = w.transcript.checks.errors.get(&id).map(|e| {
+    let error = w.transcript.checks.errors.peek(&id).map(|e| {
         div()
             .id(SharedString::from(format!("checks-error-{id}")))
             .role(Role::Alert)

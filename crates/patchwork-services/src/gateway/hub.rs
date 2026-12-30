@@ -60,6 +60,7 @@ pub(super) struct State {
     pub wrong_codes: u32,
     /// Senders already told how to pair, so a stranger hears it once.
     pub told: HashSet<(Platform, String)>,
+    pub told_order: VecDeque<(Platform, String)>,
     pub conversations: HashMap<(Platform, String), Conversation>,
     pub answered: HashMap<String, (Platform, String, Instant)>,
     /// The requests sent to chat apps from chats no conversation continues, oldest first.
@@ -116,6 +117,75 @@ pub(super) struct Link {
 
 const ANSWERED_TTL: Duration = Duration::from_secs(600);
 const ANSWERED_MAX: usize = 512;
+const STATE_MAP_MAX: usize = 512;
+
+impl State {
+    pub(super) fn record_told(&mut self, key: (Platform, String)) -> bool {
+        if !self.told.insert(key.clone()) {
+            return false;
+        }
+        self.told_order.push_back(key);
+        while self.told.len() > STATE_MAP_MAX {
+            if let Some(oldest) = self.told_order.pop_front() {
+                self.told.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        true
+    }
+
+    pub(super) fn set_conversation_project(
+        &mut self,
+        key: (Platform, String),
+        project: Option<Place>,
+    ) {
+        if project.is_none() {
+            self.conversations.remove(&key);
+            return;
+        }
+        if self.conversations.len() >= STATE_MAP_MAX
+            && !self.conversations.contains_key(&key)
+            && let Some(evict) = self
+                .conversations
+                .iter()
+                .find(|(_, c)| c.project.is_none())
+                .or_else(|| self.conversations.iter().next())
+                .map(|(k, _)| k.clone())
+        {
+            self.conversations.remove(&evict);
+        }
+        self.conversations.entry(key).or_default().project = project;
+    }
+
+    pub(super) fn record_used(&mut self, chat_id: String, at: u64) {
+        if self.used.len() >= STATE_MAP_MAX
+            && !self.used.contains_key(&chat_id)
+            && let Some(oldest) = self
+                .used
+                .iter()
+                .min_by_key(|(_, ts)| **ts)
+                .map(|(k, _)| k.clone())
+        {
+            self.used.remove(&oldest);
+        }
+        self.used.insert(chat_id, at);
+    }
+
+    pub(super) fn record_subject(&mut self, caller: String, target: String, at: u64) {
+        if self.subject.len() >= STATE_MAP_MAX
+            && !self.subject.contains_key(&caller)
+            && let Some(oldest) = self
+                .subject
+                .iter()
+                .min_by_key(|(_, (_, ts))| *ts)
+                .map(|(k, _)| k.clone())
+        {
+            self.subject.remove(&oldest);
+        }
+        self.subject.insert(caller, (target, at));
+    }
+}
 
 impl Hub {
     pub(super) fn lock(&self) -> MutexGuard<'_, State> {

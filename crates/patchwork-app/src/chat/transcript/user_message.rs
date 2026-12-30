@@ -6,7 +6,9 @@ use crate::window::Workspace;
 use patchwork_client::AppState;
 use patchwork_ui::chat::attachment_chip;
 use patchwork_ui::logos::platform_logo;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::num::NonZeroUsize;
+use lru::LruCache;
 use patchwork_ui::thumbnails::{Fit, thumbnail};
 use std::sync::Arc;
 
@@ -41,9 +43,13 @@ const PREVIEW_LINES: usize = 40;
 const TILE_MAX_W: f32 = 260.;
 const TILE_MAX_H: f32 = 180.;
 
+/// Most cached sent-image dimensions kept across chats in a session.
+const KEPT_IMAGE_SIZES: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
+/// Most cached sent handoff briefs kept across chats in a session.
+const KEPT_BRIEFS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(63);
+
 /// The long messages expanded, the messages of the open chat whose turn can be undone, and the
 /// sizes of its sent images.
-#[derive(Default)]
 pub struct UserState {
     pub(crate) expanded: HashSet<String>,
     /// The chat and whether it was working when its checkpoints were asked for.
@@ -51,11 +57,24 @@ pub struct UserState {
     checkpoints: HashSet<String>,
     /// Each sent image's width and height by path, once read: `None` while it is read, or if it
     /// cannot be.
-    image_sizes: HashMap<String, Option<(u32, u32)>>,
+    image_sizes: LruCache<String, Option<(u32, u32)>>,
     /// Each sent handoff brief by path, once read: `None` while it is read, or if it cannot be.
-    pub(crate) briefs: HashMap<String, Option<crate::chat::transcript::sent_brief::Loaded>>,
+    pub(crate) briefs: LruCache<String, Option<crate::chat::transcript::sent_brief::Loaded>>,
     /// The sent briefs opened in full, by message id and attachment index.
     pub(crate) briefs_open: HashSet<String>,
+}
+
+impl Default for UserState {
+    fn default() -> Self {
+        Self {
+            expanded: HashSet::new(),
+            checked: None,
+            checkpoints: HashSet::new(),
+            image_sizes: LruCache::new(KEPT_IMAGE_SIZES),
+            briefs: LruCache::new(KEPT_BRIEFS),
+            briefs_open: HashSet::new(),
+        }
+    }
 }
 
 /// A sent image shown large, as a thumbnail; its chip if it cannot be read. With its `size` read,
@@ -122,9 +141,9 @@ impl Workspace {
         for m in &chat.messages {
             for a in &m.attachments {
                 if a.kind == AttachmentKind::Image
-                    && !ui.transcript.user.image_sizes.contains_key(&a.path)
+                    && !ui.transcript.user.image_sizes.contains(&a.path)
                 {
-                    ui.transcript.user.image_sizes.insert(a.path.clone(), None);
+                    ui.transcript.user.image_sizes.put(a.path.clone(), None);
                     paths.push(a.path.clone());
                 }
             }
@@ -169,7 +188,9 @@ impl Workspace {
                         this.transcript.list.remeasure_items(i..i + 1);
                     }
                 }
-                this.transcript.user.image_sizes.extend(sizes);
+                for (path, size) in sizes {
+                    this.transcript.user.image_sizes.put(path, size);
+                }
                 cx.notify();
             },
         );
@@ -497,7 +518,7 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
                         .transcript
                         .user
                         .image_sizes
-                        .get(&a.path)
+                        .peek(&a.path)
                         .copied()
                         .flatten();
                     attachment_tile(id, a, size, t)

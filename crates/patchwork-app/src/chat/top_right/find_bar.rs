@@ -358,7 +358,11 @@ impl Workspace {
                 }
                 if let Some(plan_key) = m.key.strip_suffix("-body")
                     && plan_key.contains("-plan-")
-                    && self.proposed.expanded.insert(plan_key.to_owned())
+                    && self
+                        .proposed
+                        .expanded
+                        .put(plan_key.to_owned(), ())
+                        .is_none()
                 {
                     opened = true;
                 }

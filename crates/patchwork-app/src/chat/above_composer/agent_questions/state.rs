@@ -297,7 +297,7 @@ impl Workspace {
             return self.answer_question(option, cx);
         }
         if let Some((id, _)) = self.choices() {
-            self.dismissed_choices.insert(id);
+            self.dismissed_choices.put(id, ());
         }
         self.record_answered_receipt(summarize_values(std::slice::from_ref(&option)), cx);
         self.send(option, Vec::new(), None, None, cx);
@@ -326,7 +326,7 @@ impl Workspace {
                 submitting: false,
             });
         } else if let Some((id, _)) = self.choices() {
-            self.dismissed_choices.insert(id);
+            self.dismissed_choices.put(id, ());
         }
         self.composer.update(cx, |c, cx| c.focus(window, cx));
         cx.notify();
@@ -350,7 +350,7 @@ impl Workspace {
             });
             self.respond_question(asking.id, false, HashMap::new(), rollback, None, cx);
         } else if let Some((id, _)) = self.choices() {
-            self.dismissed_choices.insert(id);
+            self.dismissed_choices.put(id, ());
         }
         cx.notify();
     }
