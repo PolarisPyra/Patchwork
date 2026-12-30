@@ -3,6 +3,7 @@ package dev.patchwork.ade.android
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
@@ -31,11 +32,17 @@ class Scanner(cx: Context) : TextureView(cx), TextureView.SurfaceTextureListener
     private var camera: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
+    private var sensorOrientation = 90
     private var sent = 0L
     private var stopped = false
 
     init {
         surfaceTextureListener = this
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration?) {
+        super.onConfigurationChanged(newConfig)
+        post { fit(width, height) }
     }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, w: Int, h: Int) {
@@ -72,6 +79,10 @@ class Scanner(cx: Context) : TextureView(cx), TextureView.SurfaceTextureListener
                 refuse()
                 return
             }
+            sensorOrientation =
+                manager
+                    .getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             val started = HandlerThread("Scanner")
             thread = started
             started.start()
@@ -173,11 +184,26 @@ class Scanner(cx: Context) : TextureView(cx), TextureView.SurfaceTextureListener
         if (w == 0 || h == 0) {
             return
         }
-        val matrix = Matrix()
+        val rotation = display?.rotation ?: Surface.ROTATION_0
+        val sensorSwapped = sensorOrientation == 90 || sensorOrientation == 270
+        val rot0W = (if (sensorSwapped) HEIGHT else WIDTH).toFloat()
+        val rot0H = (if (sensorSwapped) WIDTH else HEIGHT).toFloat()
+        val (rotateDeg, targetW, targetH) =
+            when (rotation) {
+                Surface.ROTATION_90 -> Triple(-90f, rot0H, rot0W)
+                Surface.ROTATION_180 -> Triple(180f, rot0W, rot0H)
+                Surface.ROTATION_270 -> Triple(90f, rot0H, rot0W)
+                else -> Triple(0f, rot0W, rot0H)
+            }
         val cx = w / 2f
         val cy = h / 2f
-        val scale = max(w.toFloat() / HEIGHT, h.toFloat() / WIDTH)
-        matrix.setScale(HEIGHT * scale / w, WIDTH * scale / h, cx, cy)
+        val scale = max(w.toFloat() / targetW, h.toFloat() / targetH)
+        val matrix = Matrix()
+        matrix.setScale(rot0W / w, rot0H / h, cx, cy)
+        if (rotateDeg != 0f) {
+            matrix.postRotate(rotateDeg, cx, cy)
+        }
+        matrix.postScale(scale, scale, cx, cy)
         setTransform(matrix)
     }
 

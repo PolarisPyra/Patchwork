@@ -124,10 +124,13 @@ pub fn post(event: HostEvent) {
     if let HostEvent::Appearance { dark } = event {
         DARK.store(dark, Ordering::Relaxed);
     }
-    INBOX
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push_back(event);
+    let mut inbox = INBOX.lock().unwrap_or_else(PoisonError::into_inner);
+    if matches!(event, HostEvent::Camera { .. }) {
+        // Keep only the latest camera frame when the guest is busy decoding a QR code.
+        inbox.retain(|queued| !matches!(queued, HostEvent::Camera { .. }));
+    }
+    inbox.push_back(event);
+    drop(inbox);
     crate::guest::wake();
 }
 

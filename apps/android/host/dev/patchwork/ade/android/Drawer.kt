@@ -60,7 +60,6 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var backSettle: ValueAnimator? = null
 
     init {
-        viewTreeObserver.addOnGlobalLayoutListener { keyboardMoved() }
         setWindowInsetsAnimationCallback(
             object : WindowInsetsAnimation.Callback(
                 WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
@@ -76,7 +75,7 @@ class Drawer(context: Context) : FrameLayout(context) {
                     bounds: WindowInsetsAnimation.Bounds,
                 ): WindowInsetsAnimation.Bounds {
                     if (keyboardAnimation(animation)) {
-                        keyboardMoved()
+                        rootWindowInsets?.let { keyboardMoved(it) }
                     }
                     return bounds
                 }
@@ -95,6 +94,7 @@ class Drawer(context: Context) : FrameLayout(context) {
                         val now = rootWindowInsets
                         if (now != null) {
                             fit(now)
+                            keyboardMoved(now)
                         }
                     }
                 }
@@ -105,6 +105,7 @@ class Drawer(context: Context) : FrameLayout(context) {
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         if (sliding == 0) {
             fit(insets)
+            keyboardMoved(insets)
         }
         return WindowInsets.CONSUMED
     }
@@ -122,8 +123,7 @@ class Drawer(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun keyboardMoved() {
-        val insets = rootWindowInsets ?: return
+    private fun keyboardMoved(insets: WindowInsets) {
         val up = insets.isVisible(WindowInsets.Type.ime())
         if (typing && !up) {
             val focused = findFocus()
