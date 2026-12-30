@@ -7,7 +7,7 @@ use crate::core::chats::Role;
 use crate::core::source_control::{self, FileChange, landed};
 use crate::core::{Core, Error};
 use super::git::{git, git_stdin, off_branch};
-use super::state::{Worktree, WorktreeMark, failed_key};
+use super::state::{Worktree, WorktreeMark};
 
 /// Deletes `branch` from the repository at `top` when it is there and the default branch
 /// already has all of it, even under other commits, as a squash-merged pull request leaves it.
@@ -76,6 +76,7 @@ pub(super) fn branch_unshipped(
         project_head,
         base.as_deref(),
         local.as_deref(),
+        true,
     )
 }
 
@@ -87,12 +88,13 @@ fn branch_unshipped_with_base(
     project_head: &str,
     base: Option<&str>,
     local: Option<&str>,
+    check_pr: bool,
 ) -> Result<usize, Error> {
     let mut args = vec!["rev-list", "--count", rev, "--not", project_head];
     args.extend(base);
     args.extend(local);
     let count = git(repo, &args)?.trim().parse().unwrap_or(0);
-    if count > 0 && landed_branch(repo, rev, branch, base) {
+    if count > 0 && landed_branch_with_pr(repo, rev, branch, base, check_pr) {
         return Ok(0);
     }
     Ok(count)
@@ -101,7 +103,22 @@ fn branch_unshipped_with_base(
 /// Whether commit `rev` of `branch` has landed on `base`, the default branch: its changes are
 /// all there, or GitHub merged a pull request of it as it is.
 pub(super) fn landed_branch(repo: &str, rev: &str, branch: &str, base: Option<&str>) -> bool {
-    base.is_some_and(|base| landed(repo, base, rev)) || source_control::pr_merged(repo, branch, rev)
+    landed_branch_with_pr(repo, rev, branch, base, true)
+}
+
+fn landed_branch_with_pr(
+    repo: &str,
+    rev: &str,
+    branch: &str,
+    base: Option<&str>,
+    check_pr: bool,
+) -> bool {
+    base.is_some_and(|base| landed(repo, base, rev))
+        || if check_pr {
+            source_control::pr_merged(repo, branch, rev)
+        } else {
+            source_control::pr_merged_cached(repo, branch, rev)
+        }
 }
 
 /// The mark of a worktree whose branch has `unshipped` commits of its own.
@@ -256,33 +273,39 @@ impl Core {
     /// worktree, so it belongs off the UI thread.
     #[must_use]
     pub fn worktree_marks(&self) -> HashMap<String, WorktreeMark> {
-        self.read_worktree_marks(true)
+        self.read_worktree_marks(true, false)
     }
 
-    /// Like [`Self::worktree_marks`], comparing against locally cached remote-tracking refs
-    /// without running `git fetch`. Used by frequent polls while a turn is running so remote
-    /// fetches wait for focus, turn changes, or the periodic refresh.
+    /// Like [`Self::worktree_marks`], refreshing only busy unarchived worktrees against locally
+    /// cached remote-tracking refs and cached PR merge results without running `git fetch` or
+    /// `gh`. Used by frequent polls while a turn is running so idle worktrees and remote fetches
+    /// wait for focus, turn changes, or the periodic refresh.
     #[must_use]
     pub fn worktree_marks_local(&self) -> HashMap<String, WorktreeMark> {
-        self.read_worktree_marks(false)
+        self.read_worktree_marks(false, true)
     }
 
-    fn read_worktree_marks(&self, fetch: bool) -> HashMap<String, WorktreeMark> {
+    fn read_worktree_marks(&self, fetch: bool, only_busy: bool) -> HashMap<String, WorktreeMark> {
         let mut marks = HashMap::new();
         let mut seen = HashSet::new();
         let mut projects: HashMap<String, Option<ProjectBase>> = HashMap::new();
         let snapshot = self.worktree_records_by_top();
+        let busy_chats = only_busy.then(|| self.busy_worktree_chat_ids());
         let record_ids: HashSet<&str> =
             snapshot.records.iter().map(|(id, _)| id.as_str()).collect();
         for (_, record) in &snapshot.records {
             if !seen.insert(record.top.as_str()) {
                 continue;
             }
-            let Some(owner) = snapshot
-                .by_top
-                .get(&record.top)
-                .and_then(|sharers| self.mark_owner_among(sharers))
-            else {
+            let Some(sharers) = snapshot.by_top.get(&record.top) else {
+                continue;
+            };
+            if let Some(busy) = &busy_chats
+                && !sharers.iter().any(|id| busy.contains(id))
+            {
+                continue;
+            }
+            let Some(owner) = self.unarchived_mark_owner_among(sharers) else {
                 continue;
             };
             let mark = if record.parked {
@@ -296,7 +319,9 @@ impl Core {
                 marks.insert(owner, mark);
             }
         }
-        self.mark_unstarted(&mut marks, &projects, &record_ids);
+        if !only_busy {
+            self.mark_unstarted(&mut marks, &projects, &record_ids);
+        }
         marks
     }
 
@@ -359,6 +384,7 @@ impl Core {
             &project.head,
             project.base.as_deref(),
             project.local_base.as_deref(),
+            fetch,
         )
         .ok()?;
         Some(mark_for(count))
@@ -382,6 +408,7 @@ impl Core {
             &project.head,
             project.base.as_deref(),
             project.local_base.as_deref(),
+            fetch,
         )
         .ok()?;
         Some(mark_for(count))
@@ -395,41 +422,62 @@ impl Core {
         project_bases: &HashMap<String, Option<ProjectBase>>,
         record_ids: &HashSet<&str>,
     ) {
-        let projects = self.store.settings().projects;
-        let mut repos: HashMap<String, bool> = HashMap::new();
-        for chat in self.list_chats() {
-            let Some(project_id) = chat.project_id.as_deref() else {
-                continue;
-            };
-            if marks.contains_key(&chat.id)
-                || chat.archived_at.is_some()
-                || chat.parent.is_some()
-                || chat.session_id.is_some()
-                || chat.messages.iter().any(|m| m.role == Role::Assistant)
-                || record_ids.contains(chat.id.as_str())
-                || self.store.state(&failed_key(&chat.id)).is_some()
-                || self.edits_in_place(project_id)
-                || self.is_dispatcher(&chat.id)
-            {
-                continue;
-            }
-            let Some(path) = projects
+        let worktree_projects: HashMap<String, String> = self.store.with_settings(|settings| {
+            settings
+                .projects
                 .iter()
-                .find(|p| p.id == project_id)
-                .map(|p| &p.path)
-            else {
+                .filter(|p| settings.uses_worktree(&p.id))
+                .map(|p| (p.id.clone(), p.path.clone()))
+                .collect()
+        });
+        if worktree_projects.is_empty() {
+            return;
+        }
+        let failed_ids: HashSet<String> = self
+            .store
+            .state_entries("worktree-failed:")
+            .into_iter()
+            .filter_map(|(key, _)| key.strip_prefix("worktree-failed:").map(str::to_owned))
+            .collect();
+        let dispatchers: HashSet<String> = self.dispatchers().into_iter().collect();
+        let hidden: HashSet<String> = self.background_chats().into_iter().collect();
+        let candidates: Vec<(String, String)> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter_map(|chat| {
+                    let project_id = chat.project_id.as_deref()?;
+                    if !worktree_projects.contains_key(project_id)
+                        || marks.contains_key(&chat.id)
+                        || chat.archived_at.is_some()
+                        || chat.parent.is_some()
+                        || chat.session_id.is_some()
+                        || chat.messages.iter().any(|m| m.role == Role::Assistant)
+                        || record_ids.contains(chat.id.as_str())
+                        || failed_ids.contains(&chat.id)
+                        || dispatchers.contains(&chat.id)
+                        || hidden.contains(&chat.id)
+                    {
+                        return None;
+                    }
+                    Some((chat.id.clone(), project_id.to_owned()))
+                })
+                .collect()
+        });
+        let mut repos: HashMap<String, bool> = HashMap::new();
+        for (chat_id, project_id) in candidates {
+            let Some(path) = worktree_projects.get(&project_id) else {
                 continue;
             };
             let repo = *repos.entry(path.clone()).or_insert_with(|| {
                 !ssh::is_remote(path)
                     && !self.is_worktree_project(path)
-                    && match project_bases.get(project_id) {
+                    && match project_bases.get(&project_id) {
                         Some(cached) => cached.is_some(),
                         None => git(path, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok(),
                     }
             });
             if repo {
-                marks.insert(chat.id.clone(), WorktreeMark::Clean);
+                marks.insert(chat_id, WorktreeMark::Clean);
             }
         }
     }

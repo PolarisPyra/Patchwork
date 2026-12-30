@@ -1,6 +1,6 @@
 //! The tasks that share one worktree: a task and its forks, and whether any of them is working.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::core::{Core, Error};
 use super::state::{Worktree, brief_key, key};
@@ -65,6 +65,54 @@ impl Core {
             })
             .min_by_key(|(key, _)| *key)
             .map(|(_, id)| id)
+    }
+
+    /// Like [`Self::mark_owner_among`], returning `None` when every sharing task is archived so
+    /// sidebar mark sweeps skip archived-only worktrees.
+    pub(super) fn unarchived_mark_owner_among(&self, sharers: &[String]) -> Option<String> {
+        sharers
+            .iter()
+            .filter_map(|id| {
+                self.store.with_chat_as_held(id, |t| {
+                    t.archived_at
+                        .is_none()
+                        .then(|| (t.created_at, t.id.clone()))
+                })?
+            })
+            .min_by_key(|(created_at, _)| *created_at)
+            .map(|(_, id)| id)
+    }
+
+    /// Chat ids (and parent chat ids of subagents) currently running, starting, or holding a live
+    /// background task. Collected without cloning `Chat`s or calling into the runner under the
+    /// store lock.
+    pub(super) fn busy_worktree_chat_ids(&self) -> HashSet<String> {
+        let entries: Vec<(String, Option<String>, bool)> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .map(|held| {
+                    let live_background = held
+                        .messages
+                        .iter()
+                        .any(|m| m.background.iter().any(|task| task.status.is_live()));
+                    (
+                        held.id.clone(),
+                        held.parent.as_ref().map(|p| p.chat_id.clone()),
+                        live_background,
+                    )
+                })
+                .collect()
+        });
+        let mut busy = HashSet::new();
+        for (id, parent, live_background) in entries {
+            if live_background || self.runner.is_running(&id) || self.runner.is_starting(&id) {
+                busy.insert(id);
+                if let Some(parent_id) = parent {
+                    busy.insert(parent_id);
+                }
+            }
+        }
+        busy
     }
 
     /// Gives fork `to` the worktree of task `from`, so it works in the same folder, on the same

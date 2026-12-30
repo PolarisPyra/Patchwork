@@ -424,6 +424,28 @@ type MergedAnswer = (String, String, String, bool, Instant);
 /// What [`pr_merged`] found.
 static PR_MERGED: Mutex<Vec<MergedAnswer>> = Mutex::new(Vec::new());
 
+/// Whether a pull request from `branch` was already observed as merged into the default branch at
+/// `rev` in the in-memory cache, without running `gh`.
+#[must_use]
+pub fn pr_merged_cached(root: &str, branch: &str, rev: &str) -> bool {
+    let cached_heads: Vec<String> = {
+        let cache = PR_MERGED.locked();
+        cache
+            .iter()
+            .filter(|(r, b, _, merged, _)| *merged && r == root && b == branch)
+            .map(|(_, _, h, _, _)| h.clone())
+            .collect()
+    };
+    if cached_heads.is_empty() {
+        return false;
+    }
+    let Ok(head) = git(root, &["rev-parse", "--verify", "-q", rev]) else {
+        return false;
+    };
+    let head = head.trim();
+    cached_heads.iter().any(|h| h == head)
+}
+
 /// Whether a pull request from `branch` was merged into the default branch at `rev`.
 ///
 /// Queries `gh` for `root`. A PR merged into another branch (such as a stacked base) does not
@@ -446,7 +468,10 @@ pub fn pr_merged(root: &str, branch: &str, rev: &str) -> bool {
         Some((false, at)) if at.elapsed() < MERGED_RECHECK => return false,
         _ => {}
     }
-    let Some(base) = default_branch(root, push_remote(root).as_deref()) else {
+    let Some(remote) = push_remote(root) else {
+        return false;
+    };
+    let Some(base) = default_branch(root, Some(&remote)) else {
         return false;
     };
     let merged = gh(
