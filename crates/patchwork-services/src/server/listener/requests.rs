@@ -186,16 +186,9 @@ fn attachment_over_http(
 ) {
     let peer = request.capabilities();
     let local_ip = stream.local_addr().ok().map(|addr| addr.ip());
-    let resolved_network = live.resolve_request_network(backend, local_ip, request);
-    let caller = match rpc::caller(
-        live,
-        backend.store(),
-        request.token(),
-        peer,
-        resolved_network
-            .as_ref()
-            .map(|(n, u)| (n.as_str(), u.as_str())),
-    ) {
+    let caller = match rpc::caller(live, backend.store(), request.token(), peer, || {
+        live.resolve_request_network(backend, local_ip, request)
+    }) {
         Ok(Some(caller)) => caller,
         Ok(None) => {
             http::respond_json(
