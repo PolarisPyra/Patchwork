@@ -110,6 +110,7 @@ fn handle(request: Request) -> Result<serde_json::Value, Error> {
         Request::Wait { dir, known, wait } => json(wait_for_change(&dir, known.as_ref(), wait)),
         Request::Run { spec, input } => json(run(&spec, input.as_deref())?),
         Request::Snapshot { dir } => json(snapshot(&dir)?),
+        Request::TouchedTree { dir, before, paths } => json(touched_tree(&dir, &before, &paths)?),
         Request::Prune => json(prune()?),
     }
 }
@@ -347,17 +348,45 @@ fn git_command(
 
 /// `git` with `args` in `dir`, found where the user's shell would find it.
 fn git(dir: &str, args: &[&str], index: Option<&Path>) -> Result<String, Error> {
+    git_io(dir, args, index, None)
+}
+
+/// `git` with `args` in `dir` and optional `input` written to stdin while output is read.
+fn git_io(
+    dir: &str,
+    args: &[&str],
+    index: Option<&Path>,
+    input: Option<&[u8]>,
+) -> Result<String, Error> {
+    let run_with = |program: &Path| -> std::io::Result<std::process::Output> {
+        let mut cmd = git_command(program, dir, args, index);
+        if let Some(input) = input {
+            let mut child = cmd
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            std::thread::scope(|scope| {
+                if let Some(mut stdin) = child.stdin.take() {
+                    scope.spawn(move || {
+                        let _ = stdin.write_all(input);
+                    });
+                }
+                child.wait_with_output()
+            })
+        } else {
+            cmd.stdin(Stdio::null()).output()
+        }
+    };
     let program = find_program("git").ok_or("git is not installed")?;
-    let out = match git_command(&program, dir, args, index).output() {
+    let out = match run_with(&program) {
         Ok(out) => out,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let refreshed = refresh_program("git").ok_or("git is not installed")?;
             if refreshed == program {
                 return Err(format!("Could not run git: {e}").into());
             }
-            git_command(&refreshed, dir, args, index)
-                .output()
-                .map_err(|e| format!("Could not run git: {e}"))?
+            run_with(&refreshed).map_err(|e| format!("Could not run git: {e}"))?
         }
         Err(e) => return Err(format!("Could not run git: {e}").into()),
     };
@@ -489,23 +518,73 @@ fn run(spec: &Spec, input: Option<&str>) -> Result<Ran, Error> {
     })
 }
 
-fn snapshot(dir: &str) -> Result<String, Error> {
-    let at = |rel: &str| -> Result<PathBuf, Error> {
-        let path = git(dir, &["rev-parse", "--git-path", rel], None)?;
-        Ok(Path::new(dir).join(path.trim()))
-    };
-    let index = at("index")?;
-    let temp = at(&format!(
-        "patchwork-index-{}",
-        patchwork_runtime::platform::new_id()
-    ))?;
-    if index.exists() {
-        std::fs::copy(&index, &temp).map_err(|e| e.to_string())?;
+/// A temporary git index file outside `.git`, unlinked automatically on drop.
+struct TempIndex(PathBuf);
+
+impl TempIndex {
+    fn new() -> Self {
+        Self(std::env::temp_dir().join(format!(
+            "patchwork-index-{}",
+            patchwork_runtime::platform::new_id()
+        )))
     }
-    let tree =
-        git(dir, &["add", "-A"], Some(&temp)).and_then(|_| git(dir, &["write-tree"], Some(&temp)));
-    let _ = std::fs::remove_file(&temp);
-    Ok(tree?.trim().to_string())
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn snapshot(dir: &str) -> Result<String, Error> {
+    let index_rel = git(dir, &["rev-parse", "--git-path", "index"], None)?;
+    let index = Path::new(dir).join(index_rel.trim());
+    let temp = TempIndex::new();
+    if index.exists() {
+        std::fs::copy(&index, temp.path()).map_err(|e| e.to_string())?;
+    }
+    git(dir, &["add", "-A"], Some(temp.path()))?;
+    let tree = git(dir, &["write-tree"], Some(temp.path()))?;
+    Ok(tree.trim().to_string())
+}
+
+fn touched_tree(dir: &str, before: &str, paths: &[String]) -> Result<String, Error> {
+    if paths.is_empty() {
+        return Ok(before.to_string());
+    }
+    let temp = TempIndex::new();
+    git(dir, &["read-tree", before], Some(temp.path()))?;
+    let names = paths.join("\n") + "\n";
+    // check-ignore exits 1 when nothing is ignored.
+    let ignored = git_io(
+        dir,
+        &["check-ignore", "--stdin"],
+        Some(temp.path()),
+        Some(names.as_bytes()),
+    )
+    .unwrap_or_default();
+    let ignored: std::collections::HashSet<&str> = ignored.lines().collect();
+    let kept: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|p| !ignored.contains(p))
+        .collect();
+    if kept.is_empty() {
+        return Ok(before.to_string());
+    }
+    let nul_names = kept.join("\0") + "\0";
+    git_io(
+        dir,
+        &["update-index", "--add", "--remove", "-z", "--stdin"],
+        Some(temp.path()),
+        Some(nul_names.as_bytes()),
+    )?;
+    let tree = git(dir, &["write-tree"], Some(temp.path()))?;
+    Ok(tree.trim().to_string())
 }
 
 /// How long a helper copy no Patchwork has started stays before [`prune`] deletes it.

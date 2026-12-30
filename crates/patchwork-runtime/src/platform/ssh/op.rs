@@ -68,6 +68,13 @@ pub enum Request {
     Run { spec: Spec, input: Option<String> },
     /// The tree `git add -A` would give `dir`, written without touching its index.
     Snapshot { dir: String },
+    /// The tree `before` updated with `paths` as they are on disk in `dir`, excluding ignored
+    /// files, written without touching `dir`'s index.
+    TouchedTree {
+        dir: String,
+        before: String,
+        paths: Vec<String>,
+    },
     /// Marks the helper as in use and deletes copies of it no Patchwork has started lately.
     Prune,
 }
@@ -369,6 +376,28 @@ pub fn survey(
 /// Returns an error when the host cannot be reached or git fails there.
 pub fn snapshot(host: &str, dir: &str) -> Result<String, Error> {
     call(host, &Request::Snapshot { dir: dir.into() })
+}
+
+/// [`Request::TouchedTree`] for `dir` on `host`: `before` updated with `paths` as they are on
+/// disk, leaving out ignored files.
+///
+/// # Errors
+///
+/// Returns an error when the host cannot be reached or git fails there.
+pub fn touched_tree(
+    host: &str,
+    dir: &str,
+    before: &str,
+    paths: &[String],
+) -> Result<String, Error> {
+    call(
+        host,
+        &Request::TouchedTree {
+            dir: dir.into(),
+            before: before.into(),
+            paths: paths.to_vec(),
+        },
+    )
 }
 
 /// The folder `path` on `host`, made when it is not there, with its links resolved. A relative
