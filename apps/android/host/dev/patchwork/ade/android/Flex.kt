@@ -8,9 +8,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.EditText
+import java.lang.ref.WeakReference
 
 /**
  * A container that lays its children along one axis, as Loom's stacks do: a gap between them,
@@ -29,6 +31,10 @@ class Flex(context: Context) : ViewGroup(context) {
     private var morphShare = 1f
     private var morphNatural = 0
     private var morphWasClipped = false
+    private var morphWaitingForKeyboard = false
+    private var morphDrivenByKeyboard = false
+    private var morphFallback: Runnable? = null
+    private var morphDurationMs = 0L
     @JvmField var sheet: Sheet? = null
     @JvmField var rows: Rows? = null
 
@@ -60,14 +66,78 @@ class Flex(context: Context) : ViewGroup(context) {
         if (height == 0 || !ValueAnimator.areAnimatorsEnabled()) {
             return
         }
-        if (morphing == null) {
+        if (!isMorphActive()) {
             morphWasClipped = clipToOutline
         }
-        morphing?.cancel()
+        cancelMorph()
         morphFrom = height
         morphShare = 0f
+        morphDurationMs = ms
         clipToOutline = true
         fadeFields(0f)
+
+        if (keyboardAnimating) {
+            morphDrivenByKeyboard = true
+            activeKeyboardMorph = WeakReference(this)
+            requestLayout()
+            return
+        }
+
+        val imeVisible = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        if (hasFocus() && !imeVisible) {
+            morphWaitingForKeyboard = true
+            activeKeyboardMorph = WeakReference(this)
+            val fallback = Runnable {
+                if (!morphWaitingForKeyboard) {
+                    return@Runnable
+                }
+                morphWaitingForKeyboard = false
+                clearKeyboardMorphRef()
+                startMorphSpring(morphDurationMs)
+            }
+            morphFallback = fallback
+            postDelayed(fallback, IME_WAIT_MS)
+            requestLayout()
+            return
+        }
+
+        startMorphSpring(ms)
+    }
+
+    private fun isMorphActive(): Boolean {
+        return morphing != null || morphWaitingForKeyboard || morphDrivenByKeyboard
+    }
+
+    private fun clearKeyboardMorphRef() {
+        if (activeKeyboardMorph?.get() === this) {
+            activeKeyboardMorph = null
+        }
+    }
+
+    private fun cancelMorph() {
+        morphing?.cancel()
+        morphing = null
+        morphFallback?.let { removeCallbacks(it) }
+        morphFallback = null
+        morphWaitingForKeyboard = false
+        morphDrivenByKeyboard = false
+        clearKeyboardMorphRef()
+    }
+
+    private fun finishMorph() {
+        morphing = null
+        morphFallback?.let { removeCallbacks(it) }
+        morphFallback = null
+        morphWaitingForKeyboard = false
+        morphDrivenByKeyboard = false
+        clearKeyboardMorphRef()
+        morphShare = 1f
+        fadeFields(1f)
+        clipToOutline = morphWasClipped
+        requestLayout()
+    }
+
+    private fun startMorphSpring(ms: Long) {
         val animator = ValueAnimator.ofFloat(0f, 1f)
         animator.duration = ms
         animator.interpolator = LinearInterpolator()
@@ -86,16 +156,22 @@ class Flex(context: Context) : ViewGroup(context) {
                     if (morphing !== a) {
                         return
                     }
-                    morphing = null
-                    morphShare = 1f
-                    fadeFields(1f)
-                    clipToOutline = morphWasClipped
-                    requestLayout()
+                    finishMorph()
                 }
             }
         )
         morphing = animator
         animator.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        if (isMorphActive()) {
+            cancelMorph()
+            morphShare = 1f
+            fadeFields(1f)
+            clipToOutline = morphWasClipped
+        }
+        super.onDetachedFromWindow()
     }
 
     private fun fadeFields(alpha: Float) {
@@ -515,7 +591,46 @@ class Flex(context: Context) : ViewGroup(context) {
 
         private const val SPRING = 20f
         private const val FADE_WAIT = 0.2f
+        private const val IME_WAIT_MS = 140L
         private val FADE = PathInterpolator(0.2f, 0f, 0f, 1f)
+        private var keyboardAnimating = false
+        private var activeKeyboardMorph: WeakReference<Flex>? = null
+
+        fun onKeyboardPrepare() {
+            keyboardAnimating = true
+        }
+
+        fun onKeyboardStart() {
+            keyboardAnimating = true
+            val view = activeKeyboardMorph?.get() ?: return
+            if (view.morphWaitingForKeyboard) {
+                view.morphFallback?.let { view.removeCallbacks(it) }
+                view.morphFallback = null
+                view.morphWaitingForKeyboard = false
+                view.morphDrivenByKeyboard = true
+            }
+        }
+
+        fun onKeyboardProgress(fraction: Float) {
+            val view = activeKeyboardMorph?.get() ?: return
+            if (!view.morphDrivenByKeyboard) {
+                return
+            }
+            val clamped = Math.max(0f, Math.min(1f, fraction))
+            view.morphShare = clamped
+            val wait = Math.max(0f, Math.min(1f, (clamped - FADE_WAIT) / (1f - FADE_WAIT)))
+            view.fadeFields(FADE.getInterpolation(wait))
+            view.requestLayout()
+        }
+
+        fun onKeyboardEnd() {
+            keyboardAnimating = false
+            val view = activeKeyboardMorph?.get()
+            activeKeyboardMorph = null
+            if (view != null && (view.morphDrivenByKeyboard || view.morphWaitingForKeyboard)) {
+                view.finishMorph()
+            }
+        }
 
         private fun spring(wt: Float): Float {
             return (1f + wt) * Math.exp(-wt.toDouble()).toFloat()
