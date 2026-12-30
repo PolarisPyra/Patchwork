@@ -35,32 +35,33 @@ pub(in crate::core::orchestration) struct TurnEnd {
 /// changed files keep showing what the turn did once the changes are committed or edited again.
 pub(in crate::core::orchestration) fn record_turn(turn: &Turn, replies: &[String]) {
     let Some(first) = replies.first() else { return };
-    let Some(chat) = turn.core.store.chat(&turn.chat_id) else {
-        return;
-    };
-    if chat.project_id.is_none() {
-        return;
-    }
-    // The snapshot before the turn belongs to the user message the first reply answers. A steer
-    // carries that turn on, so the snapshot is the one from before the message it steered.
-    let Some(at) = chat.messages.iter().position(|m| &m.id == first) else {
-        return;
-    };
-    let Some(asked) = chat.messages[..at]
-        .iter()
-        .rposition(|m| m.role == Role::User && !m.queued && !m.steer)
+    let Some((asked, replies)) = turn
+        .core
+        .store
+        .with_chat(&turn.chat_id, |chat| {
+            chat.project_id.as_ref()?;
+            // The snapshot before the turn belongs to the user message the first reply answers. A
+            // steer carries that turn on, so the snapshot is the one from before the message it
+            // steered.
+            let at = chat.messages.iter().position(|m| &m.id == first)?;
+            let asked = chat.messages[..at]
+                .iter()
+                .rposition(|m| m.role == Role::User && !m.queued && !m.steer)?;
+            // The replies before a steer are part of the turn too, so they show what all of it
+            // changed.
+            let all_replies: Vec<String> = chat.messages[asked + 1..at]
+                .iter()
+                .filter(|m| m.role == Role::Assistant && !replies.contains(&m.id))
+                .map(|m| m.id.clone())
+                .chain(replies.iter().cloned())
+                .collect();
+            Some((chat.messages[asked].id.clone(), all_replies))
+        })
+        .flatten()
     else {
         return;
     };
-    // The replies before a steer are part of the turn too, so they show what all of it changed.
-    let replies: Vec<String> = chat.messages[asked + 1..at]
-        .iter()
-        .filter(|m| m.role == Role::Assistant && !replies.contains(&m.id))
-        .map(|m| m.id.clone())
-        .chain(replies.iter().cloned())
-        .collect();
-    let asked = &chat.messages[asked].id;
-    if let Some(trees) = checkpoint::record_end(&turn.root, &turn.chat_id, asked, &replies) {
+    if let Some(trees) = checkpoint::record_end(&turn.root, &turn.chat_id, &asked, &replies) {
         for id in &replies {
             turn.publish(ChatEvent::TurnRecorded {
                 message_id: id.clone(),

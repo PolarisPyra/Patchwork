@@ -204,7 +204,17 @@ impl Core {
         let reply = chat
             .resumable_reply()
             .filter(|m| m.status == MessageStatus::Error)?;
-        let known = self.known_usage(chat);
+        self.limit_reset_for(&chat.id, chat.agent, &reply.id, reply.error.as_deref())
+    }
+
+    fn limit_reset_for(
+        &self,
+        chat_id: &str,
+        agent: AgentKind,
+        reply_id: &str,
+        reply_error: Option<&str>,
+    ) -> Option<u64> {
+        let known = self.known_usage_for(chat_id, agent);
         if let Some(reset) = known.as_ref().and_then(used_up_until) {
             return Some(reset);
         }
@@ -213,14 +223,12 @@ impl Core {
             .runner
             .limit_waits
             .locked()
-            .get(&chat.id)
-            .filter(|wait| wait.message_id == reply.id)
+            .get(chat_id)
+            .filter(|wait| wait.message_id == reply_id)
             .map(|wait| wait.at.saturating_sub(MARGIN_MS))
             .filter(|reset| *reset > now_ms());
         waited.or_else(|| {
-            reply
-                .error
-                .as_deref()
+            reply_error
                 .filter(|error| limit_error(error))
                 .and_then(|error| reset_in_text(error, Local::now()))
         })
@@ -248,11 +256,21 @@ impl Core {
         message_id: &str,
         agent: AgentKind,
     ) {
-        let Some(chat) = self.store.chat(chat_id) else {
+        let Some((chat_agent, reply_error)) = self
+            .store
+            .with_chat(chat_id, |chat| {
+                let reply = chat
+                    .resumable_reply()
+                    .filter(|m| m.id == message_id && m.status == MessageStatus::Error)?;
+                Some((chat.agent, reply.error.clone()))
+            })
+            .flatten()
+        else {
             return;
         };
-        let failed = chat.resumable_reply().is_some_and(|m| m.id == message_id);
-        let Some(reset) = self.limit_reset(&chat).filter(|_| failed) else {
+        let Some(reset) =
+            self.limit_reset_for(chat_id, chat_agent, message_id, reply_error.as_deref())
+        else {
             return;
         };
         let noted = self
@@ -510,12 +528,17 @@ impl Core {
             if let Err(e) = self.store.clear_state(&key(&chat_id)) {
                 log::warn!(error:% = e; "could not drop a finished limit wait: {{error}}");
             }
+            // A cancelled wait was kept only for its time, which has now passed.
+            if !wait.on {
+                continue;
+            }
             let still_waiting = self
                 .store
-                .chat(&chat_id)
-                .is_some_and(|t| t.resumable_reply().is_some_and(|m| m.id == wait.message_id));
-            // A cancelled wait was kept only for its time, which has now passed.
-            if !still_waiting || !wait.on {
+                .with_chat(&chat_id, |t| {
+                    t.resumable_reply().is_some_and(|m| m.id == wait.message_id)
+                })
+                .unwrap_or(false);
+            if !still_waiting {
                 continue;
             }
             if let Err(e) = self.resume_turn(&chat_id) {

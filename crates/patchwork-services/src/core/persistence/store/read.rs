@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use super::super::chats::read_output;
-use crate::core::chats::{Chat, TokenUsage};
+use crate::core::chats::{Chat, Role, TokenUsage};
 use super::{Held, Store};
 
 /// Replies with their token counts, by chat id, as `(message id, when, usage)`.
@@ -176,6 +176,43 @@ impl Store {
             }
         }
         Ok(hits)
+    }
+
+    /// The id of the newest assistant message in chat `id`: read in memory for whole chats, or
+    /// via a 1-row index lookup for light chats without hydrating messages or tool outputs.
+    pub(crate) fn last_assistant_message_id(&self, id: &str) -> Option<String> {
+        {
+            let inner = self.lock();
+            let held = &inner.chats[inner.index(id)?];
+            if held.whole {
+                return held
+                    .messages
+                    .iter()
+                    .rfind(|m| m.role == Role::Assistant)
+                    .map(|m| m.id.clone());
+            }
+        }
+        let saved = self.database.reader().and_then(|conn| {
+            use rusqlite::OptionalExtension as _;
+
+            conn.prepare_cached(
+                "SELECT id FROM messages WHERE chat_id = ?1 AND role = 'assistant'
+                 ORDER BY position DESC LIMIT 1",
+            )?
+            .query_row([id], |row| row.get::<_, String>(0))
+            .optional()
+        });
+        match saved {
+            Ok(found) => found,
+            Err(_) => self
+                .with_chat(id, |t| {
+                    t.messages
+                        .iter()
+                        .rfind(|m| m.role == Role::Assistant)
+                        .map(|m| m.id.clone())
+                })
+                .flatten(),
+        }
     }
 
     /// A copy of the chat `id`, whole.

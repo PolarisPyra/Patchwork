@@ -99,7 +99,16 @@ pub(in crate::core::orchestration) fn open_child(
     tool: &ToolCall,
 ) -> Option<SubagentChat> {
     let sub = tool.subagent.as_ref()?;
-    let parent = turn.core.store.chat(&turn.chat_id)?;
+    let (project_id, parent_model, background, agent, access_mode) =
+        turn.core.store.with_chat_as_held(&turn.chat_id, |p| {
+            (
+                p.project_id.clone(),
+                p.model.clone(),
+                p.background.clone(),
+                p.agent,
+                p.access_mode,
+            )
+        })?;
     let created_at = now_ms();
     let asked = Message {
         finished_at: Some(created_at),
@@ -119,16 +128,16 @@ pub(in crate::core::orchestration) fn open_child(
         .cloned()
         .unwrap_or_else(|| "Subagent".into());
     let chat = Chat {
-        project_id: parent.project_id,
-        model: sub.model.clone().or(parent.model),
-        background: parent.background,
+        project_id,
+        model: sub.model.clone().or(parent_model),
+        background,
         created_at,
         messages: vec![Arc::new(asked), Arc::new(reply)],
         parent: Some(ChatParent {
             chat_id: turn.chat_id.clone(),
             tool_id: tool.id.clone(),
         }),
-        ..Chat::new(title, parent.agent, parent.access_mode)
+        ..Chat::new(title, agent, access_mode)
     };
     if let Err(e) = turn.core.store.insert_chats(vec![chat.clone()]) {
         log::warn!(error:% = e; "failed to save a subagent's chat: {{error}}");
