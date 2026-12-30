@@ -349,7 +349,7 @@ impl SettingsDialog {
         // A theme written since the last look shows up.
         self.themes.loaded = false;
         // Costs add up again, counting replies since the last look.
-        self.costs.asked = false;
+        self.costs.invalidate();
         self.shortcuts.recording = None;
         self.shortcuts.recording_sigil = None;
         self.scroll.set_offset(gpui::point(px(0.), px(0.)));

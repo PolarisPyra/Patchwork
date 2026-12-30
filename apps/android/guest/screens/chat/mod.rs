@@ -145,6 +145,9 @@ pub(crate) struct State {
     /// The files picked for the next message.
     pub(crate) files: Vec<Picked>,
     pub(crate) next_file: u64,
+    /// Monotonic token and target chat for each launched file picker.
+    pub(crate) next_pick_token: u64,
+    pub(crate) pending_picks: HashMap<u64, Option<String>>,
     /// The chats mentioned with their sigil, by name and id.
     pub(crate) picked_chats: Vec<(String, String)>,
     /// Whether a send waits for the briefs of the chats it brings in.
@@ -266,7 +269,11 @@ enum Arrival {
     /// Dictated words, final.
     Words { session: u64, words: String },
     /// A picked file; `None` when the phone could not read it whole.
-    File(String, Option<Vec<u8>>),
+    File {
+        token: u64,
+        name: String,
+        data: Option<Vec<u8>>,
+    },
     Ended {
         session: u64,
         notice: Option<&'static str>,
@@ -459,9 +466,11 @@ fn apply_dictation_final(
 }
 
 /// Takes a file the person picked. `data` is `None` when the phone could not read it whole.
-pub(crate) fn picked(name: String, data: Option<Vec<u8>>, cx: &mut App) {
+pub(crate) fn picked(token: u64, name: String, data: Option<Vec<u8>>, cx: &mut App) {
     cx.default_global::<Device>();
-    cx.update_global::<Device, _>(|device, _| device.arrived.push(Arrival::File(name, data)));
+    cx.update_global::<Device, _>(|device, _| {
+        device.arrived.push(Arrival::File { token, name, data });
+    });
 }
 
 /// Brings what the phone reported into the composer.
@@ -535,7 +544,9 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
                     );
                 }
             }
-            Arrival::File(name, data) => composer::attach(&mut shell.screens.chat, name, data),
+            Arrival::File { token, name, data } => {
+                composer::attach(&mut shell.screens.chat, token, name, data);
+            }
             Arrival::Ended {
                 session,
                 notice,

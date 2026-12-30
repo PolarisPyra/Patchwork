@@ -19,6 +19,7 @@ impl Session {
         let Some(transport) = session.connection.transport.clone() else {
             return;
         };
+        let generation = session.connection.connection_id;
         if let Some(id) = agent.as_deref() {
             if session.usage.pending.contains(id) {
                 return;
@@ -49,7 +50,8 @@ impl Session {
         cx.spawn(async move |cx| {
             let answer = task.await;
             let clear_up_to_date = cx.update(|cx| {
-                if !Self::get(cx).connection.is_through(&source) {
+                let conn = &Self::get(cx).connection;
+                if conn.connection_id != generation || !conn.is_through(&source) {
                     return None;
                 }
                 let mut flash = None;
@@ -78,7 +80,8 @@ impl Session {
             if let Some(id) = clear_up_to_date {
                 cx.background_executor().timer(UP_TO_DATE_FOR).await;
                 cx.update(|cx| {
-                    if Self::get(cx).connection.is_through(&source) {
+                    let conn = &Self::get(cx).connection;
+                    if conn.connection_id == generation && conn.is_through(&source) {
                         cx.update_global::<Self, _>(|session, _| {
                             if session.usage.up_to_date.as_deref() == Some(id.as_str()) {
                                 session.usage.up_to_date = None;

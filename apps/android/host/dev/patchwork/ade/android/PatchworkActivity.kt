@@ -177,7 +177,7 @@ class PatchworkActivity : Activity() {
             "voice_chime" -> VoiceChime.play(arg)
             "mic_release" -> releaseMic()
             "keep_screen_on" -> setKeepScreenOn("1" == arg)
-            "pick_files" -> pickFiles()
+            "pick_files" -> pickFiles(arg?.toLongOrNull() ?: 0L)
             "install_update" -> installUpdate(arg)
             "keyboard_hide" -> {
                 val focus = currentFocus
@@ -574,9 +574,13 @@ class PatchworkActivity : Activity() {
         }
     }
 
+    /** Token of the chat that launched the currently open file picker. */
+    private var pendingPickToken: Long = 0L
+
     /** Opens the system's file picker for any number of files of any kind. */
-    fun pickFiles() {
+    fun pickFiles(token: Long) {
         runOnUiThread {
+            pendingPickToken = token
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             intent.addCategory(Intent.CATEGORY_OPENABLE)
             intent.setType("*/*")
@@ -590,6 +594,7 @@ class PatchworkActivity : Activity() {
         if (request != PICK_FILES || result != RESULT_OK || data == null) {
             return
         }
+        val pickToken = pendingPickToken
         val picked = ArrayList<Uri>()
         val clip = data.clipData
         val single = data.data
@@ -608,7 +613,7 @@ class PatchworkActivity : Activity() {
                         val name = nameOf(resolver, uri)
                         val bytes = read(resolver, uri)
                         try {
-                            nativeFile(name, bytes)
+                            nativeFile(pickToken, name, bytes)
                         } catch (notYet: UnsatisfiedLinkError) {
                             return@reader
                         }
@@ -1448,7 +1453,7 @@ class PatchworkActivity : Activity() {
         @JvmStatic external fun nativeSpeech(session: Long, kind: Int, text: String?, value: Float)
 
         /** A picked file, its bytes null when it could not be read whole. */
-        @JvmStatic external fun nativeFile(name: String?, data: ByteArray?)
+        @JvmStatic external fun nativeFile(token: Long, name: String?, data: ByteArray?)
 
         /** An update moved on: 0 downloading, 1 installing, 2 cancelled, 3 failed. */
         @JvmStatic external fun nativeInstall(kind: Int, text: String?, value: Float)

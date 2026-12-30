@@ -215,7 +215,10 @@ impl Runner {
         let skills = if dispatcher {
             Vec::new()
         } else {
-            crate::core::extensions::skills::enabled(&settings)
+            crate::core::extensions::skills::enabled_in_project(
+                &settings,
+                Some(std::path::Path::new(&root)),
+            )
         };
         if own_goal == Some(false) {
             crate::core::orchestration::goal::forget_own(&core.store, &chat_id);
