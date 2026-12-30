@@ -179,16 +179,9 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
     let peer_caps = request.capabilities();
     let local_ip = stream.local_addr().ok().map(|addr| addr.ip());
     let caller = live.backend.upgrade().map_or(Err(GOING_AWAY), |backend| {
-        let resolved_network = live.resolve_request_network(&backend, local_ip, &request);
-        rpc::caller(
-            live,
-            backend.store(),
-            request.token(),
-            peer_caps,
-            resolved_network
-                .as_ref()
-                .map(|(n, u)| (n.as_str(), u.as_str())),
-        )
+        rpc::caller(live, backend.store(), request.token(), peer_caps, || {
+            live.resolve_request_network(&backend, local_ip, &request)
+        })
         .map_err(|_logged| SERVER_ERROR)
     });
     let config = WebSocketConfig::default()

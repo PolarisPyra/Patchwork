@@ -98,7 +98,7 @@ pub(crate) fn caller(
     store: &Store,
     token: Option<&str>,
     peer: Option<Capabilities>,
-    network: Option<(&str, &str)>,
+    resolve_network: impl FnOnce() -> Option<(String, String)>,
 ) -> Result<Option<Caller>, Error> {
     let Some(token) = token else {
         return Ok(None);
@@ -129,13 +129,16 @@ pub(crate) fn caller(
     {
         log::warn!(error:% = e; "could not store device capabilities: {{error}}");
     }
-    if let Some((net_name, net_url)) = network {
+    if let Some((net_name, net_url)) = resolve_network() {
         let should_update = paired.device.network_url.is_none()
-            || (paired.device.network_url.as_deref() == Some(net_url)
-                && paired.device.network.as_deref() != Some(net_name));
+            || (paired.device.network_url.as_deref() == Some(net_url.as_str())
+                && paired.device.network.as_deref() != Some(net_name.as_str()));
         if should_update
-            && let Err(e) =
-                store.set_device_network(&paired.device.id, Some(net_name), Some(net_url))
+            && let Err(e) = store.set_device_network(
+                &paired.device.id,
+                Some(net_name.as_str()),
+                Some(net_url.as_str()),
+            )
         {
             log::warn!(error:% = e; "could not store device network: {{error}}");
         }
