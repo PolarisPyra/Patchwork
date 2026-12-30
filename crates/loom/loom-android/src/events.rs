@@ -30,6 +30,8 @@ pub enum HostEvent {
     },
     /// A new activity took the screen; everything has to be sent again.
     Attach,
+    /// Android asked the app to release cached memory.
+    LowMemory,
     /// Speech recognition moved on.
     Speech(Speech),
     /// The person picked a file. `data` is None when it could not be read whole.

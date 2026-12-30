@@ -218,6 +218,45 @@ impl State {
         self.away = false;
         self.scroll_end += 1;
     }
+
+    /// Resets transient activity-bound state when a new Android Activity attaches.
+    pub(crate) fn reset_for_attach(&mut self, cx: &mut App) {
+        self.talk = None;
+        self.live = talk::Live::default();
+        self.dictating = false;
+        self.voice_base = None;
+        self.focused = false;
+        if cx.has_global::<Device>() {
+            cx.update_global::<Device, _>(|device, _| {
+                device.listening = false;
+                device.hearing = None;
+            });
+        }
+    }
+
+    /// Releases cached attachment images under memory pressure, keeping any open fullscreen image.
+    pub(crate) fn trim_memory(&mut self) {
+        let open_key = match &self.sheet {
+            Some(Sheet::Image { key, .. }) => Some(key.clone()),
+            _ => None,
+        };
+        let mut evicted = Vec::new();
+        self.attachment_images.retain(|_, status| match status {
+            AttachmentImage::Ready { key, .. } => {
+                let keep = open_key.as_deref() == Some(key.as_str());
+                if !keep {
+                    evicted.push(key.clone());
+                }
+                keep
+            }
+            AttachmentImage::Loading | AttachmentImage::Failed => false,
+        });
+        for key in evicted {
+            loom_android::image(&key, &[]);
+        }
+        let images = &self.attachment_images;
+        self.attachment_order.retain(|k| images.contains_key(k));
+    }
 }
 
 /// Something the phone reported for the composer.

@@ -80,6 +80,7 @@ object Loom {
     const val POPUP = 14
     const val PRESS = 15
     const val RELEASE = 16
+    const val LOW_MEMORY = 17
     private const val ARRIVE_MS = 150L
     private const val MOST_ARRIVED = 3
     private const val MORPH_MS = 330L
@@ -160,6 +161,46 @@ object Loom {
             )
         )
         return frame
+    }
+
+    /** Drops the activity and its views when `owner` is destroyed so it can be collected. */
+    @JvmStatic
+    fun detach(owner: PatchworkActivity) {
+        if (activity !== owner) {
+            return
+        }
+        activity = null
+        root = null
+        frame = null
+        activeDots = null
+        VIEWS.clear()
+    }
+
+    /** Drops cached icon and image bitmaps under memory pressure, keeping any fullscreen image. */
+    @JvmStatic
+    fun trimMemory() {
+        ICONS.clear()
+        val keep = HashSet<String>()
+        for (view in VIEWS.values) {
+            val n = node(view)
+            val src = n?.src
+            if (
+                n != null &&
+                n.kind == K_IMAGE &&
+                n.fit != "cover" &&
+                src != null &&
+                src.startsWith("data:")
+            ) {
+                keep.add(src.substring(5))
+            }
+        }
+        val it = IMAGES.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            if (!keep.contains(entry.key)) {
+                it.remove()
+            }
+        }
     }
 
     @JvmStatic

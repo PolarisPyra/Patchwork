@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -1108,9 +1109,25 @@ class PatchworkActivity : Activity() {
         }
     }
 
+    @Suppress("DEPRECATION") // TRIM_MEMORY_RUNNING_LOW is still delivered on API 30-33.
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            Loom.trimMemory()
+            Loom.send(0, Loom.LOW_MEMORY, null, 0f, 0f)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        Loom.trimMemory()
+        Loom.send(0, Loom.LOW_MEMORY, null, 0f, 0f)
+    }
+
     override fun onDestroy() {
         pendingListen?.let { mainHandler.removeCallbacks(it) }
         pendingListen = null
+        waitingScanner = null
         setKeepScreenOn(false)
         dismissPopup()
         activeToast?.cancel()
@@ -1125,6 +1142,7 @@ class PatchworkActivity : Activity() {
         voiceReady = false
         pieceWords.clear()
         releaseMic()
+        Loom.detach(this)
         super.onDestroy()
     }
 
