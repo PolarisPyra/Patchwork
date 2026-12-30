@@ -21,12 +21,16 @@ const LOG_MAX: u64 = 32 << 20;
 /// The shortest time between two looks at the log.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
-/// The database: one connection for every write, and connections of their own for reads that
-/// should not wait on a write.
+/// The most idle read-only connections kept ready to reuse.
+const MAX_READERS: usize = 4;
+
+/// The database: one connection for every write, and read-only connections of their own for reads
+/// that should not wait on a write.
 #[derive(Debug)]
 pub(super) struct Database {
     path: PathBuf,
     conn: Arc<Mutex<Connection>>,
+    readers: Mutex<Vec<Connection>>,
     written: SyncSender<()>,
 }
 
@@ -36,6 +40,13 @@ pub(super) struct Database {
 pub(in super::super) struct Writer<'a> {
     conn: MutexGuard<'a, Connection>,
     written: &'a SyncSender<()>,
+}
+
+/// A read-only connection checked out from the database, returned to the pool when dropped.
+#[derive(Debug)]
+pub(in super::super) struct Reader<'a> {
+    conn: Option<Connection>,
+    pool: &'a Mutex<Vec<Connection>>,
 }
 
 impl Database {
@@ -59,6 +70,7 @@ impl Database {
         Ok(Self {
             path,
             conn,
+            readers: Mutex::new(Vec::new()),
             written,
         })
     }
@@ -75,8 +87,41 @@ impl Database {
     }
 
     /// A connection that only reads, and sees every write committed before its first query.
-    pub(super) fn reader(&self) -> rusqlite::Result<Connection> {
-        Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    pub(super) fn reader(&self) -> rusqlite::Result<Reader<'_>> {
+        let conn = if let Some(conn) = self.readers.locked().pop() {
+            conn
+        } else {
+            let conn = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            conn.execute_batch("PRAGMA cache_size = -256;")?;
+            conn
+        };
+        Ok(Reader {
+            conn: Some(conn),
+            pool: &self.readers,
+        })
+    }
+}
+
+impl Deref for Reader<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.conn
+            .as_ref()
+            .expect("reader connection held until drop")
+    }
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take()
+            && conn.is_autocommit()
+        {
+            let mut pool = self.pool.locked();
+            if pool.len() < MAX_READERS {
+                pool.push(conn);
+            }
+        }
     }
 }
 

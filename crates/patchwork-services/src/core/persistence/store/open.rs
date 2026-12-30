@@ -11,7 +11,7 @@ use crate::core::settings::Settings;
 use crate::core::vault::VaultTimeout;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
-use super::db::{Database, Writer};
+use super::db::{Database, Reader, Writer};
 use super::{DraftCache, Held, Inner, Store, enc, err, stop_streaming};
 use crate::core::system::Locked;
 
@@ -125,8 +125,8 @@ impl Store {
         self.database.writer()
     }
 
-    /// A connection that only reads, and sees every write committed before its first query.
-    pub(in super::super) fn reader(&self) -> rusqlite::Result<Connection> {
+    /// A pooled connection that only reads, without waiting on the writer.
+    pub(in super::super) fn reader(&self) -> rusqlite::Result<Reader<'_>> {
         self.database.reader()
     }
 
