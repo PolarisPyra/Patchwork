@@ -144,6 +144,11 @@ impl Canvas {
                 // The picture's own cache frees it once another file or nothing is shown.
                 let image_cache =
                     gpui::retain_all(gpui::SharedString::from(format!("canvas-image-{path}")));
+                let source: gpui::ImageSource = if patchwork_ui::media::is_gif(&media.absolute) {
+                    patchwork_ui::media::gif::animated_gif(&media.absolute, 1280., 720.)
+                } else {
+                    PathBuf::from(&media.absolute).into()
+                };
                 return gpui::image_cache(image_cache)
                     .size_full()
                     .child(
@@ -154,7 +159,7 @@ impl Canvas {
                             .justify_center()
                             .p_4()
                             .child(
-                                img(PathBuf::from(&media.absolute))
+                                img(source)
                                     .id("canvas-image")
                                     .role(Role::Image)
                                     .aria_label(base_name(&path).to_string())
@@ -172,21 +177,17 @@ impl Canvas {
                         .child(Spinner::new().with_size(gpui::px(18.)).color(t.text_muted))
                         .into_any_element();
                 };
-                let file = PathBuf::from(&media.absolute);
-                return centered(div())
-                    .flex_col()
-                    .gap_3()
-                    .text_color(t.text_muted)
-                    .child(icon(IconName::Play, 32.))
-                    .child(base_name(&path).to_string())
-                    .child(
-                        patchwork_ui::button("play-video")
-                            .small()
-                            .accessibility_label("Play")
-                            .child(icon(IconName::Play, 14.))
-                            .child("Play")
-                            .on_click(move |_, _, cx| patchwork_ui::open_with_system(&file, cx)),
-                    )
+                return div()
+                    .size_full()
+                    .p_4()
+                    .child(patchwork_ui::media::video_view::inline_video(
+                        format!("canvas-video-{path}"),
+                        &media.absolute,
+                        base_name(&path).to_string(),
+                        patchwork_ui::media::video_view::VideoPresentation::Canvas,
+                        window,
+                        cx,
+                    ))
                     .into_any_element();
             }
             CanvasTab::Pdf => return self.pdf_view(&path, &t, cx),

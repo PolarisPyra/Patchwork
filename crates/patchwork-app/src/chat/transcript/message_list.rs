@@ -535,12 +535,12 @@ pub fn transcript(
         cx,
     );
     let images = w.transcript.images.clone();
-    let render = cx.processor(move |w, i: usize, _, cx| {
+    let render = cx.processor(move |w, i: usize, window, cx| {
         let row = match pane {
-            None => transcript_row(w, pane, i, &before, busy, &theme, cx),
+            None => transcript_row(w, pane, i, &before, busy, &theme, window, cx),
             Some(pane) => w
                 .in_pane(pane, |w| {
-                    transcript_row(w, Some(pane), i, &before, busy, &theme, cx)
+                    transcript_row(w, Some(pane), i, &before, busy, &theme, window, cx)
                 })
                 .unwrap_or_else(|| gpui::Empty.into_any_element()),
         };
@@ -767,6 +767,10 @@ const TOP_GAP: f32 = 64.;
 pub(crate) const REPLY_MAX_W: f32 = 820.;
 
 /// Row `i` of the open chat's transcript, drawn once the list scrolls it into reach.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "row renderer forwards pane, compaction state, theme, window, and context"
+)]
 fn transcript_row(
     w: &Workspace,
     pane: Option<PaneId>,
@@ -774,6 +778,7 @@ fn transcript_row(
     before: &[Option<u64>],
     busy: bool,
     t: &Theme,
+    window: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let Some(chat) = &w.chat else {
@@ -874,7 +879,7 @@ fn transcript_row(
             Instant::now(),
         );
     let body = if m.role == MessageRole::User {
-        let el = user_message::user_message(w, m, t, cx).into_any_element();
+        let el = user_message::user_message(w, m, t, window, cx).into_any_element();
         if entered {
             div()
                 .relative()

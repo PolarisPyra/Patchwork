@@ -14,6 +14,8 @@ categories.workspace = true
 default = ["gpui/default"]
 
 [dependencies]
+async-channel.workspace = true
+gif.workspace = true
 quilt.workspace = true
 quilt-seam.workspace = true
 patchwork-domain.workspace = true
@@ -36,6 +38,9 @@ syntect.workspace = true
 # Syntax definitions for syntect beyond its own set, such as TypeScript and TOML.
 two-face = { workspace = true, features = ["syntect-onig"] }
 unicode-segmentation = { workspace = true, default-features = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rodio = { workspace = true, features = ["playback"] }
 
 [build-dependencies]
 miniz_oxide = { workspace = true, features = ["with-alloc"] }

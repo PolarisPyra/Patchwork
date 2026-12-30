@@ -341,10 +341,23 @@ fn chapter(card: &ToolCard, t: &Theme) -> Div {
         })
 }
 
-/// The card's picture, opened in the canvas on click.
+/// The card's picture: GIFs animate inline without controls or a lightbox; static images open in
+/// the canvas on click.
 fn picture(key: &str, path: String, t: &Theme, cx: &mut Context<Workspace>) -> gpui::Stateful<Div> {
+    let is_gif = patchwork_ui::media::is_gif(&path);
     let open = path.clone();
-    div()
+    let source = if is_gif {
+        patchwork_ui::media::gif::animated_gif(&path, 720., 256.)
+    } else {
+        patchwork_ui::thumbnails::thumbnail(
+            path,
+            patchwork_ui::thumbnails::Fit::Box {
+                width: 720.,
+                height: 256.,
+            },
+        )
+    };
+    let box_div = div()
         .id(SharedString::from(format!("{key}-image")))
         // A fixed box with the image pinned to all four edges: with only one
         // side set, layout works the other out from the image's own shape and
@@ -355,23 +368,23 @@ fn picture(key: &str, path: String, t: &Theme, cx: &mut Context<Workspace>) -> g
         .h_64()
         .rounded(px(radius_sm()))
         .bg(t.bg_hover)
-        .cursor_pointer()
         .child(
             // `h_64` tall and as wide as the transcript, which seldom passes 720px.
-            img(patchwork_ui::thumbnails::thumbnail(
-                path,
-                patchwork_ui::thumbnails::Fit::Box {
-                    width: 720.,
-                    height: 256.,
-                },
-            ))
-            .absolute()
-            .inset_0()
-            .size_full()
-            .rounded(px(radius_sm()))
-            .object_fit(ObjectFit::Contain),
-        )
-        .on_click(cx.listener(move |w, _, window, cx| w.open_linked_file(&open, window, cx)))
+            img(source)
+                .id(SharedString::from(format!("{key}-image-media")))
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(px(radius_sm()))
+                .object_fit(ObjectFit::Contain),
+        );
+    if is_gif {
+        box_div
+    } else {
+        box_div
+            .cursor_pointer()
+            .on_click(cx.listener(move |w, _, window, cx| w.open_linked_file(&open, window, cx)))
+    }
 }
 
 /// The card's rows; one with a file or an address opens it on click.
