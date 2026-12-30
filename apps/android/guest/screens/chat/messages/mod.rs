@@ -56,7 +56,11 @@ pub(super) fn visible_range(state: &State, len: usize) -> Range<usize> {
 pub(super) fn list(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let state = &shell.screens.chat;
-    let messages = &Session::get(cx).messages.list;
+    let store = &Session::get(cx).messages;
+    let messages = &store.list;
+    let has_more_remote = store.has_more;
+    let loading_older = store.loading_older;
+    let messages_len = messages.len();
     let from = state.from.filter(|&ix| ix < messages.len());
     let now = now_ms();
     let mut rows = col()
@@ -90,6 +94,39 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
     );
     let more = from.is_none() && range.start > 0;
     let newer = range.end < messages.len();
+    if from.is_none() && !more && has_more_remote {
+        if loading_older {
+            rows = rows.with_child(
+                text("Loading earlier messages...")
+                    .with_key("older-loading")
+                    .size(fs_sm())
+                    .fg(t.text_muted)
+                    .prop("text_align", "center")
+                    .fill_w()
+                    .pad_v(8.0)
+                    .min_h(TOUCH),
+            );
+        } else if let Some(chat_id) = state.chat.clone() {
+            rows = rows.with_child(
+                text("Load earlier messages")
+                    .with_key("older-load")
+                    .size(fs_sm())
+                    .fg(t.accent_text)
+                    .prop("text_align", "center")
+                    .fill_w()
+                    .pad_v(8.0)
+                    .min_h(TOUCH)
+                    .press(t.bg_hover)
+                    .label("Load earlier messages")
+                    .tap(move |shell, cx| {
+                        let max_older = messages_len / PAGE + 1;
+                        shell.screens.chat.older = (shell.screens.chat.older + 1).min(max_older);
+                        Session::load_older_messages(chat_id.clone(), cx);
+                        shell.refresh();
+                    }),
+            );
+        }
+    }
     for ix in range {
         if let Some(row) = message_row(shell, messages, ix, now, cx) {
             rows = rows.with_child(row);
@@ -145,15 +182,21 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
         .on_scroll(move |shell, from_top, from_bottom, cx| {
             let away = newer || from_bottom > AWAY;
             let state = &mut shell.screens.chat;
-            let load = if more && from_top <= NEAR_TOP {
+            let mut load = false;
+            if more && from_top <= NEAR_TOP {
                 state.older += 1;
-                true
+                load = true;
+            } else if from.is_none() && has_more_remote && !loading_older && from_top <= NEAR_TOP {
+                if let Some(chat_id) = state.chat.clone() {
+                    let max_older = messages_len / PAGE + 1;
+                    state.older = (state.older + 1).min(max_older);
+                    Session::load_older_messages(chat_id, cx);
+                    load = true;
+                }
             } else if newer && from_bottom <= NEAR_TOP {
                 state.older = state.older.saturating_sub(1);
-                true
-            } else {
-                false
-            };
+                load = true;
+            }
             if state.away != away || load {
                 state.away = away;
                 if load {

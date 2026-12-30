@@ -148,6 +148,8 @@ pub(crate) struct Order {
     pub(crate) messages_at: HashMap<String, u64>,
     /// The chats whose messages are loading.
     pub(crate) messages_loading: HashSet<String>,
+    /// The chats whose older history page is currently loading.
+    pub(crate) older_loading: HashSet<String>,
 }
 
 impl Order {
@@ -518,6 +520,9 @@ impl Session {
                 updates,
             } => {
                 if projects {
+                    if let Some(open) = Self::get(cx).chats.open.clone() {
+                        Self::load_messages(open, cx);
+                    }
                     Self::load_projects(cx);
                 }
                 if chats {
@@ -544,12 +549,12 @@ impl Session {
 
     /// Loads the projects, chats, and open chat's messages once compatibility has been verified.
     fn reload_lists(cx: &mut App) {
-        Self::load_projects(cx);
-        Self::reload_chats(cx);
-        Self::reload_approvals(cx);
         if let Some(open) = Self::get(cx).chats.open.clone() {
             Self::load_messages(open, cx);
         }
+        Self::load_projects(cx);
+        Self::reload_chats(cx);
+        Self::reload_approvals(cx);
         Self::load_agents(cx);
         Self::load_desktop_update(cx);
     }
@@ -836,6 +841,8 @@ impl Session {
     pub(crate) fn clear_in_flight_loads(&mut self) {
         self.agents.clear_loading();
         self.usage.clear_loading();
+        self.order.older_loading.clear();
+        self.messages.loading_older = false;
     }
 
     /// Starts the session over, unpaired, keeping what this device says about itself.

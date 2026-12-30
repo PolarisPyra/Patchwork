@@ -20,6 +20,6 @@ pub use connection::{ConnectionState, Pairing};
 pub(crate) use connection::{AppActivity, NetworkState};
 pub use devices::DevicesStore;
 pub use handoffs::{HandoffState, HandoffsStore};
-pub use messages::MessagesStore;
+pub use messages::{HistoryMeta, MessagesStore};
 pub use projects::RemoteProjectsStore;
 pub use usage::UsageStore;

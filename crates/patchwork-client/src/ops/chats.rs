@@ -48,6 +48,7 @@ impl Session {
             if !already_open {
                 session.messages.switch(was.as_deref(), Some(&chat_id));
             }
+            session.messages.loading_older = session.order.older_loading.contains(&chat_id);
             let was_unread = session
                 .chats
                 .list

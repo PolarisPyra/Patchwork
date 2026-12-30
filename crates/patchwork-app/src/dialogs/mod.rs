@@ -33,7 +33,7 @@ use crate::settings::SettingsDialog;
 /// The workspace opens and closes them, since what each does when it closes reaches into the
 /// rest of the window; this view keeps them and draws them over everything.
 pub(crate) struct Dialogs {
-    pub(crate) preview: Option<patchwork_ui::chat::ImagePreview>,
+    pub(crate) preview: Option<patchwork_ui::chat::MediaPreview>,
     /// Search, while its dialog is open. The kit's dialog layer draws it.
     pub(crate) palette: Option<Entity<Palette>>,
     pub(crate) attention_inbox: Option<Entity<AttentionInboxDialog>>,
