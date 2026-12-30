@@ -57,6 +57,16 @@ pub fn apply_hunk(
     )
 }
 
+/// Which changes in an already-computed repo-root-relative `diff` are staged, in its order.
+///
+/// # Errors
+///
+/// Returns an error when the repository's top-level folder cannot be found or git cannot check
+/// the file's status.
+pub fn staged_hunks_in_diff(root: &str, rel: &str, diff: &str) -> Result<Vec<bool>, Error> {
+    crate::git::staged_hunks_in_diff(root, rel, diff)
+}
+
 /// Which changes of the file's diff are staged, in its order.
 ///
 /// # Errors

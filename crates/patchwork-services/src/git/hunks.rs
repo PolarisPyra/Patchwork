@@ -203,6 +203,24 @@ pub fn apply_hunk(
     }
 }
 
+/// Which changes in an already-computed `diff` are staged, in its order. `diff` must use
+/// repository-root-relative paths (such as `git diff --no-color --no-ext-diff HEAD -- <rel>`).
+///
+/// # Errors
+///
+/// Returns an error when the repository's top-level folder cannot be found or git cannot check
+/// the file's status.
+pub fn staged_hunks_in_diff(root: &str, rel: &str, diff: &str) -> Result<Vec<bool>, Error> {
+    if is_untracked(root, rel)? || git(root, &["diff", "--cached", "--quiet", "--", rel]).is_ok() {
+        return Ok(Vec::new());
+    }
+    let top = toplevel(root)?;
+    Ok(patches(diff)
+        .iter()
+        .map(|(_, patch)| apply(&top, &["--cached", "--reverse", "--check"], patch).is_ok())
+        .collect())
+}
+
 /// Which changes of the file's diff are staged, in its order. Empty when the file has nothing
 /// staged, which also leaves out a reply's changes that were committed since.
 ///
