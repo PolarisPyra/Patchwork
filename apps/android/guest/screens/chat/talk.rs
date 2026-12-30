@@ -149,6 +149,7 @@ pub(super) fn start(shell: &mut Shell, cx: &mut Cx<'_>) {
     call("keyboard_hide", "");
     call("keep_screen_on", "1");
     call("voice_chime", "start");
+    call("speak_warm", "");
     shell.screens.chat.live = Live {
         hold: MobilePrefs::get(cx).hold_to_record,
         ..Live::default()

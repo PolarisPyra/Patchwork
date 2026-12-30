@@ -1334,6 +1334,7 @@ impl Worker {
         playback: Option<&str>,
     ) -> Result<()> {
         if let Some(reply) = playback {
+            self.tx.send(Event::Status(Phase::Synthesizing))?;
             let voice = Speaker::load(self)?;
             let text = prose(reply);
             ensure!(!text.trim().is_empty(), "This reply has no spoken text");
@@ -1342,8 +1343,16 @@ impl Worker {
                 .map(|_| ());
         }
         let mut mic = self.open_live_mic()?;
-        let voice = Speaker::load(self)?;
-        let recognizer = super::models::recognizer(self.settings.pause_ms, &self.tx)?;
+        self.tx.send(Event::Status(Phase::Starting))?;
+        let pause_ms = self.settings.pause_ms;
+        let (voice, recognizer) = thread::scope(|scope| -> Result<_> {
+            let asr = scope.spawn(move || super::models::recognizer(pause_ms));
+            let voice = Speaker::load(self)?;
+            let recognizer = asr
+                .join()
+                .map_err(|_panic| anyhow::anyhow!("Speech recognition failed to load"))??;
+            Ok((voice, recognizer))
+        })?;
         if self.stop.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -1378,8 +1387,16 @@ impl Worker {
     /// avoiding English Kroko false-empty resets and 60-second buffer truncation.
     fn transcribe(&self, language: Option<&str>) -> Result<()> {
         if let Some(language) = language.filter(|language| *language != "en") {
-            let whisper = super::models::whisper(language, &self.tx)?;
-            let vad = super::models::silero_vad(self.settings.pause_ms, &self.tx)?;
+            self.tx.send(Event::Status(Phase::Starting))?;
+            let pause_ms = self.settings.pause_ms;
+            let (whisper, vad) = thread::scope(|scope| -> Result<_> {
+                let vad = scope.spawn(move || super::models::silero_vad(pause_ms));
+                let whisper = super::models::whisper(language)?;
+                let vad = vad.join().map_err(|_panic| {
+                    anyhow::anyhow!("Voice activity detection failed to load")
+                })??;
+                Ok((whisper, vad))
+            })?;
             let mut mic = self.open_live_mic()?;
             loop {
                 match self.listen_offline(&vad, &whisper, &mut mic)? {
@@ -1398,7 +1415,8 @@ impl Worker {
                 }
             }
         }
-        let recognizer = super::models::recognizer(self.settings.pause_ms, &self.tx)?;
+        self.tx.send(Event::Status(Phase::Starting))?;
+        let recognizer = super::models::recognizer(self.settings.pause_ms)?;
         let mut mic = self.open_live_mic()?;
         loop {
             match self.listen(&recognizer, &mut mic, Vec::new())? {
@@ -2067,7 +2085,7 @@ impl Worker {
                 let (heard, done, barge_in) = (&heard, &done, &barge_in);
                 scope.spawn(move || self.monitor(mic, heard, done, barge_in))
             });
-            let (ready, playback) = mpsc::sync_channel(0);
+            let (ready, playback) = mpsc::sync_channel(2);
             let synthesis = thread::Builder::new()
                 .name("patchwork-speech".into())
                 .spawn_scoped(scope, move || -> Result<()> {
@@ -2264,17 +2282,12 @@ impl Worker {
 }
 
 enum SpeakerBackend {
-    Pocket {
-        reference_audio: Vec<f32>,
-        reference_sample_rate: i32,
-    },
-    Kokoro {
-        sid: i32,
-    },
+    Pocket { reference: Arc<(Vec<f32>, i32)> },
+    Kokoro { sid: i32 },
 }
 
 struct Speaker {
-    tts: OfflineTts,
+    tts: super::models::CachedModel<VoiceEngine, OfflineTts>,
     backend: SpeakerBackend,
 }
 
@@ -2287,18 +2300,14 @@ impl Speaker {
         );
         match worker.settings.engine {
             VoiceEngine::Pocket => {
-                let (tts, reference_audio, reference_sample_rate) =
-                    super::models::pocket(chosen.voice, &worker.tx)?;
+                let (tts, reference) = super::models::pocket(chosen.voice)?;
                 Ok(Self {
                     tts,
-                    backend: SpeakerBackend::Pocket {
-                        reference_audio,
-                        reference_sample_rate,
-                    },
+                    backend: SpeakerBackend::Pocket { reference },
                 })
             }
             VoiceEngine::Kokoro => Ok(Self {
-                tts: super::models::kokoro(&worker.tx)?,
+                tts: super::models::kokoro()?,
                 backend: SpeakerBackend::Kokoro {
                     sid: super::models::kokoro_sid(chosen.voice),
                 },
@@ -2316,10 +2325,7 @@ impl Speaker {
     ) -> Result<(NonZeroU32, Vec<f32>)> {
         let is_pocket = matches!(self.backend, SpeakerBackend::Pocket { .. });
         let config = match &self.backend {
-            SpeakerBackend::Pocket {
-                reference_audio,
-                reference_sample_rate,
-            } => {
+            SpeakerBackend::Pocket { reference } => {
                 let mut extra = HashMap::new();
                 extra.insert(
                     "max_reference_audio_len".to_string(),
@@ -2332,8 +2338,8 @@ impl Speaker {
                 GenerationConfig {
                     silence_scale,
                     speed: 1.0,
-                    reference_audio: Some(reference_audio.clone()),
-                    reference_sample_rate: *reference_sample_rate,
+                    reference_audio: Some(reference.0.clone()),
+                    reference_sample_rate: reference.1,
                     extra: Some(extra),
                     ..Default::default()
                 }
