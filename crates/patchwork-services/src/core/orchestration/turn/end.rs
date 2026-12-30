@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::core::extensions::hooks::HookEvent;
 use crate::core::provider;
 use crate::core::Core;
-use crate::core::events::ChatEvent;
+use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::provider::AgentKind;
 use crate::core::chats::MessageStatus;
 use crate::core::chats::Role;
@@ -17,7 +17,7 @@ use crate::core::settings::LogLevel;
 use crate::core::orchestration::messages::queue::FollowUp;
 use crate::core::orchestration::changes::checkpoint;
 use crate::core::orchestration::goal;
-use crate::core::orchestration::output::stream::{mark_queued, publish};
+use crate::core::orchestration::output::stream::{mark_queued, publish, publish_turn_completed};
 use crate::core::orchestration::turn::chat_run::HookDecision;
 use crate::core::orchestration::turn::start::{Turn, TurnRequest};
 
@@ -29,38 +29,41 @@ pub(in crate::core::orchestration) struct TurnEnd {
     /// The goal goes on in another turn once this one ends.
     pub(in crate::core::orchestration) goal_continues: bool,
     pub(in crate::core::orchestration) session_lost: bool,
+    /// Agent PID whose `agent-process:{chat_id}` note should be cleared once this turn finishes.
+    pub(in crate::core::orchestration) forget_pid: Option<u32>,
 }
 
 /// Pairs the turn's replies with the project's snapshots from before and after the turn, so their
 /// changed files keep showing what the turn did once the changes are committed or edited again.
 pub(in crate::core::orchestration) fn record_turn(turn: &Turn, replies: &[String]) {
     let Some(first) = replies.first() else { return };
-    let Some(chat) = turn.core.store.chat(&turn.chat_id) else {
-        return;
-    };
-    if chat.project_id.is_none() {
-        return;
-    }
-    // The snapshot before the turn belongs to the user message the first reply answers. A steer
-    // carries that turn on, so the snapshot is the one from before the message it steered.
-    let Some(at) = chat.messages.iter().position(|m| &m.id == first) else {
-        return;
-    };
-    let Some(asked) = chat.messages[..at]
-        .iter()
-        .rposition(|m| m.role == Role::User && !m.queued && !m.steer)
+    let Some((asked, replies)) = turn
+        .core
+        .store
+        .with_chat(&turn.chat_id, |chat| {
+            chat.project_id.as_ref()?;
+            // The snapshot before the turn belongs to the user message the first reply answers. A
+            // steer carries that turn on, so the snapshot is the one from before the message it
+            // steered.
+            let at = chat.messages.iter().position(|m| &m.id == first)?;
+            let asked = chat.messages[..at]
+                .iter()
+                .rposition(|m| m.role == Role::User && !m.queued && !m.steer)?;
+            // The replies before a steer are part of the turn too, so they show what all of it
+            // changed.
+            let all_replies: Vec<String> = chat.messages[asked + 1..at]
+                .iter()
+                .filter(|m| m.role == Role::Assistant && !replies.contains(&m.id))
+                .map(|m| m.id.clone())
+                .chain(replies.iter().cloned())
+                .collect();
+            Some((chat.messages[asked].id.clone(), all_replies))
+        })
+        .flatten()
     else {
         return;
     };
-    // The replies before a steer are part of the turn too, so they show what all of it changed.
-    let replies: Vec<String> = chat.messages[asked + 1..at]
-        .iter()
-        .filter(|m| m.role == Role::Assistant && !replies.contains(&m.id))
-        .map(|m| m.id.clone())
-        .chain(replies.iter().cloned())
-        .collect();
-    let asked = &chat.messages[asked].id;
-    if let Some(trees) = checkpoint::record_end(&turn.root, &turn.chat_id, asked, &replies) {
+    if let Some(trees) = checkpoint::record_end(&turn.root, &turn.chat_id, &asked, &replies) {
         for id in &replies {
             turn.publish(ChatEvent::TurnRecorded {
                 message_id: id.clone(),
@@ -95,14 +98,13 @@ pub(in crate::core::orchestration) fn hold_unanswered(turn: &Turn, ids: &[String
         run.handed_over.retain(|id| !ids.contains(id));
     });
     for id in ids {
-        publish(
-            &turn.core,
-            &turn.chat_id,
-            ChatEvent::MessageQueued {
+        turn.core.emit(ChatEventEnvelope {
+            chat_id: turn.chat_id.clone(),
+            event: ChatEvent::MessageQueued {
                 message_id: id.clone(),
                 queued: true,
             },
-        );
+        });
     }
 }
 
@@ -123,6 +125,7 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         cancelled,
         goal_continues,
         session_lost,
+        forget_pid,
     } = end;
     // Forget the turn before announcing it. Queued messages remain persisted in the
     // chat until the user explicitly resumes them; unanswered steers were already
@@ -209,7 +212,16 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
                 },
             );
             match started {
-                Ok(()) => return,
+                Ok(()) => {
+                    if let Some(pid) = forget_pid {
+                        crate::core::orchestration::turn::recovery::forget_agent(
+                            &core.store,
+                            &turn.chat_id,
+                            pid,
+                        );
+                    }
+                    return;
+                }
                 Err(e) => {
                     log::warn!(error:% = e; "failed to rerun the turn in a new session: {{error}}");
                     if let Some(message) = reply {
@@ -223,28 +235,28 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
     // Earlier messages of the turn were answered in full before a steer moved it on. None are
     // left when the agent went idle after its last reply, which was completed then.
     if let Some((last, earlier)) = segments.split_last() {
-        if !cancelled && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
-            let _ = turn
-                .core
-                .store
-                .try_update_chat_metadata(&turn.chat_id, |t| {
-                    if t.parent.is_none() {
-                        t.unread = true;
-                    }
-                });
-        }
+        let mut mark_unread =
+            !cancelled && matches!(status, MessageStatus::Complete | MessageStatus::Error);
         for id in earlier {
-            turn.publish(ChatEvent::TurnCompleted {
-                message_id: id.clone(),
-                status: MessageStatus::Complete,
-                error: None,
-            });
+            publish_turn_completed(
+                &turn.core,
+                &turn.chat_id,
+                id,
+                MessageStatus::Complete,
+                None,
+                std::mem::take(&mut mark_unread),
+                None,
+            );
         }
-        turn.publish(ChatEvent::TurnCompleted {
-            message_id: last.clone(),
+        publish_turn_completed(
+            &turn.core,
+            &turn.chat_id,
+            last,
             status,
             error,
-        });
+            mark_unread,
+            forget_pid,
+        );
         // A reply that failed on its agent's usage limit warns of it until the agent replies in
         // the chat again.
         if !cancelled && status == MessageStatus::Error {
@@ -258,6 +270,12 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         if crate::core::checks::worth_checking(&turn.core.store, &turn.chat_id, last, status) {
             turn.core.check_after_turn(&turn.chat_id, last);
         }
+    } else if let Some(pid) = forget_pid {
+        crate::core::orchestration::turn::recovery::forget_agent(
+            &turn.core.store,
+            &turn.chat_id,
+            pid,
+        );
     }
     for (approval_id, message_id) in lapsed {
         if cancelled {
@@ -278,26 +296,24 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         }
     }
     // On a thread of its own, so a slow hook does not hold up the next turn.
-    {
-        let (core, chat_id, root) = (
+    let ended = if cancelled {
+        HookEvent::Interrupt
+    } else {
+        HookEvent::Stop
+    };
+    if has_turn_hooks(&turn.core, &turn.chat_id, &[ended, HookEvent::SessionEnd]) {
+        let (core, chat_id, root, agent) = (
             Arc::clone(&turn.core),
             turn.chat_id.clone(),
             turn.root.clone(),
-        );
-        let (agent, ended) = (
             turn.agent,
-            if cancelled {
-                HookEvent::Interrupt
-            } else {
-                HookEvent::Stop
-            },
         );
         std::thread::spawn(move || {
             for event in [ended, HookEvent::SessionEnd] {
                 turn_hooks(&core, event, &chat_id, &root, agent, Some(status));
             }
-        })
-    };
+        });
+    }
 
     // Unanswered steers have already been delivered, so clear their pending UI state
     // before continuing them in a new turn.
@@ -348,6 +364,21 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
     }
 }
 
+/// Whether `chat_id` has any enabled turn command hook for one of `events`.
+pub(in crate::core::orchestration) fn has_turn_hooks(
+    core: &Core,
+    chat_id: &str,
+    events: &[HookEvent],
+) -> bool {
+    if core.is_dispatcher(chat_id) {
+        return false;
+    }
+    let (hooks_dir, disabled_hooks) = core
+        .store
+        .with_settings(|s| (s.hooks_dir.clone(), s.disabled_hooks.clone()));
+    crate::core::extensions::hooks::has_turn_hook_for(hooks_dir.as_deref(), &disabled_hooks, events)
+}
+
 /// Runs the enabled hooks for `event` and logs the ones that failed. A chat app's dispatcher
 /// runs none.
 pub(in crate::core::orchestration) fn turn_hooks(
@@ -362,6 +393,9 @@ pub(in crate::core::orchestration) fn turn_hooks(
     if core.is_dispatcher(chat_id) {
         return;
     }
+    let (hooks_dir, disabled_hooks) = core
+        .store
+        .with_settings(|s| (s.hooks_dir.clone(), s.disabled_hooks.clone()));
     let name = |value: serde_json::Result<Value>| {
         value
             .ok()
@@ -377,7 +411,11 @@ pub(in crate::core::orchestration) fn turn_hooks(
         agent: &agent,
         status: status.as_deref(),
     };
-    for failure in crate::core::extensions::hooks::run_hooks(&core.store.settings(), &context) {
+    for failure in crate::core::extensions::hooks::run_hooks_for(
+        hooks_dir.as_deref(),
+        &disabled_hooks,
+        &context,
+    ) {
         log::warn!(event = event.name(), failure:%; "hook {{event}} {{failure}}");
     }
 }

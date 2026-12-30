@@ -76,58 +76,16 @@ impl Core {
                 Ok(client_messages(&chat_id, &messages))
             }),
             GetAttachment::NAME => answer::<GetAttachment>(params, |p: AttachmentParams| {
-                const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
-                let attachment = core
-                    .store()
-                    .with_chat(&p.chat_id, |chat| {
-                        let message = chat
-                            .messages
-                            .iter()
-                            .find(|m| m.id == p.message_id)
-                            .ok_or("No such message")?;
-                        message
-                            .attachments
-                            .get(p.index)
-                            .cloned()
-                            .ok_or("No such attachment")
-                    })
-                    .ok_or(crate::core::chats::NOT_FOUND)??;
-                if attachment.kind != patchwork_domain::chats::AttachmentKind::Image {
-                    return Err("Attachment is not an image".into());
-                }
-                let media_type = patchwork_domain::chats::image_media_type(&attachment.path)
-                    .or_else(|| patchwork_domain::chats::image_media_type(&attachment.name))
-                    .ok_or("Attachment is not a previewable image")?;
-                let meta = std::fs::metadata(&attachment.path).map_err(|e| e.to_string())?;
-                if !meta.is_file() {
-                    return Err("Attachment is not a file".into());
-                }
-                if meta.len() > MAX_ATTACHMENT_BYTES {
-                    return Err("Attachment is too large to preview".into());
-                }
-                let bytes = std::fs::read(&attachment.path).map_err(|e| e.to_string())?;
-                let dims = image::ImageReader::new(std::io::Cursor::new(&bytes))
-                    .with_guessed_format()
-                    .ok()
-                    .and_then(|r| r.into_decoder().ok())
-                    .map(|mut decoder| {
-                        let (w, h) = image::ImageDecoder::dimensions(&decoder);
-                        match image::ImageDecoder::orientation(&mut decoder) {
-                            Ok(
-                                image::metadata::Orientation::Rotate90
-                                | image::metadata::Orientation::Rotate270
-                                | image::metadata::Orientation::Rotate90FlipH
-                                | image::metadata::Orientation::Rotate270FlipH,
-                            ) => (h, w),
-                            _ => (w, h),
-                        }
-                    });
+                let resolved = resolve_image_attachment(core, &p.chat_id, &p.message_id, p.index)
+                    .map_err(|err| Error::from(err.message))?;
+                let payload = load_image_attachment(&resolved, p.max_dimension)?;
                 Ok(AttachmentData {
-                    name: attachment.name.clone(),
-                    media_type: media_type.to_string(),
-                    data: BASE64_STANDARD.encode(&bytes),
-                    width: dims.map(|(w, _)| w),
-                    height: dims.map(|(_, h)| h),
+                    name: resolved.name,
+                    media_type: payload.media_type.to_string(),
+                    data: BASE64_STANDARD.encode(&payload.bytes),
+                    width: payload.dims.map(|(w, _)| w),
+                    height: payload.dims.map(|(_, h)| h),
+                    thumbnail: payload.thumbnail,
                 })
             }),
             CreateChat::NAME => answer::<CreateChat>(params, |new| create_chat(core, new)),
@@ -648,4 +606,234 @@ fn handoff(brief: patchwork_domain::handoff::Brief) -> client::Handoff {
         body: brief.body,
         writer: brief.writer,
     }
+}
+
+/// Largest image file served to remote clients.
+const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
+/// Bounds accepted thumbnail dimensions so clients cannot request huge resamples.
+const MIN_THUMB_DIMENSION: u32 = 64;
+const MAX_THUMB_DIMENSION: u32 = 2048;
+/// If an image already fits inside `max_dimension` and stays under this byte budget, return the
+/// original bytes directly rather than re-encoding.
+const MAX_PASSTHROUGH_THUMB_BYTES: usize = 512 * 1024;
+/// Maximum source pixel count decoded when generating an inline thumbnail.
+const MAX_DECODE_PIXELS: u64 = 64_000_000;
+/// Maximum allocation budget for the `image` decoder when thumbnailing.
+const MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+/// JPEG quality used for opaque downscaled thumbnails.
+const THUMB_JPEG_QUALITY: u8 = 82;
+
+pub(super) struct ResolvedImageAttachment {
+    pub(super) name: String,
+    pub(super) path: String,
+    pub(super) media_type: &'static str,
+    pub(super) len: u64,
+}
+
+pub(super) struct AttachmentResolveError {
+    pub(super) status: u16,
+    pub(super) reason: &'static str,
+    pub(super) message: String,
+}
+
+pub(super) struct LoadedImagePayload {
+    pub(super) bytes: Vec<u8>,
+    pub(super) media_type: &'static str,
+    pub(super) dims: Option<(u32, u32)>,
+    pub(super) thumbnail: bool,
+}
+
+/// Resolves an image attachment strictly through stored chat -> message -> attachment metadata.
+/// Never accepts or exposes arbitrary filesystem paths.
+pub(super) fn resolve_image_attachment(
+    core: &Core,
+    chat_id: &str,
+    message_id: &str,
+    index: usize,
+) -> Result<ResolvedImageAttachment, AttachmentResolveError> {
+    let attachment = core
+        .store()
+        .with_chat(chat_id, |chat| {
+            let message = chat
+                .messages
+                .iter()
+                .find(|m| m.id == message_id)
+                .ok_or("No such message")?;
+            message
+                .attachments
+                .get(index)
+                .cloned()
+                .ok_or("No such attachment")
+        })
+        .ok_or_else(|| AttachmentResolveError {
+            status: 404,
+            reason: "Not Found",
+            message: crate::core::chats::NOT_FOUND.to_string(),
+        })?
+        .map_err(|msg| AttachmentResolveError {
+            status: 404,
+            reason: "Not Found",
+            message: msg.to_string(),
+        })?;
+    if attachment.kind != patchwork_domain::chats::AttachmentKind::Image {
+        return Err(AttachmentResolveError {
+            status: 400,
+            reason: "Bad Request",
+            message: "Attachment is not an image".to_string(),
+        });
+    }
+    let media_type = patchwork_domain::chats::image_media_type(&attachment.path)
+        .or_else(|| patchwork_domain::chats::image_media_type(&attachment.name))
+        .ok_or_else(|| AttachmentResolveError {
+            status: 400,
+            reason: "Bad Request",
+            message: "Attachment is not a previewable image".to_string(),
+        })?;
+    let meta = std::fs::metadata(&attachment.path).map_err(|e| AttachmentResolveError {
+        status: 404,
+        reason: "Not Found",
+        message: e.to_string(),
+    })?;
+    if !meta.is_file() {
+        return Err(AttachmentResolveError {
+            status: 400,
+            reason: "Bad Request",
+            message: "Attachment is not a file".to_string(),
+        });
+    }
+    if meta.len() > MAX_ATTACHMENT_BYTES {
+        return Err(AttachmentResolveError {
+            status: 413,
+            reason: "Content Too Large",
+            message: "Attachment is too large to preview".to_string(),
+        });
+    }
+    Ok(ResolvedImageAttachment {
+        name: attachment.name,
+        path: attachment.path,
+        media_type,
+        len: meta.len(),
+    })
+}
+
+/// Reads oriented `(width, height)` from an image file header without loading the whole file.
+pub(super) fn image_dimensions_from_path(path: &str) -> Option<(u32, u32)> {
+    let reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let dims = image::ImageDecoder::dimensions(&decoder);
+    let orientation = image::ImageDecoder::orientation(&mut decoder)
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    Some(oriented_dimensions(dims, orientation))
+}
+
+fn oriented_dimensions(
+    (w, h): (u32, u32),
+    orientation: image::metadata::Orientation,
+) -> (u32, u32) {
+    match orientation {
+        image::metadata::Orientation::Rotate90
+        | image::metadata::Orientation::Rotate270
+        | image::metadata::Orientation::Rotate90FlipH
+        | image::metadata::Orientation::Rotate270FlipH => (h, w),
+        _ => (w, h),
+    }
+}
+
+/// Loads an image attachment, optionally producing a bounded thumbnail whose longest side is at
+/// most `max_dimension` pixels.
+pub(super) fn load_image_attachment(
+    resolved: &ResolvedImageAttachment,
+    max_dimension: Option<u32>,
+) -> Result<LoadedImagePayload, Error> {
+    let bytes = std::fs::read(&resolved.path).map_err(|e| e.to_string())?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok();
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    if let Some(reader) = reader.as_mut() {
+        reader.limits(limits);
+    }
+
+    let Some(max_dim) = max_dimension.map(|d| d.clamp(MIN_THUMB_DIMENSION, MAX_THUMB_DIMENSION))
+    else {
+        let dims = reader.and_then(|r| r.into_decoder().ok()).map(|mut d| {
+            let dims = image::ImageDecoder::dimensions(&d);
+            let orientation = image::ImageDecoder::orientation(&mut d)
+                .unwrap_or(image::metadata::Orientation::NoTransforms);
+            oriented_dimensions(dims, orientation)
+        });
+        return Ok(LoadedImagePayload {
+            bytes,
+            media_type: resolved.media_type,
+            dims,
+            thumbnail: false,
+        });
+    };
+
+    let Some(mut decoder) = reader.and_then(|r| r.into_decoder().ok()) else {
+        return Ok(LoadedImagePayload {
+            bytes,
+            media_type: resolved.media_type,
+            dims: None,
+            thumbnail: false,
+        });
+    };
+    let raw_dims = image::ImageDecoder::dimensions(&decoder);
+    let orientation = image::ImageDecoder::orientation(&mut decoder)
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let oriented = oriented_dimensions(raw_dims, orientation);
+    let needs_resize = oriented.0 > max_dim || oriented.1 > max_dim;
+    if !needs_resize && bytes.len() <= MAX_PASSTHROUGH_THUMB_BYTES {
+        drop(decoder);
+        return Ok(LoadedImagePayload {
+            bytes,
+            media_type: resolved.media_type,
+            dims: Some(oriented),
+            thumbnail: false,
+        });
+    }
+    let pixels = u64::from(raw_dims.0).saturating_mul(u64::from(raw_dims.1));
+    if pixels == 0 || pixels > MAX_DECODE_PIXELS {
+        return Err("Image dimensions exceed safe thumbnail limits".into());
+    }
+    let Ok(mut img) = image::DynamicImage::from_decoder(decoder) else {
+        return Ok(LoadedImagePayload {
+            bytes,
+            media_type: resolved.media_type,
+            dims: Some(oriented),
+            thumbnail: false,
+        });
+    };
+    img.apply_orientation(orientation);
+    let thumb = if needs_resize {
+        img.thumbnail(max_dim, max_dim)
+    } else {
+        img
+    };
+    let thumb_dims = (thumb.width(), thumb.height());
+    let mut out = Vec::new();
+    let media_type = if thumb.color().has_alpha() {
+        thumb
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .map_err(|e| format!("Could not encode image thumbnail: {e}"))?;
+        "image/png"
+    } else {
+        let rgb = thumb.to_rgb8();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, THUMB_JPEG_QUALITY)
+            .encode_image(&rgb)
+            .map_err(|e| format!("Could not encode image thumbnail: {e}"))?;
+        "image/jpeg"
+    };
+    Ok(LoadedImagePayload {
+        bytes: out,
+        media_type,
+        dims: Some(thumb_dims),
+        thumbnail: true,
+    })
 }

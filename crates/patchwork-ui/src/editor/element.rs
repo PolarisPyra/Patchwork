@@ -1,13 +1,15 @@
 //! The text field drawn: its lines shaped and wrapped, the selection and the caret. A single-line
 //! field never wraps; it scrolls sideways to keep the caret in view.
 
+use std::borrow::Cow;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, CursorStyle, Font, FontStyle, FontWeight, StrikethroughStyle, ElementId,
-    DispatchPhase, ElementInputHandler, Entity, GlobalElementId, Hsla, LayoutId, MouseButton,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, SharedString, Style, TextRun,
-    UnderlineStyle, Window, div, fill, point, prelude::*, px, relative, size,
+    App, Bounds, CursorStyle, DispatchPhase, ElementId, ElementInputHandler, Entity, Font,
+    FontStyle, FontWeight, GlobalElementId, Hsla, LayoutId, MouseButton, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, Role, SharedString, StrikethroughStyle, Style, TextRun,
+    UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px, relative, size,
 };
 use quilt::menu::ContextMenuExt as _;
 use super::markdown;
@@ -123,13 +125,98 @@ fn chip_colors(cx: &App) -> [(Hsla, Hsla); 5] {
 }
 
 struct Prepainted {
-    pub(crate) lines: Vec<DrawnLine>,
+    pub(crate) lines: Rc<Vec<DrawnLine>>,
     /// Where each file's icon is drawn, which one, and its color.
     icons: Vec<(Bounds<Pixels>, IconName, Hsla)>,
     quads: Vec<PaintQuad>,
     caret: Option<PaintQuad>,
     revealed: (usize, usize),
     scroll_x: Pixels,
+}
+
+/// Non-text visual parameters that affect glyph shaping for every line in a [`TextArea`].
+#[derive(Clone, Debug, PartialEq)]
+struct ShapeStyleKey {
+    font: Font,
+    font_size: u32,
+    mono_font: SharedString,
+    scale_factor: u32,
+    color: [u32; 4],
+    mark_color: [u32; 4],
+    chips: [([u32; 4], [u32; 4]); 5],
+    place: [u32; 4],
+}
+
+/// Shaped lines cached for a single wrap width, retained with their source text and styles so
+/// edits can reuse unchanged prefix and suffix lines without re-shaping them.
+#[derive(Debug)]
+struct CachedWidth {
+    width_bits: Option<u32>,
+    text: String,
+    empty: bool,
+    styled_rev: Option<u64>,
+    styles: Option<Rc<[u8]>>,
+    marked: Option<Range<usize>>,
+    line_height_bits: u32,
+    complete: bool,
+    lines: Rc<Vec<DrawnLine>>,
+}
+
+/// Two-slot width cache of shaped lines so Taffy's max-content + definite probes, layout ->
+/// prepaint within the same frame, and idle frames (blinks, cursor moves, selection changes) reuse
+/// shaped text without re-running `shape_text`.
+#[derive(Debug, Default)]
+pub(crate) struct ShapeCache {
+    style: Option<ShapeStyleKey>,
+    slots: [Option<CachedWidth>; 2],
+}
+
+impl ShapeCache {
+    pub(crate) fn clear(&mut self) {
+        self.style = None;
+        self.slots = [None, None];
+    }
+}
+
+fn hsla_bits(c: Hsla) -> [u32; 4] {
+    [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]
+}
+
+fn pixels_bits(p: Pixels) -> u32 {
+    f32::from(p).to_bits()
+}
+
+fn line_styles_match(
+    a: Option<&[u8]>,
+    a_start: usize,
+    a_end: usize,
+    b: Option<&[u8]>,
+    b_start: usize,
+    b_end: usize,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(sa), Some(sb)) => match (sa.get(a_start..a_end), sb.get(b_start..b_end)) {
+            (Some(la), Some(lb)) => la == lb,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn relative_marked(
+    marked: Option<&Range<usize>>,
+    start: usize,
+    end: usize,
+) -> (Option<Range<usize>>, bool) {
+    let Some(m) = marked else {
+        return (None, false);
+    };
+    let lo = m.start.max(start);
+    let hi = m.end.min(end);
+    let range = (lo < hi).then_some(lo - start..hi - start);
+    let empty_marked = start == end && m.contains(&start);
+    (range, empty_marked)
 }
 
 /// How a run of text is drawn: its colours and the Markdown style of each byte, if the field
@@ -150,16 +237,22 @@ fn field_font(window: &Window) -> (Font, Pixels) {
     (style.font(), style.font_size.to_pixels(window.rem_size()))
 }
 
-/// Shapes `text` one `\n`-line at a time in `font`, wrapped to `width` when there is one.
-fn shape(
-    text: &str,
+/// Shapes a single `\n`-separated slice of `text` spanning `start..end`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper passing the exact shaping inputs for one line"
+)]
+fn shape_line(
+    line: &str,
+    start: usize,
+    end: usize,
     look: Look<'_>,
     font: &(Font, Pixels),
+    mono_font: &SharedString,
     width: Option<Pixels>,
-    line_height: Pixels,
     marked: Option<&Range<usize>>,
     window: &mut Window,
-) -> Vec<DrawnLine> {
+) -> Option<WrappedLine> {
     let (base, font_size) = (&font.0, font.1);
     let underline = UnderlineStyle {
         color: Some(look.color),
@@ -183,7 +276,7 @@ fn shape(
             font.style = FontStyle::Italic;
         }
         if flags & markdown::CODE != 0 {
-            font.family = font_mono();
+            font.family = mono_font.clone();
         }
         // A file's or folder's name is drawn as a link is; its `@` keeps its room for the icon
         // drawn over it.
@@ -211,39 +304,252 @@ fn shape(
             }),
         }
     };
-    let mut lines = Vec::new();
+    let mut runs = Vec::new();
+    let mut from = start;
+    for (i, _) in line.char_indices().map(|(i, c)| (start + i, c)).skip(1) {
+        if key(i) != key(from) {
+            runs.push(run(i - from, key(from)));
+            from = i;
+        }
+    }
+    runs.push(run(end - from, key(from)));
+    window
+        .text_system()
+        .shape_text(
+            SharedString::from(line.to_string()),
+            font_size,
+            &runs,
+            width,
+            None,
+        )
+        .ok()
+        .and_then(|mut v| (!v.is_empty()).then(|| v.remove(0)))
+}
+
+/// Shapes `text` one `\n`-line at a time in `font`, wrapped to `width` when there is one, reusing
+/// unchanged prefix and suffix lines from `prev` when supplied.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper taking text, look, typography, and optional previous cache entry"
+)]
+fn shape(
+    text: &str,
+    empty: bool,
+    look: Look<'_>,
+    font: &(Font, Pixels),
+    mono_font: &SharedString,
+    width: Option<Pixels>,
+    line_height: Pixels,
+    marked: Option<&Range<usize>>,
+    prev: Option<&CachedWidth>,
+    window: &mut Window,
+) -> (Vec<DrawnLine>, bool) {
+    let mut ranges = Vec::new();
     let mut start = 0;
-    let mut top = px(0.);
     for line in text.split('\n') {
         let end = start + line.len();
-        let mut runs = Vec::new();
-        let mut from = start;
-        for (i, _) in line.char_indices().map(|(i, c)| (start + i, c)).skip(1) {
-            if key(i) != key(from) {
-                runs.push(run(i - from, key(from)));
-                from = i;
-            }
-        }
-        runs.push(run(end - from, key(from)));
-        let shaped = window
-            .text_system()
-            .shape_text(
-                SharedString::from(line.to_string()),
-                font_size,
-                &runs,
-                width,
-                None,
-            )
-            .ok()
-            .and_then(|mut v| (!v.is_empty()).then(|| v.remove(0)));
-        if let Some(layout) = shaped {
-            let height = layout.size(line_height).height.max(line_height);
-            lines.push(DrawnLine { start, layout, top });
-            top += height;
-        }
+        ranges.push((start, end));
         start = end + 1;
     }
-    lines
+
+    let prev = prev.filter(|p| p.complete && p.empty == empty);
+    let (prefix, suffix) = if let Some(prev) = prev {
+        let prev_styles = prev.styles.as_deref();
+        let matches = |new_idx: usize, prev_idx: usize| -> bool {
+            let (ns, ne) = ranges[new_idx];
+            let pl = &prev.lines[prev_idx];
+            let (ps, pe) = (pl.start, pl.start + pl.len);
+            if text[ns..ne] != prev.text[ps..pe]
+                || !line_styles_match(look.styles, ns, ne, prev_styles, ps, pe)
+            {
+                return false;
+            }
+            relative_marked(marked, ns, ne) == relative_marked(prev.marked.as_ref(), ps, pe)
+        };
+
+        let min_len = ranges.len().min(prev.lines.len());
+        let mut prefix = 0;
+        while prefix < min_len && matches(prefix, prefix) {
+            prefix += 1;
+        }
+        let max_suffix = (ranges.len() - prefix).min(prev.lines.len() - prefix);
+        let mut suffix = 0;
+        while suffix < max_suffix
+            && matches(ranges.len() - 1 - suffix, prev.lines.len() - 1 - suffix)
+        {
+            suffix += 1;
+        }
+        (prefix, suffix)
+    } else {
+        (0, 0)
+    };
+
+    let mut lines = Vec::with_capacity(ranges.len());
+    let mut top = px(0.);
+    let suffix_start = ranges.len() - suffix;
+    for (idx, &(start, end)) in ranges.iter().enumerate() {
+        let layout = if idx < prefix {
+            prev.map(|p| Rc::clone(&p.lines[idx].layout))
+        } else if idx >= suffix_start {
+            prev.map(|p| Rc::clone(&p.lines[p.lines.len() - (ranges.len() - idx)].layout))
+        } else {
+            shape_line(
+                &text[start..end],
+                start,
+                end,
+                look,
+                font,
+                mono_font,
+                width,
+                marked,
+                window,
+            )
+            .map(Rc::new)
+        };
+        if let Some(layout) = layout {
+            let height = layout.size(line_height).height.max(line_height);
+            lines.push(DrawnLine {
+                start,
+                len: end - start,
+                layout,
+                top,
+            });
+            top += height;
+        }
+    }
+    let complete = lines.len() == ranges.len();
+    (lines, complete)
+}
+
+/// Returns cached shaped lines for `area` at `width`, shaping only on a cache miss (and only
+/// changed lines when the visual style and wrap width match a cached entry).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares exact visual and typography inputs between request_layout and prepaint"
+)]
+fn shaped_lines(
+    area: &TextArea,
+    theme: [Hsla; 3],
+    chips: [(Hsla, Hsla); 5],
+    place: Hsla,
+    font: &(Font, Pixels),
+    mono_font: &SharedString,
+    scale_factor: f32,
+    width: Option<Pixels>,
+    line_height: Pixels,
+    window: &mut Window,
+) -> (Rc<Vec<DrawnLine>>, usize) {
+    let [text_theme, subtle, _] = theme;
+    let text_color = area.text_color.unwrap_or(text_theme);
+    let placeholder_color = area.placeholder_color.unwrap_or(subtle);
+    let empty = area.content.is_empty();
+    let (text, color): (Cow<'_, str>, Hsla) = if empty {
+        (Cow::Borrowed(area.placeholder.as_ref()), placeholder_color)
+    } else {
+        (area.shown_cow(), text_color)
+    };
+    let text_len = text.len();
+    let (styled_rev, styles_rc) = if empty {
+        (None, None)
+    } else {
+        match area.shown_styles_with_rev() {
+            Some((rev, styles)) => (Some(rev), Some(styles)),
+            None => (None, None),
+        }
+    };
+    let marked = if empty {
+        None
+    } else {
+        area.marked
+            .as_ref()
+            .map(|m| area.shown_offset(m.start)..area.shown_offset(m.end))
+    };
+
+    let style_key = ShapeStyleKey {
+        font: font.0.clone(),
+        font_size: pixels_bits(font.1),
+        mono_font: mono_font.clone(),
+        scale_factor: scale_factor.to_bits(),
+        color: hsla_bits(color),
+        mark_color: hsla_bits(placeholder_color),
+        chips: chips.map(|(a, b)| (hsla_bits(a), hsla_bits(b))),
+        place: hsla_bits(place),
+    };
+    let width_bits = width.map(pixels_bits);
+    let line_height_bits = pixels_bits(line_height);
+
+    let mut cache = area.shape_cache.borrow_mut();
+    if cache.style.as_ref() != Some(&style_key) {
+        cache.style = Some(style_key);
+        cache.slots = [None, None];
+    }
+
+    let matched_slot = cache
+        .slots
+        .iter()
+        .position(|slot| slot.as_ref().is_some_and(|s| s.width_bits == width_bits));
+
+    if let Some(idx) = matched_slot {
+        let is_hit = cache.slots[idx].as_ref().is_some_and(|slot| {
+            slot.empty == empty
+                && slot.styled_rev == styled_rev
+                && slot.line_height_bits == line_height_bits
+                && slot.marked == marked
+                && slot.text == text.as_ref()
+        });
+        if is_hit {
+            if idx == 1 {
+                cache.slots.swap(0, 1);
+            }
+            let lines = Rc::clone(&cache.slots[0].as_ref().expect("slot just matched").lines);
+            return (lines, text_len);
+        }
+    }
+
+    let look = Look {
+        color,
+        mark_color: placeholder_color,
+        chips,
+        place,
+        styles: styles_rc.as_deref(),
+    };
+    let prev = matched_slot.and_then(|idx| cache.slots[idx].as_ref());
+    let (lines, complete) = shape(
+        text.as_ref(),
+        empty,
+        look,
+        font,
+        mono_font,
+        width,
+        line_height,
+        marked.as_ref(),
+        prev,
+        window,
+    );
+    let lines = Rc::new(lines);
+    let entry = CachedWidth {
+        width_bits,
+        text: text.into_owned(),
+        empty,
+        styled_rev,
+        styles: styles_rc,
+        marked,
+        line_height_bits,
+        complete,
+        lines: Rc::clone(&lines),
+    };
+    match matched_slot {
+        Some(0) => cache.slots[0] = Some(entry),
+        Some(1) => {
+            cache.slots[1] = Some(entry);
+            cache.slots.swap(0, 1);
+        }
+        _ => {
+            cache.slots[1] = cache.slots[0].take();
+            cache.slots[0] = Some(entry);
+        }
+    }
+    (lines, text_len)
 }
 
 impl Element for TextElement {
@@ -263,39 +569,34 @@ impl Element for TextElement {
         _: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let area = self.area.read(cx);
-        let text = if area.content.is_empty() {
-            area.placeholder.to_string()
-        } else {
-            area.shown()
-        };
+        let area = self.area.clone();
+        let theme = self.theme;
+        let chips = self.chips;
+        let place = self.place;
         let line_height = window.line_height();
         let font = field_font(window);
-        let styles = area.shown_styles();
-        let wraps = !area.single_line;
+        let mono_font = font_mono();
+        let scale_factor = window.scale_factor();
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        let layout = window.request_measured_layout(style, move |known, available, window, _| {
+        let layout = window.request_measured_layout(style, move |known, available, window, cx| {
             let width = known.width.unwrap_or(match available.width {
                 gpui::AvailableSpace::Definite(w) => w,
                 _ => px(10_000.),
             });
-            let look = Look {
-                color: gpui::white(),
-                mark_color: gpui::white(),
-                chips: [(gpui::white(), gpui::white()); 5],
-                place: gpui::white(),
-                styles: styles.as_deref(),
-            };
-            let lines = shape(
-                &text,
-                look,
+            let area = area.read(cx);
+            let (lines, _) = shaped_lines(
+                area,
+                theme,
+                chips,
+                place,
                 &font,
-                wraps.then_some(width),
+                &mono_font,
+                scale_factor,
+                (!area.single_line).then_some(width),
                 line_height,
-                None,
                 window,
             );
             let height = lines.last().map_or(line_height, |l| {
@@ -315,10 +616,9 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let [text, subtle, selection] = self.theme;
+        let [text, _, selection] = self.theme;
         let area = self.area.read(cx);
         let text_color = area.text_color.unwrap_or(text);
-        let placeholder_color = area.placeholder_color.unwrap_or(subtle);
         // A selection the field keeps while another part has the keys is drawn fainter.
         let selection_color = area.selection_color.unwrap_or(selection);
         let selection_color = if area.focus.is_focused(window) {
@@ -328,28 +628,18 @@ impl Element for TextElement {
         };
         let line_height = window.line_height();
         let empty = area.content.is_empty();
-        let (text, color) = if empty {
-            (area.placeholder.to_string(), placeholder_color)
-        } else {
-            (area.shown(), text_color)
-        };
-        let marked = area
-            .marked
-            .clone()
-            .map(|m| area.shown_offset(m.start)..area.shown_offset(m.end));
-        let lines = shape(
-            &text,
-            Look {
-                color,
-                mark_color: placeholder_color,
-                chips: self.chips,
-                place: self.place,
-                styles: area.shown_styles().as_deref(),
-            },
-            &field_font(window),
+        let font = field_font(window);
+        let mono_font = font_mono();
+        let (lines, text_len) = shaped_lines(
+            area,
+            self.theme,
+            self.chips,
+            self.place,
+            &font,
+            &mono_font,
+            window.scale_factor(),
             (!area.single_line).then_some(bounds.size.width),
             line_height,
-            marked.as_ref(),
             window,
         );
         let caret_color = text_color;
@@ -375,7 +665,7 @@ impl Element for TextElement {
         let scroll_x = if area.single_line {
             let end = lines
                 .first()
-                .and_then(|l| l.layout.position_for_index(text.len(), line_height))
+                .and_then(|l| l.layout.position_for_index(text_len, line_height))
                 .map_or(px(0.), |p| p.x);
             let room = (bounds.size.width - px(2.)).max(px(0.));
             let caret = at(cursor).map_or(px(0.), |p| p.x);
@@ -392,7 +682,7 @@ impl Element for TextElement {
         };
         let origin = bounds.origin - point(scroll_x, px(0.));
         // Each file's or folder's icon, in the room its hidden `@` is drawn as, a space after it.
-        let font_size = field_font(window).1;
+        let font_size = font.1;
         let styles = area.styles();
         let icons = area
             .places()
@@ -533,7 +823,7 @@ impl Element for TextElement {
             for quad in prepaint.quads.drain(..) {
                 window.paint_quad(quad);
             }
-            for line in &prepaint.lines {
+            for line in prepaint.lines.iter() {
                 if let Err(e) = line.layout.paint(
                     text_bounds.origin + point(px(0.), line.top),
                     line_height,
@@ -563,7 +853,7 @@ impl Element for TextElement {
                 window.paint_quad(caret);
             }
         });
-        let lines = std::mem::take(&mut prepaint.lines);
+        let lines = Rc::clone(&prepaint.lines);
         let revealed = prepaint.revealed;
         self.area.update(cx, |area, _| {
             area.revealed = revealed;

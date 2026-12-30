@@ -63,17 +63,20 @@ fn agents_config(spec: &TurnSpec) -> Option<Value> {
     };
     let mut roles = serde_json::Map::new();
     for agent in spec.agents {
-        let mut doc = toml_edit::DocumentMut::new();
-        doc["developer_instructions"] = toml_edit::value(agent.prompt.trim());
+        let mut doc = toml::Table::new();
+        doc.insert(
+            "developer_instructions".to_string(),
+            toml::Value::String(agent.prompt.trim().to_string()),
+        );
         if let Some(model) = agent.model.as_deref().and_then(|m| {
             crate::core::extensions::agents::offered(
                 m,
                 models.iter().filter_map(|o| o.id.as_deref()),
             )
         }) {
-            doc["model"] = toml_edit::value(model);
+            doc.insert("model".to_string(), toml::Value::String(model.to_string()));
         }
-        let role = doc.to_string();
+        let role = toml::to_string(&doc).unwrap_or_default();
         match crate::core::extensions::agents::launch_file(
             "codex",
             spec.root,

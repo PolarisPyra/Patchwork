@@ -1,7 +1,8 @@
 //! The saved providers in `providers.json`: reading, saving, moving and removing them.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use crate::platform::files::paths::{read_json_or_default, write_private};
 use crate::platform::{Error, Locked};
@@ -19,6 +20,45 @@ const SESSIONS_DIR: &str = "api-sessions";
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Serializes changes to the config file.
 static WRITE: Mutex<()> = Mutex::new(());
+/// Cached parsed `providers.json`, validated by path and file metadata stamp.
+static CACHE: Mutex<ConfigCache> = Mutex::new(ConfigCache {
+    version: 0,
+    entry: None,
+});
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+struct CachedConfig {
+    path: PathBuf,
+    stamp: FileStamp,
+    providers: Arc<Vec<ApiProvider>>,
+}
+
+struct ConfigCache {
+    version: u64,
+    entry: Option<CachedConfig>,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let ino = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ino()
+    };
+    Some(FileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+        #[cfg(unix)]
+        ino,
+    })
+}
 
 /// Sets the config folder; called once when the server opens.
 pub fn init(config_dir: &Path) {
@@ -41,16 +81,49 @@ struct Config {
     providers: Vec<ApiProvider>,
 }
 
-/// The saved providers. A provider saved before `local` existed is local when its URL points at
-/// this computer, and the file is saved once with it.
-fn read_config() -> Config {
+/// The saved providers as a shared snapshot, cached by path and file metadata stamp.
+///
+/// A provider saved before `local` existed is local when its URL points at this computer, and the
+/// file is saved once with it.
+pub(super) fn providers_arc() -> Arc<Vec<ApiProvider>> {
     let path = dir().join(CONFIG_FILE);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return Config::default();
+    let Some(stamp) = file_stamp(&path) else {
+        let mut cache = CACHE.locked();
+        if cache.entry.as_ref().is_some_and(|e| e.path == path) {
+            cache.entry = None;
+        }
+        return Arc::new(Vec::new());
     };
+    let snapshot_version = {
+        let cache = CACHE.locked();
+        if let Some(entry) = &cache.entry
+            && entry.path == path
+            && entry.stamp == stamp
+        {
+            return Arc::clone(&entry.providers);
+        }
+        cache.version
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Arc::new(Vec::new());
+    };
+    // Fast path: modern files already include `local`, so avoid building an intermediate DOM.
+    if let Ok(config) = serde_json::from_str::<Config>(&text) {
+        let providers = Arc::new(config.providers);
+        let mut cache = CACHE.locked();
+        if cache.version == snapshot_version {
+            cache.entry = Some(CachedConfig {
+                path,
+                stamp,
+                providers: Arc::clone(&providers),
+            });
+        }
+        return providers;
+    }
     let Ok(mut value) = serde_json::from_str::<Value>(&text) else {
-        // Not JSON: this keeps a copy beside it and starts over, as for any settings file.
-        return read_json_or_default(&path);
+        // Not JSON: keep a copy beside it and start over without poisoning the cache (a concurrent
+        // in-place write on Windows could transiently appear partial).
+        return Arc::new(read_json_or_default::<Config>(&path).providers);
     };
     let mut filled = false;
     if let Some(list) = value.get_mut("providers").and_then(Value::as_array_mut) {
@@ -71,30 +144,58 @@ fn read_config() -> Config {
     }
     match serde_json::from_value::<Config>(value) {
         Ok(config) => {
-            if filled && let Err(e) = write_config(&config) {
-                log::warn!(error:% = e; "Could not save where each API provider runs: {{error}}");
+            if filled {
+                if let Err(e) = write_config(&config) {
+                    log::warn!(error:% = e; "Could not save where each API provider runs: {{error}}");
+                }
+                return Arc::new(config.providers);
             }
-            config
+            let providers = Arc::new(config.providers);
+            let mut cache = CACHE.locked();
+            if cache.version == snapshot_version {
+                cache.entry = Some(CachedConfig {
+                    path,
+                    stamp,
+                    providers: Arc::clone(&providers),
+                });
+            }
+            providers
         }
-        Err(_) => read_json_or_default(&path),
+        Err(_) => Arc::new(read_json_or_default::<Config>(&path).providers),
+    }
+}
+
+fn read_config() -> Config {
+    Config {
+        providers: (*providers_arc()).clone(),
     }
 }
 
 fn write_config(config: &Config) -> Result<(), Error> {
+    let path = dir().join(CONFIG_FILE);
     let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
-    write_private(&dir().join(CONFIG_FILE), &text)
+    write_private(&path, &text)?;
+    let stamp = file_stamp(&path);
+    let mut cache = CACHE.locked();
+    cache.version = cache.version.wrapping_add(1);
+    cache.entry = stamp.map(|stamp| CachedConfig {
+        path,
+        stamp,
+        providers: Arc::new(config.providers.clone()),
+    });
+    Ok(())
 }
 
 /// All saved API providers.
 #[must_use]
 pub fn providers() -> Vec<ApiProvider> {
-    read_config().providers
+    (*providers_arc()).clone()
 }
 
 /// Looks up one saved API provider by id.
 #[must_use]
 pub fn provider(id: &str) -> Option<ApiProvider> {
-    providers().into_iter().find(|p| p.id == id)
+    providers_arc().iter().find(|p| p.id == id).cloned()
 }
 
 /// Saved API providers prepared for the settings UI (with header values filled in and key presence).

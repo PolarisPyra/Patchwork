@@ -17,7 +17,6 @@ use crate::core::orchestration::turn::process::{
 };
 use crate::core::orchestration::turn::start::{RunningTurn, Turn};
 use crate::core::provider::{self, ProviderKind};
-use crate::core::source_control;
 use crate::core::system::processes::{running, scope};
 
 /// What became of a message sent to a chat.
@@ -327,11 +326,12 @@ impl Runner {
         let Some((root, idle, shared)) = found else {
             return;
         };
-        let now = source_control::git_changes(&root).unwrap_or_default();
+        let (now, head) =
+            crate::core::orchestration::changes::attribution::Attribution::snapshot(&root);
         let mut record = shared.locked();
         // Another message may have resumed it meanwhile, and that reply's record stays.
         if idle.load(Ordering::SeqCst) {
-            record.restart(now);
+            record.restart(now, head);
         }
     }
 

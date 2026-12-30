@@ -1,14 +1,14 @@
 //! Finding the conversations other apps saved, and importing the ones asked for.
 
+use crate::core::Core;
 use crate::core::Error;
 use std::collections::HashSet;
 use std::path::Path;
 
+use super::sessions::{KnownSessions, ScanMode, sessions_with_mode};
 use crate::core::import::ilog;
-use crate::core::import::{ImportSource, ImportScan};
-use crate::core::provider::AgentKind;
+use crate::core::import::{ImportScan, ImportSource};
 use crate::core::{import, projects};
-use crate::core::Core;
 
 /// What a scan of one source found.
 struct Scan {
@@ -23,15 +23,20 @@ struct Scan {
 impl Core {
     /// Sessions `source` saved on disk that can be imported: ones whose folder
     /// still exists, that Patchwork did not run as a chat, and that are not already
-    /// chats: an agent session in `known`, or an imported transcript in `imported`.
-    fn importable(
-        &self,
-        source: ImportSource,
-        known: &[(AgentKind, String)],
-        imported: &[String],
-    ) -> Scan {
+    /// chats: an agent session or imported transcript in `known`.
+    fn importable(&self, source: ImportSource, known: &KnownSessions, count_only: bool) -> Scan {
         let default_agent = self.store.settings().default_agent();
-        let all = import::sessions(source, default_agent);
+        let mode = if count_only {
+            ScanMode::CountOnly {
+                chats_dir: &self.chats_dir,
+            }
+        } else {
+            ScanMode::NewOnly {
+                chats_dir: &self.chats_dir,
+                known,
+            }
+        };
+        let all = sessions_with_mode(source, default_agent, &mode);
         let subagents = all.iter().filter(|s| s.subagent).count() as u32;
         // Patchwork's own chats are not the user's imports, so they are not counted.
         let all: Vec<_> = all
@@ -52,13 +57,7 @@ impl Core {
         let new: Vec<_> = all
             .into_iter()
             .filter(|s| {
-                let already = if s.imported {
-                    imported.contains(&s.session_id)
-                } else {
-                    known
-                        .iter()
-                        .any(|(a, id)| *a == s.agent && *id == s.session_id)
-                };
+                let already = known.contains(s.agent, &s.session_id, s.imported);
                 if already {
                     ilog!("{source:?}: skipped {}: already in Patchwork", s.session_id);
                 }
@@ -84,27 +83,25 @@ impl Core {
 
     /// The conversations those sources saved that Patchwork neither ran nor imported, each once.
     pub(crate) fn outside_sessions(&self) -> Vec<import::Session> {
-        let known = self.store.session_keys();
-        let imported = self.store.imported_sources();
+        let known =
+            KnownSessions::from_store(self.store.session_keys(), self.store.imported_sources());
         let mut seen = HashSet::new();
         self.import_sources()
             .into_iter()
-            .flat_map(|source| self.importable(source, &known, &imported).new)
+            .flat_map(|source| self.importable(source, &known, false).new)
             .filter(|s| seen.insert((s.agent, s.session_id.clone())))
             .collect()
     }
 
     pub fn scan_imports(&self, source: ImportSource) -> ImportScan {
         ilog!("{source:?}: scan started");
+        let known =
+            KnownSessions::from_store(self.store.session_keys(), self.store.imported_sources());
         let Scan {
             found,
             subagents,
             new,
-        } = self.importable(
-            source,
-            &self.store.session_keys(),
-            &self.store.imported_sources(),
-        );
+        } = self.importable(source, &known, true);
         ImportScan {
             kind: source,
             found,
@@ -124,32 +121,17 @@ impl Core {
     /// Returns an error when the imported chats cannot be saved.
     pub fn import_chats(&self, sources: &[ImportSource]) -> Result<u32, Error> {
         ilog!("import started: {sources:?}");
-        let mut known = self.store.session_keys();
-        let mut imported = self.store.imported_sources();
+        let mut known =
+            KnownSessions::from_store(self.store.session_keys(), self.store.imported_sources());
         let mut chats = Vec::new();
         for &source in sources {
-            for session in self.importable(source, &known, &imported).new {
-                if session.imported {
-                    if imported.contains(&session.session_id) {
-                        ilog!(
-                            "{source:?}: skipped {}: imported from another source",
-                            session.session_id
-                        );
-                        continue;
-                    }
-                    imported.push(session.session_id.clone());
-                } else {
-                    if known
-                        .iter()
-                        .any(|(a, id)| *a == session.agent && *id == session.session_id)
-                    {
-                        ilog!(
-                            "{source:?}: skipped {}: imported from another source",
-                            session.session_id
-                        );
-                        continue;
-                    }
-                    known.push((session.agent, session.session_id.clone()));
+            for session in self.importable(source, &known, false).new {
+                if !known.insert(session.agent, session.session_id.clone(), session.imported) {
+                    ilog!(
+                        "{source:?}: skipped {}: imported from another source",
+                        session.session_id
+                    );
+                    continue;
                 }
                 let project_id = if import::is_chat_folder(Path::new(&session.cwd)) {
                     ilog!(

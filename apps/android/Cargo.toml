@@ -22,6 +22,7 @@ gpui.workspace = true
 log.workspace = true
 loom-android.workspace = true
 loom-core.workspace = true
+lru = { workspace = true, default-features = true }
 patchwork-client.workspace = true
 patchwork-ui.workspace = true
 patchwork-domain.workspace = true

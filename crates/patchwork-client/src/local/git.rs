@@ -34,8 +34,14 @@ pub struct ReplyFiles {
 pub struct GitModel {
     /// The branch checked out in the open project's folder, or in the open chat's worktree.
     pub branch: Option<String>,
+    /// The `HEAD` commit OID from the last `git status --porcelain=v2 --branch` read.
+    pub head_oid: Option<String>,
+    /// The upstream ahead/behind summary (`# branch.ab`) from the last git status read.
+    pub branch_ab: Option<String>,
     /// The root of the git repository the project is in, when it is in one.
     pub git_root: Option<String>,
+    /// Whether `git_root` has completed at least one successful status read.
+    pub git_loaded: bool,
     /// Counts each read of git, so a read that finishes after a later one started is dropped.
     pub git_seq: u64,
     /// The files changed in the project.
@@ -105,9 +111,24 @@ impl GitModel {
     /// Marks either every reply (`full`) or only replies mentioning `paths` stale after a watcher
     /// burst, recording the burst time so repeated saves debounce cleanly.
     pub fn invalidate_paths<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>, full: bool) {
+        self.invalidate_paths_inner(paths, full, Some(Instant::now()));
+    }
+
+    /// Marks only replies mentioning `paths` stale immediately, without starting the watcher
+    /// burst debounce timer (used by turn-end and window-activation status refreshes).
+    pub fn invalidate_paths_now<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) {
+        self.invalidate_paths_inner(paths, false, None);
+    }
+
+    fn invalidate_paths_inner<'a>(
+        &mut self,
+        paths: impl IntoIterator<Item = &'a str>,
+        full: bool,
+        burst_at: Option<Instant>,
+    ) {
         self.changes_generation += 1;
         let generation = self.changes_generation;
-        self.last_burst_at = Some(Instant::now());
+        self.last_burst_at = burst_at;
         if full {
             self.full_invalidation_generation = generation;
             self.path_generations.clear();

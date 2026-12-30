@@ -52,22 +52,94 @@ pub(super) fn in_worktree(worktree: &Worktree, args: &[&str]) -> Result<String, 
     git(&worktree.top, &all)
 }
 
+/// The top folder and absolute common git directory of `root` in one `git rev-parse` call.
+/// Falls back to two separate calls when the output does not split into exactly two non-empty
+/// lines (for example if a path contains a literal newline).
+pub(super) fn top_and_common(root: &str) -> Result<(String, String), Error> {
+    let out = git(
+        root,
+        &[
+            "rev-parse",
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+    )?;
+    if let Some(pair) = two_lines(&out) {
+        return Ok(pair);
+    }
+    let top = git(root, &["rev-parse", "--show-toplevel"])?
+        .trim()
+        .to_owned();
+    let common = git(
+        root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?
+    .trim()
+    .to_owned();
+    Ok((top, common))
+}
+
+/// Same as [`top_and_common`], with its work tree pinned to `worktree`.
+pub(super) fn worktree_top_and_common(worktree: &Worktree) -> Result<(String, String), Error> {
+    let out = in_worktree(
+        worktree,
+        &[
+            "rev-parse",
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+    )?;
+    if let Some(pair) = two_lines(&out) {
+        return Ok(pair);
+    }
+    let shown = in_worktree(worktree, &["rev-parse", "--show-toplevel"])?
+        .trim()
+        .to_owned();
+    let ours = in_worktree(
+        worktree,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?
+    .trim()
+    .to_owned();
+    Ok((shown, ours))
+}
+
+fn two_lines(out: &str) -> Option<(String, String)> {
+    let mut lines = out.lines().map(str::trim);
+    let first = lines.next().filter(|s| !s.is_empty())?;
+    let second = lines.next().filter(|s| !s.is_empty())?;
+    if lines.next().is_some() {
+        return None;
+    }
+    Some((first.to_owned(), second.to_owned()))
+}
+
 /// Whether the checkout at `top` is in the middle of a merge, rebase, cherry-pick or revert.
 pub(super) fn in_progress(top: &str) -> bool {
-    [
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-    ]
-    .iter()
-    .any(|name| {
-        git(
-            top,
-            &["rev-parse", "--path-format=absolute", "--git-path", name],
-        )
-        .is_ok_and(|path| Path::new(path.trim()).exists())
+    git(
+        top,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "MERGE_HEAD",
+            "--git-path",
+            "CHERRY_PICK_HEAD",
+            "--git-path",
+            "REVERT_HEAD",
+            "--git-path",
+            "rebase-merge",
+            "--git-path",
+            "rebase-apply",
+        ],
+    )
+    .is_ok_and(|out| {
+        out.lines()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .any(|path| Path::new(path).exists())
     })
 }
 

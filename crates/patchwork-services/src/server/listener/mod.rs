@@ -28,7 +28,7 @@ mod pushes;
 mod requests;
 mod socket;
 
-use interfaces::network_addresses;
+use interfaces::{cached_network_addresses, network_addresses};
 use pushes::{downgrade_expired, push_changes, push_data, push_frame_with_data};
 use requests::accept;
 
@@ -379,7 +379,21 @@ impl Live {
             }
         }
 
-        let interfaces = network_addresses(self.network, self.port);
+        let local_ipv4 = local_ip.and_then(|ip| match ip.to_canonical() {
+            IpAddr::V4(v4) => Some(v4),
+            IpAddr::V6(_) => None,
+        });
+        let has_non_loopback_host = [forwarded_host, host]
+            .into_iter()
+            .flatten()
+            .any(|candidate| !is_loopback_host(candidate));
+        let has_usable_local_ip =
+            local_ipv4.is_some_and(|v4| !v4.is_loopback() && !v4.is_unspecified());
+        if !has_non_loopback_host && !has_usable_local_ip {
+            return None;
+        }
+
+        let interfaces = cached_network_addresses(self.network, self.port);
         for candidate in [forwarded_host, host].into_iter().flatten() {
             if let Some(iface) = interfaces
                 .iter()
@@ -389,10 +403,6 @@ impl Live {
             }
         }
 
-        let local_ipv4 = local_ip.and_then(|ip| match ip.to_canonical() {
-            IpAddr::V4(v4) => Some(v4),
-            IpAddr::V6(_) => None,
-        });
         if let Some(v4) = local_ipv4
             && !v4.is_loopback()
             && let Some(iface) = interfaces

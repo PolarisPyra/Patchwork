@@ -17,7 +17,7 @@ workspace = true
 gpui = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-futures = { workspace = true, default-features = true }
+futures = { workspace = true, features = ["std"] }
 log = { workspace = true }
 rustix = { workspace = true, features = ["std", "event", "pipe"] }
 wayland-client = { workspace = true }

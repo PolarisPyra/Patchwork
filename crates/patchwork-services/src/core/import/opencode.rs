@@ -12,11 +12,12 @@ use std::path::Path;
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::Value;
 
+use super::sessions::{ScanMode, user_marker};
 use super::{Session, SessionMessage, ilog, push_merged};
 use crate::core::chats::Role;
 use crate::core::provider::{AgentKind, opencode};
 
-pub fn sessions(agent: AgentKind) -> Vec<Session> {
+pub(super) fn sessions(agent: AgentKind, mode: &ScanMode<'_>) -> Vec<Session> {
     let Some(dir) = opencode::data_dir() else {
         ilog!("OpenCode: no home folder");
         return vec![];
@@ -24,11 +25,11 @@ pub fn sessions(agent: AgentKind) -> Vec<Session> {
     // The shared database, then the one Patchwork gives OpenCode 1.x when 2.x has taken that.
     [opencode::SHARED_DATABASE, opencode::V1_DATABASE]
         .into_iter()
-        .flat_map(|name| sessions_in(&dir.join(name), agent))
+        .flat_map(|name| sessions_in(&dir.join(name), agent, mode))
         .collect()
 }
 
-fn sessions_in(path: &Path, agent: AgentKind) -> Vec<Session> {
+fn sessions_in(path: &Path, agent: AgentKind, mode: &ScanMode<'_>) -> Vec<Session> {
     ilog!(
         "OpenCode: reading {} (exists: {})",
         path.display(),
@@ -39,7 +40,7 @@ fn sessions_in(path: &Path, agent: AgentKind) -> Vec<Session> {
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Connection::open_with_flags(path, flags)
-        .and_then(|conn| read(&conn, agent))
+        .and_then(|conn| read(&conn, agent, mode))
         .unwrap_or_else(|e| {
             log::warn!(error:% = e; "couldn't read OpenCode sessions: {{error}}");
             ilog!("OpenCode: couldn't read the database: {e}");
@@ -55,7 +56,11 @@ struct SessionRow {
     subagent: bool,
 }
 
-fn read(conn: &Connection, agent: AgentKind) -> rusqlite::Result<Vec<Session>> {
+fn read(
+    conn: &Connection,
+    agent: AgentKind,
+    mode: &ScanMode<'_>,
+) -> rusqlite::Result<Vec<Session>> {
     let tables = existing_tables(conn)?;
     let legacy = tables.contains("session");
     let v2 = tables.contains("session_v2");
@@ -97,9 +102,55 @@ fn read(conn: &Connection, agent: AgentKind) -> rusqlite::Result<Vec<Session>> {
                 subagent: r.get(4)?,
             })
         })?
-        .collect::<rusqlite::Result<_>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|s| !mode.skip_session(s.subagent, agent, &s.id, &s.cwd, true))
+        .collect();
     if session_rows.is_empty() {
         return Ok(vec![]);
+    }
+
+    if mode.is_count_only() {
+        let (v2_any, mut has_user) = if v2_messages {
+            v2_sessions_with_user(
+                conn,
+                session_rows.iter().map(|s| s.id.as_str()),
+                legacy_messages,
+            )?
+        } else {
+            (HashSet::new(), HashSet::new())
+        };
+        if legacy_messages {
+            let legacy_ids: Vec<&str> = session_rows
+                .iter()
+                .filter(|s| !v2_any.contains(&s.id))
+                .map(|s| s.id.as_str())
+                .collect();
+            if !legacy_ids.is_empty() {
+                has_user.extend(legacy_sessions_with_user(conn, legacy_ids)?);
+            }
+        }
+        return Ok(session_rows
+            .into_iter()
+            .map(|s| {
+                let messages = if has_user.contains(&s.id) {
+                    user_marker()
+                } else {
+                    Vec::new()
+                };
+                Session {
+                    agent,
+                    session_id: s.id,
+                    imported: true,
+                    cwd: s.cwd,
+                    title: s.title,
+                    model: None,
+                    created_at: s.created as u64,
+                    messages,
+                    subagent: s.subagent,
+                }
+            })
+            .collect());
     }
 
     let mut v2_by_session = if v2_messages {
@@ -163,6 +214,108 @@ fn existing_tables(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
 fn json_id_list<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
     let ids: Vec<&str> = ids.into_iter().collect();
     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())
+}
+
+/// Unsorted presence check for `CountOnly`: returns `(has_any_visible_v2, has_user_v2)`.
+/// When `check_assistant_fallback` is false (no legacy tables exist), only `user` rows are read.
+fn v2_sessions_with_user<'a>(
+    conn: &Connection,
+    session_ids: impl IntoIterator<Item = &'a str>,
+    check_assistant_fallback: bool,
+) -> rusqlite::Result<(HashSet<String>, HashSet<String>)> {
+    let ids_json = json_id_list(session_ids);
+    let sql = if check_assistant_fallback {
+        "SELECT session_id, type, data
+         FROM session_message
+         WHERE session_id IN (SELECT value FROM json_each(?1))
+           AND type IN ('user', 'assistant')"
+    } else {
+        "SELECT session_id, type, data
+         FROM session_message
+         WHERE session_id IN (SELECT value FROM json_each(?1))
+           AND type = 'user'"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(params![ids_json], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut has_any = HashSet::new();
+    let mut has_user = HashSet::new();
+    for row in rows {
+        let (session_id, kind, data) = row?;
+        if has_user.contains(&session_id) {
+            continue;
+        }
+        if kind != "user" && has_any.contains(&session_id) {
+            continue;
+        }
+        let Ok(info) = serde_json::from_str::<Value>(&data) else {
+            continue;
+        };
+        if kind == "user" {
+            if info["text"].as_str().is_some_and(|t| !t.trim().is_empty()) {
+                has_any.insert(session_id.clone());
+                has_user.insert(session_id);
+            }
+        } else if info["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c["type"] == "text")
+            .filter_map(|c| c["text"].as_str())
+            .any(|t| !t.trim().is_empty())
+        {
+            has_any.insert(session_id);
+        }
+    }
+    Ok((has_any, has_user))
+}
+
+/// Unsorted 1.x presence check for `CountOnly`: reads only `user` text parts and trims in Rust.
+fn legacy_sessions_with_user<'a>(
+    conn: &Connection,
+    session_ids: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<HashSet<String>> {
+    let ids_json = json_id_list(session_ids);
+    let mut stmt = conn.prepare(
+        "SELECT m.session_id, p.data
+         FROM message m
+         JOIN part p ON p.message_id = m.id
+         WHERE m.session_id IN (SELECT value FROM json_each(?1))
+           AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.role') END = 'user'
+           AND CASE WHEN json_valid(p.data) THEN
+                 CASE WHEN json_extract(p.data, '$.type') = 'text' THEN
+                   json_type(p.data, '$.synthetic') IS NOT 'true'
+                   AND json_type(p.data, '$.ignored') IS NOT 'true'
+                   AND json_type(p.data, '$.text') = 'text'
+                 END
+               END = 1",
+    )?;
+    let rows = stmt.query_map(params![ids_json], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut has_user = HashSet::new();
+    for row in rows {
+        let (session_id, part_data) = row?;
+        if has_user.contains(&session_id) {
+            continue;
+        }
+        let Ok(p) = serde_json::from_str::<Value>(&part_data) else {
+            continue;
+        };
+        if p["type"] == "text"
+            && p["synthetic"] != true
+            && p["ignored"] != true
+            && p["text"].as_str().is_some_and(|t| !t.trim().is_empty())
+        {
+            has_user.insert(session_id);
+        }
+    }
+    Ok(has_user)
 }
 
 /// 2.x sessions' visible text, in order: user prompts and the text the assistant wrote.

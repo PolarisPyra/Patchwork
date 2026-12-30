@@ -308,6 +308,9 @@ impl Canvas {
                         if id == CanvasTab::History && this.history.is_none() {
                             this.load_history(false, cx);
                         }
+                        if id == CanvasTab::Code {
+                            this.ensure_highlights(cx);
+                        }
                         cx.notify();
                     }))
             }));

@@ -62,18 +62,23 @@ impl Workspace {
 
     /// The SSH host picked in the toolbar, by its alias; none is this computer. Until the machines
     /// are read, the host saved last.
-    pub(crate) fn machine_host(&self, cx: &App) -> Option<String> {
-        let listed = self
-            .devices_view
-            .as_ref()
-            .and_then(|v| v.read(cx).machines().map(<[_]>::to_vec));
-        let picked = AppState::get(cx).settings.window.default_machine.clone();
-        match listed {
-            Some(machines) => {
-                picked.filter(|h| machines.iter().any(|(m, _)| !m.local && m.name == *h))
-            }
-            None => picked,
+    pub(crate) fn machine_host_str<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        let picked = AppState::get(cx)
+            .settings
+            .window
+            .default_machine
+            .as_deref()?;
+        if let Some(view) = self.devices_view.as_ref()
+            && let Some(machines) = view.read(cx).machines()
+            && !machines.iter().any(|(m, _)| !m.local && m.name == picked)
+        {
+            return None;
         }
+        Some(picked)
+    }
+
+    pub(crate) fn machine_host(&self, cx: &App) -> Option<String> {
+        self.machine_host_str(cx).map(str::to_owned)
     }
 
     /// Makes `host` the machine new projects open on and the sidebar lists; none is this
@@ -368,7 +373,7 @@ impl Workspace {
 
     /// Shows the orchestrator page, which never has the sidebar beside it.
     fn show_orchestrator(&mut self, cx: &mut Context<Self>) {
-        self.page = Page::Orchestrator;
+        self.set_page(Page::Orchestrator, cx);
         cx.notify();
     }
 

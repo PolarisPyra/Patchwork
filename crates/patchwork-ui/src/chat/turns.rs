@@ -13,8 +13,6 @@ pub struct Turn<'a> {
     pub index: usize,
     pub ask: &'a str,
     pub answer: Option<&'a str>,
-    /// The first turn of a day, or the first after a `/compact`.
-    pub mark: bool,
 }
 
 /// A `/compact` is a divider, and a goal's pause, clear or continuation is not shown, so none
@@ -37,23 +35,15 @@ pub fn turns_of<'a>(rows: &[&'a Message]) -> Vec<Turn<'a>> {
     let mut turns: Vec<Turn> = Vec::new();
     // A reply to a `/compact` or a goal clear answers that, not the turn before it.
     let mut answering = false;
-    let mut compacted = false;
-    let mut day = None;
     for (index, m) in rows.iter().enumerate() {
         if m.role == MessageRole::User {
             answering = starts_turn(m);
             if answering {
-                let today = day_of(m.created_at);
                 turns.push(Turn {
                     index,
                     ask: &m.text,
                     answer: None,
-                    mark: compacted || day.is_some_and(|day| Some(day) != today),
                 });
-                compacted = false;
-                day = today.or(day);
-            } else if upkeep(&m.text) == Some(Upkeep::Compact) {
-                compacted = true;
             }
         } else if answering
             && !m.text.is_empty()
@@ -63,16 +53,6 @@ pub fn turns_of<'a>(rows: &[&'a Message]) -> Vec<Turn<'a>> {
         }
     }
     turns
-}
-
-/// The local day a time falls on, counted in days.
-#[must_use]
-pub fn day_of(ms: u64) -> Option<i32> {
-    use chrono::{Datelike, Local, TimeZone};
-    let time = Local
-        .timestamp_millis_opt(i64::try_from(ms).ok()?)
-        .single()?;
-    Some(time.num_days_from_ce())
 }
 
 /// One line of text for a preview, with Markdown's marks taken out.

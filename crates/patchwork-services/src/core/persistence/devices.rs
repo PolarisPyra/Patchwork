@@ -45,6 +45,17 @@ impl Store {
             .map_err(|e| err(e).into())
     }
 
+    /// The granted scopes of device `id`, or `None` if it is no longer paired.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be read.
+    pub fn device_scopes(&self, id: &str) -> Result<Option<Vec<String>>, Error> {
+        self.reader()
+            .and_then(|conn| devices::device_scopes(&conn, id))
+            .map_err(|e| err(e).into())
+    }
+
     /// Saves a newly paired device with the hash of its token.
     ///
     /// # Errors

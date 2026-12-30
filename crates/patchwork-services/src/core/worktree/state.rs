@@ -7,8 +7,8 @@ use crate::core::source_control::{self, FileChange};
 use crate::core::{Core, Error};
 use super::home::is_home;
 use super::create::build_dir;
-use super::git::{NOT_OURS, git, off_branch};
-use super::landed::unshipped;
+use super::git::{NOT_OURS, git, top_and_common};
+use super::landed::unshipped_with_base;
 
 /// A task's worktree, as stored under its `app_state` key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,18 +232,46 @@ impl Core {
         let Some(worktree) = self.chat_worktree(chat_id) else {
             return Ok(None);
         };
-        let changes = source_control::git_changes(&worktree.root)?;
-        let project = self.project_top(chat_id)?;
-        let head = git(&project, &["rev-parse", "HEAD"])?;
-        let commits = unshipped(&worktree, head.trim())?;
-        let ahead = format!("HEAD..{}", head.trim());
+        let (branch, changes) = source_control::git_changes_with_branch(&worktree.root);
+        let changes = changes?;
+        let off_branch = match branch.as_deref() {
+            Some("HEAD") => Some("a detached HEAD".to_owned()),
+            Some(name) if name != worktree.branch => Some(name.to_owned()),
+            _ => None,
+        };
+        let project_id = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.project_id.clone())
+            .flatten()
+            .ok_or(NOT_FOUND)?;
+        let project_root = self.project_root(&project_id)?;
+        let rev = git(
+            &project_root,
+            &["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"],
+        )?;
+        let mut lines = rev.lines().map(str::trim);
+        let head = lines.next().unwrap_or_default();
+        let project_branch = lines
+            .next()
+            .map(|line| line.strip_prefix("refs/heads/").unwrap_or(line))
+            .filter(|line| !line.is_empty());
+        let (commits, base_ref) = unshipped_with_base(&worktree, head)?;
+        let ahead = format!("HEAD..{head}");
         let behind = git(&worktree.top, &["rev-list", "--count", &ahead])?
             .trim()
             .parse()
             .unwrap_or(0);
-        let off_branch = off_branch(&worktree);
         let landed_on = if commits == 0 && off_branch.is_none() && !changes.is_empty() {
-            Self::landed_on(&worktree, &project, head.trim())?.map(|(name, _)| name)
+            // Only reuse `changes` when it already covers the entire worktree top, not a monorepo subdir.
+            let top_changes = (worktree.root == worktree.top).then_some(changes.as_slice());
+            Self::landed_on_with(
+                &worktree,
+                project_branch,
+                head,
+                base_ref.as_deref(),
+                top_changes,
+            )?
+            .map(|(name, _)| name)
         } else {
             None
         };
@@ -274,13 +302,27 @@ impl Core {
         let Some(worktree) = self.chat_worktree(chat_id) else {
             return Ok(None);
         };
-        let project = self.project_top(chat_id)?;
-        let head = git(&project, &["rev-parse", "HEAD"])?;
-        let since = git(&worktree.top, &["merge-base", "HEAD", head.trim()])?
+        let project_id = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.project_id.clone())
+            .flatten()
+            .ok_or(NOT_FOUND)?;
+        let project = self.project_root(&project_id)?;
+        let rev = git(
+            &project,
+            &["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"],
+        )?;
+        let mut lines = rev.lines().map(str::trim);
+        let head = lines.next().unwrap_or_default();
+        let base = lines
+            .next()
+            .and_then(|sym| sym.strip_prefix("refs/heads/"))
+            .filter(|name| !name.is_empty())
+            .unwrap_or("HEAD")
+            .to_owned();
+        let since = git(&worktree.top, &["merge-base", "HEAD", head])?
             .trim()
             .to_owned();
-        let base =
-            source_control::git_branch(&project).unwrap_or_else(|| "the project's HEAD".into());
         let commits = git(
             &worktree.top,
             &["rev-list", "--count", &format!("{since}..HEAD")],
@@ -309,5 +351,16 @@ impl Core {
         Ok(git(&project, &["rev-parse", "--show-toplevel"])?
             .trim()
             .to_owned())
+    }
+
+    /// The top folder and absolute common git directory of task `chat_id`'s project repository.
+    pub(super) fn project_top_and_common(&self, chat_id: &str) -> Result<(String, String), Error> {
+        let project_id = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.project_id.clone())
+            .flatten()
+            .ok_or(NOT_FOUND)?;
+        let project = self.project_root(&project_id)?;
+        top_and_common(&project)
     }
 }

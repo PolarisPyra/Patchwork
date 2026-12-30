@@ -1,7 +1,7 @@
 //! Removing a task's worktree: with its task, by the cleanup rules, or when it is no longer
 //! Patchwork's, and sweeping folders no record names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use crate::core::system::ssh;
@@ -20,6 +20,23 @@ const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 6
 
 /// How long after launch the first cleanup waits, so its git runs stay out of startup.
 const FIRST_CLEANUP_AFTER: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
+/// Whether `dir` exists and contains at least one entry.
+fn dir_has_entries(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// Walks ancestors of `path` to locate the enclosing `.git` entry.
+/// Returns `Some((repo_top, is_linked_worktree))`, or `None` if `path` is not inside a git repo.
+fn find_git_repo(path: &Path) -> Option<(PathBuf, bool)> {
+    for dir in path.ancestors() {
+        let dot_git = dir.join(".git");
+        if let Ok(meta) = std::fs::metadata(&dot_git) {
+            return Some((dir.to_path_buf(), meta.is_file()));
+        }
+    }
+    None
+}
 
 impl Core {
     /// Deletes the Cargo build folder (and any in-progress `.seeding` copy) of the worktree at
@@ -98,31 +115,66 @@ impl Core {
 
     fn clean_worktrees(&self) {
         self.move_old_worktrees();
-        let mut tops = Vec::new();
+        let raw_records: Vec<(String, Worktree)> = self
+            .store
+            .state_entries("worktree:")
+            .into_iter()
+            .filter_map(|(record, stored)| {
+                let stored = serde_json::from_str::<Worktree>(&stored).ok()?;
+                Some((record, stored))
+            })
+            .collect();
+        let mut record_project_ids: HashSet<String> = HashSet::new();
+        for (record, _) in &raw_records {
+            let chat_id = record.strip_prefix("worktree:").unwrap_or(record);
+            if let Some(Some(project_id)) = self
+                .store
+                .with_chat_as_held(chat_id, |c| c.project_id.clone())
+            {
+                record_project_ids.insert(project_id);
+            }
+        }
+        let mut maintained_tops: HashSet<String> = HashSet::new();
+        let mut all_repo_tops: HashSet<String> = HashSet::new();
         for project in self.store.settings().projects {
             if ssh::is_remote(&project.path) || !Path::new(&project.path).is_dir() {
+                continue;
+            }
+            let Some((repo_top, is_linked)) = find_git_repo(Path::new(&project.path)) else {
+                continue;
+            };
+            let local_top = repo_top.to_string_lossy().into_owned();
+            all_repo_tops.insert(local_top.clone());
+            let needs_maintenance = is_linked
+                || record_project_ids.contains(&project.id)
+                || dir_has_entries(&repo_top.join(".git").join("worktrees"))
+                || dir_has_entries(&super::home::home(&local_top))
+                || raw_records
+                    .iter()
+                    .any(|(_, wt)| Path::new(&wt.top).starts_with(&repo_top));
+            if !needs_maintenance || maintained_tops.contains(&local_top) {
                 continue;
             }
             let Ok(top) = git(&project.path, &["rev-parse", "--show-toplevel"]) else {
                 continue;
             };
+            let top = top.trim().to_owned();
+            all_repo_tops.insert(top.clone());
+            if !maintained_tops.insert(top) {
+                continue;
+            }
             // Once a project's folder moves, its worktrees' links still name the old place;
             // run before `prune`, which would otherwise take those worktrees for gone.
             if let Err(e) = git(&project.path, &["worktree", "repair"]) {
                 log::warn!(error:% = e; "could not repair a project's worktree links: {{error}}");
             }
-            tops.push(top.trim().to_owned());
         }
         // Told apart before `prune`, after which a deleted folder looks like a worktree git
         // removed. Tasks of one project share its top, so git is asked once for each.
-        let mut project_tops: HashMap<String, Option<String>> = HashMap::new();
-        let records: Vec<(String, Worktree, Option<Condition>)> = self
-            .store
-            .state_keys("worktree:")
+        let mut project_tops: HashMap<String, Option<(String, String)>> = HashMap::new();
+        let records: Vec<(String, Worktree, Option<Condition>)> = raw_records
             .into_iter()
-            .filter_map(|record| {
-                let stored = self.store.state(&record)?;
-                let stored = serde_json::from_str::<Worktree>(&stored).ok()?;
+            .map(|(record, stored)| {
                 let chat_id = record.strip_prefix("worktree:").unwrap_or(&record);
                 let project = (!stored.parked)
                     .then(|| {
@@ -135,14 +187,14 @@ impl Core {
                         let project = project.unwrap_or_default();
                         project_tops
                             .entry(project)
-                            .or_insert_with(|| self.project_top(chat_id).ok())
+                            .or_insert_with(|| self.project_top_and_common(chat_id).ok())
                             .clone()
                     })
-                    .map(|repo| repaired_condition(&stored, &repo));
-                Some((record, stored, found))
+                    .map(|(repo, common)| repaired_condition(&stored, &repo, Some(&common)));
+                (record, stored, found)
             })
             .collect();
-        for top in &tops {
+        for top in &maintained_tops {
             if let Err(e) = git(top, &["worktree", "prune"]) {
                 log::warn!(error:% = e; "could not prune a project's worktrees: {{error}}");
             }
@@ -208,7 +260,7 @@ impl Core {
             }
             // Its folder is gone; its branch goes too once the project has all of it.
             if stored.branch.starts_with("patchwork/") && !stored.branch.contains("..") {
-                for top in &tops {
+                for top in &all_repo_tops {
                     if let Err(e) = delete_if_landed(top, &stored.branch) {
                         log::warn!(error:% = e; "could not delete a missing worktree's branch: {{error}}");
                     }
@@ -222,7 +274,7 @@ impl Core {
             }
         }
         self.sweep_unrecorded(&self.worktrees_dir, &recorded);
-        for top in &tops {
+        for top in &maintained_tops {
             self.sweep_unrecorded(&super::home::home(top), &recorded);
         }
         self.settle_landed_worktrees();

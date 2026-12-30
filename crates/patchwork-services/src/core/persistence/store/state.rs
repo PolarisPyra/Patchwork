@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Bound;
+use std::sync::Arc;
 
 use patchwork_domain::chats::Attachment;
 use patchwork_domain::handoff::ChatMention;
@@ -8,10 +9,43 @@ use rusqlite::{Connection, params};
 use super::super::chats::chat_state_keys;
 use super::{Inner, Store, err};
 use crate::core::Error;
+use crate::core::gateway::Binding;
 
 const DRAFTS_KEY: &str = "chat_drafts_text";
 const MENTIONS_KEY: &str = "chat_drafts_chats";
 const ATTACHMENTS_KEY: &str = "chat_drafts_attachments";
+const GATEWAY_HIDDEN_KEY: &str = "gateway.hidden";
+const GATEWAY_DISPATCHERS_KEY: &str = "gateway.dispatchers";
+const GATEWAY_BINDINGS_KEY: &str = "gateway.bindings";
+
+/// Lazily parsed gateway lists backed by `app_state`, invalidated on raw state writes.
+#[derive(Debug, Default)]
+pub(super) struct GatewayCache {
+    hidden: Option<Arc<[String]>>,
+    dispatchers: Option<Arc<[String]>>,
+    bindings: Option<Arc<[Binding]>>,
+}
+
+impl GatewayCache {
+    /// Clears any cached list matching `key`. Returns whether `key` affects desktop `ChatAppsStore`.
+    fn invalidate(&mut self, key: &str) -> bool {
+        match key {
+            GATEWAY_HIDDEN_KEY => {
+                self.hidden = None;
+                false
+            }
+            GATEWAY_DISPATCHERS_KEY => {
+                self.dispatchers = None;
+                true
+            }
+            GATEWAY_BINDINGS_KEY => {
+                self.bindings = None;
+                true
+            }
+            _ => false,
+        }
+    }
+}
 
 /// Lazily parsed composer draft maps backed by `app_state`.
 ///
@@ -61,16 +95,42 @@ pub(in super::super) fn forget_state(conn: &Connection, key: &str) -> rusqlite::
     Ok(())
 }
 
+fn is_board_state_key(key: &str) -> bool {
+    key.starts_with("board:") || key.starts_with("worktree:")
+}
+
+fn is_worktree_state_key(key: &str) -> bool {
+    key.starts_with("worktree:") || key.starts_with("worktree-failed:")
+}
+
 impl Inner {
     /// Records `key => value` in `state` and invalidates any cached parsed view of `key`.
     pub(super) fn set_state_value(&mut self, key: String, value: String) {
         self.drafts.invalidate(&key);
+        if self.gateway.invalidate(&key) {
+            self.chat_apps_state_version = self.chat_apps_state_version.wrapping_add(1);
+        }
+        if is_board_state_key(&key) {
+            self.board_state_version = self.board_state_version.wrapping_add(1);
+        }
+        if is_worktree_state_key(&key) {
+            self.worktree_state_version = self.worktree_state_version.wrapping_add(1);
+        }
         self.state.insert(key, value);
     }
 
     /// Removes `key` from `state` and invalidates any cached parsed view of `key`.
     pub(super) fn remove_state_value(&mut self, key: &str) {
         self.drafts.invalidate(key);
+        if self.gateway.invalidate(key) {
+            self.chat_apps_state_version = self.chat_apps_state_version.wrapping_add(1);
+        }
+        if is_board_state_key(key) {
+            self.board_state_version = self.board_state_version.wrapping_add(1);
+        }
+        if is_worktree_state_key(key) {
+            self.worktree_state_version = self.worktree_state_version.wrapping_add(1);
+        }
         self.state.remove(key);
     }
 
@@ -143,6 +203,14 @@ impl Store {
         self.lock().state.get(key).cloned()
     }
 
+    /// Every app state key and value whose key starts with `prefix`.
+    pub(crate) fn state_entries(&self, prefix: &str) -> Vec<(String, String)> {
+        self.lock()
+            .state_under(prefix)
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+
     /// Stores `value` under `key` in the app state.
     ///
     /// # Errors
@@ -159,6 +227,59 @@ impl Store {
         write_state(&db, key, value).map_err(err)?;
         self.lock()
             .set_state_value(key.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    /// Stores each `(key, value)` pair in `entries` that differs from the current app state in a
+    /// single SQLite transaction. Duplicate keys keep their last value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database write fails.
+    pub fn set_states(&self, entries: &[(&str, &str)]) -> Result<(), Error> {
+        let mut dedup: Vec<(&str, &str)> = Vec::with_capacity(entries.len());
+        for &(key, value) in entries {
+            if let Some(slot) = dedup.iter_mut().find(|(k, _)| *k == key) {
+                slot.1 = value;
+            } else {
+                dedup.push((key, value));
+            }
+        }
+        if dedup.is_empty() {
+            return Ok(());
+        }
+        {
+            let inner = self.lock();
+            if dedup
+                .iter()
+                .all(|(k, v)| inner.state.get(*k).map(String::as_str) == Some(*v))
+            {
+                return Ok(());
+            }
+        }
+        let mut db = self.writer();
+        let changed: Vec<(&str, &str)> = {
+            let inner = self.lock();
+            dedup
+                .into_iter()
+                .filter(|(k, v)| inner.state.get(*k).map(String::as_str) != Some(*v))
+                .collect()
+        };
+        match changed.as_slice() {
+            [] => return Ok(()),
+            [(key, value)] => write_state(&db, key, value).map_err(err)?,
+            many => {
+                let tx = db.transaction().map_err(err)?;
+                for &(key, value) in many {
+                    write_state(&tx, key, value).map_err(err)?;
+                }
+                tx.commit().map_err(err)?;
+            }
+        }
+        let mut inner = self.lock();
+        for (key, value) in changed {
+            inner.set_state_value(key.to_owned(), value.to_owned());
+        }
         Ok(())
     }
 
@@ -440,7 +561,67 @@ impl Store {
         inner
             .chats
             .retain(|t| t.project_id.as_deref() != Some(project_id));
+        let before_folders = inner.folders.len();
         inner.folders.retain(|f| f.project_id != project_id);
+        if inner.folders.len() != before_folders {
+            inner.folders_version = inner.folders_version.wrapping_add(1);
+        }
         Ok(())
+    }
+
+    /// Cached `"gateway.hidden"` ids parsed once until mutated.
+    #[must_use]
+    pub fn gateway_hidden(&self) -> Arc<[String]> {
+        let mut inner = self.lock();
+        let Inner { state, gateway, .. } = &mut *inner;
+        Arc::clone(gateway.hidden.get_or_insert_with(|| {
+            Arc::from(parse_json::<Vec<String>>(state.get(GATEWAY_HIDDEN_KEY)))
+        }))
+    }
+
+    /// Cached `"gateway.dispatchers"` ids parsed once until mutated.
+    #[must_use]
+    pub fn gateway_dispatchers(&self) -> Arc<[String]> {
+        let mut inner = self.lock();
+        let Inner { state, gateway, .. } = &mut *inner;
+        Arc::clone(gateway.dispatchers.get_or_insert_with(|| {
+            Arc::from(parse_json::<Vec<String>>(
+                state.get(GATEWAY_DISPATCHERS_KEY),
+            ))
+        }))
+    }
+
+    /// Cached `"gateway.bindings"` list parsed once until mutated.
+    #[must_use]
+    pub fn gateway_bindings(&self) -> Arc<[Binding]> {
+        let mut inner = self.lock();
+        let Inner { state, gateway, .. } = &mut *inner;
+        Arc::clone(gateway.bindings.get_or_insert_with(|| {
+            Arc::from(parse_json::<Vec<Binding>>(state.get(GATEWAY_BINDINGS_KEY)))
+        }))
+    }
+
+    /// Monotonic version of the in-memory folders list.
+    #[must_use]
+    pub fn folders_version(&self) -> u64 {
+        self.lock().folders_version
+    }
+
+    /// Monotonic version of persisted gateway bindings and dispatchers.
+    #[must_use]
+    pub fn chat_apps_state_version(&self) -> u64 {
+        self.lock().chat_apps_state_version
+    }
+
+    /// Monotonic version of persisted task board and worktree state.
+    #[must_use]
+    pub fn board_state_version(&self) -> u64 {
+        self.lock().board_state_version
+    }
+
+    /// Monotonic version of persisted `worktree:` and `worktree-failed:` state.
+    #[must_use]
+    pub fn worktree_state_version(&self) -> u64 {
+        self.lock().worktree_state_version
     }
 }

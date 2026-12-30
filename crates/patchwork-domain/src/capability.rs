@@ -93,6 +93,9 @@ impl Features {
     /// Briefs a model writes of a chat brought into a message (`chats.handoff`), and the check that
     /// one written before still holds (`chats.keptHandoff`).
     pub const HANDOFFS: Self = Self(1 << 13);
+    /// Bounded inline image thumbnails (`messages.attachment` with `maxDimension`) and authenticated
+    /// binary original transfers (`GET /attachment`).
+    pub const ATTACHMENT_THUMBS: Self = Self(1 << 14);
     /// Subscribing a WebSocket to message body pushes for the visible chat (`chats.subscribe`),
     /// keeping background chats to list summaries and approvals with per-socket sequencing.
     pub const CHAT_SUBSCRIPTIONS: Self = Self(1 << 16);
@@ -113,6 +116,7 @@ impl Features {
         (Self::EFFORT, "Thinking effort"),
         (Self::DRAFTS, "Composer drafts"),
         (Self::HANDOFFS, "Handoff briefs"),
+        (Self::ATTACHMENT_THUMBS, "Image thumbnails & streaming"),
         (Self::CHAT_SUBSCRIPTIONS, "Visible chat subscriptions"),
     ];
 
@@ -138,6 +142,7 @@ impl Features {
             | Self::EFFORT.0
             | Self::DRAFTS.0
             | Self::HANDOFFS.0
+            | Self::ATTACHMENT_THUMBS.0
             | Self::CHAT_SUBSCRIPTIONS.0,
     );
 

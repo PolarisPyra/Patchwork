@@ -255,17 +255,24 @@ impl TextArea {
         ))
     }
 
-    /// The style of each byte, when the field styles Markdown and has text to style.
-    pub(crate) fn styles(&self) -> Option<Rc<[u8]>> {
+    fn ensure_styled(&self) -> bool {
         if self.masked || self.content.is_empty() || !(self.markdown || self.chips) {
-            return None;
+            return false;
         }
         let mut styled = self.styled.borrow_mut();
-        if styled.0 != self.content {
-            styled.0.clone_from(&self.content);
+        if !styled.valid
+            || styled.text != self.content
+            || styled.markdown != self.markdown
+            || styled.chips != self.chips
+        {
+            styled.text.clone_from(&self.content);
+            styled.markdown = self.markdown;
+            styled.chips = self.chips;
+            styled.valid = true;
+            styled.rev = styled.rev.wrapping_add(1);
             let flags = styles(&self.content, &self.mentions, self.markdown, self.chips);
             let hidden = MENTION | MARK;
-            styled.2 = flags
+            let places: Rc<[(usize, usize)]> = flags
                 .iter()
                 .enumerate()
                 .filter(|(_, f)| **f & hidden == hidden && **f & KIND >= FILE)
@@ -278,37 +285,50 @@ impl TextArea {
                     (i, len)
                 })
                 .collect();
-            styled.1 = Rc::from(flags);
+            let styles_rc: Rc<[u8]> = Rc::from(flags);
+            let shown_styles = if places.is_empty() {
+                Rc::clone(&styles_rc)
+            } else {
+                let mut shown = Vec::with_capacity(styles_rc.len() + places.len() * PAD.len());
+                let mut at = 0;
+                for &(pos, len) in places.iter() {
+                    shown.extend_from_slice(&styles_rc[at..pos]);
+                    shown.extend(std::iter::repeat_n(styles_rc[pos], len));
+                    at = pos + 1;
+                }
+                shown.extend_from_slice(&styles_rc[at..]);
+                Rc::from(shown)
+            };
+            styled.styles = styles_rc;
+            styled.places = places;
+            styled.shown_styles = shown_styles;
         }
-        Some(Rc::clone(&styled.1))
+        true
+    }
+
+    /// The style of each byte, when the field styles Markdown and has text to style.
+    pub(crate) fn styles(&self) -> Option<Rc<[u8]>> {
+        self.ensure_styled()
+            .then(|| Rc::clone(&self.styled.borrow().styles))
     }
 
     /// Each hidden byte of a file's or folder's name, and how many bytes it is drawn as: its
     /// `@` as [`PAD`], a folder's `/` as none.
     pub(crate) fn places(&self) -> Rc<[(usize, usize)]> {
-        if self.styles().is_none() {
+        if !self.ensure_styled() {
             return Rc::from([]);
         }
-        Rc::clone(&self.styled.borrow().2)
+        Rc::clone(&self.styled.borrow().places)
     }
 
-    /// The style of each byte of the drawn text, which [`Self::places`] makes differ from the
-    /// content's.
-    pub(crate) fn shown_styles(&self) -> Option<Rc<[u8]>> {
-        let styles = self.styles()?;
-        let places = self.places();
-        if places.is_empty() {
-            return Some(styles);
+    /// The style of each byte of the drawn text and its revision, which [`Self::places`] makes
+    /// differ from the content's.
+    pub(crate) fn shown_styles_with_rev(&self) -> Option<(u64, Rc<[u8]>)> {
+        if !self.ensure_styled() {
+            return None;
         }
-        let mut shown = Vec::with_capacity(styles.len() + places.len() * PAD.len());
-        let mut at = 0;
-        for &(pos, len) in places.iter() {
-            shown.extend_from_slice(&styles[at..pos]);
-            shown.extend(std::iter::repeat_n(styles[pos], len));
-            at = pos + 1;
-        }
-        shown.extend_from_slice(&styles[at..]);
-        Some(Rc::from(shown))
+        let styled = self.styled.borrow();
+        Some((styled.rev, Rc::clone(&styled.shown_styles)))
     }
 
     /// Sets the chats and files named in the text, as `# Title`, `@name` or `@name/`.
@@ -317,7 +337,7 @@ impl TextArea {
     pub fn set_mentions(&mut self, mentions: Vec<String>) {
         if self.mentions != mentions {
             self.mentions = mentions;
-            self.styled.borrow_mut().0.clear();
+            self.styled.borrow_mut().valid = false;
         }
     }
 }

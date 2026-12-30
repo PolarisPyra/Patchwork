@@ -266,8 +266,8 @@ impl Core {
             && self.limit_resume_at(chat_id).is_some()
             && self
                 .store
-                .chat(chat_id)
-                .is_some_and(|t| t.resumable_reply().is_some())
+                .with_chat(chat_id, |t| t.resumable_reply().is_some())
+                .unwrap_or(false)
     }
 
     /// Stores the message as a queued one, which goes to the agent once the reply the chat is
@@ -332,13 +332,12 @@ impl Core {
         queue: bool,
         from: Option<(Platform, &str)>,
     ) -> Result<Message, Error> {
-        let _span = tracing::debug_span!(
-            "core.send_message",
-            chat_id = %chat_id,
+        log::debug!(
+            chat_id = chat_id.as_str(),
             queue,
-            attachments = attachments.len(),
-        )
-        .entered();
+            attachments = attachments.len();
+            "core.send_message"
+        );
         self.back_before_sending(&chat_id);
         let msg = self.deliver(
             &chat_id,
@@ -524,35 +523,43 @@ impl Core {
         let mut first_title = None;
         let mut has_open_questions = false;
         let question_key = orchestration::goal::question_pause_key(chat_id);
-        self.store.update_chat(chat_id, |t| {
-            has_open_questions = t.messages.iter().any(|message| {
-                message.approvals.iter().any(|a| {
-                    a.by_message
-                        && a.status == ApprovalStatus::Pending
-                        && answering_approval_id != Some(a.id.as_str())
-                })
-            });
-            if t.messages.is_empty() && t.parent.is_none() {
-                first_title = Some((
-                    t.title.clone(),
-                    t.agent,
-                    t.model.clone(),
-                    t.project_id.clone(),
-                ));
-            }
-            subagents = t
-                .messages
-                .iter()
-                .flat_map(|m| &m.tools)
-                .filter(|c| {
-                    c.subagent.is_some() && c.parent.is_none() && c.status == StepStatus::Running
-                })
-                .map(|c| c.id.clone())
-                .collect();
-            t.unread = false;
-            t.messages.push(Arc::new(m));
-            session_id.clone_from(&t.session_id);
-        })?;
+        let msg_id = msg.id.clone();
+        self.store.update_message_with_state(
+            chat_id,
+            &msg_id,
+            crate::core::persistence::UnreadChange::Clear,
+            crate::core::persistence::StateChange::None,
+            |t| {
+                has_open_questions = t.messages.iter().any(|message| {
+                    message.approvals.iter().any(|a| {
+                        a.by_message
+                            && a.status == ApprovalStatus::Pending
+                            && answering_approval_id != Some(a.id.as_str())
+                    })
+                });
+                if t.messages.is_empty() && t.parent.is_none() {
+                    first_title = Some((
+                        t.title.clone(),
+                        t.agent,
+                        t.model.clone(),
+                        t.project_id.clone(),
+                    ));
+                }
+                subagents = t
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.tools)
+                    .filter(|c| {
+                        c.subagent.is_some()
+                            && c.parent.is_none()
+                            && c.status == StepStatus::Running
+                    })
+                    .map(|c| c.id.clone())
+                    .collect();
+                t.messages.push(Arc::new(m));
+                session_id.clone_from(&t.session_id);
+            },
+        )?;
         if has_open_questions {
             images.clear();
         }
@@ -623,6 +630,8 @@ impl Core {
                 },
             ) {
             Delivery::Queued
+        } else if !self.runner.has_agent(chat_id) {
+            Delivery::NotRunning
         } else {
             self.runner.steer(
                 chat_id,
@@ -659,7 +668,7 @@ impl Core {
         match delivery {
             Delivery::Steered => {
                 msg.steer = true;
-                self.store.update_chat(chat_id, |t| {
+                self.store.update_message(chat_id, &msg.id, |t| {
                     if let Some(m) = t
                         .messages
                         .iter_mut()
@@ -672,14 +681,11 @@ impl Core {
             }
             Delivery::Queued => {
                 let is_queued = self.runner.is_queued(chat_id, &msg.id);
-                self.store.update_chat(chat_id, |t| {
-                    if let Some(m) = t
-                        .messages
-                        .iter_mut()
-                        .find(|m| m.id == msg.id)
-                        .map(Arc::make_mut)
-                    {
-                        m.queued |= is_queued;
+                self.store.update_message(chat_id, &msg.id, |t| {
+                    if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg.id) {
+                        if is_queued && !m.queued {
+                            Arc::make_mut(m).queued = true;
+                        }
                         msg.queued = m.queued;
                     }
                 })?;
@@ -769,11 +775,13 @@ impl Core {
                 event: ChatEvent::GoalUpdated { goal: Some(goal) },
             });
         }
+        if !answered.is_empty() {
+            self.bump_approvals_version();
+        }
         for (message_id, approval_id) in answered {
-            orchestration::publish(
-                self,
-                chat_id,
-                ChatEvent::ApprovalResolved {
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.to_string(),
+                event: ChatEvent::ApprovalResolved {
                     message_id,
                     approval_id,
                     allowed: false,
@@ -782,7 +790,7 @@ impl Core {
                     auto: false,
                     expired: false,
                 },
-            );
+            });
         }
         Ok(msg)
     }
@@ -790,23 +798,31 @@ impl Core {
     /// Whether `text` should wait for an Antigravity chat to compact first: no turn is running,
     /// and the context its last reply reported, with no /compact since, reached the window.
     fn compacts_first(&self, chat_id: &str, text: &str) -> bool {
-        let Some(chat) = self.store.chat(chat_id) else {
-            return false;
-        };
-        if chat.agent != AgentKind::Antigravity
-            || orchestration::is_upkeep(text)
+        if orchestration::is_upkeep(text)
             || provider::is_goal_command(text)
             || self.runner.is_running(chat_id)
         {
             return false;
         }
-        let window = chat
-            .compact_window
-            .unwrap_or_else(|| self.store.settings().tokens.compact_window(chat.agent));
-        if window == 0 || compact_failed(&chat) {
+        let Some((agent, compact_window)) = self
+            .store
+            .with_chat_as_held(chat_id, |chat| (chat.agent, chat.compact_window))
+        else {
+            return false;
+        };
+        if agent != AgentKind::Antigravity {
             return false;
         }
-        chat.current_context().is_some_and(|c| c >= window)
+        let window = compact_window
+            .unwrap_or_else(|| self.store.with_settings(|s| s.tokens.compact_window(agent)));
+        if window == 0 {
+            return false;
+        }
+        self.store
+            .with_chat(chat_id, |chat| {
+                !compact_failed(chat) && chat.current_context().is_some_and(|c| c >= window)
+            })
+            .unwrap_or(false)
     }
 
     /// Whether the reply under way is compacting (a `/compact` turn, provider mid-turn

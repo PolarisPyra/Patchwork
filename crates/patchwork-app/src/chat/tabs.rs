@@ -55,8 +55,8 @@ impl Workspace {
         let new = new
             || open.parent.is_some()
             || replace
-                .and_then(|id| self.core.chat_as_held(id))
-                .is_some_and(|(previous, _)| previous.project_id != open.project_id);
+                .and_then(|id| self.core.chat_project_id(id))
+                .is_some_and(|project_id| project_id != open.project_id);
         let id = open.id.clone();
         let replace = replace.map(str::to_owned);
         let layout = self.layout_mut();

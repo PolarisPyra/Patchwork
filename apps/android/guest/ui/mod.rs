@@ -154,7 +154,6 @@ pub(crate) fn compat_banner(cx: &App) -> Option<Element> {
         .with_child(text(gap.note).size(fs_sm()).fg(t.text_muted));
     if let Some(release) = gap.update {
         let label = format!("Update to {}", release.version);
-        let url = release.download_url;
         body = body.with_child(
             row().pad_top(6.0).with_child(
                 row()
@@ -169,7 +168,7 @@ pub(crate) fn compat_banner(cx: &App) -> Option<Element> {
                     .with_child(text(label).size(fs_sm()).bold().fg(t.text_on_accent))
                     .tap(move |_, cx| {
                         haptic(Haptic::Confirm, cx);
-                        install::start(&url, cx);
+                        install::start(&release, cx);
                     }),
             ),
         );

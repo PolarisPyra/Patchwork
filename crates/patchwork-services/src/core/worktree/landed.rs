@@ -6,8 +6,8 @@ use crate::core::system::ssh;
 use crate::core::chats::Role;
 use crate::core::source_control::{self, FileChange, landed};
 use crate::core::{Core, Error};
-use super::git::{git, git_stdin, off_branch};
-use super::state::{Worktree, WorktreeMark, failed_key};
+use super::git::{git, git_stdin, in_worktree};
+use super::state::{Worktree, WorktreeMark};
 
 /// Deletes `branch` from the repository at `top` when it is there and the default branch
 /// already has all of it, even under other commits, as a squash-merged pull request leaves it.
@@ -33,6 +33,25 @@ pub(super) fn delete_if_landed(top: &str, branch: &str) -> Result<bool, Error> {
 /// merged a pull request of it as it is.
 pub(super) fn unshipped(worktree: &Worktree, project_head: &str) -> Result<usize, Error> {
     branch_unshipped(&worktree.top, "HEAD", &worktree.branch, project_head)
+}
+
+/// Like [`unshipped`], also returning the resolved default base ref so callers that follow with
+/// [`Core::landed_on_with`] do not probe remotes and default refs a second time.
+pub(super) fn unshipped_with_base(
+    worktree: &Worktree,
+    project_head: &str,
+) -> Result<(usize, Option<String>), Error> {
+    let (base, local) = base_refs(&worktree.top, true);
+    let commits = branch_unshipped_with_base(
+        &worktree.top,
+        "HEAD",
+        &worktree.branch,
+        project_head,
+        base.as_deref(),
+        local.as_deref(),
+        true,
+    )?;
+    Ok((commits, base))
 }
 
 /// The repository top, HEAD, and default branch refs of one project, read once per project
@@ -76,6 +95,7 @@ pub(super) fn branch_unshipped(
         project_head,
         base.as_deref(),
         local.as_deref(),
+        true,
     )
 }
 
@@ -87,12 +107,13 @@ fn branch_unshipped_with_base(
     project_head: &str,
     base: Option<&str>,
     local: Option<&str>,
+    check_pr: bool,
 ) -> Result<usize, Error> {
     let mut args = vec!["rev-list", "--count", rev, "--not", project_head];
     args.extend(base);
     args.extend(local);
     let count = git(repo, &args)?.trim().parse().unwrap_or(0);
-    if count > 0 && landed_branch(repo, rev, branch, base) {
+    if count > 0 && landed_branch_with_pr(repo, rev, branch, base, check_pr) {
         return Ok(0);
     }
     Ok(count)
@@ -101,7 +122,22 @@ fn branch_unshipped_with_base(
 /// Whether commit `rev` of `branch` has landed on `base`, the default branch: its changes are
 /// all there, or GitHub merged a pull request of it as it is.
 pub(super) fn landed_branch(repo: &str, rev: &str, branch: &str, base: Option<&str>) -> bool {
-    base.is_some_and(|base| landed(repo, base, rev)) || source_control::pr_merged(repo, branch, rev)
+    landed_branch_with_pr(repo, rev, branch, base, true)
+}
+
+fn landed_branch_with_pr(
+    repo: &str,
+    rev: &str,
+    branch: &str,
+    base: Option<&str>,
+    check_pr: bool,
+) -> bool {
+    base.is_some_and(|base| landed(repo, base, rev))
+        || if check_pr {
+            source_control::pr_merged(repo, branch, rev)
+        } else {
+            source_control::pr_merged_cached(repo, branch, rev)
+        }
 }
 
 /// The mark of a worktree whose branch has `unshipped` commits of its own.
@@ -236,18 +272,60 @@ impl Core {
         project: &str,
         head: &str,
     ) -> Result<Option<(String, String)>, Error> {
-        // Every change in the worktree, also those outside the project's folder in it.
-        let changes = source_control::git_changes(&worktree.top)?;
+        let project_branch = source_control::git_branch(project);
+        let base_ref = source_control::base_ref(&worktree.top);
+        Self::landed_on_with(
+            worktree,
+            project_branch.as_deref(),
+            head,
+            base_ref.as_deref(),
+            None,
+        )
+    }
+
+    /// Like [`Self::landed_on`], reusing already-resolved `project_branch`, `base_ref`, and
+    /// whole-worktree `top_changes` (only when the caller already scanned `worktree.top`).
+    pub(super) fn landed_on_with(
+        worktree: &Worktree,
+        project_branch: Option<&str>,
+        head: &str,
+        base_ref: Option<&str>,
+        top_changes: Option<&[FileChange]>,
+    ) -> Result<Option<(String, String)>, Error> {
+        let owned_changes;
+        let changes = if let Some(changes) = top_changes {
+            changes
+        } else {
+            // Every change in the worktree, also those outside the project's folder in it.
+            owned_changes = source_control::git_changes(&worktree.top)?;
+            &owned_changes
+        };
         let mut candidates = vec![(
-            source_control::git_branch(project).unwrap_or_else(|| "the project's HEAD".into()),
+            project_branch.unwrap_or("the project's HEAD").to_owned(),
             head.to_owned(),
         )];
-        if let Some(base) = source_control::base_ref(&worktree.top)
-            && let Ok(rev) = git(&worktree.top, &["rev-parse", "--verify", "-q", &base])
+        if let Some(base) = base_ref
+            && let Ok(rev) = git(&worktree.top, &["rev-parse", "--verify", "-q", base])
         {
-            candidates.push((base, rev.trim().to_owned()));
+            candidates.push((base.to_owned(), rev.trim().to_owned()));
         }
-        Ok(changes_on(worktree, &changes, candidates))
+        Ok(changes_on(worktree, changes, candidates))
+    }
+
+    /// Monotonic version bumped whenever a `worktree:` or `worktree-failed:` state entry changes.
+    #[must_use]
+    pub fn worktree_state_version(&self) -> u64 {
+        self.store.worktree_state_version()
+    }
+
+    /// Every chat id that currently has a persisted `worktree:*` record.
+    #[must_use]
+    pub fn worktree_record_chat_ids(&self) -> HashSet<String> {
+        self.store
+            .state_keys("worktree:")
+            .into_iter()
+            .filter_map(|key| key.strip_prefix("worktree:").map(str::to_owned))
+            .collect()
     }
 
     /// What each task worktree has, by task id: work not merged yet, a branch other than its
@@ -256,46 +334,109 @@ impl Core {
     /// worktree, so it belongs off the UI thread.
     #[must_use]
     pub fn worktree_marks(&self) -> HashMap<String, WorktreeMark> {
-        self.read_worktree_marks(true)
+        self.read_worktree_marks(true, false)
     }
 
-    /// Like [`Self::worktree_marks`], comparing against locally cached remote-tracking refs
-    /// without running `git fetch`. Used by frequent polls while a turn is running so remote
-    /// fetches wait for focus, turn changes, or the periodic refresh.
+    /// Like [`Self::worktree_marks`], refreshing only busy unarchived worktrees against locally
+    /// cached remote-tracking refs and cached PR merge results without running `git fetch` or
+    /// `gh`. Used by frequent polls while a turn is running so idle worktrees and remote fetches
+    /// wait for focus, turn changes, or the periodic refresh.
     #[must_use]
     pub fn worktree_marks_local(&self) -> HashMap<String, WorktreeMark> {
-        self.read_worktree_marks(false)
+        self.read_worktree_marks(false, true)
     }
 
-    fn read_worktree_marks(&self, fetch: bool) -> HashMap<String, WorktreeMark> {
+    /// Refreshes sidebar worktree marks locally (without `git fetch` or `gh`) for only the
+    /// worktrees shared by any chat in `chat_ids` or belonging to a project in `project_ids`.
+    ///
+    /// Returns `(owner_chat_id, mark)` for each matched worktree with an unarchived owner, where
+    /// `None` clears any previously cached mark.
+    #[must_use]
+    pub fn worktree_marks_for_targets(
+        &self,
+        chat_ids: &HashSet<String>,
+        project_ids: &HashSet<String>,
+    ) -> Vec<(String, Option<WorktreeMark>)> {
+        if chat_ids.is_empty() && project_ids.is_empty() {
+            return Vec::new();
+        }
+        let mut updates = Vec::new();
+        let mut seen = HashSet::new();
+        let mut projects: HashMap<String, Option<ProjectBase>> = HashMap::new();
+        let snapshot = self.worktree_records_by_top();
+        for (_, record) in &snapshot.records {
+            if !seen.insert(record.top.as_str()) {
+                continue;
+            }
+            let Some(sharers) = snapshot.by_top.get(&record.top) else {
+                continue;
+            };
+            let Some(owner) = self.unarchived_mark_owner_among(sharers) else {
+                continue;
+            };
+            let matches_chat = sharers.iter().any(|id| chat_ids.contains(id));
+            let matches_project = !matches_chat
+                && !project_ids.is_empty()
+                && self
+                    .store
+                    .with_chat_as_held(&owner, |c| {
+                        c.project_id
+                            .as_deref()
+                            .is_some_and(|pid| project_ids.contains(pid))
+                    })
+                    .unwrap_or(false);
+            if !matches_chat && !matches_project {
+                continue;
+            }
+            let mark = if record.parked {
+                self.parked_mark(&owner, record, &mut projects, false)
+            } else if self.owns(record) && Path::new(&record.top).is_dir() {
+                self.live_mark(&owner, record, &mut projects, false)
+            } else {
+                None
+            };
+            updates.push((owner, mark));
+        }
+        updates
+    }
+
+    fn read_worktree_marks(&self, fetch: bool, only_busy: bool) -> HashMap<String, WorktreeMark> {
         let mut marks = HashMap::new();
         let mut seen = HashSet::new();
         let mut projects: HashMap<String, Option<ProjectBase>> = HashMap::new();
-        for stored in self.store.state_keys("worktree:") {
-            let Some(id) = stored.strip_prefix("worktree:") else {
-                continue;
-            };
-            let Some(record) = self.worktree_record(id) else {
-                continue;
-            };
-            if !seen.insert(record.top.clone()) {
+        let snapshot = self.worktree_records_by_top();
+        let busy_chats = only_busy.then(|| self.busy_worktree_chat_ids());
+        let record_ids: HashSet<&str> =
+            snapshot.records.iter().map(|(id, _)| id.as_str()).collect();
+        for (_, record) in &snapshot.records {
+            if !seen.insert(record.top.as_str()) {
                 continue;
             }
-            let Some(owner) = self.mark_owner(&record.top) else {
+            let Some(sharers) = snapshot.by_top.get(&record.top) else {
+                continue;
+            };
+            if let Some(busy) = &busy_chats
+                && !sharers.iter().any(|id| busy.contains(id))
+            {
+                continue;
+            }
+            let Some(owner) = self.unarchived_mark_owner_among(sharers) else {
                 continue;
             };
             let mark = if record.parked {
-                self.parked_mark(&owner, &record, &mut projects, fetch)
+                self.parked_mark(&owner, record, &mut projects, fetch)
+            } else if self.owns(record) && Path::new(&record.top).is_dir() {
+                self.live_mark(&owner, record, &mut projects, fetch)
             } else {
-                self.chat_worktree(id)
-                    .filter(|w| Path::new(&w.top).is_dir())
-                    .and_then(|worktree| self.live_mark(&owner, &worktree, &mut projects, fetch))
+                None
             };
             if let Some(mark) = mark {
                 marks.insert(owner, mark);
             }
         }
-        self.mark_unstarted(&mut marks, &projects);
+        if !only_busy {
+            self.mark_unstarted(&mut marks, &projects, &record_ids);
+        }
         marks
     }
 
@@ -318,11 +459,10 @@ impl Core {
                 if ssh::is_remote(&project) {
                     return None;
                 }
-                let top = git(&project, &["rev-parse", "--show-toplevel"])
-                    .ok()?
-                    .trim()
-                    .to_owned();
-                let head = git(&top, &["rev-parse", "HEAD"]).ok()?.trim().to_owned();
+                let rev = git(&project, &["rev-parse", "--show-toplevel", "HEAD"]).ok()?;
+                let mut lines = rev.lines().map(str::trim);
+                let top = lines.next().filter(|s| !s.is_empty())?.to_owned();
+                let head = lines.next().filter(|s| !s.is_empty())?.to_owned();
                 let (base, local_base) = base_refs(&top, fetch);
                 Some(ProjectBase {
                     top,
@@ -342,11 +482,31 @@ impl Core {
         projects: &mut HashMap<String, Option<ProjectBase>>,
         fetch: bool,
     ) -> Option<WorktreeMark> {
-        if off_branch(worktree).is_some() {
+        let mut branch_head: Option<&str> = None;
+        let mut dirty = false;
+        let status = in_worktree(worktree, &["status", "--porcelain=v2", "--branch", "-z"]).ok();
+        if let Some(out) = status.as_deref() {
+            let mut entries = out.split('\0');
+            while let Some(entry) = entries.next() {
+                if entry.is_empty() {
+                    continue;
+                }
+                if let Some(head) = entry.strip_prefix("# branch.head ") {
+                    branch_head = Some(head);
+                } else if !entry.starts_with('#') {
+                    dirty = true;
+                    if entry.starts_with("2 ") {
+                        let _ = entries.next();
+                    }
+                    break;
+                }
+            }
+        }
+        if let Some(head) = branch_head
+            && head != worktree.branch
+        {
             return Some(WorktreeMark::OffBranch);
         }
-        let dirty =
-            git(&worktree.top, &["status", "--porcelain"]).is_ok_and(|out| !out.trim().is_empty());
         if dirty {
             return Some(WorktreeMark::Unmerged);
         }
@@ -358,6 +518,7 @@ impl Core {
             &project.head,
             project.base.as_deref(),
             project.local_base.as_deref(),
+            fetch,
         )
         .ok()?;
         Some(mark_for(count))
@@ -381,6 +542,7 @@ impl Core {
             &project.head,
             project.base.as_deref(),
             project.local_base.as_deref(),
+            fetch,
         )
         .ok()?;
         Some(mark_for(count))
@@ -392,42 +554,64 @@ impl Core {
         &self,
         marks: &mut HashMap<String, WorktreeMark>,
         project_bases: &HashMap<String, Option<ProjectBase>>,
+        record_ids: &HashSet<&str>,
     ) {
-        let projects = self.store.settings().projects;
-        let mut repos: HashMap<String, bool> = HashMap::new();
-        for chat in self.list_chats() {
-            let Some(project_id) = chat.project_id.as_deref() else {
-                continue;
-            };
-            if marks.contains_key(&chat.id)
-                || chat.archived_at.is_some()
-                || chat.parent.is_some()
-                || chat.session_id.is_some()
-                || chat.messages.iter().any(|m| m.role == Role::Assistant)
-                || self.worktree_record(&chat.id).is_some()
-                || self.store.state(&failed_key(&chat.id)).is_some()
-                || self.edits_in_place(project_id)
-                || self.is_dispatcher(&chat.id)
-            {
-                continue;
-            }
-            let Some(path) = projects
+        let worktree_projects: HashMap<String, String> = self.store.with_settings(|settings| {
+            settings
+                .projects
                 .iter()
-                .find(|p| p.id == project_id)
-                .map(|p| &p.path)
-            else {
+                .filter(|p| settings.uses_worktree(&p.id))
+                .map(|p| (p.id.clone(), p.path.clone()))
+                .collect()
+        });
+        if worktree_projects.is_empty() {
+            return;
+        }
+        let failed_ids: HashSet<String> = self
+            .store
+            .state_entries("worktree-failed:")
+            .into_iter()
+            .filter_map(|(key, _)| key.strip_prefix("worktree-failed:").map(str::to_owned))
+            .collect();
+        let dispatchers: HashSet<String> = self.dispatchers().into_iter().collect();
+        let hidden: HashSet<String> = self.background_chats().into_iter().collect();
+        let candidates: Vec<(String, String)> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter_map(|chat| {
+                    let project_id = chat.project_id.as_deref()?;
+                    if !worktree_projects.contains_key(project_id)
+                        || marks.contains_key(&chat.id)
+                        || chat.archived_at.is_some()
+                        || chat.parent.is_some()
+                        || chat.session_id.is_some()
+                        || chat.messages.iter().any(|m| m.role == Role::Assistant)
+                        || record_ids.contains(chat.id.as_str())
+                        || failed_ids.contains(&chat.id)
+                        || dispatchers.contains(&chat.id)
+                        || hidden.contains(&chat.id)
+                    {
+                        return None;
+                    }
+                    Some((chat.id.clone(), project_id.to_owned()))
+                })
+                .collect()
+        });
+        let mut repos: HashMap<String, bool> = HashMap::new();
+        for (chat_id, project_id) in candidates {
+            let Some(path) = worktree_projects.get(&project_id) else {
                 continue;
             };
             let repo = *repos.entry(path.clone()).or_insert_with(|| {
                 !ssh::is_remote(path)
                     && !self.is_worktree_project(path)
-                    && match project_bases.get(project_id) {
+                    && match project_bases.get(&project_id) {
                         Some(cached) => cached.is_some(),
                         None => git(path, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok(),
                     }
             });
             if repo {
-                marks.insert(chat.id.clone(), WorktreeMark::Clean);
+                marks.insert(chat_id, WorktreeMark::Clean);
             }
         }
     }

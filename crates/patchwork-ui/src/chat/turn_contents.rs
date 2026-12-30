@@ -550,6 +550,94 @@ impl StepPlan {
     pub fn step<'a>(&self, message: &'a Message, i: usize) -> Option<Step<'a>> {
         step_at(message, self.steps.get(i)?)
     }
+
+    /// Whether `message` folds, how many steps it hides, and how many actions those hold, without
+    /// materializing [`Step`] vectors. Returns `None` when the plan no longer fits `message`.
+    #[must_use]
+    pub fn fold_layout(&self, message: &Message, streaming: bool) -> Option<FoldLayout> {
+        let cancelled = matches!(
+            message.status,
+            MessageStatus::Cancelled | MessageStatus::Interrupted
+        );
+        let folds =
+            !streaming && message.status != MessageStatus::Error && (cancelled || message.cut_off);
+        if !message.cut_off {
+            return Some(FoldLayout {
+                folds,
+                hidden: 0,
+                actions: 0,
+            });
+        }
+        if !self.steps.iter().all(|at| step_at_valid(message, at)) {
+            return None;
+        }
+        Some(FoldLayout {
+            folds,
+            hidden: self.steps.len(),
+            actions: self.steps.iter().map(size_of_at).sum(),
+        })
+    }
+
+    /// Whether step `i` shows under a closed fold hiding `hidden` leading steps, without
+    /// materializing [`Step`] vectors.
+    #[must_use]
+    pub fn step_shown(&self, message: &Message, i: usize, hidden: usize) -> bool {
+        let Some(at) = self.steps.get(i) else {
+            return false;
+        };
+        if i >= hidden {
+            return step_at_valid(message, at);
+        }
+        match at {
+            StepAt::Compaction(_) | StepAt::Note(_) | StepAt::Card(_) => step_at_valid(message, at),
+            StepAt::Agents(tools) => {
+                tools.iter().all(|&idx| idx < message.tools.len())
+                    && tools.iter().any(|&idx| is_running(&message.tools[idx]))
+            }
+            StepAt::Approvals(ids) => {
+                ids.iter().all(|&idx| idx < message.approvals.len())
+                    && ids
+                        .iter()
+                        .any(|&idx| !message.approvals[idx].questions.is_empty())
+            }
+            StepAt::Text(_)
+            | StepAt::Thought(_)
+            | StepAt::WholeText
+            | StepAt::Work(_)
+            | StepAt::Plan(_) => false,
+        }
+    }
+}
+
+fn step_at_valid(message: &Message, at: &StepAt) -> bool {
+    match at {
+        StepAt::Text(index) => matches!(message.parts.get(*index), Some(Part::Text { .. })),
+        StepAt::Thought(index) => matches!(message.parts.get(*index), Some(Part::Thinking { .. })),
+        StepAt::WholeText => true,
+        StepAt::Work(entries) => entries.iter().all(|entry| match *entry {
+            EntryAt::Thinking(index) => {
+                matches!(message.parts.get(index), Some(Part::Thinking { .. }))
+            }
+            EntryAt::Tool(i) => i < message.tools.len(),
+        }),
+        StepAt::Agents(tools) => tools.iter().all(|&i| i < message.tools.len()),
+        StepAt::Plan(index) => matches!(message.parts.get(*index), Some(Part::Plan { .. })),
+        StepAt::Approvals(ids) => ids.iter().all(|&i| i < message.approvals.len()),
+        StepAt::Compaction(index) => {
+            matches!(message.parts.get(*index), Some(Part::Compaction { .. }))
+        }
+        StepAt::Note(i) | StepAt::Card(i) => *i < message.tools.len(),
+    }
+}
+
+fn size_of_at(at: &StepAt) -> usize {
+    match at {
+        StepAt::Work(entries) => entries.len(),
+        StepAt::Agents(tools) => tools.len(),
+        StepAt::Approvals(ids) => ids.len(),
+        StepAt::Text(_) | StepAt::Thought(_) | StepAt::WholeText | StepAt::Plan(_) => 1,
+        StepAt::Compaction(_) | StepAt::Note(_) | StepAt::Card(_) => 0,
+    }
 }
 
 fn display_text(text: &str, status: MessageStatus, last_text: bool) -> &str {
