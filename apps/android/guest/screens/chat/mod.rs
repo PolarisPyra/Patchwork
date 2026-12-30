@@ -110,6 +110,25 @@ pub(crate) struct SavedDraft {
     pub(crate) picked_chats: Vec<(String, String)>,
 }
 
+/// An active dictation recording bound to the chat where it started.
+#[derive(Debug, Clone)]
+pub(crate) struct DictationSession {
+    pub(crate) id: u64,
+    pub(crate) origin_chat: Option<String>,
+    pub(crate) base: String,
+    pub(crate) last_applied: String,
+    pub(crate) edited: bool,
+}
+
+/// A stopped dictation waiting for its final transcript from Android.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingDictation {
+    pub(crate) origin_chat: Option<String>,
+    pub(crate) base: String,
+    pub(crate) last_applied: String,
+    pub(crate) edited: bool,
+}
+
 /// What the screen keeps between frames.
 #[derive(Debug, Default)]
 #[expect(
@@ -152,8 +171,9 @@ pub(crate) struct State {
     pub(crate) from: Option<usize>,
     /// How many pages above the newest page the shown messages start.
     pub(crate) older: usize,
-    pub(crate) voice_base: Option<String>,
-    pub(crate) dictating: bool,
+    pub(crate) next_speech_id: u64,
+    pub(crate) dictation: Option<DictationSession>,
+    pub(crate) pending_dictations: HashMap<u64, PendingDictation>,
     pub(crate) talk: Option<talk::Talk>,
     /// The live conversation's microphone hold and chimes.
     pub(crate) live: talk::Live,
@@ -169,6 +189,15 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(crate) fn dictating(&self) -> bool {
+        self.dictation.is_some()
+    }
+
+    pub(crate) fn allocate_speech_id(&mut self) -> u64 {
+        self.next_speech_id = self.next_speech_id.saturating_add(1).max(1);
+        self.next_speech_id
+    }
+
     fn follow(&mut self, chat: Option<String>, keep_draft: bool) {
         let previous = std::mem::replace(&mut self.chat, chat);
         self.open.clear();
@@ -185,6 +214,18 @@ impl State {
         self.handoff_held = false;
         self.attachment_images
             .retain(|_, status| !matches!(status, AttachmentImage::Failed));
+        if keep_draft && previous != self.chat {
+            if let Some(dictation) = &mut self.dictation
+                && dictation.origin_chat == previous
+            {
+                dictation.origin_chat.clone_from(&self.chat);
+            }
+            for pending in self.pending_dictations.values_mut() {
+                if pending.origin_chat == previous {
+                    pending.origin_chat.clone_from(&self.chat);
+                }
+            }
+        }
         if !keep_draft && previous != self.chat {
             self.synced.clear();
             if self.draft.is_empty() && self.files.is_empty() && self.picked_chats.is_empty() {
@@ -208,8 +249,7 @@ impl State {
                 self.files.clear();
                 self.picked_chats.clear();
             }
-            self.voice_base = None;
-            self.dictating = false;
+            self.dictation = None;
             self.seq += 1;
         }
     }
@@ -227,7 +267,7 @@ impl State {
 #[derive(Debug)]
 enum Arrival {
     /// Dictated words, final.
-    Words(String),
+    Words { session: u64, words: String },
     /// A picked file; `None` when the phone could not read it whole.
     File {
         token: u64,
@@ -235,6 +275,7 @@ enum Arrival {
         data: Option<Vec<u8>>,
     },
     Ended {
+        session: u64,
         notice: Option<&'static str>,
         fatal: bool,
     },
@@ -247,14 +288,14 @@ enum Arrival {
     /// Speak replies was turned on or off from the microphone picker.
     Speak(bool),
     /// The microphone began or stopped sending only silence.
-    Silent(bool),
+    Silent { session: u64, silent: bool },
 }
 
 /// What the microphone and the file picker reported, waiting for the chat to take it.
 #[derive(Debug, Default)]
 struct Device {
-    listening: bool,
-    hearing: Option<String>,
+    listening: Option<u64>,
+    hearing: Option<(u64, String)>,
     arrived: Vec<Arrival>,
 }
 
@@ -333,20 +374,40 @@ pub(crate) fn heard(heard: Speech, cx: &mut App) {
     }
     cx.default_global::<Device>();
     cx.update_global::<Device, _>(|device, _| match heard {
-        Speech::Ready => device.listening = true,
-        Speech::Partial(words) => {
-            device.listening = true;
-            device.hearing = Some(words);
+        Speech::Ready { session } => device.listening = Some(session),
+        Speech::Partial { session, text } => {
+            device.listening = Some(session);
+            device.hearing = Some((session, text));
         }
-        Speech::Final(words) => {
-            device.listening = false;
-            device.hearing = None;
-            device.arrived.push(Arrival::Words(words));
+        Speech::Final { session, text } => {
+            if device.listening == Some(session) {
+                device.listening = None;
+            }
+            if device
+                .hearing
+                .as_ref()
+                .is_some_and(|(id, _)| *id == session)
+            {
+                device.hearing = None;
+            }
+            device.arrived.push(Arrival::Words {
+                session,
+                words: text,
+            });
         }
-        Speech::Error(code) => {
-            device.listening = false;
-            device.hearing = None;
+        Speech::Error { session, code } => {
+            if device.listening == Some(session) {
+                device.listening = None;
+            }
+            if device
+                .hearing
+                .as_ref()
+                .is_some_and(|(id, _)| *id == session)
+            {
+                device.hearing = None;
+            }
             device.arrived.push(Arrival::Ended {
+                session,
                 notice: voice_notice(code),
                 fatal: matches!(code, NO_RECOGNIZER | REFUSED),
             });
@@ -355,9 +416,53 @@ pub(crate) fn heard(heard: Speech, cx: &mut App) {
         Speech::Word(word) => device.arrived.push(Arrival::Word(word)),
         Speech::Hold(on) => device.arrived.push(Arrival::Hold(on)),
         Speech::Speak(on) => device.arrived.push(Arrival::Speak(on)),
-        Speech::Silent(on) => device.arrived.push(Arrival::Silent(on)),
+        Speech::Silent { session, silent } => {
+            device.arrived.push(Arrival::Silent { session, silent });
+        }
         Speech::Level(_) => {}
     });
+}
+
+/// Applies finalized dictation words to `origin_chat`, updating the open composer when it still
+/// matches or the saved draft of a surviving chat without triggering auto-send.
+fn apply_dictation_final(
+    state: &mut State,
+    origin_chat: Option<String>,
+    base: String,
+    last_applied: &str,
+    edited: bool,
+    words: &str,
+    cx: &mut Cx<'_>,
+) {
+    if state.chat == origin_chat {
+        let anchor = if edited || state.draft != last_applied {
+            state.draft.clone()
+        } else {
+            base
+        };
+        let next = joined(&anchor, words);
+        if next != state.draft {
+            state.draft = next;
+            state.seq += 1;
+            share_draft(state, cx);
+        }
+        return;
+    }
+    if words.trim().is_empty() {
+        return;
+    }
+    if let Some(chat_id) = origin_chat.as_deref()
+        && Session::get(cx).chats.find(chat_id).is_none()
+    {
+        return;
+    }
+    let saved = state.drafts.entry(origin_chat).or_default();
+    let anchor = if !edited && saved.draft == last_applied {
+        base
+    } else {
+        saved.draft.clone()
+    };
+    saved.draft = joined(&anchor, words);
 }
 
 /// Takes a file the person picked. `data` is `None` when the phone could not read it whole.
@@ -370,7 +475,7 @@ pub(crate) fn picked(token: u64, name: String, data: Option<Vec<u8>>, cx: &mut A
 
 /// Brings what the phone reported into the composer.
 fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
-    let (listening, hearing) = cx.try_global::<Device>().map_or((false, None), |device| {
+    let (listening, hearing) = cx.try_global::<Device>().map_or((None, None), |device| {
         (device.listening, device.hearing.clone())
     });
     let arrived = if cx
@@ -382,61 +487,106 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
         Vec::new()
     };
     let state = &mut shell.screens.chat;
-    if let (true, Some(hearing)) = (listening, hearing) {
-        if state.talk.is_some() {
+    if let (Some(listening_id), Some((hearing_id, hearing))) = (listening, hearing)
+        && listening_id == hearing_id
+    {
+        if state.talk.is_some() && state.live.speech_id == Some(hearing_id) {
             talk::partial(state, &hearing);
-        } else if state.dictating {
-            let base = state
-                .voice_base
-                .get_or_insert_with(|| state.draft.clone())
-                .clone();
-            let next = joined(&base, &hearing);
+        } else if let Some(dictation) = &mut state.dictation
+            && dictation.id == hearing_id
+            && dictation.origin_chat == state.chat
+            && !dictation.edited
+        {
+            let next = joined(&dictation.base, &hearing);
             if next != state.draft {
-                state.draft = next;
+                state.draft.clone_from(&next);
+                dictation.last_applied = next;
                 state.seq += 1;
             }
         }
     }
     for arrival in arrived {
         match arrival {
-            Arrival::Words(words) => {
-                if shell.screens.chat.talk.is_some() {
+            Arrival::Words { session, words } => {
+                if shell.screens.chat.talk.is_some()
+                    && shell.screens.chat.live.speech_id == Some(session)
+                {
+                    shell.screens.chat.live.speech_id = None;
                     talk::heard(shell, &words, cx);
-                } else {
-                    let state = &mut shell.screens.chat;
-                    let base = state
-                        .voice_base
-                        .take()
-                        .unwrap_or_else(|| state.draft.clone());
-                    state.draft = joined(&base, &words);
-                    state.dictating = false;
-                    state.seq += 1;
-                    share_draft(state, cx);
+                } else if shell
+                    .screens
+                    .chat
+                    .dictation
+                    .as_ref()
+                    .is_some_and(|dictation| dictation.id == session)
+                {
+                    if let Some(dictation) = shell.screens.chat.dictation.take() {
+                        apply_dictation_final(
+                            &mut shell.screens.chat,
+                            dictation.origin_chat,
+                            dictation.base,
+                            &dictation.last_applied,
+                            dictation.edited,
+                            &words,
+                            cx,
+                        );
+                    }
+                } else if let Some(pending) = shell.screens.chat.pending_dictations.remove(&session)
+                {
+                    apply_dictation_final(
+                        &mut shell.screens.chat,
+                        pending.origin_chat,
+                        pending.base,
+                        &pending.last_applied,
+                        pending.edited,
+                        &words,
+                        cx,
+                    );
                 }
             }
             Arrival::File { token, name, data } => {
                 composer::attach(&mut shell.screens.chat, token, name, data);
             }
-            Arrival::Ended { notice, fatal } => {
-                if shell.screens.chat.talk.is_some() {
+            Arrival::Ended {
+                session,
+                notice,
+                fatal,
+            } => {
+                if shell.screens.chat.talk.is_some()
+                    && shell.screens.chat.live.speech_id == Some(session)
+                {
+                    shell.screens.chat.live.speech_id = None;
                     talk::ended(shell, notice, fatal, cx);
-                } else {
-                    shell.screens.chat.dictating = false;
-                    shell.screens.chat.voice_base = None;
+                } else if shell
+                    .screens
+                    .chat
+                    .dictation
+                    .as_ref()
+                    .is_some_and(|dictation| dictation.id == session)
+                {
+                    shell.screens.chat.dictation = None;
                     if let Some(notice) = notice {
                         shell.toast(notice, None, cx);
                     }
+                } else if let Some(pending) = shell.screens.chat.pending_dictations.remove(&session)
+                    && shell.screens.chat.chat == pending.origin_chat
+                    && let Some(notice) = notice
+                {
+                    shell.toast(notice, None, cx);
                 }
             }
             Arrival::Spoken(voiced) => talk::spoken(shell, voiced, cx),
             Arrival::Word(word) => talk::word(&mut shell.screens.chat, &word, cx),
             Arrival::Hold(on) => talk::set_hold(shell, on, cx),
             Arrival::Speak(on) => talk::set_speak(shell, on),
-            Arrival::Silent(on) => talk::set_silent(&mut shell.screens.chat, on),
+            Arrival::Silent { session, silent } => {
+                if shell.screens.chat.talk.is_some()
+                    && shell.screens.chat.live.speech_id == Some(session)
+                {
+                    talk::set_silent(&mut shell.screens.chat, silent);
+                }
+            }
         }
-    }
-    if !listening && !shell.screens.chat.dictating {
-        shell.screens.chat.voice_base = None;
     }
     shell.refresh();
 }
