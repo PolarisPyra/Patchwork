@@ -2,7 +2,7 @@
 //! HTTP request or serving one WebSocket, and one thread that turns changes into pushes for every
 //! open socket.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -74,6 +74,18 @@ const GATHER: Duration = Duration::from_millis(16);
 const SETTLE: Duration = Duration::from_millis(1);
 
 const MAX_IN_FLIGHT: usize = 8;
+
+/// Maximum queued concurrent reads waiting behind the `MAX_IN_FLIGHT` workers on one socket.
+const MAX_QUEUED_READS: usize = 32;
+
+/// Maximum queued ordered commands waiting on one socket's command worker.
+const MAX_QUEUED_COMMANDS: usize = 64;
+
+/// Maximum queued outgoing frames per socket before disconnecting a stalled slow consumer.
+const MAX_OUTGOING_FRAMES: usize = 512;
+
+/// Maximum queued outgoing bytes per socket when frames are already pending.
+const MAX_OUTGOING_BYTES: usize = 32 * 1024 * 1024;
 
 /// The most streaming messages whose last push is remembered, to send only what they gained.
 const REMEMBERED: usize = 256;
@@ -155,14 +167,97 @@ impl std::fmt::Debug for Bound {
     }
 }
 
+/// Bounded per-socket outgoing queue so a stalled client cannot grow RAM unboundedly or block
+/// broadcasts to healthy sockets.
+#[derive(Debug)]
+pub(super) struct OutgoingQueue {
+    state: Mutex<OutgoingState>,
+    waker: Waker,
+}
+
+#[derive(Debug, Default)]
+struct OutgoingState {
+    frames: VecDeque<Utf8Bytes>,
+    bytes: usize,
+    close: Option<(u16, &'static str)>,
+    disconnected: bool,
+}
+
+impl OutgoingQueue {
+    pub(super) fn new(waker: Waker) -> Self {
+        Self {
+            state: Mutex::new(OutgoingState::default()),
+            waker,
+        }
+    }
+
+    /// Enqueues `text` for the socket thread. If the socket's backlog exceeds the frame or byte
+    /// bound, clears the backlog and marks the socket to close as a slow consumer so the client
+    /// reconnects and resyncs without ever silently dropping approvals or sequence numbers.
+    pub(super) fn push_text(&self, text: Utf8Bytes) -> bool {
+        let mut state = self.state.locked();
+        if state.disconnected || state.close.is_some() {
+            return false;
+        }
+        let len = text.len();
+        let over_frames = state.frames.len() >= MAX_OUTGOING_FRAMES;
+        let over_bytes =
+            !state.frames.is_empty() && state.bytes.saturating_add(len) > MAX_OUTGOING_BYTES;
+        if over_frames || over_bytes {
+            log::warn!(
+                queued_frames = state.frames.len(),
+                queued_bytes = state.bytes,
+                next_bytes = len;
+                "closing slow WebSocket client whose outgoing queue exceeded bounds"
+            );
+            state.frames.clear();
+            state.bytes = 0;
+            state.close = Some((GOING_AWAY, "Slow consumer"));
+            drop(state);
+            self.waker.wake();
+            return false;
+        }
+        state.bytes = state.bytes.saturating_add(len);
+        state.frames.push_back(text);
+        drop(state);
+        self.waker.wake();
+        true
+    }
+
+    pub(super) fn push_close(&self, code: u16, reason: &'static str) {
+        let mut state = self.state.locked();
+        if state.disconnected {
+            return;
+        }
+        state.frames.clear();
+        state.bytes = 0;
+        state.close = Some((code, reason));
+        drop(state);
+        self.waker.wake();
+    }
+
+    pub(super) fn drain(&self) -> (Vec<Utf8Bytes>, Option<(u16, &'static str)>) {
+        let mut state = self.state.locked();
+        let frames = state.frames.drain(..).collect();
+        state.bytes = 0;
+        let close = state.close.take();
+        (frames, close)
+    }
+
+    pub(super) fn disconnect(&self) {
+        let mut state = self.state.locked();
+        state.disconnected = true;
+        state.frames.clear();
+        state.bytes = 0;
+    }
+}
+
 /// An open WebSocket, to send to.
 #[derive(Debug)]
 struct Socket {
     /// The paired device it is, when it is one, so revoking the device closes it.
     device: Option<String>,
-    out: Sender<Outgoing>,
-    /// Wakes the socket's thread to send what `out` was handed.
-    waker: Waker,
+    out: Arc<OutgoingQueue>,
     /// Whether the client takes the text a streaming message gained in place of the message.
     deltas: bool,
     approval_sync: bool,
@@ -171,9 +266,11 @@ struct Socket {
 impl Socket {
     /// Hands the socket's thread something to send, now.
     fn send(&self, outgoing: Outgoing) {
-        // A socket that is gone is removed by its own thread.
-        if self.out.send(outgoing).is_ok() {
-            self.waker.wake();
+        match outgoing {
+            Outgoing::Text(text) => {
+                let _ = self.out.push_text(text);
+            }
+            Outgoing::Close(code, reason) => self.out.push_close(code, reason),
         }
     }
 }

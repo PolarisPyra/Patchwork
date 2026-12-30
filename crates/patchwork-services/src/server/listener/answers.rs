@@ -1,20 +1,9 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use patchwork_protocol::Capabilities;
 use patchwork_protocol::frames::{Answer, ErrorMessage, Failure};
 use serde_json::Value;
 
-use super::{Live, MAX_IN_FLIGHT};
+use super::Live;
 use crate::server::rpc::{self, Caller};
-
-pub(super) struct InFlight(pub(super) Arc<AtomicUsize>);
-
-impl Drop for InFlight {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
 
 pub(super) fn is_concurrent_read(method: &str) -> bool {
     matches!(
@@ -38,32 +27,18 @@ pub(super) fn is_concurrent_read(method: &str) -> bool {
     )
 }
 
-pub(super) fn answer_text(
-    live: &Live,
-    caller: &Caller,
-    peer_caps: Option<Capabilities>,
-    text: &str,
-) -> String {
-    let Ok(frame) = serde_json::from_str::<Value>(text) else {
-        return frame_text(&failure(Value::Null, "Not JSON"));
-    };
-    answer_frame(live, caller, peer_caps, &frame)
-}
-
-pub(super) fn try_acquire_slot(in_flight: &AtomicUsize) -> bool {
-    let mut current = in_flight.load(Ordering::SeqCst);
-    while current < MAX_IN_FLIGHT {
-        match in_flight.compare_exchange_weak(
-            current,
-            current + 1,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        ) {
-            Ok(_) => return true,
-            Err(observed) => current = observed,
-        }
-    }
-    false
+/// Interactive visible-chat and core sync reads that jump ahead of speculative or heavy background
+/// reads when a socket's read pool is saturated.
+pub(super) fn is_priority_read(method: &str) -> bool {
+    matches!(
+        method,
+        "messages.list"
+            | "approvals.list"
+            | "chats.list"
+            | "projects.list"
+            | "server.info"
+            | "events.since"
+    )
 }
 
 /// The answer to one frame from a socket.
