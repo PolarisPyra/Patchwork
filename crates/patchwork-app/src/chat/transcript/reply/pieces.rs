@@ -57,9 +57,19 @@ pub struct Cut {
     pub texts: TextCuts,
 }
 
-/// Where each of a streaming reply's texts was cut, by the part it is and its length. Its texts
-/// only grow, so one as long as it was is cut where it was.
-pub type TextCuts = HashMap<usize, (usize, Vec<Range<usize>>)>;
+/// Cached cut boundaries for one streaming text part.
+#[derive(Debug, Default)]
+pub struct TextCut {
+    len: usize,
+    /// Up to 32 bytes immediately preceding the tail cut, guarding the incremental fast path
+    /// against non-append edits.
+    prefix_tail: [u8; 32],
+    prefix_tail_len: u8,
+    parts: Vec<Range<usize>>,
+}
+
+/// Where each of a streaming reply's texts was cut, by the part it is and its cached boundaries.
+pub type TextCuts = HashMap<usize, TextCut>;
 
 /// The pieces a reply is drawn in, one item of the transcript's list each, in the order they show.
 ///
@@ -129,21 +139,50 @@ pub fn pieces_of(
             // A message whose words have not arrived yet draws nothing.
             Step::Said("") => {}
             Step::Text(text) | Step::Said(text) => {
-                let parts = match plan.text_part(i).filter(|_| streaming) {
-                    Some(part) => {
-                        let cut = texts.entry(part).or_default();
-                        if cut.0 != text.len() || cut.1.is_empty() {
-                            *cut = (text.len(), markdown::parts_of(text, TEXT_PER_PIECE));
+                if let Some(part) = plan.text_part(i).filter(|_| streaming) {
+                    let cut = texts.entry(part).or_default();
+                    if cut.len != text.len() || cut.parts.is_empty() {
+                        let prefix_matches = cut
+                            .parts
+                            .last()
+                            .filter(|_| cut.parts.len() >= 2 && text.len() > cut.len)
+                            .is_some_and(|last| {
+                                let n = usize::from(cut.prefix_tail_len);
+                                n > 0
+                                    && last.start >= n
+                                    && last.start <= text.len()
+                                    && text.as_bytes()[last.start - n..last.start]
+                                        == cut.prefix_tail[..n]
+                            });
+                        if prefix_matches {
+                            markdown::extend_parts(text, &mut cut.parts, TEXT_PER_PIECE);
+                        } else {
+                            cut.parts = markdown::parts_of(text, TEXT_PER_PIECE);
                         }
-                        cut.1.clone()
+                        cut.len = text.len();
+                        if let Some(last) = cut.parts.last().filter(|_| cut.parts.len() >= 2) {
+                            let n = last.start.min(cut.prefix_tail.len());
+                            cut.prefix_tail[..n]
+                                .copy_from_slice(&text.as_bytes()[last.start - n..last.start]);
+                            cut.prefix_tail_len = n as u8;
+                        } else {
+                            cut.prefix_tail_len = 0;
+                        }
                     }
-                    None => markdown::parts_of(text, TEXT_PER_PIECE),
-                };
-                pieces.extend(parts.into_iter().map(|part| Piece::Step {
-                    step: i,
-                    from: part.start,
-                    to: part.end,
-                }));
+                    pieces.extend(cut.parts.iter().map(|part| Piece::Step {
+                        step: i,
+                        from: part.start,
+                        to: part.end,
+                    }));
+                } else {
+                    pieces.extend(markdown::parts_of(text, TEXT_PER_PIECE).into_iter().map(
+                        |part| Piece::Step {
+                            step: i,
+                            from: part.start,
+                            to: part.end,
+                        },
+                    ));
+                }
             }
             _ => pieces.push(Piece::Step {
                 step: i,
