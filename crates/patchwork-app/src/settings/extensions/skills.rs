@@ -144,6 +144,7 @@ fn source_name(source: Source) -> &'static str {
         Source::Claude => "Claude",
         Source::Agents => "Shared (.agents)",
         Source::Codex => "Codex",
+        Source::Project => "Project (.agents)",
     }
 }
 
