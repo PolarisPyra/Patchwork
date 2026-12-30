@@ -19,6 +19,7 @@ use crate::core::{Core, Error, logging, provider, settings};
 pub(crate) fn open(data: &Path, config: &Path, keep: bool) {
     crate::vault::set_known_sink(logging::set_known);
     crate::vault::open(&data.join(DB_FILE), config, keep);
+    provider::api::forget_secrets();
 }
 
 /// Copies every secret an earlier version left in its stores into the vault, so the vault
@@ -88,6 +89,7 @@ fn label(name: &str) -> String {
 impl Core {
     /// Starts what waited for the vault's secrets.
     fn vault_opened(self: &Arc<Self>) -> Result<(), Error> {
+        provider::api::forget_secrets();
         settings::unseal(&self.store)?;
         take_old();
         crate::core::mcp::restart_changed();
