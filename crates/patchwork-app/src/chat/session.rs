@@ -10,7 +10,9 @@ use gpui::{Focusable, FollowMode, Window, prelude::*};
 use patchwork_client::local::core::events::{
     ChatEvent, ChatEventEnvelope, Place as Shown, ToWindow, WindowCommand,
 };
-use patchwork_client::local::core::chats::{Attachment, Chat, MessageStatus, NewChat, Part};
+use patchwork_client::local::core::chats::{
+    Attachment, Chat, LAST_CHAT_KEY, MessageStatus, NewChat, Part,
+};
 use crate::chat::window::{Redraw, ReplyNotice, end_thinking, message_mut};
 
 /// Puts `chat` where `held` was. Returns whether that shows anything new.
@@ -71,13 +73,7 @@ impl Workspace {
             }
             self.chat = Some(chat);
             self.mark_visible_chats_read(cx);
-            let (core, last) = (Arc::clone(&self.core), id.to_string());
-            cx.background_spawn(async move {
-                if let Err(e) = core.set_last_chat_id(&last) {
-                    log::warn!(error:% = e; "could not record the open chat: {{error}}");
-                }
-            })
-            .detach();
+            self.queue_state(LAST_CHAT_KEY, id.to_string(), cx);
             self.opened_at = std::time::Instant::now();
             patchwork_ui::tasks::after(cx, super::OPEN_HOLD, |_, cx| cx.notify());
             if changed_project {

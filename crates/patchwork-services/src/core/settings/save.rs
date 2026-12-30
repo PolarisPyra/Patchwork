@@ -133,6 +133,15 @@ impl Core {
         self.store.set_state(key, value)
     }
 
+    /// Keeps each `(key, value)` pair in `entries` in the app state in a single transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database write fails.
+    pub fn set_states(&self, entries: &[(&str, &str)]) -> Result<(), Error> {
+        self.store.set_states(entries)
+    }
+
     pub fn saved_prompts(&self) -> Vec<String> {
         self.store.saved_prompts()
     }

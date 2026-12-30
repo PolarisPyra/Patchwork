@@ -66,6 +66,8 @@ pub struct ChatUi {
     pub pane_seq: PaneId,
     /// The layouts as last kept in the app state.
     pub saved_layouts: String,
+    /// Snapshot of the layouts last checked or kept, to skip serialization on unchanged frames.
+    pub(crate) saved_layouts_state: Option<Vec<crate::chat::panes::saved::SavedProjectLayout>>,
     /// The chats whose tabs were closed, the latest last, for reopening.
     pub closed_tabs: Vec<String>,
     /// The tab a dragged tab is held over, waiting to show.
@@ -154,6 +156,7 @@ impl ChatUi {
             layouts: HashMap::new(),
             pane_seq: 0,
             saved_layouts: String::new(),
+            saved_layouts_state: None,
             closed_tabs: Vec::new(),
             spring_tab: None,
             tab_drop: None,

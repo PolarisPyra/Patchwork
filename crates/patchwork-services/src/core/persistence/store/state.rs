@@ -220,6 +220,59 @@ impl Store {
         Ok(())
     }
 
+    /// Stores each `(key, value)` pair in `entries` that differs from the current app state in a
+    /// single SQLite transaction. Duplicate keys keep their last value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database write fails.
+    pub fn set_states(&self, entries: &[(&str, &str)]) -> Result<(), Error> {
+        let mut dedup: Vec<(&str, &str)> = Vec::with_capacity(entries.len());
+        for &(key, value) in entries {
+            if let Some(slot) = dedup.iter_mut().find(|(k, _)| *k == key) {
+                slot.1 = value;
+            } else {
+                dedup.push((key, value));
+            }
+        }
+        if dedup.is_empty() {
+            return Ok(());
+        }
+        {
+            let inner = self.lock();
+            if dedup
+                .iter()
+                .all(|(k, v)| inner.state.get(*k).map(String::as_str) == Some(*v))
+            {
+                return Ok(());
+            }
+        }
+        let mut db = self.writer();
+        let changed: Vec<(&str, &str)> = {
+            let inner = self.lock();
+            dedup
+                .into_iter()
+                .filter(|(k, v)| inner.state.get(*k).map(String::as_str) != Some(*v))
+                .collect()
+        };
+        match changed.as_slice() {
+            [] => return Ok(()),
+            [(key, value)] => write_state(&db, key, value).map_err(err)?,
+            many => {
+                let tx = db.transaction().map_err(err)?;
+                for &(key, value) in many {
+                    write_state(&tx, key, value).map_err(err)?;
+                }
+                tx.commit().map_err(err)?;
+            }
+        }
+        let mut inner = self.lock();
+        for (key, value) in changed {
+            inner.set_state_value(key.to_owned(), value.to_owned());
+        }
+        Ok(())
+    }
+
     /// Each chat's unsent composer text, by chat id.
     pub(crate) fn chat_drafts(&self) -> HashMap<String, String> {
         self.lock().drafts_text().clone()

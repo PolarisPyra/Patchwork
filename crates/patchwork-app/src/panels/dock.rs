@@ -17,7 +17,7 @@ use patchwork_services::platform::ssh::is_remote;
 use super::chat::ChatPanel;
 use super::details::DetailsPanel;
 use crate::window::Workspace;
-use crate::dock::{Dock, DockEvent, DockTab, keep_height, kept_height};
+use crate::dock::{Dock, DockEvent, DockTab, PANEL_HEIGHT_KEY, kept_height};
 
 /// Where the width of the details beside the chat is kept.
 const DETAILS_WIDTH_KEY: &str = "patchwork-details-width";
@@ -321,13 +321,12 @@ impl Workspace {
         let height = self.chat_dock.bottom.read(cx).preferred(kept_height);
         let width = self.chat_dock.right.read(cx).preferred(kept_width);
         if height != kept_height {
-            keep_height(&self.core, f32::from(height));
+            let height = f32::from(height).round().to_string();
+            self.queue_state(PANEL_HEIGHT_KEY, height, cx);
         }
         if width != kept_width {
             let width = f32::from(width).round().to_string();
-            if let Err(e) = self.core.set_state(DETAILS_WIDTH_KEY, &width) {
-                log::warn!(error:% = e; "could not keep the details' width: {{error}}");
-            }
+            self.queue_state(DETAILS_WIDTH_KEY, width, cx);
         }
         self.chat_dock.kept = (height, width);
     }
