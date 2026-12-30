@@ -155,6 +155,7 @@ fn no_keychain(e: &Error) -> Error {
 fn unlock(db_path: &Path, config: &Path) -> Result<State, Error> {
     let mut conn = Connection::open(db_path).map_err(err)?;
     conn.busy_timeout(BUSY).map_err(err)?;
+    conn.pragma_update(None, "cache_size", -256).map_err(err)?;
     // Holds the database, so two Patchworks starting together cannot each make a vault.
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
