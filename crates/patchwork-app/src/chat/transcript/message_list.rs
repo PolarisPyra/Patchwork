@@ -537,9 +537,11 @@ pub fn transcript(
     let images = w.transcript.images.clone();
     let render = cx.processor(move |w, i: usize, _, cx| {
         let row = match pane {
-            None => transcript_row(w, i, &before, busy, &theme, cx),
+            None => transcript_row(w, pane, i, &before, busy, &theme, cx),
             Some(pane) => w
-                .in_pane(pane, |w| transcript_row(w, i, &before, busy, &theme, cx))
+                .in_pane(pane, |w| {
+                    transcript_row(w, Some(pane), i, &before, busy, &theme, cx)
+                })
                 .unwrap_or_else(|| gpui::Empty.into_any_element()),
         };
         // Each row draws its pictures from this chat's cache, not the app's, which keeps them.
@@ -767,6 +769,7 @@ pub(crate) const REPLY_MAX_W: f32 = 820.;
 /// Row `i` of the open chat's transcript, drawn once the list scrolls it into reach.
 fn transcript_row(
     w: &Workspace,
+    pane: Option<PaneId>,
     i: usize,
     before: &[Option<u64>],
     busy: bool,
@@ -887,6 +890,27 @@ fn transcript_row(
         }
     } else {
         let el = reply_piece(w, chat, m, previous, piece, t, cx).into_any_element();
+        if piece == Piece::Foot && !m.files.is_empty() {
+            let git = patchwork_client::GitModel::read(cx);
+            if !git.reply_files_scroll_queued && git.reply_needs_scroll_load(&m.id, &m.files) {
+                patchwork_client::GitModel::entity(cx).update(cx, |git, _| {
+                    git.reply_files_scroll_queued = true;
+                });
+                let this = cx.weak_entity();
+                cx.defer(move |cx| {
+                    patchwork_client::GitModel::entity(cx).update(cx, |git, _| {
+                        git.reply_files_scroll_queued = false;
+                    });
+                    let _ = this.update(cx, |w, cx| match pane {
+                        None => w.load_reply_files(cx),
+                        Some(pane) => {
+                            let folder = w.pane_folder(pane);
+                            w.in_pane(pane, |w| w.load_reply_files_in(folder, cx));
+                        }
+                    });
+                });
+            }
+        }
         if entered {
             div()
                 .relative()

@@ -53,7 +53,7 @@ impl Workspace {
                 git.branch = None;
                 git.changes.clear();
                 git.git_root = None;
-                git.changes_generation += 1;
+                git.invalidate_all();
             });
             let visible = self.sidebar_view() == Some(View::Changes);
             self.changes_view.update(cx, |v, cx| {
@@ -121,7 +121,7 @@ impl Workspace {
                     }
                     git.git_root = Some(root.clone());
                     git.branch = branch;
-                    git.changes_generation += 1;
+                    git.invalidate_all();
                     moved
                 });
                 let visible = this.sidebar_view() == Some(View::Changes);
@@ -172,11 +172,37 @@ impl Workspace {
             // `git log` reads refs and commit history, never working-tree files or `.git/index`;
             // an empty path list means the watcher overflowed and rescanned.
             let reload_log = changed.paths.is_empty() || branch_moved || refs_moved;
-            // Replies reread their files when this moves, so it moves only when the files or
-            // git's state did: an edit to a file already listed changes no status line.
-            let files_touched = changed.paths.iter().any(|p| !p.starts_with(".git/"));
-            if branch_moved || refs_moved || files_touched || files != model.changes {
-                model.changes_generation += 1;
+            // Replies reread their files only when git refs/branch moved, the watcher overflowed,
+            // or a path they reference changed in the watcher burst or status diff.
+            let full = branch_moved || refs_moved || changed.paths.is_empty();
+            if full {
+                model.invalidate_paths(std::iter::empty(), true);
+            } else {
+                let mut touched: Vec<String> = changed
+                    .paths
+                    .iter()
+                    .filter(|p| !p.starts_with(".git/"))
+                    .cloned()
+                    .collect();
+                if files != model.changes {
+                    let old_by_path: std::collections::HashMap<&str, _> =
+                        model.changes.iter().map(|c| (c.path.as_str(), c)).collect();
+                    let new_by_path: std::collections::HashMap<&str, _> =
+                        files.iter().map(|c| (c.path.as_str(), c)).collect();
+                    for (path, change) in &new_by_path {
+                        if old_by_path.get(path) != Some(change) {
+                            touched.push((*path).to_string());
+                        }
+                    }
+                    for path in old_by_path.keys() {
+                        if !new_by_path.contains_key(path) {
+                            touched.push((*path).to_string());
+                        }
+                    }
+                }
+                if !touched.is_empty() {
+                    model.invalidate_paths(touched.iter().map(String::as_str), false);
+                }
             }
             model.branch = changed.branch;
             model.changes = files;

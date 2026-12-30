@@ -2,11 +2,15 @@
 //! files each reply in the open chat changed.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use gpui::{App, AppContext as _, Context, Entity, Global};
 use patchwork_services::core::orchestration::changes::turn_files::TurnFile;
 use patchwork_services::core::projects::FileMedia;
 use patchwork_services::core::source_control::FileChange;
+
+/// Most per-path invalidation stamps kept before falling back to a full invalidation.
+const MAX_PATH_GENERATIONS: usize = 4096;
 
 /// The state of a reply's files, loaded once for the whole reply. While the files change, as they
 /// do all through a turn, the last state shows until the next one loads.
@@ -41,6 +45,17 @@ pub struct GitModel {
     pub change_focus: Option<(String, String)>,
     /// Counts each change to the project's files, so the replies' files load again after one.
     pub changes_generation: u64,
+    /// The latest generation that invalidated every reply (branch switch, ref move, project switch,
+    /// or watcher overflow).
+    pub full_invalidation_generation: u64,
+    /// The latest generation that invalidated each individual path.
+    pub path_generations: HashMap<String, u64>,
+    /// When the most recent file-watcher burst landed, used to debounce reply refreshes.
+    pub last_burst_at: Option<Instant>,
+    /// The `changes_generation` for which a burst-debounce timer is already scheduled.
+    pub reply_files_debounce_gen: Option<u64>,
+    /// Whether a scrolled-into-view reply already queued a deferred file load.
+    pub reply_files_scroll_queued: bool,
     /// The files of each reply in the open chat, by message id.
     pub reply_files: HashMap<String, ReplyFiles>,
 }
@@ -76,5 +91,75 @@ impl GitModel {
             cx.notify();
             r
         })
+    }
+
+    /// Marks every cached reply stale immediately (for project switches, worktree switches, or
+    /// full git reloads).
+    pub fn invalidate_all(&mut self) {
+        self.changes_generation += 1;
+        self.full_invalidation_generation = self.changes_generation;
+        self.path_generations.clear();
+        self.last_burst_at = None;
+    }
+
+    /// Marks either every reply (`full`) or only replies mentioning `paths` stale after a watcher
+    /// burst, recording the burst time so repeated saves debounce cleanly.
+    pub fn invalidate_paths<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>, full: bool) {
+        self.changes_generation += 1;
+        let generation = self.changes_generation;
+        self.last_burst_at = Some(Instant::now());
+        if full {
+            self.full_invalidation_generation = generation;
+            self.path_generations.clear();
+            return;
+        }
+        for path in paths {
+            self.path_generations.insert(path.to_string(), generation);
+            if self.path_generations.len() > MAX_PATH_GENERATIONS {
+                self.full_invalidation_generation = generation;
+                self.path_generations.clear();
+                return;
+            }
+        }
+    }
+
+    /// Whether a previously loaded `ReplyFiles` entry must be refreshed for `files`.
+    #[must_use]
+    pub fn reply_is_stale(&self, files: &[String], loaded: &ReplyFiles) -> bool {
+        if loaded.loading {
+            return false;
+        }
+        let (loaded_paths, loaded_gen) = &loaded.loaded_for;
+        if loaded_paths != files {
+            return true;
+        }
+        if *loaded_gen < self.full_invalidation_generation {
+            return true;
+        }
+        files.iter().any(|path| {
+            self.path_generations
+                .get(path)
+                .is_some_and(|&path_gen| path_gen > *loaded_gen)
+        })
+    }
+
+    /// Whether a reply scrolled into view needs a load now (not already loading or waiting on an
+    /// active debounce timer for the current generation).
+    #[must_use]
+    pub fn reply_needs_scroll_load(&self, message_id: &str, files: &[String]) -> bool {
+        if files.is_empty() {
+            return false;
+        }
+        match self.reply_files.get(message_id) {
+            None => true,
+            Some(loaded) => {
+                if !self.reply_is_stale(files, loaded) {
+                    return false;
+                }
+                let waiting_debounce = loaded.loaded_for.0 == files
+                    && self.reply_files_debounce_gen == Some(self.changes_generation);
+                !waiting_debounce
+            }
+        }
     }
 }
