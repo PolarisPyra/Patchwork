@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, Context, Task, Window};
+use gpui::{App, Context, Subscription, Task, Window};
 
 use crate::editor::field::TextArea;
 
@@ -17,6 +17,7 @@ pub(crate) struct Blink {
     /// What the caret last blinked for: the selection, the text length and the policy.
     seen: Option<Seen>,
     timer: Option<Task<()>>,
+    activation: Option<Subscription>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,15 +48,31 @@ impl Blink {
     pub(crate) fn visible(&self) -> bool {
         self.visible
     }
+
+    fn stop(&mut self) {
+        self.visible = false;
+        self.seen = None;
+        self.timer = None;
+    }
 }
 
 impl TextArea {
-    /// Keeps the blink in step with focus, the caret and the policy. Called as the field renders:
-    /// a moved caret or an edit lights it and restarts the timer; losing focus stops it.
-    pub(crate) fn follow_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Keeps the blink in step with focus, window activity, the caret and the policy. Called as
+    /// the field renders: a moved caret or an edit lights it and restarts the timer; losing focus
+    /// or deactivating the window stops it.
+    pub(crate) fn follow_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blink.activation.is_none() {
+            self.blink.activation =
+                Some(cx.observe_window_activation(window, |this, window, cx| {
+                    if !window.is_window_active() {
+                        this.blink.stop();
+                    }
+                    cx.notify();
+                }));
+        }
         let interval = policy(cx);
-        if !self.focus.is_focused(window) {
-            self.blink = Blink::default();
+        if !self.focus.is_focused(window) || !window.is_window_active() {
+            self.blink.stop();
             return;
         }
         let seen = Seen {

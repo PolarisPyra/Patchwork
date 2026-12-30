@@ -71,11 +71,23 @@ impl Dock {
             .absolute()
             .size_full()
         };
-        // The cursor blinks only while the terminal has the keys, as xterm's does.
-        let blinking = self.settings.cursor_blinking && focused;
+        if self.activation.is_none() {
+            self.activation = Some(cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.blink_timer = None;
+                }
+                if this.visible && this.tab == crate::dock::DockTab::Terminal {
+                    cx.notify();
+                }
+            }));
+        }
+        // The cursor blinks only while the terminal has the keys and the window is active.
+        let blinking = self.settings.cursor_blinking && focused && window.is_window_active();
         let elapsed = self.blink_from.elapsed();
         let shown = !blinking || (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2);
-        if blinking && self.blink_timer.is_none() {
+        if !blinking {
+            self.blink_timer = None;
+        } else if self.blink_timer.is_none() {
             let wait = BLINK.saturating_sub(Duration::from_millis(
                 (elapsed.as_millis() % BLINK.as_millis()) as u64,
             ));
