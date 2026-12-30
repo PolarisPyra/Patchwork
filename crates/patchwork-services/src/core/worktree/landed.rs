@@ -271,31 +271,32 @@ impl Core {
         let mut marks = HashMap::new();
         let mut seen = HashSet::new();
         let mut projects: HashMap<String, Option<ProjectBase>> = HashMap::new();
-        for stored in self.store.state_keys("worktree:") {
-            let Some(id) = stored.strip_prefix("worktree:") else {
-                continue;
-            };
-            let Some(record) = self.worktree_record(id) else {
-                continue;
-            };
-            if !seen.insert(record.top.clone()) {
+        let snapshot = self.worktree_records_by_top();
+        let record_ids: HashSet<&str> =
+            snapshot.records.iter().map(|(id, _)| id.as_str()).collect();
+        for (_, record) in &snapshot.records {
+            if !seen.insert(record.top.as_str()) {
                 continue;
             }
-            let Some(owner) = self.mark_owner(&record.top) else {
+            let Some(owner) = snapshot
+                .by_top
+                .get(&record.top)
+                .and_then(|sharers| self.mark_owner_among(sharers))
+            else {
                 continue;
             };
             let mark = if record.parked {
-                self.parked_mark(&owner, &record, &mut projects, fetch)
+                self.parked_mark(&owner, record, &mut projects, fetch)
+            } else if self.owns(record) && Path::new(&record.top).is_dir() {
+                self.live_mark(&owner, record, &mut projects, fetch)
             } else {
-                self.chat_worktree(id)
-                    .filter(|w| Path::new(&w.top).is_dir())
-                    .and_then(|worktree| self.live_mark(&owner, &worktree, &mut projects, fetch))
+                None
             };
             if let Some(mark) = mark {
                 marks.insert(owner, mark);
             }
         }
-        self.mark_unstarted(&mut marks, &projects);
+        self.mark_unstarted(&mut marks, &projects, &record_ids);
         marks
     }
 
@@ -392,6 +393,7 @@ impl Core {
         &self,
         marks: &mut HashMap<String, WorktreeMark>,
         project_bases: &HashMap<String, Option<ProjectBase>>,
+        record_ids: &HashSet<&str>,
     ) {
         let projects = self.store.settings().projects;
         let mut repos: HashMap<String, bool> = HashMap::new();
@@ -404,7 +406,7 @@ impl Core {
                 || chat.parent.is_some()
                 || chat.session_id.is_some()
                 || chat.messages.iter().any(|m| m.role == Role::Assistant)
-                || self.worktree_record(&chat.id).is_some()
+                || record_ids.contains(chat.id.as_str())
                 || self.store.state(&failed_key(&chat.id)).is_some()
                 || self.edits_in_place(project_id)
                 || self.is_dispatcher(&chat.id)

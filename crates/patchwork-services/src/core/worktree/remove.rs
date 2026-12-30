@@ -118,10 +118,9 @@ impl Core {
         let mut project_tops: HashMap<String, Option<String>> = HashMap::new();
         let records: Vec<(String, Worktree, Option<Condition>)> = self
             .store
-            .state_keys("worktree:")
+            .state_entries("worktree:")
             .into_iter()
-            .filter_map(|record| {
-                let stored = self.store.state(&record)?;
+            .filter_map(|(record, stored)| {
                 let stored = serde_json::from_str::<Worktree>(&stored).ok()?;
                 let chat_id = record.strip_prefix("worktree:").unwrap_or(&record);
                 let project = (!stored.parked)

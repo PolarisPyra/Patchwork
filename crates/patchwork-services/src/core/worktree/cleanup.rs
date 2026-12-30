@@ -59,24 +59,25 @@ impl Core {
         let keep = self.store.settings().worktrees.cleanup.keep;
         let mut seen = HashSet::new();
         let mut removed = 0;
-        for record in self.store.state_keys("worktree:") {
-            let Some(id) = record.strip_prefix("worktree:") else {
+        let snapshot = self.worktree_records_by_top();
+        for (id, worktree) in &snapshot.records {
+            if worktree.parked || !self.owns(worktree) {
                 continue;
-            };
-            let Some(worktree) = self.chat_worktree(id) else {
-                continue;
-            };
-            if !seen.insert(worktree.top.clone()) {
+            }
+            if !seen.insert(worktree.top.as_str()) {
                 continue;
             }
             if let Cleanup::Confirm(items) = &mode
                 && !items
                     .iter()
-                    .any(|c| c.worktree == worktree && c.keep == keep)
+                    .any(|c| c.worktree == *worktree && c.keep == keep)
             {
                 continue;
             }
-            let sharers = self.sharers(&worktree.top);
+            let sharers = snapshot
+                .by_top
+                .get(&worktree.top)
+                .map_or(&[][..], Vec::as_slice);
             if open.is_some_and(|open| sharers.iter().any(|id| id == open)) {
                 continue;
             }
@@ -89,8 +90,8 @@ impl Core {
                         .with_chat_as_held(id, |t| (t.created_at, t.id.clone()))
                 })
                 .min_by_key(|(created_at, _)| *created_at)
-                .map_or_else(|| id.to_owned(), |(_, id)| id);
-            match self.delete_if_stale(keep, &owner, &worktree, &mut mode) {
+                .map_or_else(|| id.clone(), |(_, id)| id);
+            match self.delete_if_stale(keep, &owner, worktree, &mut mode) {
                 Ok(true) => removed += 1,
                 Ok(false) => {}
                 Err(e) => {

@@ -1,31 +1,65 @@
 //! The tasks that share one worktree: a task and its forks, and whether any of them is working.
 
+use std::collections::HashMap;
+
 use crate::core::{Core, Error};
 use super::state::{Worktree, brief_key, key};
 
+/// Parsed `worktree:*` records and an index from worktree `top` path to all sharing task ids.
+pub(super) struct WorktreeSnapshot {
+    pub(super) records: Vec<(String, Worktree)>,
+    pub(super) by_top: HashMap<String, Vec<String>>,
+}
+
 impl Core {
+    /// Every stored task worktree record as `(chat_id, worktree)`, read under one store lock.
+    pub(super) fn worktree_records(&self) -> Vec<(String, Worktree)> {
+        self.store
+            .state_entries("worktree:")
+            .into_iter()
+            .filter_map(|(record, stored)| {
+                let id = record.strip_prefix("worktree:")?;
+                let stored: Worktree = serde_json::from_str(&stored).ok()?;
+                Some((id.to_owned(), stored))
+            })
+            .collect()
+    }
+
+    /// Every stored task worktree record plus an index from worktree `top` path to all sharing
+    /// task ids, parsed once per sweep.
+    pub(super) fn worktree_records_by_top(&self) -> WorktreeSnapshot {
+        let records = self.worktree_records();
+        let mut by_top: HashMap<String, Vec<String>> = HashMap::new();
+        for (id, worktree) in &records {
+            by_top
+                .entry(worktree.top.clone())
+                .or_default()
+                .push(id.clone());
+        }
+        WorktreeSnapshot { records, by_top }
+    }
+
     /// The tasks whose records name the worktree at `top`, by id: a task and the forks that
     /// share its worktree.
     pub(super) fn sharers(&self, top: &str) -> Vec<String> {
         self.store
-            .state_keys("worktree:")
+            .state_entries("worktree:")
             .into_iter()
-            .filter_map(|record| {
-                let stored = self.store.state(&record)?;
-                let stored: Worktree = serde_json::from_str(&stored).ok()?;
+            .filter_map(|(record, stored)| {
                 let id = record.strip_prefix("worktree:")?;
+                let stored: Worktree = serde_json::from_str(&stored).ok()?;
                 (stored.top == top).then(|| id.to_owned())
             })
             .collect()
     }
 
-    /// The task the sidebar marks the worktree at `top` on: of the tasks still there that share
-    /// it, the one made first, among those not archived while there are any.
-    pub(super) fn mark_owner(&self, top: &str) -> Option<String> {
-        self.sharers(top)
-            .into_iter()
+    /// The task the sidebar marks a shared worktree on: among `sharers` still in the store, the
+    /// one made first, preferring unarchived tasks while there are any.
+    pub(super) fn mark_owner_among(&self, sharers: &[String]) -> Option<String> {
+        sharers
+            .iter()
             .filter_map(|id| {
-                self.store.with_chat_as_held(&id, |t| {
+                self.store.with_chat_as_held(id, |t| {
                     ((t.archived_at.is_some(), t.created_at), t.id.clone())
                 })
             })
@@ -80,38 +114,49 @@ impl Core {
     /// or still has a background command or task it started running.
     /// A fork sharing the worktree counts as the task.
     pub(in crate::core::worktree) fn busy(&self, chat_id: &str) -> bool {
-        self.worktree_chats(chat_id).iter().any(|t| {
-            self.runner.is_running(&t.id)
-                || self.runner.is_starting(&t.id)
-                || t.messages
-                    .iter()
-                    .any(|m| m.background.iter().any(|task| task.status.is_live()))
-        })
+        let (ids, live_background) = self.worktree_chat_activity(chat_id);
+        live_background
+            || ids
+                .iter()
+                .any(|id| self.runner.is_running(id) || self.runner.is_starting(id))
     }
 
     /// Whether an agent is up in task `chat_id`'s worktree, replying or idle: the task's, a
     /// sharing fork's, or one of their subagents'. A message to an idle agent goes on in the
     /// folder it started in, so the folder stays while it is up.
     pub(super) fn agent_up(&self, chat_id: &str) -> bool {
-        self.worktree_chats(chat_id)
-            .iter()
-            .any(|t| self.runner.has_agent(&t.id))
+        let (ids, _) = self.worktree_chat_activity(chat_id);
+        ids.iter().any(|id| self.runner.has_agent(id))
     }
 
-    /// The tasks working in task `chat_id`'s worktree: it, the forks sharing the worktree, and
-    /// their subagents.
-    fn worktree_chats(&self, chat_id: &str) -> Vec<crate::core::chats::Chat> {
+    /// The ids of tasks working in task `chat_id`'s worktree (it, forks sharing the worktree, and
+    /// their subagents), plus whether any of them still has a live background task. Collected
+    /// without cloning `Chat`s or calling into the runner under the store lock.
+    fn worktree_chat_activity(&self, chat_id: &str) -> (Vec<String>, bool) {
         let sharing = self.sharing(chat_id);
-        self.store
-            .chats()
-            .into_iter()
-            .filter(|t| {
-                sharing.contains(&t.id)
-                    || t.parent
+        self.store.with_chats(|chats| {
+            let mut ids = Vec::with_capacity(sharing.len());
+            let mut live_background = false;
+            for held in chats {
+                let in_worktree = sharing.iter().any(|id| id == &held.id)
+                    || held
+                        .parent
                         .as_ref()
-                        .is_some_and(|p| sharing.contains(&p.chat_id))
-            })
-            .collect()
+                        .is_some_and(|p| sharing.iter().any(|id| id == &p.chat_id));
+                if in_worktree {
+                    if !live_background
+                        && held
+                            .messages
+                            .iter()
+                            .any(|m| m.background.iter().any(|task| task.status.is_live()))
+                    {
+                        live_background = true;
+                    }
+                    ids.push(held.id.clone());
+                }
+            }
+            (ids, live_background)
+        })
     }
 
     /// The tasks working in task `chat_id`'s worktree, it among them: it and the forks sharing

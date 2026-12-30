@@ -20,25 +20,22 @@ impl Core {
     /// anything not committed stays as it is.
     pub(super) fn settle_landed_worktrees(&self) {
         let mut seen = HashSet::new();
-        for record in self.store.state_keys("worktree:") {
-            let Some(id) = record.strip_prefix("worktree:") else {
-                continue;
-            };
-            let worktree = match self.worktree_record(id) {
-                Some(stored) if stored.parked => stored,
-                Some(_) => match self.chat_worktree(id) {
-                    Some(worktree) => worktree,
-                    None => continue,
-                },
-                None => continue,
-            };
-            if !worktree.branch.starts_with("patchwork/") || !seen.insert(worktree.top.clone()) {
+        let snapshot = self.worktree_records_by_top();
+        for (_, worktree) in &snapshot.records {
+            if !worktree.parked && !self.owns(worktree) {
                 continue;
             }
-            let Some(owner) = self.mark_owner(&worktree.top) else {
+            if !worktree.branch.starts_with("patchwork/") || !seen.insert(worktree.top.as_str()) {
+                continue;
+            }
+            let Some(owner) = snapshot
+                .by_top
+                .get(&worktree.top)
+                .and_then(|sharers| self.mark_owner_among(sharers))
+            else {
                 continue;
             };
-            match self.settle(&owner, &worktree) {
+            match self.settle(&owner, worktree) {
                 Ok(Some(base)) => {
                     log::info!(branch:% = worktree.branch, base:%; "moved {{branch}}, which has landed, to {{base}}");
                 }
