@@ -29,6 +29,14 @@ pub(crate) struct FocusRestore {
     pub(crate) dock_tab: Option<crate::dock::DockTab>,
 }
 
+/// Single-flight queue for persisting `active_project_id` off the UI thread.
+#[derive(Default)]
+pub(crate) struct ActiveProjectSave {
+    pub(crate) seq: u64,
+    pub(crate) saving: bool,
+    pub(crate) queued: Option<(u64, Option<String>)>,
+}
+
 pub struct Workspace {
     /// The open chat and the chat's view state; the workspace derefs to it.
     pub ui: ChatUi,
@@ -80,6 +88,8 @@ pub struct Workspace {
     pub(crate) theme_switch: Option<Task<()>>,
     /// The project whose look the app is drawn in.
     pub(crate) themed_project: Option<String>,
+    /// Single-flight queue for persisting `active_project_id` off the UI thread.
+    pub(crate) active_project_save: ActiveProjectSave,
     pub usage: Option<Entity<crate::usage::Usage>>,
     /// The dialogs and menus over the window, while open.
     pub(crate) dialogs: Entity<crate::dialogs::Dialogs>,
@@ -213,6 +223,7 @@ impl Workspace {
             sidebar_split: cx.new(|_| ResizableState::default()),
             theme_switch: None,
             themed_project,
+            active_project_save: ActiveProjectSave::default(),
             usage: None,
             dialogs,
             onboarding: None,

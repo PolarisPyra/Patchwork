@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use db::Database;
 use super::chats::{light_facts, light_keeps, load_whole, save_message, slim, slims, without_output};
+use super::settings::PersistedSettings;
 use crate::core::projects::Folder;
 use crate::core::scheduled::Task;
 use crate::core::settings::Settings;
@@ -51,6 +52,7 @@ pub struct Store {
 #[derive(Debug)]
 pub(super) struct Inner {
     pub(super) settings: Settings,
+    pub(super) persisted_settings: PersistedSettings,
     pub(super) chats: Vec<Held>,
     pub(super) folders: Vec<Folder>,
     pub(super) scheduled_tasks: Vec<Task>,

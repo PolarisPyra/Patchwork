@@ -65,6 +65,9 @@ pub struct AppState {
     pub(crate) folders_version: u64,
     /// Last observed `core.chat_apps_version()`, so streaming reloads skip unchanged gateway reads.
     pub(crate) chat_apps_version: (u64, u64),
+    /// Optimistic `active_project_id` while a background settings write is in flight, so
+    /// intervening `reload_settings` calls do not revert it to the stale persisted value.
+    pub(crate) pending_active_project: Option<(u64, Option<String>)>,
 }
 
 impl Global for AppState {}
@@ -96,6 +99,7 @@ impl AppState {
             revision: 0,
             folders_version,
             chat_apps_version,
+            pending_active_project: None,
             core,
         }
     }

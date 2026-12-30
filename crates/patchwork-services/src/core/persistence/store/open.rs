@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use rusqlite::{Connection, params};
 use patchwork_storage::migrations;
-use super::super::settings::{load_settings, save_settings};
+use super::super::settings::{load_settings, save_settings_parts, settings_value};
 use super::super::chats::{load_folders, load_chats, load_state, save_chat_row};
 use crate::core::settings::Settings;
 use crate::core::vault::VaultTimeout;
@@ -46,7 +46,7 @@ impl Store {
             )
             .map_err(err)?;
         }
-        let settings = load_settings(&conn).map_err(err)?;
+        let (settings, persisted_settings) = load_settings(&conn).map_err(err)?;
         let mut chats = load_chats(&conn).map_err(err)?;
         if owner.is_none() {
             for chat in &mut chats {
@@ -84,6 +84,7 @@ impl Store {
         Ok(Self {
             inner: Mutex::new(Inner {
                 settings,
+                persisted_settings,
                 chats: chats.into_iter().map(Held::light).collect(),
                 folders,
                 scheduled_tasks,
@@ -173,10 +174,46 @@ impl Store {
         let r = f(&mut next);
         // Made before the transaction: `stored` may write the database through the vault.
         let kept = stored(&next);
-        let tx = db.transaction().map_err(err)?;
-        save_settings(&tx, &kept).map_err(err)?;
-        tx.commit().map_err(err)?;
-        self.lock().settings = next;
+        let next_value = settings_value(&kept);
+        let (write_settings, write_projects) = {
+            let inner = self.lock();
+            let settings_changed =
+                next_value.is_none() || inner.persisted_settings.settings != next_value;
+            let projects_changed =
+                inner.persisted_settings.projects.as_deref() != Some(kept.projects.as_slice());
+            (settings_changed, projects_changed)
+        };
+        if write_settings || write_projects {
+            let encoded = write_settings.then(|| {
+                next_value
+                    .as_ref()
+                    .and_then(|v| serde_json::to_string(v).ok())
+                    .unwrap_or_else(|| {
+                        let rest = Settings {
+                            projects: vec![],
+                            ..kept.clone()
+                        };
+                        super::json(&rest)
+                    })
+            });
+            let tx = db.transaction().map_err(err)?;
+            save_settings_parts(
+                &tx,
+                encoded.as_deref(),
+                write_projects.then_some(kept.projects.as_slice()),
+            )
+            .map_err(err)?;
+            tx.commit().map_err(err)?;
+        }
+        // Always update in-memory settings even on a DB no-op (e.g. vault `unseal` / `forget`).
+        let mut inner = self.lock();
+        if write_settings {
+            inner.persisted_settings.settings = next_value;
+        }
+        if write_projects {
+            inner.persisted_settings.projects = Some(kept.projects);
+        }
+        inner.settings = next;
         Ok(r)
     }
 }

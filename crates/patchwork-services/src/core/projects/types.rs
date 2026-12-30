@@ -9,7 +9,7 @@ use crate::core::system::ssh;
 
 use super::watch::ProjectWatcher;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
     pub id: String,

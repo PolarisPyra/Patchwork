@@ -713,9 +713,10 @@ impl Workspace {
     /// thread.
     pub(crate) fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let core = Arc::clone(&self.core);
+        let project = AppState::get(cx).settings.window.active_project_id.clone();
         cx.spawn_in(window, async move |this, cx| {
             let applied = cx
-                .background_spawn(async move { core.applied_theme() })
+                .background_spawn(async move { core.applied_theme_for(project.as_deref()) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let was = patchwork_ui::applied(cx);
