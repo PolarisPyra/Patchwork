@@ -20,8 +20,8 @@ use patchwork_ui::text::{format_clock, full_elapsed};
 use patchwork_ui::icons::icon;
 use crate::chat::window::{ReplyNotice};
 use patchwork_ui::chat::{
-    turn_contents::FoldSummary, turn_contents::fold_head_of, turn_contents::fold_layout_of,
-    turn_contents::local_url, turn_contents::steps_of,
+    turn_contents::FoldSummary, turn_contents::StepPlan, turn_contents::fold_head_of,
+    turn_contents::local_url,
 };
 use super::{approvals, changed_files, checks, review};
 use crate::chat::above_composer::interrupted_reply;
@@ -483,29 +483,7 @@ fn current_activity(m: &Message) -> Option<String> {
 
 /// The reply's head line: "Working for 12s" while it streams, else its fold.
 pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Workspace>) -> Div {
-    let streaming = m.is_streaming();
-    let notes = w.step_view(cx);
-    let plan = crate::chat::transcript::message_list::plan_for(w, m, notes);
-    let steps = plan
-        .and_then(|plan| plan.steps(m))
-        .unwrap_or_else(|| steps_of(m, notes));
-    let layout = fold_layout_of(m, &steps, streaming);
-    let compact = AppState::get(cx).settings.compact_tools;
-    let open = is_open(w, m, compact);
-    let author = w
-        .chat
-        .as_ref()
-        .and_then(|chat| w.core.room_author(chat, &m.id));
-    // A dev server a shell command started, offered on the head line while the steps that
-    // show it are folded away.
-    let preview = (!streaming && !open)
-        .then(|| match plan {
-            Some(plan) => plan.last_url(m),
-            None => m.tools.iter().rev().find_map(|tool| local_url(tool)),
-        })
-        .flatten()
-        .map(|url| super::steps::preview_link(&m.id, url, t, cx));
-    let head_box = |row: AnyElement| {
+    let head_box = |row: AnyElement, preview: Option<AnyElement>| {
         div()
             // A row, so the fold's button takes its words' width and starts where "Working for"
             // did, not stretched across with its words in the middle.
@@ -523,8 +501,12 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
             .child(row)
             .children(preview.map(|link| div().flex_1().min_w_0().flex().justify_end().child(link)))
     };
-    if streaming {
-        head_box(
+    if m.is_streaming() {
+        let author = w
+            .chat
+            .as_ref()
+            .and_then(|chat| w.core.room_author(chat, &m.id));
+        return head_box(
             div()
                 .id(SharedString::from(format!("status-{}", m.id)))
                 .role(Role::Status)
@@ -561,20 +543,44 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
                         }),
                 )
                 .into_any_element(),
-        )
-    } else {
-        let head = fold_head_of(m, layout.actions, open);
-        let id = m.id.clone();
-        let trigger = fold_trigger(&m.id, head, layout.actions, open, t).on_click(cx.listener(
-            move |w, _, _, cx| {
-                if !w.transcript.open_folds.remove(&id) {
-                    w.transcript.open_folds.insert(id.clone());
-                }
-                cx.notify();
-            },
-        ));
-        // The steps the fold shows are rows of the transcript's list, cut again when the fold
-        // opens or closes, so the head holds the trigger and the list holds its content.
-        head_box(trigger.into_any_element())
+            None,
+        );
     }
+    let compact = AppState::get(cx).settings.compact_tools;
+    let open = is_open(w, m, compact);
+    let (actions, preview) = if !open || m.cut_off {
+        let notes = w.step_view(cx);
+        let plan = crate::chat::transcript::message_list::plan_for(w, m, notes);
+        let actions = if m.cut_off {
+            plan.and_then(|plan| plan.fold_layout(m, false))
+                .or_else(|| StepPlan::after(None, m, notes).fold_layout(m, false))
+                .map_or(0, |layout| layout.actions)
+        } else {
+            0
+        };
+        // A dev server a shell command started, offered on the head line while the steps that
+        // show it are folded away.
+        let preview = (!open)
+            .then(|| match plan {
+                Some(plan) => plan.last_url(m),
+                None => m.tools.iter().rev().find_map(|tool| local_url(tool)),
+            })
+            .flatten()
+            .map(|url| super::steps::preview_link(&m.id, url, t, cx).into_any_element());
+        (actions, preview)
+    } else {
+        (0, None)
+    };
+    let head = fold_head_of(m, actions, open);
+    let id = m.id.clone();
+    let trigger =
+        fold_trigger(&m.id, head, actions, open, t).on_click(cx.listener(move |w, _, _, cx| {
+            if !w.transcript.open_folds.remove(&id) {
+                w.transcript.open_folds.insert(id.clone());
+            }
+            cx.notify();
+        }));
+    // The steps the fold shows are rows of the transcript's list, cut again when the fold
+    // opens or closes, so the head holds the trigger and the list holds its content.
+    head_box(trigger.into_any_element(), preview)
 }
