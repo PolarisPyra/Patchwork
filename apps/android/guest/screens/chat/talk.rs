@@ -14,7 +14,7 @@ use crate::shell::Shell;
 use crate::ui::markdown::MUTED;
 use crate::ui::{Cx, Ui as _, col, color, icon, row, text};
 
-use super::{Device, State, gate, models, running};
+use super::{Device, DictationSession, PendingDictation, State, gate, models, running};
 
 /// How long the microphone must be held for its release to end the turn; a shorter press latches.
 const HOLD: Duration = Duration::from_millis(200);
@@ -71,10 +71,12 @@ pub(crate) struct Live {
     narrated: Option<Instant>,
     /// Whether the phone is reading what the agent is doing aloud.
     voiced: bool,
+    /// The active speech recognition session owned by this live call.
+    pub(crate) speech_id: Option<u64>,
 }
 
 pub(super) fn dictate_placeholder(state: &State) -> Option<&'static str> {
-    state.dictating.then_some("Listening")
+    state.dictating().then_some("Listening")
 }
 
 pub(super) fn toggle_dictation(shell: &mut Shell, cx: &mut Cx<'_>) {
@@ -82,27 +84,40 @@ pub(super) fn toggle_dictation(shell: &mut Shell, cx: &mut Cx<'_>) {
     if shell.screens.chat.talk.is_some() {
         end(&mut shell.screens.chat, cx);
     }
-    if shell.screens.chat.dictating {
-        shell.screens.chat.dictating = false;
-        call("speech_stop", "");
+    if let Some(active) = shell.screens.chat.dictation.take() {
+        let id = active.id;
+        shell.screens.chat.pending_dictations.insert(
+            id,
+            PendingDictation {
+                origin_chat: active.origin_chat,
+                base: active.base,
+                last_applied: active.last_applied,
+                edited: active.edited,
+            },
+        );
+        call("speech_stop", &id.to_string());
         shell.refresh();
         return;
     }
     let state = &mut shell.screens.chat;
-    state.dictating = true;
-    state.voice_base = Some(state.draft.clone());
-    call("speech_start", "");
+    let id = state.allocate_speech_id();
+    state.dictation = Some(DictationSession {
+        id,
+        origin_chat: state.chat.clone(),
+        base: state.draft.clone(),
+        last_applied: state.draft.clone(),
+        edited: false,
+    });
+    call("speech_start", &id.to_string());
     shell.refresh();
 }
 
 pub(super) fn stop_dictation(state: &mut State, cx: &mut App) {
-    if !state.dictating {
+    let Some(active) = state.dictation.take() else {
         return;
-    }
-    state.dictating = false;
-    state.voice_base = None;
-    call("speech_cancel", "");
-    clear_device(cx);
+    };
+    call("speech_cancel", &active.id.to_string());
+    clear_device(Some(active.id), cx);
 }
 
 pub(super) fn start(shell: &mut Shell, cx: &mut Cx<'_>) {
@@ -152,13 +167,13 @@ fn hang_up(state: &mut State, chime: &str, cx: &mut App) {
         return;
     };
     let voiced = state.live.voiced;
+    let speech_id = state.live.speech_id.take();
     state.live = Live::default();
     call("voice_chime", chime);
     call("keep_screen_on", "0");
     match was {
         Talk::Listening { .. } => {
-            call("speech_cancel", "");
-            clear_device(cx);
+            cancel_speech(speech_id, cx);
         }
         Talk::Speaking { .. } => {
             call("speak_stop", "");
@@ -169,11 +184,26 @@ fn hang_up(state: &mut State, chime: &str, cx: &mut App) {
     call("mic_release", "");
 }
 
-fn clear_device(cx: &mut App) {
+fn cancel_speech(session: Option<u64>, cx: &mut App) {
+    let arg = session.map_or_else(String::new, |id| id.to_string());
+    call("speech_cancel", &arg);
+    clear_device(session, cx);
+}
+
+fn clear_device(session: Option<u64>, cx: &mut App) {
     if cx.has_global::<Device>() {
         cx.update_global::<Device, _>(|device, _| {
-            device.listening = false;
-            device.hearing = None;
+            if session.is_none() || device.listening == session {
+                device.listening = None;
+            }
+            if session.is_none()
+                || device
+                    .hearing
+                    .as_ref()
+                    .is_some_and(|(id, _)| Some(*id) == session)
+            {
+                device.hearing = None;
+            }
         });
     }
 }
@@ -188,14 +218,22 @@ fn listen(state: &mut State) {
     live.silent = false;
     live.since = None;
     live.doing = None;
+    live.speech_id = None;
     if state.live.hold && !state.live.talking {
         state.talk = Some(Talk::Muted);
         return;
     }
+    let id = state.allocate_speech_id();
+    state.live.speech_id = Some(id);
     state.talk = Some(Talk::Listening {
         caption: String::new(),
     });
-    call("speech_start", if state.live.hold { "hold" } else { "" });
+    let arg = if state.live.hold {
+        format!("{id}:hold")
+    } else {
+        id.to_string()
+    };
+    call("speech_start", &arg);
 }
 
 pub(super) fn partial(state: &mut State, words: &str) {
@@ -581,7 +619,11 @@ fn stop_talking(state: &mut State) {
     state.live.talking = false;
     state.live.pressed = None;
     if matches!(state.talk, Some(Talk::Listening { .. })) {
-        call("speech_stop", "");
+        let arg = state
+            .live
+            .speech_id
+            .map_or_else(String::new, |id| id.to_string());
+        call("speech_stop", &arg);
     } else {
         state.talk = Some(Talk::Muted);
     }
@@ -603,8 +645,8 @@ pub(super) fn set_hold(shell: &mut Shell, on: bool, cx: &mut Cx<'_>) {
     state.live.pressed = None;
     state.live.heard.clear();
     if on && matches!(state.talk, Some(Talk::Listening { .. })) {
-        call("speech_cancel", "");
-        clear_device(cx);
+        let session = state.live.speech_id.take();
+        cancel_speech(session, cx);
         state.talk = Some(Talk::Muted);
     }
     shell.refresh();
@@ -623,8 +665,8 @@ fn toggle_mute_or_barge(shell: &mut Shell, cx: &mut Cx<'_>) {
     haptic(Haptic::VirtualKey, cx);
     match shell.screens.chat.talk.clone() {
         Some(Talk::Listening { .. }) => {
-            call("speech_cancel", "");
-            clear_device(cx);
+            let session = shell.screens.chat.live.speech_id.take();
+            cancel_speech(session, cx);
             shell.screens.chat.talk = Some(Talk::Muted);
         }
         Some(Talk::Muted) => {
@@ -819,8 +861,8 @@ fn think(state: &mut State, after: Option<String>) {
 pub(super) fn typed(state: &mut State, after: Option<String>, cx: &mut App) {
     match state.talk {
         Some(Talk::Listening { .. }) => {
-            call("speech_cancel", "");
-            clear_device(cx);
+            let session = state.live.speech_id.take();
+            cancel_speech(session, cx);
         }
         Some(Talk::Speaking { .. }) => call("speak_stop", ""),
         Some(Talk::Muted | Talk::Thinking { .. }) => {}

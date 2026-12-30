@@ -163,9 +163,12 @@ class PatchworkActivity : Activity() {
                     Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
                 }
             }
-            "speech_start" -> speechStart("hold" == arg)
-            "speech_stop" -> speechStop()
-            "speech_cancel" -> speechCancel()
+            "speech_start" -> {
+                val (id, holding) = parseSpeechStart(arg)
+                speechStart(id, holding)
+            }
+            "speech_stop" -> speechStop(parseLong(arg))
+            "speech_cancel" -> speechCancel(parseLong(arg))
             "speak" -> speak(arg)
             "speak_chunk" -> speakChunk(arg)
             "speak_done" -> speakDone()
@@ -540,6 +543,8 @@ class PatchworkActivity : Activity() {
     private var recognizerOnDevice = false
     private var preferOnDevice = true
     private var listeningActive = false
+    private var activeListenId = 0L
+    private var recognizerListenId = 0L
     private var busyRetries = 0
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingListen: Runnable? = null
@@ -735,8 +740,9 @@ class PatchworkActivity : Activity() {
     }
 
     /** Starts listening; `holding` waits through pauses, as the person holds the microphone. */
-    fun speechStart(holding: Boolean = false) {
+    fun speechStart(id: Long = 0L, holding: Boolean = false) {
         runOnUiThread {
+            activeListenId = id
             listenHolding = holding
             pendingListen?.let { mainHandler.removeCallbacks(it) }
             pendingListen = null
@@ -749,12 +755,15 @@ class PatchworkActivity : Activity() {
                 return@runOnUiThread
             }
             busyRetries = 0
-            listen()
+            listen(id)
         }
     }
 
-    fun speechStop() {
+    fun speechStop(id: Long = 0L) {
         runOnUiThread {
+            if (id != 0L && activeListenId != id && recognizerListenId != id) {
+                return@runOnUiThread
+            }
             pendingListen?.let { mainHandler.removeCallbacks(it) }
             pendingListen = null
             listenWhenAllowed = false
@@ -765,12 +774,21 @@ class PatchworkActivity : Activity() {
         }
     }
 
-    fun speechCancel() {
+    fun speechCancel(id: Long = 0L) {
         runOnUiThread {
+            if (id != 0L && activeListenId != id && recognizerListenId != id) {
+                return@runOnUiThread
+            }
             pendingListen?.let { mainHandler.removeCallbacks(it) }
             pendingListen = null
             listenWhenAllowed = false
             listeningActive = false
+            if (id == 0L || activeListenId == id) {
+                activeListenId = 0L
+            }
+            if (id == 0L || recognizerListenId == id) {
+                recognizerListenId = 0L
+            }
             Loom.voiceLevel(0f)
             recognizer?.cancel()
         }
@@ -801,21 +819,32 @@ class PatchworkActivity : Activity() {
             return
         }
         listenWhenAllowed = false
+        val id = activeListenId
+        if (id == 0L) {
+            return
+        }
         if (allowed) {
-            listen()
+            listen(id)
         } else {
-            speech(SPEECH_ERROR, null, REFUSED.toFloat())
+            activeListenId = 0L
+            speech(SPEECH_ERROR, null, REFUSED.toFloat(), id)
         }
     }
 
-    private fun listen() {
+    private fun listen(id: Long) {
+        if (id != activeListenId) {
+            return
+        }
         val canOnDevice =
             preferOnDevice &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
         val canDefault = SpeechRecognizer.isRecognitionAvailable(this)
         if (!canOnDevice && !canDefault) {
-            speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat())
+            if (activeListenId == id) {
+                activeListenId = 0L
+            }
+            speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat(), id)
             return
         }
         var current = recognizer
@@ -835,10 +864,13 @@ class PatchworkActivity : Activity() {
                 } catch (failed: RuntimeException) {
                     if (canOnDevice && canDefault) {
                         preferOnDevice = false
-                        listen()
+                        listen(id)
                         return
                     }
-                    speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat())
+                    if (activeListenId == id) {
+                        activeListenId = 0L
+                    }
+                    speech(SPEECH_ERROR, null, NO_RECOGNIZER.toFloat(), id)
                     return
                 }
             recognizerOnDevice = canOnDevice
@@ -867,19 +899,24 @@ class PatchworkActivity : Activity() {
         if (canOnDevice) {
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
+        recognizerListenId = id
         listeningActive = true
         try {
             current.startListening(intent)
         } catch (failed: RuntimeException) {
             listeningActive = false
+            recognizerListenId = 0L
             if (canOnDevice && canDefault) {
                 preferOnDevice = false
                 recognizer?.destroy()
                 recognizer = null
-                listen()
+                listen(id)
                 return
             }
-            speech(SPEECH_ERROR, null, SpeechRecognizer.ERROR_CLIENT.toFloat())
+            if (activeListenId == id) {
+                activeListenId = 0L
+            }
+            speech(SPEECH_ERROR, null, SpeechRecognizer.ERROR_CLIENT.toFloat(), id)
         }
     }
 
@@ -1130,16 +1167,24 @@ class PatchworkActivity : Activity() {
 
     private inner class Listener : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
+            val id = recognizerListenId
+            if (id == 0L || id != activeListenId) {
+                return
+            }
             busyRetries = 0
             lastRms = Float.NaN
             rmsSince = SystemClock.uptimeMillis()
             micSilent = false
-            speech(SPEECH_READY, null, 0f)
+            speech(SPEECH_READY, null, 0f, id)
         }
 
         override fun onBeginningOfSpeech() {}
 
         override fun onRmsChanged(rmsdB: Float) {
+            val id = recognizerListenId
+            if (id == 0L || id != activeListenId) {
+                return
+            }
             val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
             Loom.voiceLevel(level)
             // A microphone that sends nothing reports the very same level every time.
@@ -1149,11 +1194,11 @@ class PatchworkActivity : Activity() {
                 rmsSince = now
                 if (micSilent) {
                     micSilent = false
-                    speech(SPEECH_SILENT, null, 0f)
+                    speech(SPEECH_SILENT, null, 0f, id)
                 }
             } else if (!micSilent && listeningActive && now - rmsSince > SILENT_MS) {
                 micSilent = true
-                speech(SPEECH_SILENT, null, 1f)
+                speech(SPEECH_SILENT, null, 1f, id)
             }
         }
 
@@ -1165,7 +1210,8 @@ class PatchworkActivity : Activity() {
 
         override fun onError(error: Int) {
             Loom.voiceLevel(0f)
-            if (!listeningActive) {
+            val id = recognizerListenId
+            if (id == 0L || !listeningActive) {
                 return
             }
             val onDeviceFailed =
@@ -1177,19 +1223,25 @@ class PatchworkActivity : Activity() {
                         error == SpeechRecognizer.ERROR_SERVER ||
                         error == SpeechRecognizer.ERROR_NETWORK)
             if (onDeviceFailed && SpeechRecognizer.isRecognitionAvailable(this@PatchworkActivity)) {
+                if (id != activeListenId) {
+                    return
+                }
                 preferOnDevice = false
                 recognizer?.destroy()
                 recognizer = null
-                listen()
+                listen(id)
                 return
             }
             if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && busyRetries < 3) {
+                if (id != activeListenId) {
+                    return
+                }
                 busyRetries += 1
                 recognizer?.cancel()
                 val retry = Runnable {
                     pendingListen = null
-                    if (listeningActive) {
-                        listen()
+                    if (listeningActive && activeListenId == id) {
+                        listen(id)
                     }
                 }
                 pendingListen = retry
@@ -1197,17 +1249,33 @@ class PatchworkActivity : Activity() {
                 return
             }
             listeningActive = false
-            speech(SPEECH_ERROR, null, error.toFloat())
+            if (activeListenId == id) {
+                activeListenId = 0L
+            }
+            recognizerListenId = 0L
+            speech(SPEECH_ERROR, null, error.toFloat(), id)
         }
 
         override fun onResults(results: Bundle?) {
+            val id = recognizerListenId
             listeningActive = false
             Loom.voiceLevel(0f)
-            speech(SPEECH_FINAL, best(results), 0f)
+            if (id == 0L) {
+                return
+            }
+            if (activeListenId == id) {
+                activeListenId = 0L
+            }
+            recognizerListenId = 0L
+            speech(SPEECH_FINAL, best(results), 0f, id)
         }
 
         override fun onPartialResults(results: Bundle?) {
-            speech(SPEECH_PARTIAL, best(results), 0f)
+            val id = recognizerListenId
+            if (id == 0L || id != activeListenId) {
+                return
+            }
+            speech(SPEECH_PARTIAL, best(results), 0f, id)
         }
 
         override fun onEvent(type: Int, params: Bundle?) {}
@@ -1272,6 +1340,21 @@ class PatchworkActivity : Activity() {
                 0
             }
 
+        private fun parseLong(arg: String?): Long = arg?.toLongOrNull() ?: 0L
+
+        private fun parseSpeechStart(arg: String?): Pair<Long, Boolean> {
+            if (arg.isNullOrEmpty()) return 0L to false
+            if (arg == "hold") return 0L to true
+            val colon = arg.indexOf(':')
+            return if (colon >= 0) {
+                val id = arg.substring(0, colon).toLongOrNull() ?: 0L
+                val holding = arg.substring(colon + 1) == "hold"
+                id to holding
+            } else {
+                (arg.toLongOrNull() ?: 0L) to false
+            }
+        }
+
         /** The predefined vibration for the app's haptic `kind`. */
         private fun hapticEffect(kind: Int): Int =
             when (kind) {
@@ -1329,9 +1412,9 @@ class PatchworkActivity : Activity() {
             }
         }
 
-        private fun speech(kind: Int, text: String?, value: Float) {
+        private fun speech(kind: Int, text: String?, value: Float, session: Long = 0L) {
             try {
-                nativeSpeech(kind, text, value)
+                nativeSpeech(session, kind, text, value)
             } catch (notYet: UnsatisfiedLinkError) {
                 // Rust registers the natives as it starts; nothing listens before then.
             }
@@ -1362,7 +1445,7 @@ class PatchworkActivity : Activity() {
         }
 
         /** Speech moved on: 0 ready, 1 partial words, 2 the final phrase, 3 an error, 4 a level, 5 read aloud. */
-        @JvmStatic external fun nativeSpeech(kind: Int, text: String?, value: Float)
+        @JvmStatic external fun nativeSpeech(session: Long, kind: Int, text: String?, value: Float)
 
         /** A picked file, its bytes null when it could not be read whole. */
         @JvmStatic external fun nativeFile(name: String?, data: ByteArray?)

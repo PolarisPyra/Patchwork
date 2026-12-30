@@ -120,7 +120,7 @@ mod android {
             &[
                 NativeMethod {
                     name: "nativeSpeech".into(),
-                    sig: "(ILjava/lang/String;F)V".into(),
+                    sig: "(JILjava/lang/String;F)V".into(),
                     fn_ptr: native_speech as *mut std::ffi::c_void,
                 },
                 NativeMethod {
@@ -326,22 +326,36 @@ mod android {
     extern "system" fn native_speech(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
+        session: jlong,
         kind: jint,
         text: JString<'_>,
         value: jfloat,
     ) {
+        let session = session.cast_unsigned();
         let speech = match kind {
-            0 => Speech::Ready,
-            1 => Speech::Partial(read(&mut env, &text)),
-            2 => Speech::Final(read(&mut env, &text)),
+            0 => Speech::Ready { session },
+            1 => Speech::Partial {
+                session,
+                text: read(&mut env, &text),
+            },
+            2 => Speech::Final {
+                session,
+                text: read(&mut env, &text),
+            },
             #[expect(clippy::cast_possible_truncation, reason = "a small whole number")]
-            3 => Speech::Error(value as i32),
+            3 => Speech::Error {
+                session,
+                code: value as i32,
+            },
             4 => Speech::Level(value),
             5 => Speech::Spoken(value > 0.0),
             6 => Speech::Word(read(&mut env, &text)),
             7 => Speech::Hold(value > 0.5),
             8 => Speech::Speak(value > 0.5),
-            9 => Speech::Silent(value > 0.5),
+            9 => Speech::Silent {
+                session,
+                silent: value > 0.5,
+            },
             _ => return,
         };
         post(HostEvent::Speech(speech));

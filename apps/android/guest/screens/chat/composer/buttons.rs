@@ -72,7 +72,7 @@ pub(super) fn dictate_button(state: &State, cx: &App) -> Element {
         .h(DISC)
         .justify("center")
         .radius(DISC / 2.0);
-    if state.dictating {
+    if state.dictating() {
         disc.bg(t.accent)
             .press(t.bg_hover)
             .label("Stop dictation")

@@ -130,6 +130,10 @@ pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
         return;
     }
     let state = &mut shell.screens.chat;
+    talk::stop_dictation(state, cx);
+    state
+        .pending_dictations
+        .retain(|_, pending| pending.origin_chat != state.chat);
     if let Some(after) = in_call {
         talk::typed(state, after, cx);
     }
