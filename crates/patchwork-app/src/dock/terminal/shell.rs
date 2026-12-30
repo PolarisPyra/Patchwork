@@ -1,11 +1,11 @@
 //! A shell this window shows: starting it, feeding its frames, sizing it and closing it.
 
 use quilt::menu::PopupMenuItem;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
-use futures::channel::mpsc::{UnboundedSender, unbounded};
+use futures::channel::mpsc::{Receiver, Sender, UnboundedSender, channel, unbounded};
 use gpui::{Bounds, FontWeight, Pixels, SharedString, Task, WeakEntity, Window, font, prelude::*, px};
 use patchwork_client::local::core::settings::TerminalSettings;
 use patchwork_client::local::core::terminal::{AttachedTerminal, FrameSink, TerminalFrame};
@@ -17,8 +17,37 @@ use patchwork_ui::font_mono;
 /// its width to settle.
 const RESIZE_SETTLE: Duration = Duration::from_millis(100);
 
+/// Minimum interval between sustained frame batches on the UI thread (~60 Hz). The first batch
+/// after an idle period still runs with zero delay.
+const FRAME_PACE: Duration = Duration::from_millis(16);
+
+/// Maximum raw PTY output buffered per shell while waiting for the UI thread.
+const MAX_QUEUED_OUTPUT: usize = 1 << 20;
+
 /// The columns and rows a command run before the terminal was ever shown starts with.
 const HIDDEN_GRID: (u16, u16) = (120, 40);
+
+#[derive(Clone, Copy)]
+enum ShellExit {
+    Clean,
+    Failed(u32),
+}
+
+struct FrameQueue {
+    output: Vec<u8>,
+    exit: Option<ShellExit>,
+    wake: Sender<()>,
+}
+
+struct FrameBatch {
+    output: Vec<u8>,
+    exit: Option<ShellExit>,
+}
+
+struct FrameInbox {
+    queue: Arc<Mutex<FrameQueue>>,
+    wake: Receiver<()>,
+}
 
 /// A shell this window shows.
 pub struct Shell {
@@ -107,15 +136,53 @@ fn weight(name: &str, fallback: FontWeight) -> FontWeight {
     }
 }
 
-/// The frames of a shell starting, kept until its id is known, then fed to it.
-fn frames() -> (
-    FrameSink,
-    futures::channel::mpsc::UnboundedReceiver<TerminalFrame>,
-) {
-    let (tx, rx) = unbounded();
+/// The frames of a shell starting, coalesced in a bounded queue until its id is known, then fed
+/// to it. Returns `false` only once the receiver is dropped so bursts never detach a live view.
+fn frames() -> (FrameSink, FrameInbox) {
+    let (wake_tx, wake_rx) = channel::<()>(1);
+    let queue = Arc::new(Mutex::new(FrameQueue {
+        output: Vec::new(),
+        exit: None,
+        wake: wake_tx,
+    }));
+    let sink_queue = Arc::clone(&queue);
+    let sink: FrameSink = Box::new(move |frame| {
+        let mut q = sink_queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match frame {
+            TerminalFrame::Output { data } => {
+                let bytes = data.as_bytes();
+                if bytes.len() >= MAX_QUEUED_OUTPUT {
+                    q.output.clear();
+                    q.output
+                        .extend_from_slice(&bytes[bytes.len() - MAX_QUEUED_OUTPUT..]);
+                } else {
+                    let total = q.output.len() + bytes.len();
+                    if total > MAX_QUEUED_OUTPUT {
+                        q.output.drain(..total - MAX_QUEUED_OUTPUT);
+                    }
+                    q.output.extend_from_slice(bytes);
+                }
+            }
+            TerminalFrame::Exit { code } => {
+                q.exit = Some(match code.filter(|&c| c != 0) {
+                    Some(code) => ShellExit::Failed(code),
+                    None => ShellExit::Clean,
+                });
+            }
+        }
+        match q.wake.try_send(()) {
+            Ok(()) => true,
+            Err(err) => !err.is_disconnected(),
+        }
+    });
     (
-        Box::new(move |frame| tx.unbounded_send(frame.clone()).is_ok()),
-        rx,
+        sink,
+        FrameInbox {
+            queue,
+            wake: wake_rx,
+        },
     )
 }
 
@@ -341,7 +408,7 @@ impl Dock {
         attached: AttachedTerminal,
         workspace: Option<String>,
         auto: bool,
-        mut rx: futures::channel::mpsc::UnboundedReceiver<TerminalFrame>,
+        mut inbox: FrameInbox,
         cx: &mut Context<Self>,
     ) {
         let id = attached.info.id;
@@ -356,18 +423,27 @@ impl Dock {
             parser.process(exit_text(&attached.info.name, code).as_bytes());
         }
         let frames = cx.spawn(async move |this, cx| {
-            while let Some(frame) = rx.next().await {
-                // A busy shell sends many frames at once; they are drawn together.
-                let mut batch = vec![frame];
-                while let Ok(more) = rx.try_recv() {
-                    batch.push(more);
+            while inbox.wake.next().await.is_some() {
+                let batch = {
+                    let mut q = inbox
+                        .queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    FrameBatch {
+                        output: std::mem::take(&mut q.output),
+                        exit: q.exit.take(),
+                    }
+                };
+                if batch.output.is_empty() && batch.exit.is_none() {
+                    continue;
                 }
                 if this
-                    .update(cx, |this, cx| this.on_frames(id, batch, cx))
+                    .update(cx, |this, cx| this.on_frames(id, &batch, cx))
                     .is_err()
                 {
                     break;
                 }
+                cx.background_executor().timer(FRAME_PACE).await;
             }
         });
         let (input, mut typed) = unbounded::<String>();
@@ -407,32 +483,45 @@ impl Dock {
         });
     }
 
-    fn on_frames(&mut self, id: u32, frames: Vec<TerminalFrame>, cx: &mut Context<Self>) {
+    fn on_frames(&mut self, id: u32, batch: &FrameBatch, cx: &mut Context<Self>) {
+        let terminal_visible = self.visible && self.tab == crate::dock::DockTab::Terminal;
+        let is_active = self.active_shell().is_some_and(|s| s.id == id);
+        let mut failed_exit = false;
+        let mut should_kill = false;
         let Some(shell) = self.shells.iter_mut().find(|s| s.id == id) else {
             return;
         };
-        for frame in frames {
-            match frame {
-                TerminalFrame::Output { data } => shell.process(data.as_bytes()),
-                // A shell that failed stays, so its last output can be read; one that ended
-                // cleanly closes.
-                TerminalFrame::Exit { code: Some(code) }
-                    if code != 0 && shell.exit_code.is_none() =>
-                {
-                    shell.exit_code = Some(code);
-                    let text = exit_text(&shell.default_name, code);
-                    shell.process(text.as_bytes());
-                }
-                TerminalFrame::Exit { .. } => {
-                    self.kill(id, cx);
-                    return;
-                }
+        if !batch.output.is_empty() {
+            shell.process(&batch.output);
+        }
+        if let Some(exit) = batch.exit {
+            // A shell that failed stays, so its last output can be read; one that ended cleanly
+            // closes.
+            if let ShellExit::Failed(code) = exit
+                && shell.exit_code.is_none()
+            {
+                shell.exit_code = Some(code);
+                let text = exit_text(&shell.default_name, code);
+                shell.process(text.as_bytes());
+                failed_exit = true;
+            } else {
+                should_kill = true;
             }
         }
-        if self.find.open && self.active_shell().is_some_and(|s| s.id == id) {
-            self.refresh_find(cx);
+        if should_kill {
+            self.kill(id, cx);
+            return;
         }
-        cx.notify();
+        if self.find.open && is_active {
+            if terminal_visible {
+                self.schedule_find_refresh(cx);
+            } else {
+                self.find.stale = true;
+            }
+        }
+        if terminal_visible && (is_active || failed_exit) {
+            cx.notify();
+        }
     }
 
     /// Takes the shell's tab away now, and ends its processes behind it. The last one going

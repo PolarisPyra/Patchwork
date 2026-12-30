@@ -21,6 +21,8 @@ pub enum DockTab {
 pub enum DockEvent {
     /// The panel asks to close: its close button, or its last shell ended.
     Close,
+    /// The panel's visibility or active tab changed.
+    StateChanged,
     /// A log's level changed here.
     SettingsChanged,
     AddSelection,
@@ -198,8 +200,12 @@ impl Dock {
     /// Shows the terminal tab without starting a default shell, when the caller is about to start
     /// its own shell or command.
     pub fn open_terminal_tab(&mut self, cx: &mut Context<Self>) {
+        let changed = !self.visible || self.tab != DockTab::Terminal;
         self.tab = DockTab::Terminal;
         self.visible = true;
+        if changed {
+            cx.emit(DockEvent::StateChanged);
+        }
         self.follow_output(false, cx);
         self.find_shells(cx);
         self.restore(cx);
@@ -209,8 +215,12 @@ impl Dock {
     /// Shows the panel on `tab`, starting what that view needs: a shell when the terminal has
     /// none, or the logs.
     pub fn show(&mut self, tab: DockTab, cx: &mut Context<Self>) {
+        let changed = !self.visible || self.tab != tab;
         self.tab = tab;
         self.visible = true;
+        if changed {
+            cx.emit(DockEvent::StateChanged);
+        }
         self.follow_output(tab == DockTab::Output, cx);
         if tab == DockTab::Terminal {
             self.find_shells(cx);
@@ -220,12 +230,16 @@ impl Dock {
     }
 
     pub fn hide(&mut self, cx: &mut Context<Self>) {
+        let changed = self.visible;
         self.visible = false;
         self.zoomed = false;
         // Focus asked for while the shell starts is dropped with the panel, so it does not take
         // the keys from the composer later.
         self.focus_terminal = false;
         self.follow_output(false, cx);
+        if changed {
+            cx.emit(DockEvent::StateChanged);
+        }
         cx.notify();
     }
 

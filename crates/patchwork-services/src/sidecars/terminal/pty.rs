@@ -94,6 +94,9 @@ pub(super) fn size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
+/// How many raw PTY read chunks can queue ahead of the batcher before applying backpressure.
+const PUMP_CAPACITY: usize = 64;
+
 /// Reads the shell's output and waits for it to exit, each on a thread of its own, and a third
 /// keeps the screen and sends windows what gathers within [`BATCH`] as one frame: the PTY hands
 /// over a few hundred bytes per read, so a noisy command would make thousands a second.
@@ -103,7 +106,7 @@ pub(super) fn pump(
     mut reader: Box<dyn Read + Send>,
     mut child: Box<dyn Child + Send + Sync>,
 ) {
-    let (tx, rx) = mpsc::channel::<Pump>();
+    let (tx, rx) = mpsc::sync_channel::<Pump>(PUMP_CAPACITY);
     let output = tx.clone();
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];

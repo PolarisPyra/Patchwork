@@ -135,7 +135,6 @@ impl Workspace {
                 |w, window, cx| w.status_bar(window, cx).into_any_element(),
                 cx,
             )
-            .watching(&dock, cx)
         });
         let themed_project = settings.window.active_project_id.clone();
         let credentials = cx.new(|_| crate::dialogs::credential::CredentialDialog::default());

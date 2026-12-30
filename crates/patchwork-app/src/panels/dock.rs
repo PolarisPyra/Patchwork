@@ -162,6 +162,9 @@ pub(crate) fn new_panel(
                 }
             }
             DockEvent::Close => this.close_panel(window, cx),
+            DockEvent::StateChanged => {
+                this.status_region.update(cx, |_, cx| cx.notify());
+            }
             DockEvent::SettingsChanged => {
                 AppState::update(cx, AppState::reload_settings);
                 cx.notify();
