@@ -266,6 +266,7 @@ mod android {
                     text: read(&mut env, &text),
                 });
             }
+            17 => return post(HostEvent::LowMemory),
             _ => return,
         };
         post(HostEvent::Ui {

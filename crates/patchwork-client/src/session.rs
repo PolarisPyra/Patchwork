@@ -754,6 +754,11 @@ impl Session {
         .detach();
     }
 
+    /// Drops cached message histories for non-open chats under memory pressure.
+    pub fn forget_kept_messages(cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| session.messages.forget_kept());
+    }
+
     /// Takes in a round of what the connection sent, and says what it showed to be behind.
     fn take(&mut self, round: Vec<Arrival>) -> Behind {
         let mut behind = Behind::default();

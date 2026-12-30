@@ -285,6 +285,11 @@ impl Shell {
                     self.surface.reset();
                     self.bars.clear();
                     self.back = None;
+                    self.screens.chat.reset_for_attach(cx);
+                }
+                HostEvent::LowMemory => {
+                    self.screens.chat.trim_memory();
+                    Session::forget_kept_messages(cx);
                 }
                 HostEvent::Speech(speech) => phone::heard(speech, cx),
                 HostEvent::File { token, name, data } => phone::picked(token, name, data, cx),

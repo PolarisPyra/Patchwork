@@ -25,12 +25,15 @@ pub extern "system" fn Java_dev_patchwork_ade_android_Loom_nativeStart(
     files: loom_android::jni::objects::JString<'_>,
     dark: loom_android::jni::sys::jboolean,
 ) {
+    static PANIC_LOGGED: std::sync::Once = std::sync::Once::new();
     android_logger::init_once(
         android_logger::Config::default()
             .with_tag("Patchwork")
             .with_max_level(log::LevelFilter::Info),
     );
-    std::panic::set_hook(Box::new(|panic| log::error!("{panic}")));
+    PANIC_LOGGED.call_once(|| {
+        std::panic::set_hook(Box::new(|panic| log::error!("{panic}")));
+    });
     loom_android::start(&mut env, &loom, &activity, &files, dark, asset, run);
 }
 
