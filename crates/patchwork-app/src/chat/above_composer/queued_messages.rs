@@ -78,6 +78,7 @@ impl DraftFlush {
 pub struct ChatDrafts {
     shown: Option<String>,
     kept: HashMap<Option<String>, (patchwork_ui::editor::EditorDraft, Vec<Attachment>)>,
+    kept_version: u64,
     /// The chats each kept draft brings in, by chat id; the open chat's are the composer's.
     mentions: HashMap<String, Vec<ChatMention>>,
     synced: HashMap<String, Written>,
@@ -90,23 +91,34 @@ pub struct ChatDrafts {
 }
 
 impl ChatDrafts {
+    pub(crate) fn kept_version(&self) -> u64 {
+        self.kept_version
+    }
+
+    fn insert_kept(
+        &mut self,
+        key: Option<String>,
+        value: (patchwork_ui::editor::EditorDraft, Vec<Attachment>),
+    ) {
+        self.kept.insert(key, value);
+        self.kept_version = self.kept_version.wrapping_add(1);
+    }
+
+    fn remove_kept(
+        &mut self,
+        key: Option<&str>,
+    ) -> Option<(patchwork_ui::editor::EditorDraft, Vec<Attachment>)> {
+        let removed = self.kept.remove(&key.map(str::to_owned));
+        if removed.is_some() {
+            self.kept_version = self.kept_version.wrapping_add(1);
+        }
+        removed
+    }
+
     pub(crate) fn has_draft(&self, chat_id: &str) -> bool {
         self.kept
             .get(&Some(chat_id.to_owned()))
-            .is_some_and(|(draft, atts)| !draft.text().trim().is_empty() || !atts.is_empty())
-    }
-
-    pub(crate) fn kept_chat_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self
-            .kept
-            .iter()
-            .filter_map(|(key, (draft, atts))| {
-                let id = key.as_ref()?;
-                (!draft.text().trim().is_empty() || !atts.is_empty()).then(|| id.clone())
-            })
-            .collect();
-        ids.sort();
-        ids
+            .is_some_and(|(draft, atts)| !atts.is_empty() || !draft.text().trim().is_empty())
     }
 }
 
@@ -157,7 +169,7 @@ impl Workspace {
             if text.trim().is_empty() && atts.is_empty() {
                 continue;
             }
-            self.chat_drafts.kept.insert(
+            self.chat_drafts.insert_kept(
                 Some(id.clone()),
                 (
                     patchwork_ui::editor::EditorDraft::from_text(text.clone()),
@@ -428,22 +440,28 @@ impl Workspace {
                 .update(cx, |c, cx| c.add_mentions(mentions, cx));
         } else {
             let key = Some(chat_id.to_owned());
-            let (now, atts) = self
+            let agreed = self
                 .chat_drafts
                 .kept
-                .remove(&key)
-                .map(|(draft, atts)| (draft.text().to_owned(), atts))
-                .unwrap_or_default();
-            let agreed = unblank(&now) == synced;
-            let next = if agreed { text.to_owned() } else { now };
-            if !next.trim().is_empty() || !atts.is_empty() {
-                self.chat_drafts.kept.insert(
-                    key,
-                    (patchwork_ui::editor::EditorDraft::from_text(next), atts),
-                );
-            }
+                .get(&key)
+                .map_or("", |(draft, _)| unblank(draft.text()))
+                == synced;
             if !agreed {
                 return;
+            }
+            let atts = self
+                .chat_drafts
+                .remove_kept(Some(chat_id))
+                .map(|(_, atts)| atts)
+                .unwrap_or_default();
+            if !text.trim().is_empty() || !atts.is_empty() {
+                self.chat_drafts.insert_kept(
+                    key,
+                    (
+                        patchwork_ui::editor::EditorDraft::from_text(text.to_owned()),
+                        atts,
+                    ),
+                );
             }
             if mentions.is_empty() {
                 self.chat_drafts.mentions.remove(chat_id);
@@ -465,30 +483,14 @@ impl Workspace {
 
     pub(crate) fn has_chat_draft(&self, chat_id: &str, cx: &App) -> bool {
         if self.chat.as_ref().is_some_and(|c| c.id == chat_id) {
-            let (text, atts) = self.composer_draft(cx);
-            return !text.trim().is_empty() || !atts.is_empty();
+            return self.composer.read(cx).has_draft(cx);
         }
         self.chat_drafts.has_draft(chat_id)
     }
 
-    pub(crate) fn draft_chat_ids(&self, cx: &App) -> Vec<String> {
-        let mut ids = self.chat_drafts.kept_chat_ids();
-        if let Some(open_id) = self.chat.as_ref().map(|c| &c.id) {
-            let (text, atts) = self.composer_draft(cx);
-            let has_open = !text.trim().is_empty() || !atts.is_empty();
-            if has_open && !ids.iter().any(|id| id == open_id) {
-                ids.push(open_id.clone());
-                ids.sort();
-            } else if !has_open {
-                ids.retain(|id| id != open_id);
-            }
-        }
-        ids
-    }
-
     pub(crate) fn keep_chat_draft(&mut self, chat_id: &str, text: &str) {
         self.chat_drafts.mentions.remove(chat_id);
-        self.chat_drafts.kept.insert(
+        self.chat_drafts.insert_kept(
             Some(chat_id.to_owned()),
             (
                 patchwork_ui::editor::EditorDraft::from_text(text.to_owned()),
@@ -508,7 +510,10 @@ impl Workspace {
                 if this.chat_drafts.shown == now {
                     return;
                 }
-                let next = this.chat_drafts.kept.remove(&now).unwrap_or_default();
+                let next = this
+                    .chat_drafts
+                    .remove_kept(now.as_deref())
+                    .unwrap_or_default();
                 let leaving = this.composer.read(cx).draft_mentions(cx);
                 let left = this.composer.update(cx, |c, cx| c.swap_draft(next, cx));
                 if let Some(id) = this.chat_drafts.shown.clone() {
@@ -528,9 +533,9 @@ impl Workspace {
                 }
                 let was = std::mem::replace(&mut this.chat_drafts.shown, now);
                 if !left.0.is_empty() || !left.1.is_empty() {
-                    this.chat_drafts.kept.insert(was, left);
+                    this.chat_drafts.insert_kept(was, left);
                 } else {
-                    this.chat_drafts.kept.remove(&was);
+                    this.chat_drafts.remove_kept(was.as_deref());
                 }
                 this.save_chat_drafts(cx);
                 cx.notify();
