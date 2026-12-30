@@ -1,13 +1,14 @@
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::net::TcpStream;
 use std::ops::ControlFlow;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, TryRecvError};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, TrySendError};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::platform::Locked;
-use patchwork_protocol::Features;
+use patchwork_protocol::{Capabilities, Features};
 use patchwork_socket::Waiter;
 use serde_json::Value;
 use tungstenite::protocol::frame::CloseFrame;
@@ -15,25 +16,140 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::{Role, WebSocketConfig};
 use tungstenite::{Bytes, Message, Utf8Bytes, WebSocket};
 
-use super::answers::{
-    InFlight, answer_frame, answer_text, failure, frame_text, is_concurrent_read, try_acquire_slot,
-};
+use super::answers::{answer_frame, failure, frame_text, is_concurrent_read, is_priority_read};
 use super::{
-    CLOSE_POLL, CLOSE_WAIT, Live, MAX_MESSAGE, Outgoing, QUIET, SILENT, Shared, Socket, GOING_AWAY,
-    SERVER_ERROR, UNAUTHORIZED,
+    CLOSE_POLL, CLOSE_WAIT, GOING_AWAY, Live, MAX_IN_FLIGHT, MAX_MESSAGE, MAX_QUEUED_COMMANDS,
+    MAX_QUEUED_READS, OutgoingQueue, QUIET, SERVER_ERROR, SILENT, Shared, Socket, UNAUTHORIZED,
 };
 use crate::server::http;
-use crate::server::rpc;
+use crate::server::rpc::{self, Caller};
 
-/// Takes the socket out of the open ones when its thread ends.
+/// Takes the socket out of the open ones and tears down its queues when its thread ends.
 struct Registered<'a> {
     shared: &'a Shared,
     id: u64,
+    out: Arc<OutgoingQueue>,
+    reads: Arc<ReadPool>,
 }
 
 impl Drop for Registered<'_> {
     fn drop(&mut self) {
         self.shared.sockets.locked().remove(&self.id);
+        self.out.disconnect();
+        self.reads.close();
+    }
+}
+
+/// Bounded per-socket read queue drained by up to `MAX_IN_FLIGHT` on-demand worker threads, so
+/// excess reads never fall back to running synchronously on the WebSocket loop thread.
+#[derive(Default)]
+struct ReadPool {
+    state: Mutex<ReadPoolState>,
+}
+
+#[derive(Default)]
+struct ReadPoolState {
+    high: VecDeque<Value>,
+    normal: VecDeque<Value>,
+    workers: usize,
+    closed: bool,
+}
+
+impl ReadPoolState {
+    fn pop(&mut self) -> Option<Value> {
+        self.high.pop_front().or_else(|| self.normal.pop_front())
+    }
+
+    fn queued(&self) -> usize {
+        self.high.len() + self.normal.len()
+    }
+}
+
+impl ReadPool {
+    /// Queues `frame` for off-thread execution. Returns `false` if the socket is closing or the
+    /// read queue is already full (so the caller can immediately return a retryable busy error).
+    fn enqueue(
+        self: &Arc<Self>,
+        frame: Value,
+        priority: bool,
+        live: &Arc<Live>,
+        caller: &Caller,
+        peer_caps: Option<Capabilities>,
+        out: &Arc<OutgoingQueue>,
+    ) -> bool {
+        let spawn = {
+            let mut state = self.state.locked();
+            if state.closed || state.queued() >= MAX_QUEUED_READS {
+                return false;
+            }
+            if priority {
+                state.high.push_back(frame);
+            } else {
+                state.normal.push_back(frame);
+            }
+            if state.workers < MAX_IN_FLIGHT {
+                state.workers += 1;
+                true
+            } else {
+                false
+            }
+        };
+        if spawn {
+            let pool = Arc::clone(self);
+            let live = Arc::clone(live);
+            let caller = caller.clone();
+            let out = Arc::clone(out);
+            let started = std::thread::Builder::new()
+                .name("server-rpc".into())
+                .spawn(move || pool.worker(&live, &caller, peer_caps, &out));
+            if started.is_err() {
+                let mut state = self.state.locked();
+                state.workers = state.workers.saturating_sub(1);
+                // If no other worker is running to drain the queued item, drop it and let the
+                // caller receive a retryable busy response.
+                if state.workers == 0 {
+                    if priority {
+                        state.high.pop_back();
+                    } else {
+                        state.normal.pop_back();
+                    }
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn worker(
+        &self,
+        live: &Arc<Live>,
+        caller: &Caller,
+        peer_caps: Option<Capabilities>,
+        out: &Arc<OutgoingQueue>,
+    ) {
+        loop {
+            let next = {
+                let mut state = self.state.locked();
+                if state.closed {
+                    state.workers = state.workers.saturating_sub(1);
+                    return;
+                }
+                let Some(frame) = state.pop() else {
+                    state.workers = state.workers.saturating_sub(1);
+                    return;
+                };
+                frame
+            };
+            let reply = answer_frame(live, caller, peer_caps, &next);
+            let _ = out.push_text(Utf8Bytes::from(reply));
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self.state.locked();
+        state.closed = true;
+        state.high.clear();
+        state.normal.clear();
     }
 }
 
@@ -91,28 +207,20 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
             return;
         }
     };
-    let (out, outgoing) = mpsc::channel();
-    let reply_out = out.clone();
-    let reply_waker = waiter.waker();
-    let in_flight = Arc::new(AtomicUsize::new(0));
+    let out = Arc::new(OutgoingQueue::new(waiter.waker()));
+    let reads = Arc::new(ReadPool::default());
     // Commands run in order on a worker of their own, so this thread keeps writing pushes
     // while a slow one (starting an agent turn) runs. Reads that can overlap stay concurrent.
-    let (command_tx, command_rx) = mpsc::channel::<Value>();
+    let (command_tx, command_rx) = mpsc::sync_channel::<Value>(MAX_QUEUED_COMMANDS);
     let command_live = Arc::clone(live);
     let command_caller = caller.clone();
-    let command_out = out.clone();
-    let command_waker = waiter.waker();
+    let command_out = Arc::clone(&out);
     let command_tx = std::thread::Builder::new()
         .name("server-commands".into())
         .spawn(move || {
             while let Ok(frame) = command_rx.recv() {
                 let reply = answer_frame(&command_live, &command_caller, peer_caps, &frame);
-                if command_out
-                    .send(Outgoing::Text(Utf8Bytes::from(reply)))
-                    .is_ok()
-                {
-                    command_waker.wake();
-                }
+                let _ = command_out.push_text(Utf8Bytes::from(reply));
             }
         })
         .ok()
@@ -122,8 +230,7 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
         id,
         Socket {
             device: caller.device().map(String::from),
-            out,
-            waker: waiter.waker(),
+            out: Arc::clone(&out),
             deltas: peer_caps.is_some_and(|caps| caps.has_feature(Features::DELTAS)),
             approval_sync: peer_caps.is_some_and(|caps| caps.has_feature(Features::APPROVAL_SYNC)),
         },
@@ -131,6 +238,8 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
     let _registered = Registered {
         shared: &live.shared,
         id,
+        out: Arc::clone(&out),
+        reads: Arc::clone(&reads),
     };
     // When the client last said anything, or was last asked whether it is there.
     let mut heard = Instant::now();
@@ -139,22 +248,20 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
     // after it.
     let mut readable = true;
     loop {
+        let (frames, close_frame) = out.drain();
         let mut wrote = false;
-        loop {
-            match outgoing.try_recv() {
-                Ok(Outgoing::Text(text)) => {
-                    if ws.write(Message::Text(text)).is_err() {
-                        return;
-                    }
-                    wrote = true;
-                }
-                Ok(Outgoing::Close(code, reason)) => {
-                    close(&mut ws, code, reason);
-                    return;
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return,
+        for text in frames {
+            if ws.write(Message::Text(text)).is_err() {
+                return;
             }
+            wrote = true;
+        }
+        if let Some((code, reason)) = close_frame {
+            if wrote {
+                let _ = ws.flush();
+            }
+            close(&mut ws, code, reason);
+            return;
         }
         // Everything handed over goes out in one write.
         if wrote && ws.flush().is_err() {
@@ -195,7 +302,7 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
         asked = false;
         let mut inline_wrote = false;
         for text in requests {
-            let Ok(mut frame) = serde_json::from_str::<Value>(&text) else {
+            let Ok(frame) = serde_json::from_str::<Value>(&text) else {
                 if ws
                     .write(Message::text(frame_text(&failure(Value::Null, "Not JSON"))))
                     .is_err()
@@ -206,43 +313,39 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
                 continue;
             };
             let method = frame["method"].as_str().unwrap_or_default();
-            if is_concurrent_read(method) && try_acquire_slot(&in_flight) {
-                let worker_live = Arc::clone(live);
-                let worker_caller = caller.clone();
-                let reply_out = reply_out.clone();
-                let reply_waker = reply_waker.clone();
-                let active = Arc::clone(&in_flight);
-                let spawned =
-                    std::thread::Builder::new()
-                        .name("server-rpc".into())
-                        .spawn(move || {
-                            let _counted = InFlight(active);
-                            let reply =
-                                answer_frame(&worker_live, &worker_caller, peer_caps, &frame);
-                            if reply_out
-                                .send(Outgoing::Text(Utf8Bytes::from(reply)))
-                                .is_ok()
-                            {
-                                reply_waker.wake();
-                            }
-                        });
-                if spawned.is_ok() {
+            if is_concurrent_read(method) {
+                let priority = is_priority_read(method);
+                let id = frame.get("id").cloned().unwrap_or(Value::Null);
+                if reads.enqueue(frame, priority, live, &caller, peer_caps, &out) {
                     continue;
                 }
-                in_flight.fetch_sub(1, Ordering::SeqCst);
-                let reply = answer_text(live, &caller, peer_caps, &text);
-                if ws.write(Message::text(reply)).is_err() {
+                let busy = frame_text(&failure(id, "Server busy; retry shortly"));
+                if ws.write(Message::text(busy)).is_err() {
                     return;
                 }
                 inline_wrote = true;
                 continue;
             }
-            if !is_concurrent_read(method)
-                && let Some(tx) = &command_tx
-            {
-                match tx.send(frame) {
+            if let Some(tx) = &command_tx {
+                let id = frame.get("id").cloned().unwrap_or(Value::Null);
+                match tx.try_send(frame) {
                     Ok(()) => continue,
-                    Err(mpsc::SendError(recovered)) => frame = recovered,
+                    Err(TrySendError::Full(_)) => {
+                        let busy = frame_text(&failure(id, "Server busy; retry shortly"));
+                        if ws.write(Message::text(busy)).is_err() {
+                            return;
+                        }
+                        inline_wrote = true;
+                        continue;
+                    }
+                    Err(TrySendError::Disconnected(recovered)) => {
+                        let reply = answer_frame(live, &caller, peer_caps, &recovered);
+                        if ws.write(Message::text(reply)).is_err() {
+                            return;
+                        }
+                        inline_wrote = true;
+                        continue;
+                    }
                 }
             }
             let reply = answer_frame(live, &caller, peer_caps, &frame);
