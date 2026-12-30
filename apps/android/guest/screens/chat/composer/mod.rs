@@ -113,6 +113,16 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
             let state = &mut shell.screens.chat;
             if state.draft != words {
                 let before = std::mem::replace(&mut state.draft, words);
+                if let Some(dictation) = &mut state.dictation
+                    && dictation.origin_chat == state.chat
+                {
+                    dictation.edited = true;
+                }
+                for pending in state.pending_dictations.values_mut() {
+                    if pending.origin_chat == state.chat {
+                        pending.edited = true;
+                    }
+                }
                 // A chat name pasted in is taken in as if it had been picked.
                 super::mention::adopt_inserted(state, &before, cx);
                 // Editing gives back a message waiting for its handoffs.

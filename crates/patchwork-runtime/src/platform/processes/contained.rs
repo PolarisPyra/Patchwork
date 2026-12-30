@@ -49,6 +49,12 @@ impl Range {
     /// Stops the command and everything it started, and returns at once: SIGTERM now, and
     /// SIGKILL to what is left after [`STOP_GRACE`].
     pub fn stop(&self) {
+        self.stop_with_grace(STOP_GRACE);
+    }
+
+    /// Stops the command and everything it started, and returns at once: SIGTERM now, and
+    /// SIGKILL to what is left after `grace`.
+    pub fn stop_with_grace(&self, grace: Duration) {
         #[cfg(unix)]
         {
             use super::running::{SIGKILL, SIGTERM, signal_process_group};
@@ -60,7 +66,7 @@ impl Range {
             }
             let pid = self.pid;
             std::thread::spawn(move || {
-                let deadline = Instant::now() + STOP_GRACE;
+                let deadline = Instant::now() + grace;
                 while group_alive(pid) && Instant::now() < deadline {
                     // How often the group is checked while it is given time to exit.
                     std::thread::sleep(Duration::from_millis(20));
@@ -71,7 +77,10 @@ impl Range {
             });
         }
         #[cfg(windows)]
-        super::running::signal_process_group(self.pid, super::running::SIGKILL);
+        {
+            let _ = grace;
+            super::running::signal_process_group(self.pid, super::running::SIGKILL);
+        }
     }
 
     /// Whether anything the command started still runs, with the command itself or after it.

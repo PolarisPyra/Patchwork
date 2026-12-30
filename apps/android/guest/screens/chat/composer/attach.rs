@@ -33,16 +33,25 @@ fn is_picture(bytes: &[u8]) -> bool {
         || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()))
 }
 
-/// Adds a file the person picked to the next message. `data` is `None` when the phone could
-/// not read it whole.
+/// Adds a file the person picked to the originating chat's next message (active composer or saved
+/// draft). `data` is `None` when the phone could not read it whole.
 pub(in crate::screens::chat) fn attach(
     state: &mut State,
+    token: u64,
     name: String,
     data: Option<Vec<u8>>,
     cx: &mut Cx<'_>,
 ) {
-    let held: usize = state
-        .files
+    let target_chat = (token != 0)
+        .then(|| state.pending_picks.get(&token).cloned())
+        .flatten();
+    state.next_file = state.next_file.wrapping_add(1);
+    let id = state.next_file;
+    let files = match target_chat {
+        Some(target) if target != state.chat => &mut state.drafts.entry(target).or_default().files,
+        _ => &mut state.files,
+    };
+    let held: usize = files
         .iter()
         .filter_map(|file| file.data.as_ref().ok())
         .map(Vec::len)
@@ -54,8 +63,6 @@ pub(in crate::screens::chat) fn attach(
         }
         Some(data) => Ok(data),
     };
-    state.next_file = state.next_file.wrapping_add(1);
-    let id = state.next_file;
     let (preview, preview_alive) = match data
         .as_ref()
         .ok()
@@ -81,7 +88,7 @@ pub(in crate::screens::chat) fn attach(
         }
         None => (None, None),
     };
-    state.files.push(Picked {
+    files.push(Picked {
         id,
         name,
         data,

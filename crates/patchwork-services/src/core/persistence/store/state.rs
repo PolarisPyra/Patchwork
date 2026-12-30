@@ -368,7 +368,9 @@ impl Store {
         )
         .map_err(err)?;
         tx.commit().map_err(err)?;
-        if let Some(t) = self.lock().chats.iter_mut().find(|t| t.id == id) {
+        let mut inner = self.lock();
+        inner.forget_chat_writes(id);
+        if let Some(t) = inner.chats.iter_mut().find(|t| t.id == id) {
             // With no messages left, the chat is whole as it is, and a read under way is stale.
             t.install(Vec::new());
             t.session_id = None;
@@ -394,6 +396,7 @@ impl Store {
         }
         tx.commit().map_err(err)?;
         let mut inner = self.lock();
+        inner.forget_chat_writes(id);
         inner.chats.retain(|t| t.id != id);
         for key in &keys {
             inner.remove_state_value(key);
@@ -404,13 +407,20 @@ impl Store {
     /// Deletes a project's tasks and folders.
     pub(crate) fn delete_project_chats(&self, project_id: &str) -> Result<(), Error> {
         let mut db = self.writer();
-        let keys: Vec<String> = self
-            .lock()
-            .chats
-            .iter()
-            .filter(|t| t.project_id.as_deref() == Some(project_id))
-            .flat_map(|t| chat_state_keys(&t.id))
-            .collect();
+        let (chat_ids, keys): (Vec<String>, Vec<String>) = {
+            let inner = self.lock();
+            let mut chat_ids = Vec::new();
+            let mut keys = Vec::new();
+            for t in inner
+                .chats
+                .iter()
+                .filter(|t| t.project_id.as_deref() == Some(project_id))
+            {
+                chat_ids.push(t.id.clone());
+                keys.extend(chat_state_keys(&t.id));
+            }
+            (chat_ids, keys)
+        };
         let tx = db.transaction().map_err(err)?;
         tx.execute("DELETE FROM chats WHERE project_id = ?1", [project_id])
             .map_err(err)?;
@@ -421,6 +431,9 @@ impl Store {
             .map_err(err)?;
         tx.commit().map_err(err)?;
         let mut inner = self.lock();
+        for chat_id in &chat_ids {
+            inner.forget_chat_writes(chat_id);
+        }
         for key in &keys {
             inner.remove_state_value(key);
         }

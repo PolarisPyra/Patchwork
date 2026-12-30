@@ -166,11 +166,11 @@ impl Runner {
     }
 
     /// Records the agent `pid` that `turn` started. True when the chat was stopped while the
-    /// turn was starting, so the caller stops the agent now that it is up.
+    /// turn was starting, or the app began quitting, so the caller stops the agent now that it is up.
     pub(in crate::core::orchestration) fn register(&self, turn: &Turn, pid: u32) -> bool {
         let stop = self.with_run(&turn.chat_id, |run| {
             run.turn = Some(turn.running(pid));
-            std::mem::take(&mut run.stop_when_up)
+            std::mem::take(&mut run.stop_when_up) || self.quitting.load(Ordering::SeqCst)
         });
         if !stop {
             self.notify_reply_started();
@@ -688,30 +688,46 @@ impl Runner {
     }
 
     /// Stops every running agent, so none outlives the app when it quits. Agents that
-    /// are still running after `QUIT_GRACE` are sent SIGKILL.
+    /// are still running after `QUIT_GRACE` are sent SIGKILL, and every agent scope is stopped so
+    /// detached grandchildren end too.
     pub fn stop_all(&self) {
         self.quitting.store(true, Ordering::SeqCst);
-        let running: Vec<(u32, Arc<AtomicBool>)> = self.turns(|turns| {
-            turns
-                .map(|(_, turn)| {
+        let (running, waiters) = self.with_runs(|runs| {
+            let mut running = Vec::new();
+            let mut waiters = Vec::new();
+            for run in runs.values_mut() {
+                waiters.extend(run.hooks.drain().map(|(_, tx)| tx));
+                if let Some(turn) = &run.turn {
                     turn.cancelled.store(true, Ordering::SeqCst);
                     turn.cancel_gen.fetch_add(1, Ordering::SeqCst);
-                    (turn.pid, Arc::clone(&turn.exited))
-                })
-                .collect()
+                    running.push((turn.pid, Arc::clone(&turn.exited), turn.scope.clone()));
+                } else if run.starting {
+                    run.stop_when_up = true;
+                }
+            }
+            (running, waiters)
         });
-        for (pid, _) in &running {
+        for tx in waiters {
+            let _ = tx.send(HookDecision::Lapsed);
+        }
+        for (pid, _, _) in &running {
             running::signal_process_group(*pid, running::SIGTERM);
         }
         let deadline = Instant::now() + QUIT_GRACE;
-        while Instant::now() < deadline && running.iter().any(|(_, e)| !e.load(Ordering::SeqCst)) {
+        while Instant::now() < deadline && running.iter().any(|(_, e, _)| !e.load(Ordering::SeqCst))
+        {
             // How often quitting checks whether every agent has exited, while it waits.
             std::thread::sleep(Duration::from_millis(50));
         }
         running
             .iter()
-            .filter(|(_, exited)| !exited.load(Ordering::SeqCst))
-            .for_each(|(pid, _)| running::signal_process_group(*pid, running::SIGKILL));
+            .filter(|(_, exited, _)| !exited.load(Ordering::SeqCst))
+            .for_each(|(pid, _, _)| running::signal_process_group(*pid, running::SIGKILL));
+        for (_, _, scope) in running {
+            if let Some(unit) = scope {
+                scope::stop(&unit);
+            }
+        }
     }
 }
 

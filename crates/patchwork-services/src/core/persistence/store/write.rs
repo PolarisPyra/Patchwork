@@ -401,7 +401,18 @@ impl Store {
         }
         let mut inner = self.lock();
         inner.unwritten.remove(&key);
-        inner.note_write(key, &message, row.size());
+        let note_msg = inner.chats[index]
+            .messages
+            .iter_mut()
+            .find(|m| m.id == message_id)
+            .map_or_else(
+                || Arc::clone(&message),
+                |live| {
+                    row.trim_persisted(live);
+                    Arc::clone(live)
+                },
+            );
+        inner.note_write(key, &note_msg, row.size());
         // A reply has ended, so the chats that ran beside it may have gone quiet.
         if message.finished_at.is_some() {
             inner.lighten_unused();
@@ -500,7 +511,18 @@ impl Store {
             return;
         }
         inner.write_cost = started.elapsed();
-        inner.note_write(key, &message, row.size());
+        let note_msg = inner
+            .chats
+            .iter_mut()
+            .find(|t| t.id == id)
+            .and_then(|t| t.messages.iter_mut().find(|m| m.id == message_id))
+            .map(|live| {
+                row.trim_persisted(live);
+                Arc::clone(live)
+            });
+        if let Some(note_msg) = note_msg {
+            inner.note_write(key, &note_msg, row.size());
+        }
     }
 
     /// Writes every message of the chat `id` that changed in memory only.

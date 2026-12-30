@@ -224,6 +224,7 @@ impl Session {
             // What was kept came over another connection, and may have changed since.
             session.order = Order::default();
             session.approvals.version = 0;
+            session.clear_in_flight_loads();
             session.connection.connection_id = session.connection.connection_id.wrapping_add(1);
             let id = session.connection.connection_id;
             session.connection.transport = Some(transport);
@@ -436,6 +437,7 @@ impl Session {
                 cx.update_global::<Self, _>(|session, _| {
                     if session.connection.connection_id == id {
                         session.connection.transport = None;
+                        session.clear_in_flight_loads();
                         session.connection.error = Some("Reconnecting".into());
                         session
                             .log
@@ -531,6 +533,7 @@ impl Session {
                 session.connection.connection_id = session.connection.connection_id.wrapping_add(1);
                 let id = session.connection.connection_id;
                 let old = session.connection.transport.take();
+                session.clear_in_flight_loads();
                 session.connection.error = Some("Reconnecting".into());
                 session.log.note(
                     now_ms(),
@@ -561,6 +564,12 @@ impl Session {
             });
         })
         .detach();
+    }
+
+    /// Clears transient per-connection loading flags without discarding cached model or usage data.
+    pub(crate) fn clear_in_flight_loads(&mut self) {
+        self.agents.clear_loading();
+        self.usage.clear_loading();
     }
 
     /// Starts the session over, unpaired, keeping what this device says about itself.
