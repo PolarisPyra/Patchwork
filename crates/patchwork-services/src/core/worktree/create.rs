@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 use crate::core::system::{new_id, ssh};
-use crate::core::chats::{Role, Chat};
 use crate::core::source_control::{self};
 use crate::core::{Core, Error};
 use super::condition::{Condition, repaired_condition};
@@ -11,6 +10,7 @@ use super::home::{is_home, make_home};
 use super::include::copy_included;
 use super::git::{
     NOT_OURS, canonical, checked_out_at, git, identity, in_worktree, main_top, off_branch,
+    worktree_top_and_common,
 };
 use super::state::{Worktree, brief_key, failed_key, key};
 
@@ -64,14 +64,13 @@ impl Core {
     /// kept for [`Self::worktree_failure`].
     pub(crate) fn turn_root(
         &self,
-        chat: &Chat,
+        chat_id: &str,
+        parent_chat_id: Option<&str>,
+        first_turn: bool,
         project_id: &str,
         path: &str,
     ) -> Result<String, Error> {
-        let owner = chat
-            .parent
-            .as_ref()
-            .map_or(chat.id.as_str(), |p| p.chat_id.as_str());
+        let owner = parent_chat_id.unwrap_or(chat_id);
         // A task that has a worktree never works in the project's folder instead: its work is on
         // its branch, and its agent would carry on editing the user's own checkout.
         if let Some(record) = self.worktree_record(owner) {
@@ -83,22 +82,20 @@ impl Core {
             }
             return Ok(root);
         }
-        let first_turn =
-            chat.session_id.is_none() && !chat.messages.iter().any(|m| m.role == Role::Assistant);
-        if chat.parent.is_some()
+        if parent_chat_id.is_some()
             || !first_turn
             || ssh::is_remote(path)
             || self.edits_in_place(project_id)
             || self.is_worktree_project(path)
-            || self.is_dispatcher(&chat.id)
+            || self.is_dispatcher(chat_id)
         {
             return Ok(path.to_owned());
         }
-        match self.add_worktree(&chat.id, path) {
+        match self.add_worktree(chat_id, path) {
             Ok(Some(worktree)) => {
                 // An earlier first turn's failure no longer says where the task works.
-                if self.store.state(&failed_key(&chat.id)).is_some()
-                    && let Err(e) = self.store.clear_state(&failed_key(&chat.id))
+                if self.store.state(&failed_key(chat_id)).is_some()
+                    && let Err(e) = self.store.clear_state(&failed_key(chat_id))
                 {
                     log::warn!(error:% = e; "could not forget why a task had no worktree: {{error}}");
                 }
@@ -107,7 +104,7 @@ impl Core {
             Ok(None) => Ok(path.to_owned()),
             Err(e) => {
                 log::warn!(error:% = e; "could not make the task's worktree: {{error}}");
-                if let Err(err) = self.store.set_state(&failed_key(&chat.id), &e.to_string()) {
+                if let Err(err) = self.store.set_state(&failed_key(chat_id), &e.to_string()) {
                     log::warn!(error:% = err; "could not keep why a task has no worktree: {{error}}");
                 }
                 Err(format!(
@@ -123,12 +120,12 @@ impl Core {
     /// Patchwork, or git removed it. One whose link to its repository broke, and that `git
     /// worktree repair` can't link again, fails, and so does one Patchwork didn't make.
     fn ready_worktree(&self, owner: &str, record: &Worktree) -> Result<String, Error> {
-        let repo = self.project_top(owner)?;
+        let (repo, common) = self.project_top_and_common(owner)?;
         let made_again = |why: &str| {
             log::warn!(branch:% = record.branch, why:%; "{{why}} the worktree on {{branch}}; making it again from its branch");
             self.unpark_worktree(owner, record).map(|w| w.root)
         };
-        match repaired_condition(record, &repo) {
+        match repaired_condition(record, &repo, Some(&common)) {
             Condition::Present if self.owns(record) => Ok(record.root.clone()),
             Condition::Present => Err(NOT_OURS.into()),
             Condition::Parked => self.unpark_worktree(owner, record).map(|w| w.root),
@@ -410,16 +407,8 @@ impl Core {
         chat_id: &str,
         worktree: &Worktree,
     ) -> Result<String, Error> {
-        let top = self.project_top(chat_id)?;
-        let theirs = git(
-            &top,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?;
-        let ours = in_worktree(
-            worktree,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?;
-        let shown = in_worktree(worktree, &["rev-parse", "--show-toplevel"])?;
+        let (top, theirs) = self.project_top_and_common(chat_id)?;
+        let (shown, ours) = worktree_top_and_common(worktree)?;
         if canonical(&theirs)? != canonical(&ours)?
             || canonical(&shown)? != canonical(&worktree.top)?
         {

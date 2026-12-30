@@ -42,7 +42,7 @@ impl EntityInputHandler for TextArea {
         self.selected = self.range_from_utf16(&range_utf16);
         self.reversed = false;
         window.notify_text_selection_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
@@ -56,7 +56,7 @@ impl EntityInputHandler for TextArea {
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     fn replace_text_in_range(
@@ -89,6 +89,7 @@ impl EntityInputHandler for TextArea {
             .unwrap_or_else(|| self.selected.clone());
         self.record(&range, new_text);
         self.content.replace_range(range.clone(), new_text);
+        self.bump_content();
         Self::changed(cx);
         self.marked = (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
         let start16 = self.offset_to_utf16(range.start);
@@ -99,7 +100,7 @@ impl EntityInputHandler for TextArea {
         );
         self.reversed = false;
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     fn bounds_for_range(

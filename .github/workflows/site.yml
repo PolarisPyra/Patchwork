@@ -30,9 +30,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # Full history (commits and trees, no file contents) so the sitemap can be dated below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
 
       # The script parses, and every page the sitemap names is there.
       - name: Check the pages
@@ -68,6 +71,22 @@ jobs:
         if: github.event_name != 'pull_request'
         working-directory: .github/deploy
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # Each page in the sitemap gets a <lastmod>: the day of the last commit that changed it, so
+      # search engines can tell which pages to crawl again.
+      - name: Date the sitemap
+        if: github.event_name != 'pull_request'
+        run: |
+          dated=$(mktemp)
+          while IFS= read -r line; do
+            printf '%s\n' "$line"
+            if [[ $line =~ \<loc\>https://[^/]+/([^\<]*)\</loc\> ]]; then
+              day=$(git log -1 --format=%cs -- "site/${BASH_REMATCH[1]}index.html")
+              [ -n "$day" ] || { echo "::error::no commit dates /${BASH_REMATCH[1]}"; exit 1; }
+              printf '%s<lastmod>%s</lastmod>\n' "${line%%<*}" "$day"
+            fi
+          done < site/sitemap.xml > "$dated"
+          mv "$dated" site/sitemap.xml
 
       - name: Write the latest release's tag
         if: github.event_name != 'pull_request'

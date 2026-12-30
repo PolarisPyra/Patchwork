@@ -8,7 +8,7 @@ mod granular;
 mod onboarding;
 mod taskboard;
 pub(crate) mod outside;
-mod projects;
+pub(crate) mod projects;
 pub(crate) mod search;
 mod sidebar;
 mod source_control;

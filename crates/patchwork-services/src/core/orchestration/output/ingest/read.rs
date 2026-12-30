@@ -16,7 +16,7 @@ use super::idle::go_idle;
 use super::unprompted::{Lines, Next, Unprompted};
 use crate::core::chats::{Goal, GoalStatus, MessageStatus};
 use crate::core::events::ChatEvent;
-use crate::core::logging::{AGENT_LOG, CHAT_LOG, Data, Source, may_report_error};
+use crate::core::logging::{AGENT_LOG, CHAT_LOG, Data, Source, value_reports_error};
 use crate::core::orchestration::output::stream::{Unsaved, publish};
 use crate::core::orchestration::output::usage::Request;
 use crate::core::orchestration::tasks::background::Background;
@@ -207,7 +207,11 @@ pub(super) struct Reading {
 impl Reading {
     fn new(turn: Turn, pid: u32) -> Self {
         let provider = turn.agent.provider();
-        let goal = turn.core.store.chat(&turn.chat_id).and_then(|t| t.goal);
+        let goal = turn
+            .core
+            .store
+            .with_chat_as_held(&turn.chat_id, |t| t.goal.clone())
+            .flatten();
         let mut agy_parent_transcript = antigravity::ParentTranscriptTracker::default();
         if turn.agent == AgentKind::Antigravity
             && crate::core::system::ssh::split(&turn.root).is_none()
@@ -462,8 +466,9 @@ impl Reading {
         }
         let trace = AGENT_LOG.logs(LogLevel::Trace) || CHAT_LOG.logs(LogLevel::Trace);
         let debug = trace || AGENT_LOG.logs(LogLevel::Debug) || CHAT_LOG.logs(LogLevel::Debug);
+        let is_error = value.is_some_and(value_reports_error);
         if !trace && let Some(kind) = value.and_then(stream_delta_kind) {
-            if !may_report_error(line) {
+            if !is_error {
                 if let Some(burst) = &mut self.delta_burst
                     && burst.kind == kind
                 {
@@ -476,17 +481,17 @@ impl Reading {
                     suppressed: 0,
                 });
                 if debug {
-                    AGENT_LOG.line("out", &self.source(), line);
+                    AGENT_LOG.line_checked("out", &self.source(), line, false);
                 }
                 return;
             }
             self.flush_deltas();
-            AGENT_LOG.line("out", &self.source(), line);
+            AGENT_LOG.line_checked("out", &self.source(), line, true);
             return;
         }
         self.flush_deltas();
-        if debug || may_report_error(line) {
-            AGENT_LOG.line("out", &self.source(), line);
+        if debug || is_error {
+            AGENT_LOG.line_checked("out", &self.source(), line, is_error);
         }
     }
 

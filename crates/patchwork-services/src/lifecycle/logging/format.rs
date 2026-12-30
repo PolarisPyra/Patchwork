@@ -102,6 +102,31 @@ fn reports_error(json: &Json) -> bool {
     }
 }
 
+/// Whether an already-parsed JSON line says something failed, matching [`reports_error`].
+#[must_use]
+pub fn value_reports_error(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Array(items) => items.iter().any(value_reports_error),
+        serde_json::Value::Object(fields)
+            if fields.get("type").and_then(serde_json::Value::as_str) == Some("tool_result") =>
+        {
+            false
+        }
+        serde_json::Value::Object(fields) => {
+            fields
+                .iter()
+                .any(|(key, value)| match (key.as_str(), value) {
+                    ("type" | "subtype" | "status", serde_json::Value::String(s)) => {
+                        may_report_error(s)
+                    }
+                    ("is_error", serde_json::Value::Bool(b)) => *b,
+                    (_, value) => value_reports_error(value),
+                })
+        }
+        _ => false,
+    }
+}
+
 /// Replaces each string with its length, except the ones that say what a line is (which are
 /// still redacted and cut), and hides every string under a secret-looking key as `[REDACTED]`
 /// without revealing its length.

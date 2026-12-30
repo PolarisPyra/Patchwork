@@ -1,7 +1,7 @@
 use std::{cell::Cell, ops::Deref, panic::Location, rc::Rc};
 
 use std::time::Duration;
-use web_time::Instant;
+use std::time::Instant;
 
 use crate::{
     AxisExt, Theme,

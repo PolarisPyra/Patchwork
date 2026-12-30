@@ -50,7 +50,7 @@ impl Runner {
         root: &Path,
         target: &Target,
     ) -> Result<(), (String, String, String)> {
-        if core.store.settings().allow_concurrent_agents {
+        if core.store.with_settings(|s| s.allow_concurrent_agents) {
             return Ok(());
         }
         let claims = claims(target, root);
@@ -59,9 +59,11 @@ impl Runner {
         }
         let owner = core
             .store
-            .chat(chat_id)
-            .and_then(|chat| chat.parent)
-            .map_or_else(|| chat_id.to_owned(), |parent| parent.chat_id);
+            .with_chat_as_held(chat_id, |chat| {
+                chat.parent.as_ref().map(|parent| parent.chat_id.clone())
+            })
+            .flatten()
+            .unwrap_or_else(|| chat_id.to_owned());
         let Some(reply) = reply_id(core, &owner) else {
             return Ok(());
         };
@@ -79,8 +81,8 @@ impl Runner {
         };
         let other = core
             .store
-            .chat(&by.chat_id)
-            .map_or_else(|| "Another chat".to_owned(), |chat| chat.title);
+            .with_chat_as_held(&by.chat_id, |chat| chat.title.clone())
+            .unwrap_or_else(|| "Another chat".to_owned());
         let what = match &lease {
             Claim::File(path) => path
                 .file_name()

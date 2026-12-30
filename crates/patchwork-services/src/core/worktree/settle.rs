@@ -12,7 +12,7 @@ use crate::core::{Core, Error};
 use super::git::{checked_out_at, git, in_progress, in_worktree, merge_lock, off_branch};
 use super::landed::landed_branch;
 use super::state::Worktree;
-use super::condition::{Condition, condition};
+use super::condition::{Condition, condition_with_common};
 
 impl Core {
     /// Moves the branch of every task worktree whose work has landed to the default branch, once
@@ -20,25 +20,22 @@ impl Core {
     /// anything not committed stays as it is.
     pub(super) fn settle_landed_worktrees(&self) {
         let mut seen = HashSet::new();
-        for record in self.store.state_keys("worktree:") {
-            let Some(id) = record.strip_prefix("worktree:") else {
-                continue;
-            };
-            let worktree = match self.worktree_record(id) {
-                Some(stored) if stored.parked => stored,
-                Some(_) => match self.chat_worktree(id) {
-                    Some(worktree) => worktree,
-                    None => continue,
-                },
-                None => continue,
-            };
-            if !worktree.branch.starts_with("patchwork/") || !seen.insert(worktree.top.clone()) {
+        let snapshot = self.worktree_records_by_top();
+        for (_, worktree) in &snapshot.records {
+            if !worktree.parked && !self.owns(worktree) {
                 continue;
             }
-            let Some(owner) = self.mark_owner(&worktree.top) else {
+            if !worktree.branch.starts_with("patchwork/") || !seen.insert(worktree.top.as_str()) {
+                continue;
+            }
+            let Some(owner) = snapshot
+                .by_top
+                .get(&worktree.top)
+                .and_then(|sharers| self.mark_owner_among(sharers))
+            else {
                 continue;
             };
-            match self.settle(&owner, &worktree) {
+            match self.settle(&owner, worktree) {
                 Ok(Some(base)) => {
                     log::info!(branch:% = worktree.branch, base:%; "moved {{branch}}, which has landed, to {{base}}");
                 }
@@ -53,7 +50,7 @@ impl Core {
     /// Moves `worktree`'s branch, which `owner` made, to the default branch when it has landed
     /// there and nothing works in it. Returns the default branch it moved to, if it did.
     fn settle(&self, owner: &str, worktree: &Worktree) -> Result<Option<String>, Error> {
-        let repo = self.project_top(owner)?;
+        let (repo, common) = self.project_top_and_common(owner)?;
         if ssh::is_remote(&repo) {
             return Ok(None);
         }
@@ -92,7 +89,7 @@ impl Core {
             git(&repo, &["update-ref", &branch, target, tip])?;
             return Ok(Some(base));
         }
-        if condition(worktree, &repo) != Condition::Present
+        if condition_with_common(worktree, &repo, Some(&common)) != Condition::Present
             || in_progress(&worktree.top)
             || off_branch(worktree).is_some()
             || self.agent_up(owner)

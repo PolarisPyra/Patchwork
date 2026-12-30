@@ -7,7 +7,7 @@ use crate::shared::TOUCH;
 use crate::shared::time::{needs_stamp, stamp_ms};
 use patchwork_protocol::messages::{Message, MessageStatus, Role};
 use crate::screens::chat::chips::{sent_chats, with_chips};
-use crate::screens::chat::{AttachmentImage, Sheet, mention, running, talk};
+use crate::screens::chat::{AttachmentImage, mention, running, talk};
 use crate::shell::{Shell};
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
 
@@ -77,10 +77,13 @@ fn sent_files(shell: &Shell, m: &Message, cx: &App) -> Element {
                 key: preview_key,
                 width,
                 height,
+                ..
             }) = shell.screens.chat.attachment_images.get(&key)
             {
                 let (tile_w, tile_h) = tile_size(*width, *height);
                 let preview_key = preview_key.clone();
+                let chat_id = m.chat_id.clone();
+                let message_id = m.id.clone();
                 let preview_name = name.clone();
                 files = files.with_child(
                     Element::new(ElementKind::Image)
@@ -94,13 +97,15 @@ fn sent_files(shell: &Shell, m: &Message, cx: &App) -> Element {
                         .clip()
                         .press(t.bg_hover)
                         .label(&format!("Preview {name}"))
-                        .tap(move |shell, _| {
-                            loom_android::call("keyboard_hide", "");
-                            shell.screens.chat.sheet = Some(Sheet::Image {
-                                key: preview_key.clone(),
-                                name: preview_name.clone(),
-                            });
-                            shell.refresh();
+                        .tap(move |shell, cx| {
+                            super::super::open_attachment_image(
+                                shell,
+                                chat_id.clone(),
+                                message_id.clone(),
+                                ix,
+                                preview_name.clone(),
+                                cx,
+                            );
                         }),
                 );
                 continue;
@@ -184,11 +189,13 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
         .enumerate()
     {
         let element = match block {
-            Rich::Text(source) => match reading.as_mut().and_then(Iterator::next) {
+            Rich::Text { text: source, live } => match reading.as_mut().and_then(Iterator::next) {
                 Some((words, lit)) => talk::spoken_text(&words, lit, cx),
-                None => col().gap(8.0).with_children(formatted(source, cx)),
+                None => col().gap(8.0).with_children(formatted(source, live, cx)),
             },
-            Rich::Thought(source) => col().gap(8.0).with_children(formatted(source, cx)),
+            Rich::Thought { text: source, live } => {
+                col().gap(8.0).with_children(formatted(source, live, cx))
+            }
             Rich::Work(steps) => work(shell, &format!("{}:{ix}", m.id), &steps, cx),
             Rich::Approval {
                 id,
@@ -216,7 +223,14 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
             Rich::Error(message) => col()
                 .gap(4.0)
                 .with_child(text("Error").size(fs_sm()).bold().fg(t.danger))
-                .with_children(markdown::blocks(message, fs_lg(), t.danger, true, cx)),
+                .with_children(markdown::blocks(
+                    message,
+                    fs_lg(),
+                    t.danger,
+                    true,
+                    false,
+                    cx,
+                )),
             Rich::Unsupported => text("Unsupported content \u{b7} update Patchwork to view")
                 .size(fs_sm())
                 .fg(t.text_muted),

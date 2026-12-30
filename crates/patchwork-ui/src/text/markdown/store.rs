@@ -5,9 +5,10 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use lru::LruCache;
-use quilt_base::text::{RangeHighlight, RenderedText, TextViewState};
+use quilt_base::text::{MarkdownExtensions, RangeHighlight, RenderedText, TextViewState};
 use gpui::{App, AppContext as _, Entity, Global, Hsla, SharedString};
 use crate::theme;
 
@@ -27,16 +28,28 @@ const KEPT_TEXTS: usize = 384;
 const MOST_BYTES: usize = 256 << 10;
 const KEPT_BYTES: usize = 192 << 10;
 
+/// The matches marked in a slot, along with the query and rendered text they were resolved for.
+struct Marked {
+    needle: String,
+    found: Found,
+    rendered: RenderedText,
+}
+
 /// One text's state, with what find last searched and marked in it.
 struct Slot {
     state: Entity<TextViewState>,
-    /// The length of the source the state holds.
+    /// The raw source last passed to [`state_for`], to skip link marking and `set_text` on
+    /// unchanged frames.
+    source: SharedString,
+    /// Whether `source` was prepared in `chips` mode (which skips [`file_links::marked`]).
+    chips: bool,
+    /// The length of the marked source the state holds.
     bytes: usize,
     has_content: bool,
     /// The needle last searched for, the text it was searched in, and where it was found.
     searched: Option<(String, RenderedText, Vec<Range<usize>>)>,
-    /// The matches marked, and the text they were marked on.
-    marked: Option<(Found, RenderedText)>,
+    /// The matches marked, and the query and text they were marked on.
+    marked: Option<Marked>,
     /// The text shown all selected, while Ctrl+A has the whole chat selected.
     all: Option<RenderedText>,
 }
@@ -55,7 +68,7 @@ struct Texts {
     active_needle: String,
     /// The latest active find highlights by key, re-applied when an evicted or off-screen slot is
     /// created.
-    active_found: HashMap<SharedString, Found>,
+    active_found: Arc<HashMap<SharedString, Found>>,
 }
 
 impl Default for Texts {
@@ -66,7 +79,7 @@ impl Default for Texts {
             mark_colors: None,
             all_selected: None,
             active_needle: String::new(),
-            active_found: HashMap::new(),
+            active_found: Arc::default(),
         }
     }
 }
@@ -84,13 +97,33 @@ fn resolve_found(want: &Found, needle: &str, rendered: &str) -> Found {
     Found { ranges, current }
 }
 
+fn same_source(a: &SharedString, b: &SharedString) -> bool {
+    (a.as_ptr() == b.as_ptr() && a.len() == b.len()) || a.as_ref() == b.as_ref()
+}
+
 /// The state of the text `key`, holding `source`, made the first time it is asked for.
 pub(super) fn state_for(
     key: &SharedString,
-    raw: &str,
+    source: &SharedString,
     chips: bool,
+    extensions: &Arc<MarkdownExtensions>,
     cx: &mut App,
 ) -> Entity<TextViewState> {
+    let cached = {
+        let texts = cx.default_global::<Texts>();
+        let all_selected = texts.all_selected.is_some();
+        texts.slots.get_mut(key).and_then(|slot| {
+            (slot.chips == chips && same_source(&slot.source, source))
+                .then(|| (slot.state.clone(), all_selected || slot.all.is_some()))
+        })
+    };
+    if let Some((state, needs_mark_all)) = cached {
+        if needs_mark_all {
+            mark_all(key, cx);
+        }
+        return state;
+    }
+    let raw = source.as_ref();
     let marked = if chips {
         std::borrow::Cow::Borrowed(raw)
     } else {
@@ -100,6 +133,8 @@ pub(super) fn state_for(
     let texts = cx.default_global::<Texts>();
     let mut grown = 0;
     let existing = texts.slots.get_mut(key).map(|slot| {
+        slot.source = source.clone();
+        slot.chips = chips;
         slot.has_content = !raw.trim().is_empty();
         grown = raw.len().saturating_sub(slot.bytes);
         slot.bytes = slot.bytes.max(raw.len());
@@ -112,7 +147,8 @@ pub(super) fn state_for(
         mark_all(key, cx);
         return state;
     }
-    let state = cx.new(|cx| TextViewState::markdown(raw, cx));
+    let extensions = Arc::clone(extensions);
+    let state = cx.new(|cx| TextViewState::markdown_with_extensions(raw, extensions, cx));
     let pending_find = {
         let texts = cx.default_global::<Texts>();
         texts.bytes += raw.len();
@@ -120,6 +156,8 @@ pub(super) fn state_for(
             key.clone(),
             Slot {
                 state: state.clone(),
+                source: source.clone(),
+                chips,
                 bytes: raw.len(),
                 has_content: !raw.trim().is_empty(),
                 searched: None,
@@ -155,13 +193,22 @@ pub(super) fn state_for(
         let t = *theme(cx);
         let rendered = state.read(cx).rendered_text();
         let resolved = resolve_found(&want, &needle, rendered.as_str());
+        if !needle.trim().is_empty()
+            && let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(key)
+        {
+            slot.searched = Some((needle.clone(), rendered.clone(), resolved.ranges.clone()));
+        }
         if !resolved.ranges.is_empty() {
             let marked = state.update(cx, |s, cx| {
                 s.set_range_highlights(highlights(&resolved, &t), cx)
                     .is_ok()
             });
             if marked && let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(key) {
-                slot.marked = Some((resolved, rendered));
+                slot.marked = Some(Marked {
+                    needle,
+                    found: resolved,
+                    rendered,
+                });
             }
         }
     }
@@ -222,10 +269,16 @@ pub fn is_parsing(key: &SharedString, cx: &App) -> bool {
 pub fn clear_search_cache(cx: &mut App) {
     let texts = cx.default_global::<Texts>();
     texts.active_needle.clear();
-    texts.active_found.clear();
+    texts.active_found = Arc::default();
     for (_, slot) in &mut texts.slots {
         slot.searched = None;
     }
+}
+
+enum MarkAction {
+    Clear(SharedString, Entity<TextViewState>),
+    Apply(SharedString, Entity<TextViewState>, Found, RenderedText),
+    Resolve(SharedString, Entity<TextViewState>, Found, RenderedText),
 }
 
 /// Marks `found` in each text by key, and unmarks every other text.
@@ -233,54 +286,164 @@ pub fn clear_search_cache(cx: &mut App) {
 /// Only texts whose matches changed are touched, so calling it on every frame costs little.
 /// While the whole chat is selected the texts show that instead, and the matches are marked
 /// again once it lets go.
-pub fn mark_found(needle: &str, found: &HashMap<SharedString, Found>, cx: &mut App) {
+pub fn mark_found(needle: &str, found: &Arc<HashMap<SharedString, Found>>, cx: &mut App) {
     let t = *theme(cx);
     let colors = (t.find_match(), t.find_match_current());
-    let texts = cx.default_global::<Texts>();
-    texts.active_needle.clear();
-    texts.active_needle.push_str(needle);
-    texts.active_found = found
-        .iter()
-        .filter(|(_, f)| !f.ranges.is_empty())
-        .map(|(k, f)| (k.clone(), f.clone()))
-        .collect();
-    if texts.all_selected.is_some() {
-        return;
-    }
-    let recolor = texts.mark_colors.replace(colors) != Some(colors);
-    let mut changed = Vec::new();
-    for (key, slot) in &texts.slots {
-        let want = found.get(key).filter(|f| !f.ranges.is_empty());
-        let had = slot.marked.as_ref().map(|(f, _)| f);
-        // Marks wanted are checked against the text they were put on, which may have changed.
-        if recolor || want != had || want.is_some() {
-            changed.push((key.clone(), slot.state.clone(), want.cloned()));
+    let recolor = {
+        let texts = cx.default_global::<Texts>();
+        if texts.active_needle != needle {
+            texts.active_needle.clear();
+            texts.active_needle.push_str(needle);
         }
-    }
-    for (key, state, want) in changed {
-        let rendered = state.read(cx).rendered_text();
-        let resolved = want.map(|w| resolve_found(&w, needle, rendered.as_str()));
-        let resolved = resolved.filter(|f| !f.ranges.is_empty());
-        // Marks already on this same text stay as they are.
-        let same = cx
-            .default_global::<Texts>()
-            .slots
-            .peek(&key)
-            .and_then(|slot| slot.marked.as_ref())
-            .is_some_and(|(f, text)| Some(f) == resolved.as_ref() && *text == rendered);
-        if same && !recolor {
-            continue;
+        if !Arc::ptr_eq(&texts.active_found, found) {
+            texts.active_found = Arc::clone(found);
         }
-        let marked = state.update(cx, |s, cx| {
-            if let Some(want) = &resolved {
-                s.set_range_highlights(highlights(want, &t), cx).is_ok()
+        if texts.all_selected.is_some() {
+            return;
+        }
+        texts.mark_colors.replace(colors) != Some(colors)
+    };
+    let has_needle = !needle.trim().is_empty();
+    let mut actions = Vec::new();
+    if let Some(texts) = cx.try_global::<Texts>() {
+        for (key, slot) in &texts.slots {
+            let Some(want) = found.get(key).filter(|f| !f.ranges.is_empty()) else {
+                if slot.marked.is_some() {
+                    actions.push(MarkAction::Clear(key.clone(), slot.state.clone()));
+                }
+                continue;
+            };
+            let rendered = slot.state.read(cx).rendered_text();
+            if has_needle {
+                if let Some(marked) = &slot.marked
+                    && marked.rendered == rendered
+                    && marked.needle == needle
+                {
+                    let current = want.current.filter(|&i| i < marked.found.ranges.len());
+                    if !recolor && current == marked.found.current {
+                        continue;
+                    }
+                    actions.push(MarkAction::Apply(
+                        key.clone(),
+                        slot.state.clone(),
+                        Found {
+                            ranges: marked.found.ranges.clone(),
+                            current,
+                        },
+                        rendered,
+                    ));
+                    continue;
+                }
+                if let Some((searched_needle, searched_text, ranges)) = &slot.searched
+                    && searched_needle == needle
+                    && *searched_text == rendered
+                {
+                    if ranges.is_empty() {
+                        if slot.marked.is_some() {
+                            actions.push(MarkAction::Clear(key.clone(), slot.state.clone()));
+                        }
+                    } else {
+                        let current = want.current.filter(|&i| i < ranges.len());
+                        actions.push(MarkAction::Apply(
+                            key.clone(),
+                            slot.state.clone(),
+                            Found {
+                                ranges: ranges.clone(),
+                                current,
+                            },
+                            rendered,
+                        ));
+                    }
+                    continue;
+                }
+                actions.push(MarkAction::Resolve(
+                    key.clone(),
+                    slot.state.clone(),
+                    want.clone(),
+                    rendered,
+                ));
             } else {
-                s.clear_range_highlights(cx);
-                false
+                let same = slot
+                    .marked
+                    .as_ref()
+                    .is_some_and(|m| m.found == *want && m.rendered == rendered);
+                if !same || recolor {
+                    actions.push(MarkAction::Apply(
+                        key.clone(),
+                        slot.state.clone(),
+                        want.clone(),
+                        rendered,
+                    ));
+                }
             }
-        });
-        if let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(&key) {
-            slot.marked = resolved.filter(|_| marked).map(|f| (f, rendered));
+        }
+    }
+    for action in actions {
+        match action {
+            MarkAction::Clear(key, state) => {
+                state.update(cx, TextViewState::clear_range_highlights);
+                if let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(&key) {
+                    slot.marked = None;
+                }
+            }
+            MarkAction::Apply(key, state, resolved, rendered) => {
+                let marked = state.update(cx, |s, cx| {
+                    s.set_range_highlights(highlights(&resolved, &t), cx)
+                        .is_ok()
+                });
+                if let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(&key) {
+                    slot.marked = marked.then(|| Marked {
+                        needle: needle.to_owned(),
+                        found: resolved,
+                        rendered,
+                    });
+                }
+            }
+            MarkAction::Resolve(key, state, want, rendered) => {
+                let resolved = resolve_found(&want, needle, rendered.as_str());
+                if let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(&key) {
+                    slot.searched =
+                        Some((needle.to_owned(), rendered.clone(), resolved.ranges.clone()));
+                }
+                if resolved.ranges.is_empty() {
+                    let had_marked = cx
+                        .try_global::<Texts>()
+                        .and_then(|texts| texts.slots.peek(&key))
+                        .is_some_and(|slot| slot.marked.is_some());
+                    if had_marked {
+                        state.update(cx, TextViewState::clear_range_highlights);
+                        if let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(&key) {
+                            slot.marked = None;
+                        }
+                    }
+                    continue;
+                }
+                let same = cx
+                    .try_global::<Texts>()
+                    .and_then(|texts| texts.slots.peek(&key))
+                    .and_then(|slot| slot.marked.as_ref())
+                    .is_some_and(|m| m.found == resolved && m.rendered == rendered);
+                if same && !recolor {
+                    if let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(&key)
+                        && let Some(marked) = &mut slot.marked
+                    {
+                        marked.needle.clear();
+                        marked.needle.push_str(needle);
+                    }
+                    continue;
+                }
+                let marked = state.update(cx, |s, cx| {
+                    s.set_range_highlights(highlights(&resolved, &t), cx)
+                        .is_ok()
+                });
+                if let Some(slot) = cx.default_global::<Texts>().slots.peek_mut(&key) {
+                    slot.marked = marked.then(|| Marked {
+                        needle: needle.to_owned(),
+                        found: resolved,
+                        rendered,
+                    });
+                }
+            }
         }
     }
 }
@@ -289,10 +452,12 @@ pub fn mark_found(needle: &str, found: &HashMap<SharedString, Found>, cx: &mut A
 /// False when no such text is kept.
 pub fn reveal(key: &SharedString, range: Range<usize>, cx: &mut App) -> bool {
     let Some((state, exact)) = cx.default_global::<Texts>().slots.peek(key).map(|slot| {
-        let exact = slot
-            .marked
-            .as_ref()
-            .and_then(|(found, _)| found.current.and_then(|idx| found.ranges.get(idx).cloned()));
+        let exact = slot.marked.as_ref().and_then(|marked| {
+            marked
+                .found
+                .current
+                .and_then(|idx| marked.found.ranges.get(idx).cloned())
+        });
         (slot.state.clone(), exact)
     }) else {
         return false;

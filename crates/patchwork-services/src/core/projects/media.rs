@@ -1,6 +1,7 @@
 //! What a file a reply produced looks like: an image to draw, source text the diff list keeps, or
 //! a card. Paths are judged by name and size, and nothing is read but the metadata.
 
+use std::collections::HashMap;
 use std::path::{Component, Path};
 
 use serde::Serialize;
@@ -157,22 +158,37 @@ fn remote_media(
     Ok(rels
         .into_iter()
         .zip(sizes)
-        .map(|(rel, size)| {
-            let rel_path = Path::new(&rel);
-            let plain = rel_path
-                .components()
-                .all(|c| matches!(c, Component::Normal(_)));
-            let in_git = rel_path.components().any(|c| c.as_os_str() == ".git");
-            let kind = match preview_kind(&rel, size.unwrap_or(0)) {
-                PreviewKind::Text if plain && !in_git => PreviewKind::Text,
-                _ => PreviewKind::Other,
-            };
-            FileMedia {
-                absolute: crate::core::system::ssh::join(root, &rel),
-                path: rel,
-                size: size.unwrap_or(0),
-                kind,
-            }
-        })
+        .map(|(rel, size)| remote_media_entry(root, rel, size))
         .collect())
+}
+
+/// Builds remote [`FileMedia`] entries for every path in `rels` from a pre-fetched remote `sizes`
+/// map, without truncating across a combined cross-reply path list.
+#[must_use]
+pub fn remote_file_media_from_sizes(
+    root: &str,
+    rels: &[String],
+    sizes: &HashMap<String, Option<u64>>,
+) -> Vec<FileMedia> {
+    rels.iter()
+        .map(|rel| remote_media_entry(root, rel.clone(), sizes.get(rel).copied().flatten()))
+        .collect()
+}
+
+fn remote_media_entry(root: &str, rel: String, size: Option<u64>) -> FileMedia {
+    let rel_path = Path::new(&rel);
+    let plain = rel_path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)));
+    let in_git = rel_path.components().any(|c| c.as_os_str() == ".git");
+    let kind = match preview_kind(&rel, size.unwrap_or(0)) {
+        PreviewKind::Text if plain && !in_git => PreviewKind::Text,
+        _ => PreviewKind::Other,
+    };
+    FileMedia {
+        absolute: crate::core::system::ssh::join(root, &rel),
+        path: rel,
+        size: size.unwrap_or(0),
+        kind,
+    }
 }

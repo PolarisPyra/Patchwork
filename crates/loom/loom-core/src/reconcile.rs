@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::element::{Element, ElementId, Key};
 use crate::event::{EventKind, Handler};
@@ -22,23 +22,10 @@ fn handler_mask(handlers: &[(EventKind, Handler)]) -> u32 {
     mask
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Slot {
-    Keyed(Key),
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Slot<'a> {
+    Keyed(&'a Key),
     Unkeyed(usize),
-}
-
-fn slots<'a>(keys: impl Iterator<Item = Option<&'a Key>>) -> Vec<Slot> {
-    let mut ordinal = 0;
-    keys.map(|key| {
-        if let Some(key) = key {
-            Slot::Keyed(key.clone())
-        } else {
-            ordinal += 1;
-            Slot::Unkeyed(ordinal - 1)
-        }
-    })
-    .collect()
 }
 
 /// The positions in `seq` of one of its longest strictly increasing runs.
@@ -112,42 +99,143 @@ impl Tree {
     }
 
     fn reconcile_children(&mut self, parent: ElementId, children: &[Element], commit: &mut Commit) {
-        let old: Vec<ElementId> = self
+        let old_len = self
             .nodes
             .get(&parent)
-            .map(|node| node.children.clone())
-            .unwrap_or_default();
-        let old_slots = slots(
-            old.iter()
-                .map(|id| self.nodes.get(id).and_then(|node| node.key.as_ref())),
-        );
-        let mut by_slot: HashMap<Slot, usize> = HashMap::new();
-        for (index, slot) in old_slots.into_iter().enumerate() {
-            by_slot.entry(slot).or_insert(index);
+            .map_or(0, |node| node.children.len());
+        if old_len == 0 && children.is_empty() {
+            return;
         }
-        let mut used = vec![false; old.len()];
-        let sources: Vec<Option<usize>> = slots(children.iter().map(Element::key))
-            .into_iter()
-            .zip(children)
-            .map(|(slot, child)| {
-                let index = by_slot.remove(&slot)?;
-                self.matches(old[index], child).then(|| {
-                    used[index] = true;
-                    index
-                })
-            })
-            .collect();
-
-        for (index, id) in old.iter().enumerate() {
-            if !used[index] {
-                self.unmount(*id, commit);
-                commit.ops.push(Op::Remove { id: *id });
+        if old_len == 0 {
+            let mut mounted = Vec::with_capacity(children.len());
+            for (index, child) in children.iter().enumerate() {
+                mounted.push(self.mount(child, Some(parent), index, commit));
+            }
+            if let Some(node) = self.nodes.get_mut(&parent) {
+                node.children = mounted;
+            }
+            return;
+        }
+        if children.is_empty() {
+            let old = self
+                .nodes
+                .get_mut(&parent)
+                .map(|node| std::mem::take(&mut node.children))
+                .unwrap_or_default();
+            for id in old {
+                self.unmount(id, commit);
+                commit.ops.push(Op::Remove { id });
+            }
+            return;
+        }
+        if old_len == 1 && children.len() == 1 {
+            let old_id = self.nodes[&parent].children[0];
+            if self.matches(old_id, &children[0]) {
+                self.patch(old_id, &children[0], commit);
+                return;
             }
         }
+        if old_len == children.len() && children.iter().all(|c| c.key().is_none()) {
+            let all_match = self.nodes.get(&parent).is_some_and(|node| {
+                node.children
+                    .iter()
+                    .zip(children)
+                    .all(|(&id, child)| self.matches(id, child))
+            });
+            if all_match {
+                let old = self
+                    .nodes
+                    .get_mut(&parent)
+                    .map(|node| std::mem::take(&mut node.children))
+                    .unwrap_or_default();
+                for (&id, child) in old.iter().zip(children) {
+                    self.patch(id, child, commit);
+                }
+                if let Some(node) = self.nodes.get_mut(&parent) {
+                    node.children = old;
+                }
+                return;
+            }
+        }
+
+        let old = self
+            .nodes
+            .get_mut(&parent)
+            .map(|node| std::mem::take(&mut node.children))
+            .unwrap_or_default();
+        let mut used = vec![false; old.len()];
+        let mut sources = Vec::with_capacity(children.len());
+        let mut in_order = true;
+        let mut last_matched: Option<usize> = None;
+        {
+            let mut by_slot: HashMap<Slot<'_>, usize> = HashMap::with_capacity(old.len());
+            let mut old_ordinal = 0usize;
+            for (index, id) in old.iter().enumerate() {
+                let slot = if let Some(key) = self.nodes.get(id).and_then(|node| node.key.as_ref())
+                {
+                    Slot::Keyed(key)
+                } else {
+                    let s = Slot::Unkeyed(old_ordinal);
+                    old_ordinal += 1;
+                    s
+                };
+                by_slot.entry(slot).or_insert(index);
+            }
+            let mut new_ordinal = 0usize;
+            for child in children {
+                let slot = if let Some(key) = child.key() {
+                    Slot::Keyed(key)
+                } else {
+                    let s = Slot::Unkeyed(new_ordinal);
+                    new_ordinal += 1;
+                    s
+                };
+                let matched = by_slot
+                    .remove(&slot)
+                    .filter(|&index| self.matches(old[index], child));
+                if let Some(index) = matched {
+                    used[index] = true;
+                    if let Some(prev) = last_matched
+                        && index < prev
+                    {
+                        in_order = false;
+                    }
+                    last_matched = Some(index);
+                }
+                sources.push(matched);
+            }
+        }
+
+        for (&id, &was_used) in old.iter().zip(&used) {
+            if !was_used {
+                self.unmount(id, commit);
+                commit.ops.push(Op::Remove { id });
+            }
+        }
+
+        if in_order {
+            let mut next_children = Vec::with_capacity(children.len());
+            for (index, (child, source)) in children.iter().zip(sources).enumerate() {
+                let id = match source {
+                    Some(source) => {
+                        let id = old[source];
+                        self.patch(id, child, commit);
+                        id
+                    }
+                    None => self.mount(child, Some(parent), index, commit),
+                };
+                next_children.push(id);
+            }
+            if let Some(node) = self.nodes.get_mut(&parent) {
+                node.children = next_children;
+            }
+            return;
+        }
+
         let mut current: Vec<ElementId> = old
             .iter()
             .zip(&used)
-            .filter_map(|(id, used)| used.then_some(*id))
+            .filter_map(|(&id, &was_used)| was_used.then_some(id))
             .collect();
 
         let matched: Vec<(usize, usize)> = sources
@@ -156,14 +244,14 @@ impl Tree {
             .filter_map(|(new, old)| old.map(|old| (new, old)))
             .collect();
         let order: Vec<usize> = matched.iter().map(|(_, old)| *old).collect();
-        let stay: HashSet<usize> = longest_increasing(&order)
-            .into_iter()
-            .map(|i| matched[i].0)
-            .collect();
+        let mut stay = vec![false; children.len()];
+        for i in longest_increasing(&order) {
+            stay[matched[i].0] = true;
+        }
 
-        let mut placed: Vec<Option<ElementId>> = vec![None; children.len()];
+        let mut next_placed: Option<ElementId> = None;
         for (i, child) in children.iter().enumerate().rev() {
-            let anchor = placed.get(i + 1).copied().flatten();
+            let anchor = next_placed;
             let before = |current: &[ElementId]| {
                 anchor
                     .and_then(|anchor| current.iter().position(|id| *id == anchor))
@@ -179,7 +267,7 @@ impl Tree {
                 Some(source) => {
                     let id = old[source];
                     self.patch(id, child, commit);
-                    if !stay.contains(&i) {
+                    if !stay[i] {
                         current.retain(|c| *c != id);
                         let index = before(&current);
                         current.insert(index, id);
@@ -188,7 +276,7 @@ impl Tree {
                     id
                 }
             };
-            placed[i] = Some(id);
+            next_placed = Some(id);
         }
         if let Some(node) = self.nodes.get_mut(&parent) {
             node.children = current;

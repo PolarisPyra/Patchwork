@@ -162,16 +162,21 @@ fn search(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         .as_u64()
         .map_or(8, |n| usize::try_from(n).unwrap_or(SEARCH_LIMIT))
         .clamp(1, SEARCH_LIMIT);
+    let chats = visible(cx);
+    let chat_ids: Vec<&str> = chats.iter().map(|chat| chat.id.as_str()).collect();
+    let Some(matched_texts) = cx.core.store.find_messages_text(
+        &chat_ids,
+        &wanted,
+        |text| has_all(text, &wanted),
+        cx.stopped,
+    ) else {
+        return Err("Stopped".into());
+    };
     let mut hits = Vec::new();
-    for chat in visible(cx) {
-        if (cx.stopped)() {
-            return Err("Stopped".into());
-        }
-        let quote = cx
-            .core
-            .store
-            .find_message_text(&chat.id, |text| has_all(text, &wanted))
-            .map(|text| snippet(&text, &wanted))
+    for chat in chats {
+        let quote = matched_texts
+            .get(&chat.id)
+            .map(|text| snippet(text, &wanted))
             .or_else(|| has_all(&chat.title, &wanted).then(String::new));
         if let Some(quote) = quote {
             hits.push(Hit { chat, quote });

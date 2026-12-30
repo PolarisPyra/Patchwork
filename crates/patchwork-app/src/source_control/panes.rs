@@ -1,6 +1,5 @@
 //! Source Control drawn: its panes, with the commit box and the changed files in them.
 
-use patchwork_client::AppState;
 use quilt::Collapsible;
 use std::rc::Rc;
 
@@ -202,215 +201,203 @@ impl Render for ChangesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.flush_pending(cx);
         let t = *theme(cx);
-        let changes = self.host.changes(cx).to_vec();
         let has_project = self.host.has_project(cx);
-        let full_access = self
-            .host
-            .open_chat(cx)
-            .is_some_and(|th| th.access_mode == AccessMode::FullAccess);
-        let replies = self.host.reply_files(cx);
-        let live: Vec<_> = AppState::get(cx)
-            .chats
-            .iter()
-            .filter(|th| th.archived_at.is_none() && th.parent.is_none())
-            .cloned()
-            .collect();
-        let archived: Vec<_> = AppState::get(cx)
-            .chats
-            .iter()
-            .filter(|th| th.archived_at.is_some() && th.parent.is_none())
-            .cloned()
-            .collect();
-        let has_changes = !changes.is_empty();
 
-        let conflicted: Vec<&FileChange> = changes
-            .iter()
-            .filter(|c| c.status == "conflicted")
-            .collect();
-        let pinned: Vec<&FileChange> = changes
-            .iter()
-            .filter(|c| replies.contains(&c.path) && c.status != "conflicted")
-            .collect();
-        let rest: Vec<&FileChange> = changes
-            .iter()
-            .filter(|c| !replies.contains(&c.path) && c.status != "conflicted")
-            .collect();
-        // A file in both groups opens the side of its diff its row is for.
-        let staged: Vec<(FileChange, DiffSide)> = rest
-            .iter()
-            .filter(|c| c.staged)
-            .map(|c| {
-                let side = match c.worktree {
-                    Some(_) => DiffSide::Staged,
-                    None => DiffSide::All,
-                };
-                let change = FileChange {
-                    worktree: None,
-                    ..(*c).clone()
-                };
-                (change, side)
-            })
-            .collect();
-        // A staged file changed again since is in both groups, here with the change not staged.
-        let unstaged: Vec<(FileChange, DiffSide)> = rest
-            .iter()
-            .filter_map(|c| match &c.worktree {
-                _ if !c.staged => Some(((*c).clone(), DiffSide::All)),
-                Some(worktree) => {
+        let changes_body = if self.changes_open {
+            let changes = self.host.changes(cx).to_vec();
+            let full_access = self
+                .host
+                .open_chat(cx)
+                .is_some_and(|th| th.access_mode == AccessMode::FullAccess);
+            let replies = self.host.reply_files(cx);
+            let has_changes = !changes.is_empty();
+
+            let conflicted: Vec<&FileChange> = changes
+                .iter()
+                .filter(|c| c.status == "conflicted")
+                .collect();
+            let pinned: Vec<&FileChange> = changes
+                .iter()
+                .filter(|c| replies.contains(&c.path) && c.status != "conflicted")
+                .collect();
+            let rest: Vec<&FileChange> = changes
+                .iter()
+                .filter(|c| !replies.contains(&c.path) && c.status != "conflicted")
+                .collect();
+            // A file in both groups opens the side of its diff its row is for.
+            let staged: Vec<(FileChange, DiffSide)> = rest
+                .iter()
+                .filter(|c| c.staged)
+                .map(|c| {
+                    let side = match c.worktree {
+                        Some(_) => DiffSide::Staged,
+                        None => DiffSide::All,
+                    };
                     let change = FileChange {
-                        status: worktree.clone(),
-                        staged: false,
                         worktree: None,
                         ..(*c).clone()
                     };
-                    Some((change, DiffSide::Unstaged))
-                }
-                None => None,
-            })
-            .collect();
+                    (change, side)
+                })
+                .collect();
+            // A staged file changed again since is in both groups, here with the change not staged.
+            let unstaged: Vec<(FileChange, DiffSide)> = rest
+                .iter()
+                .filter_map(|c| match &c.worktree {
+                    _ if !c.staged => Some(((*c).clone(), DiffSide::All)),
+                    Some(worktree) => {
+                        let change = FileChange {
+                            status: worktree.clone(),
+                            staged: false,
+                            worktree: None,
+                            ..(*c).clone()
+                        };
+                        Some((change, DiffSide::Unstaged))
+                    }
+                    None => None,
+                })
+                .collect();
 
-        let mut entries = Vec::new();
-        if has_project {
-            entries.push(Entry::Top);
-        }
-        if !conflicted.is_empty() {
-            entries.push(Entry::Header {
-                title: "Merge changes",
-                count: conflicted.len(),
-                group: Group::Merge,
-            });
-            entries.extend(
-                conflicted
-                    .iter()
-                    .map(|c| Entry::Change((*c).clone(), DiffSide::All)),
-            );
-        }
-        if !replies.is_empty() {
-            entries.push(Entry::Header {
-                title: "From this reply",
-                count: replies.len(),
-                group: Group::Reply,
-            });
-            entries.extend(
-                pinned
-                    .iter()
-                    .map(|c| Entry::Change((*c).clone(), DiffSide::All)),
-            );
-            entries.extend(
-                replies
-                    .iter()
-                    .filter(|p| !changes.iter().any(|c| &c.path == *p))
-                    .map(|p| Entry::ReplyFile(p.clone())),
-            );
-        }
-        if !staged.is_empty() {
-            entries.push(Entry::Header {
-                title: "Staged changes",
-                count: staged.len(),
-                group: Group::Staged(staged.iter().map(|(c, _)| c.path.clone()).collect()),
-            });
-            entries.extend(staged.into_iter().map(|(c, side)| Entry::Change(c, side)));
-        }
-        if !unstaged.is_empty() {
-            entries.push(Entry::Header {
-                title: "Changes",
-                count: unstaged.len(),
-                group: Group::Unstaged(unstaged.iter().map(|(c, _)| c.path.clone()).collect()),
-            });
-            entries.extend(unstaged.into_iter().map(|(c, side)| Entry::Change(c, side)));
-        }
-        // Until the branch has commits, its changes are the ones above.
-        if let Some(compare) = self
-            .compare
-            .as_ref()
-            .filter(|c| c.commits > 0 && !c.files.is_empty())
-        {
-            entries.push(Entry::Header {
-                title: "Branch changes",
-                count: compare.files.len(),
-                group: Group::Branch(compare.base.clone()),
-            });
-            if self.compare_open {
+            let mut entries = Vec::new();
+            if has_project {
+                entries.push(Entry::Top);
+            }
+            if !conflicted.is_empty() {
+                entries.push(Entry::Header {
+                    title: "Merge changes",
+                    count: conflicted.len(),
+                    group: Group::Merge,
+                });
                 entries.extend(
-                    compare
-                        .files
+                    conflicted
                         .iter()
-                        .map(|c| Entry::BranchChange(c.clone(), compare.since.clone())),
+                        .map(|c| Entry::Change((*c).clone(), DiffSide::All)),
                 );
             }
-        }
-        entries.push(Entry::End);
-        self.full_access = full_access;
-        self.has_changes = has_changes;
-        self.set_entries(entries);
+            if !replies.is_empty() {
+                entries.push(Entry::Header {
+                    title: "From this reply",
+                    count: replies.len(),
+                    group: Group::Reply,
+                });
+                entries.extend(
+                    pinned
+                        .iter()
+                        .map(|c| Entry::Change((*c).clone(), DiffSide::All)),
+                );
+                entries.extend(
+                    replies
+                        .iter()
+                        .filter(|p| !changes.iter().any(|c| &c.path == *p))
+                        .map(|p| Entry::ReplyFile(p.clone())),
+                );
+            }
+            if !staged.is_empty() {
+                entries.push(Entry::Header {
+                    title: "Staged changes",
+                    count: staged.len(),
+                    group: Group::Staged(staged.iter().map(|(c, _)| c.path.clone()).collect()),
+                });
+                entries.extend(staged.into_iter().map(|(c, side)| Entry::Change(c, side)));
+            }
+            if !unstaged.is_empty() {
+                entries.push(Entry::Header {
+                    title: "Changes",
+                    count: unstaged.len(),
+                    group: Group::Unstaged(unstaged.iter().map(|(c, _)| c.path.clone()).collect()),
+                });
+                entries.extend(unstaged.into_iter().map(|(c, side)| Entry::Change(c, side)));
+            }
+            // Until the branch has commits, its changes are the ones above.
+            if let Some(compare) = self
+                .compare
+                .as_ref()
+                .filter(|c| c.commits > 0 && !c.files.is_empty())
+            {
+                entries.push(Entry::Header {
+                    title: "Branch changes",
+                    count: compare.files.len(),
+                    group: Group::Branch(compare.base.clone()),
+                });
+                if self.compare_open {
+                    entries.extend(
+                        compare
+                            .files
+                            .iter()
+                            .map(|c| Entry::BranchChange(c.clone(), compare.since.clone())),
+                    );
+                }
+            }
+            entries.push(Entry::End);
+            self.full_access = full_access;
+            self.has_changes = has_changes;
+            self.set_entries(entries);
 
-        let entry: patchwork_ui::RenderRow = std::rc::Rc::new(
-            cx.processor(|this, ix: usize, window, cx| this.entry(ix, window, cx)),
-        );
-        let changes_body = div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .overflow_hidden()
-            .child(
-                div().size_full().min_w_0().pr_2().child(
-                    list(self.list.state().clone(), {
-                        let entry = std::rc::Rc::clone(&entry);
-                        move |ix, window, cx| entry(ix, window, cx)
-                    })
-                    .size_full(),
-                ),
-            )
-            // The entries out of view are measured a few each frame, so the scrollbar shows
-            // the list's real length without laying every entry out at once.
-            .child(self.list.measurer(entry))
-            .vertical_scrollbar(&self.list)
-            .into_any_element();
-        let graph_body = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .overflow_hidden()
-            .when(has_project, |pane| {
-                pane.child(
-                    div().px_2().py_1().flex_none().min_w_0().child(
-                        patchwork_ui::editor::Input::new(&self.log_search)
-                            .cleanable(true)
-                            .aria_label("Search commit messages or use author:name"),
+            let entry: patchwork_ui::RenderRow = std::rc::Rc::new(
+                cx.processor(|this, ix: usize, window, cx| this.entry(ix, window, cx)),
+            );
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .child(
+                    div().size_full().min_w_0().pr_2().child(
+                        list(self.list.state().clone(), {
+                            let entry = std::rc::Rc::clone(&entry);
+                            move |ix, window, cx| entry(ix, window, cx)
+                        })
+                        .size_full(),
                     ),
                 )
-            })
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(
-                div()
-                    .id("graph-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .pb_1()
-                    .map(|d| {
-                        if has_project {
-                            d.child(commit_graph::section(self, &live, &archived, &t, cx))
-                        } else {
-                            d.child(
-                                Empty::new().p_4().header(
-                                    EmptyHeader::new()
-                                        .title(EmptyTitle::new().child("No project open"))
-                                        .description(
-                                            EmptyDescription::new()
-                                                .child("Open a project to see its history"),
-                                        ),
-                                ),
-                            )
-                        }
-                    })
-                    .overflow_y_scrollbar(),
-            )
-            .into_any_element();
+                // The entries out of view are measured a few each frame, so the scrollbar shows
+                // the list's real length without laying every entry out at once.
+                .child(self.list.measurer(entry))
+                .vertical_scrollbar(&self.list)
+                .into_any_element()
+        } else {
+            gpui::Empty.into_any_element()
+        };
+        let graph_body = if self.graph_open {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .when(has_project, |pane| {
+                    pane.child(
+                        div().px_2().py_1().flex_none().min_w_0().child(
+                            patchwork_ui::editor::Input::new(&self.log_search)
+                                .cleanable(true)
+                                .aria_label("Search commit messages or use author:name"),
+                        ),
+                    )
+                })
+                .child(if has_project {
+                    commit_graph::section(self, &t, cx)
+                } else {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            Empty::new().p_4().header(
+                                EmptyHeader::new()
+                                    .title(EmptyTitle::new().child("No project open"))
+                                    .description(
+                                        EmptyDescription::new()
+                                            .child("Open a project to see its history"),
+                                    ),
+                            ),
+                        )
+                        .into_any_element()
+                })
+                .into_any_element()
+        } else {
+            gpui::Empty.into_any_element()
+        };
 
         let both_open = self.changes_open && self.graph_open;
         let changes_pane = self.pane("Changes", self.changes_open, changes_body, &t, cx);

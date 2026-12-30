@@ -198,6 +198,33 @@ pub(crate) fn respond(
         .and_then(|()| stream.flush());
 }
 
+/// Streams a response body of exact byte length `content_length` from `reader` without buffering
+/// the entire payload in memory.
+pub(crate) fn respond_reader(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    headers: &[(&str, &str)],
+    content_length: u64,
+    reader: &mut impl Read,
+) {
+    let mut out = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {content_length}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
+    );
+    for (name, value) in headers {
+        out.push_str(name);
+        out.push_str(": ");
+        out.push_str(value);
+        out.push_str("\r\n");
+    }
+    out.push_str("\r\n");
+    let mut limited = reader.take(content_length);
+    let _ = stream
+        .write_all(out.as_bytes())
+        .and_then(|()| io::copy(&mut limited, stream).map(|_| ()))
+        .and_then(|()| stream.flush());
+}
+
 /// Answers with JSON.
 pub(crate) fn respond_json(stream: &mut TcpStream, status: u16, value: &impl serde::Serialize) {
     let reason = match status {

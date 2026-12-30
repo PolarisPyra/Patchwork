@@ -125,6 +125,9 @@ pub struct AttachmentParams {
     pub chat_id: String,
     pub message_id: String,
     pub index: usize,
+    /// When set, requests a bounded thumbnail whose longest side does not exceed this pixel limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_dimension: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +140,9 @@ pub struct AttachmentData {
     pub width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// True when the returned bytes were downscaled into a bounded preview thumbnail.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub thumbnail: bool,
 }
 
 /// A task an agent left running past its reply.

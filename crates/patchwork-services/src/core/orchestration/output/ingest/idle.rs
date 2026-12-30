@@ -10,7 +10,7 @@ use crate::core::provider::{ProviderKind, Steer};
 use crate::core::chats::Goal;
 use crate::core::chats::GoalStatus;
 use crate::core::chats::MessageStatus;
-use crate::core::source_control;
+use crate::core::orchestration::changes::attribution::Attribution;
 
 use crate::core::orchestration::output::stream::Unsaved;
 use crate::core::orchestration::messages::queue::FollowUp;
@@ -49,15 +49,13 @@ pub(super) fn go_idle(
     stopped: bool,
     error: Option<&str>,
 ) {
-    turn.save_text(unsaved);
-    let after = source_control::git_changes(&turn.root).unwrap_or_default();
-    let changed = turn.attribution.locked().settle(&turn.root, after);
-    for path in changed {
-        turn.publish(ChatEvent::FileTouched {
-            message_id: turn.message_id.clone(),
-            path,
-        });
-    }
+    turn.defer_text(unsaved);
+    let (after, after_head) = Attribution::snapshot(&turn.root);
+    let changed = turn
+        .attribution
+        .locked()
+        .settle(&turn.root, after, after_head);
+    turn.publish_deferred_files(changed);
     record_turn(turn, &segments[*completed..]);
     let completed_segments = &segments[*completed..];
     let lapsed: Vec<(String, String, bool)> = {
@@ -135,16 +133,22 @@ pub(super) fn go_idle(
             .flat_map(|f| f.ids().collect::<Vec<_>>())
             .collect();
         hold_unanswered(turn, &unanswered);
-        let (core, chat_id, root, agent) = (
-            Arc::clone(&turn.core),
-            turn.chat_id.clone(),
-            turn.root.clone(),
-            turn.agent,
-        );
-        std::thread::spawn(move || {
-            let status = Some(MessageStatus::Cancelled);
-            turn_hooks(&core, HookEvent::Interrupt, &chat_id, &root, agent, status);
-        });
+        if crate::core::orchestration::turn::end::has_turn_hooks(
+            &turn.core,
+            &turn.chat_id,
+            &[HookEvent::Interrupt],
+        ) {
+            let (core, chat_id, root, agent) = (
+                Arc::clone(&turn.core),
+                turn.chat_id.clone(),
+                turn.root.clone(),
+                turn.agent,
+            );
+            std::thread::spawn(move || {
+                let status = Some(MessageStatus::Cancelled);
+                turn_hooks(&core, HookEvent::Interrupt, &chat_id, &root, agent, status);
+            });
+        }
     }
     // Under the runner's lock, where `steer` reads these flags: a message sent while the reply
     // was wrapping up is in the queue taken here, not left in one nobody drains.

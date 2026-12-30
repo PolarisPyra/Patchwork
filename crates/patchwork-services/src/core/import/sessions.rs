@@ -13,13 +13,128 @@ macro_rules! ilog {
 }
 pub(crate) use ilog;
 use crate::core::chats::{ChatExt, MessageExt};
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use super::{ImportSource, antigravity, claude, codex, opencode, t3};
 
+use crate::core::chats::{AccessMode, Chat, Message, MessageStatus, Role};
 use crate::core::provider::AgentKind;
-use crate::core::chats::{Role, MessageStatus, AccessMode, Message, Chat};
+
+/// Sessions already stored in Patchwork, indexed for O(1) lookups without per-check allocations.
+pub(super) struct KnownSessions {
+    by_agent: HashMap<AgentKind, HashSet<String>>,
+    imported: HashSet<String>,
+}
+
+impl KnownSessions {
+    pub(super) fn from_store(known: Vec<(AgentKind, String)>, imported: Vec<String>) -> Self {
+        let mut by_agent: HashMap<AgentKind, HashSet<String>> = HashMap::new();
+        for (agent, id) in known {
+            by_agent.entry(agent).or_default().insert(id);
+        }
+        Self {
+            by_agent,
+            imported: imported.into_iter().collect(),
+        }
+    }
+
+    pub(super) fn contains(&self, agent: AgentKind, session_id: &str, imported: bool) -> bool {
+        if imported {
+            self.imported.contains(session_id)
+        } else {
+            self.by_agent
+                .get(&agent)
+                .is_some_and(|ids| ids.contains(session_id))
+        }
+    }
+
+    pub(super) fn insert(&mut self, agent: AgentKind, session_id: String, imported: bool) -> bool {
+        if imported {
+            self.imported.insert(session_id)
+        } else {
+            self.by_agent.entry(agent).or_default().insert(session_id)
+        }
+    }
+}
+
+/// How much of each external session to read during a scan.
+pub(super) enum ScanMode<'a> {
+    /// Read every session in full.
+    Full,
+    /// Only confirm each session has an id, folder, and at least one non-empty user message so
+    /// `scan_imports` can compute `found`, `new`, and `subagents`. Non-subagent sessions under
+    /// `chats_dir` can be skipped immediately.
+    CountOnly { chats_dir: &'a Path },
+    /// Read full histories only for non-subagent sessions outside `chats_dir` that are not yet
+    /// in `known`.
+    NewOnly {
+        chats_dir: &'a Path,
+        known: &'a KnownSessions,
+    },
+}
+
+impl ScanMode<'_> {
+    pub(super) fn is_count_only(&self) -> bool {
+        matches!(self, Self::CountOnly { .. })
+    }
+
+    pub(super) fn skips_subagents(&self) -> bool {
+        matches!(self, Self::NewOnly { .. })
+    }
+
+    /// Whether a non-subagent session running in `cwd` is Patchwork's own chat folder.
+    /// Subagents are never skipped here in `CountOnly`, because `scan_imports` counts valid
+    /// subagents before filtering `chats_dir`.
+    pub(super) fn is_own_chat(&self, subagent: bool, cwd: &str) -> bool {
+        if subagent {
+            return false;
+        }
+        match self {
+            Self::Full => false,
+            Self::CountOnly { chats_dir } | Self::NewOnly { chats_dir, .. } => {
+                Path::new(cwd).starts_with(chats_dir)
+            }
+        }
+    }
+
+    pub(super) fn is_already_known(
+        &self,
+        agent: AgentKind,
+        session_id: &str,
+        imported: bool,
+    ) -> bool {
+        match self {
+            Self::NewOnly { known, .. } => known.contains(agent, session_id, imported),
+            Self::Full | Self::CountOnly { .. } => false,
+        }
+    }
+
+    /// Whether a session whose `(subagent, agent, session_id, cwd, imported)` are known can be
+    /// skipped before reading or parsing its message history.
+    pub(super) fn skip_session(
+        &self,
+        subagent: bool,
+        agent: AgentKind,
+        session_id: &str,
+        cwd: &str,
+        imported: bool,
+    ) -> bool {
+        (subagent && self.skips_subagents())
+            || self.is_own_chat(subagent, cwd)
+            || self.is_already_known(agent, session_id, imported)
+    }
+}
+
+/// Placeholder user message returned by `CountOnly` scans once a valid user prompt is confirmed.
+pub(super) fn user_marker() -> Vec<SessionMessage> {
+    vec![SessionMessage {
+        role: Role::User,
+        text: String::new(),
+        created_at: 0,
+    }]
+}
 
 /// A conversation read from an agent CLI's session files.
 #[derive(Debug, Clone)]
@@ -54,13 +169,24 @@ pub struct SessionMessage {
 ///
 /// Unreadable files and conversations without a user message are skipped.
 /// `default_agent` continues the imported transcripts, which no agent can resume.
+#[must_use]
 pub fn sessions(source: ImportSource, default_agent: AgentKind) -> Vec<Session> {
+    sessions_with_mode(source, default_agent, &ScanMode::Full)
+}
+
+/// Like [`sessions`], but honors `mode` to short-circuit `CountOnly` scans and skip subagents,
+/// Patchwork chats, and already-known sessions before reading full histories in `NewOnly` mode.
+pub(super) fn sessions_with_mode(
+    source: ImportSource,
+    default_agent: AgentKind,
+    mode: &ScanMode<'_>,
+) -> Vec<Session> {
     let all = match source {
-        ImportSource::Claude => claude::sessions(),
-        ImportSource::Codex => codex::sessions(),
-        ImportSource::Antigravity => antigravity::sessions(),
-        ImportSource::T3 => t3::sessions(),
-        ImportSource::OpenCode => opencode::sessions(default_agent),
+        ImportSource::Claude => claude::sessions(mode),
+        ImportSource::Codex => codex::sessions(mode),
+        ImportSource::Antigravity => antigravity::sessions(mode),
+        ImportSource::T3 => t3::sessions(mode),
+        ImportSource::OpenCode => opencode::sessions(default_agent, mode),
     };
     let read = all.len();
     let kept: Vec<_> = all

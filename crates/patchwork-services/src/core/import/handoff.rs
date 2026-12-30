@@ -87,9 +87,10 @@ impl Core {
 /// The session `id` of `agent` as its CLI saved it.
 fn read_session(agent: AgentKind, id: &str) -> Option<Session> {
     let path = session_file(agent, id)?;
+    let reader = BufReader::new(File::open(path).ok()?);
     match agent {
-        AgentKind::Codex => codex::parse(BufReader::new(File::open(path).ok()?)),
-        _ => claude::parse(&std::fs::read_to_string(path).ok()?, false),
+        AgentKind::Codex => codex::parse(reader),
+        _ => claude::parse(reader, false).ok().flatten(),
     }
 }
 

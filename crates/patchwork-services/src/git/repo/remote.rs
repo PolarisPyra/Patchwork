@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::git::model::{GitSyncState, PullRequest};
 
 use super::commits::truncated;
-use super::operation::{operation, prepared_message};
+use super::operation::{operation_and_prepared_paths, read_prepared_message};
 use super::run::{NETWORK_LIMIT, git, git_branch, git_raw, git_succeeds, has_head, output_within};
 use super::sync::push_remotes;
 
@@ -19,32 +19,76 @@ fn push_remote(root: &str) -> Option<String> {
     push_remotes(root).into_iter().next()
 }
 
+/// Resolves the default branch name and whether its remote tracking ref exists in one targeted
+/// `git for-each-ref` pass.
+fn probe_default_branch(root: &str, remote: Option<&str>) -> Option<(String, bool)> {
+    let mut refs = Vec::with_capacity(5);
+    let remote_head = remote.map(|r| format!("refs/remotes/{r}/HEAD"));
+    let remote_main = remote.map(|r| format!("refs/remotes/{r}/main"));
+    let remote_master = remote.map(|r| format!("refs/remotes/{r}/master"));
+    if let Some(ref head) = remote_head {
+        refs.push(head.as_str());
+    }
+    if let Some(ref main) = remote_main {
+        refs.push(main.as_str());
+    }
+    if let Some(ref master) = remote_master {
+        refs.push(master.as_str());
+    }
+    refs.push("refs/heads/main");
+    refs.push("refs/heads/master");
+
+    let mut args = vec!["for-each-ref", "--format=%(refname)%09%(symref)"];
+    args.extend_from_slice(&refs);
+    let out = git(root, &args).ok()?;
+
+    let mut head_target: Option<String> = None;
+    let mut has_remote_main = false;
+    let mut has_remote_master = false;
+    let mut has_local_main = false;
+    let mut has_local_master = false;
+
+    for line in out.lines() {
+        let (name, symref) = line.split_once('\t').unwrap_or((line, ""));
+        if remote_head.as_deref() == Some(name)
+            && let Some(r) = remote
+            && let Some(branch) = symref
+                .strip_prefix(&format!("refs/remotes/{r}/"))
+                .filter(|b| !b.is_empty())
+        {
+            head_target = Some(branch.to_string());
+        } else if remote_main.as_deref() == Some(name) {
+            has_remote_main = true;
+        } else if remote_master.as_deref() == Some(name) {
+            has_remote_master = true;
+        } else if name == "refs/heads/main" {
+            has_local_main = true;
+        } else if name == "refs/heads/master" {
+            has_local_master = true;
+        }
+    }
+
+    if let Some(branch) = head_target {
+        return Some((branch, true));
+    }
+    if has_remote_main {
+        return Some(("main".to_string(), true));
+    }
+    if has_local_main {
+        return Some(("main".to_string(), false));
+    }
+    if has_remote_master {
+        return Some(("master".to_string(), true));
+    }
+    if has_local_master {
+        return Some(("master".to_string(), false));
+    }
+    None
+}
+
 /// The branch pull requests go into: the remote's HEAD, else `main` or `master`.
 fn default_branch(root: &str, remote: Option<&str>) -> Option<String> {
-    if let Some(remote) = remote
-        && let Ok(head) = git(
-            root,
-            &[
-                "symbolic-ref",
-                "--short",
-                &format!("refs/remotes/{remote}/HEAD"),
-            ],
-        )
-        && let Some(branch) = head.trim().strip_prefix(&format!("{remote}/"))
-    {
-        return Some(branch.to_string());
-    }
-    ["main", "master"]
-        .into_iter()
-        .map(String::from)
-        .find(|name| {
-            let remote_ref = remote.map(|r| format!("refs/remotes/{r}/{name}"));
-            remote_ref.is_some_and(|r| git_succeeds(root, &["show-ref", "--verify", "-q", &r]))
-                || git_succeeds(
-                    root,
-                    &["show-ref", "--verify", "-q", &format!("refs/heads/{name}")],
-                )
-        })
+    probe_default_branch(root, remote).map(|(branch, _)| branch)
 }
 
 /// The default branch to compare the checked-out one with: its remote branch when that was
@@ -65,18 +109,19 @@ pub fn fetch_base_ref(root: &str) -> Option<String> {
     base_ref_of(root, remote.as_deref())
 }
 
-/// [`base_ref`] with `remote`, the one pushed to, already known.
-fn base_ref_of(root: &str, remote: Option<&str>) -> Option<String> {
-    let base = default_branch(root, remote)?;
-    Some(resolve_base_ref(root, remote, &base))
+/// Formats the default branch ref from [`probe_default_branch`] without a second git probe.
+fn format_base_ref(remote: Option<&str>, base: String, has_remote_ref: bool) -> String {
+    if has_remote_ref && let Some(r) = remote {
+        format!("{r}/{base}")
+    } else {
+        base
+    }
 }
 
-/// [`base_ref`] with both `remote` and its `base` branch name already known.
-fn resolve_base_ref(root: &str, remote: Option<&str>, base: &str) -> String {
-    remote
-        .map(|r| format!("{r}/{base}"))
-        .filter(|r| git_succeeds(root, &["rev-parse", "--verify", "-q", r]))
-        .unwrap_or_else(|| base.to_owned())
+/// [`base_ref`] with `remote`, the one pushed to, already known.
+fn base_ref_of(root: &str, remote: Option<&str>) -> Option<String> {
+    let (base, has_remote_ref) = probe_default_branch(root, remote)?;
+    Some(format_base_ref(remote, base, has_remote_ref))
 }
 
 /// How long after a fetch of a repository's remote the next one is due.
@@ -111,20 +156,19 @@ pub fn unattended_ssh(root: &str) -> Vec<&'static str> {
 ///
 /// A repository is fetched at most every 15 seconds, however many worktrees ask, and a failed
 /// fetch waits longer each time before the next try. Callers that arrive while a fetch runs read
-/// the refs as they are.
-pub fn fetch_remote(root: &str) {
-    if let Some(remote) = push_remote(root) {
-        fetch_from(root, &remote);
-    }
+/// the refs as they are. Returns whether a fetch actually ran and succeeded.
+#[must_use]
+pub fn fetch_remote(root: &str) -> bool {
+    push_remote(root).is_some_and(|remote| fetch_from(root, &remote))
 }
 
-/// [`fetch_remote`] from `remote`.
-fn fetch_from(root: &str, remote: &str) {
+/// [`fetch_remote`] from `remote`. Returns whether the fetch ran and succeeded.
+fn fetch_from(root: &str, remote: &str) -> bool {
     let Ok(common) = git(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     ) else {
-        return;
+        return false;
     };
     let key = format!("{}\n{remote}", common.trim());
     let now = Instant::now();
@@ -134,7 +178,7 @@ fn fetch_from(root: &str, remote: &str) {
         let held = now + FETCH_RETRY_MAX;
         if let Some(entry) = fetches.iter_mut().find(|(k, ..)| *k == key) {
             if now < entry.1 {
-                return;
+                return false;
             }
             entry.1 = held;
             entry.2
@@ -157,6 +201,7 @@ fn fetch_from(root: &str, remote: &str) {
         remote,
     ]);
     let result = git(root, &args);
+    let succeeded = result.is_ok();
     let (wait, failures) = match result {
         Ok(_) => {
             remember_default_branch(root, remote);
@@ -175,6 +220,7 @@ fn fetch_from(root: &str, remote: &str) {
         entry.1 = Instant::now() + wait;
         entry.2 = failures;
     }
+    succeeded
 }
 
 /// Asks `remote` which branch is its default, once, when the clone doesn't know: a repository
@@ -424,6 +470,28 @@ type MergedAnswer = (String, String, String, bool, Instant);
 /// What [`pr_merged`] found.
 static PR_MERGED: Mutex<Vec<MergedAnswer>> = Mutex::new(Vec::new());
 
+/// Whether a pull request from `branch` was already observed as merged into the default branch at
+/// `rev` in the in-memory cache, without running `gh`.
+#[must_use]
+pub fn pr_merged_cached(root: &str, branch: &str, rev: &str) -> bool {
+    let cached_heads: Vec<String> = {
+        let cache = PR_MERGED.locked();
+        cache
+            .iter()
+            .filter(|(r, b, _, merged, _)| *merged && r == root && b == branch)
+            .map(|(_, _, h, _, _)| h.clone())
+            .collect()
+    };
+    if cached_heads.is_empty() {
+        return false;
+    }
+    let Ok(head) = git(root, &["rev-parse", "--verify", "-q", rev]) else {
+        return false;
+    };
+    let head = head.trim();
+    cached_heads.iter().any(|h| h == head)
+}
+
 /// Whether a pull request from `branch` was merged into the default branch at `rev`.
 ///
 /// Queries `gh` for `root`. A PR merged into another branch (such as a stacked base) does not
@@ -446,7 +514,10 @@ pub fn pr_merged(root: &str, branch: &str, rev: &str) -> bool {
         Some((false, at)) if at.elapsed() < MERGED_RECHECK => return false,
         _ => {}
     }
-    let Some(base) = default_branch(root, push_remote(root).as_deref()) else {
+    let Some(remote) = push_remote(root) else {
+        return false;
+    };
+    let Some(base) = default_branch(root, Some(&remote)) else {
         return false;
     };
     let merged = gh(
@@ -495,13 +566,40 @@ fn rev_count(root: &str, args: &[&str]) -> u32 {
         .unwrap_or(0)
 }
 
+/// How long an open pull request lookup stays cached for the same `(root, branch, upstream_oid)`.
+const PR_CACHE_TTL: Duration = Duration::from_secs(30);
+const PR_CACHE_MAX: usize = 64;
+
+struct OpenPrCacheEntry {
+    root: String,
+    branch: String,
+    upstream_oid: String,
+    at: Instant,
+    pr: Option<PullRequest>,
+}
+
+/// Cached open pull request lookups, keyed by `(root, branch, upstream_oid)`.
+static OPEN_PRS: Mutex<Vec<OpenPrCacheEntry>> = Mutex::new(Vec::new());
+
+/// Drops any cached open pull request lookup for `root`, e.g. after pushing or opening a PR.
+pub(super) fn invalidate_open_pr_cache(root: &str) {
+    OPEN_PRS.locked().retain(|entry| entry.root != root);
+}
+
 /// Where the branch stands against its remote, and what git stopped in the middle of.
 ///
 /// Asks `gh` for an open pull request only on a pushed branch other than the default one, since
 /// that call goes over the network.
 #[must_use]
 pub fn git_sync_state(root: &str) -> GitSyncState {
-    let operation = operation(root);
+    git_sync_state_with(root, true, false)
+}
+
+/// Like [`git_sync_state`], controlling whether `gh` is queried for an open pull request
+/// (`query_pr`) and whether to bypass the short PR cache (`force_pr`, e.g. on explicit Refresh).
+#[must_use]
+pub fn git_sync_state_with(root: &str, query_pr: bool, force_pr: bool) -> GitSyncState {
+    let (operation, prepared_paths) = operation_and_prepared_paths(root);
     let remotes = push_remotes(root);
     let Some(branch) = git_branch(root).filter(|b| b != "HEAD") else {
         // A rebase runs with no branch checked out.
@@ -513,36 +611,48 @@ pub fn git_sync_state(root: &str) -> GitSyncState {
         };
     };
     let remote = remotes.first().cloned();
-    let default_branch = default_branch(root, remote.as_deref());
-    let has_upstream = git_succeeds(root, &["rev-parse", "--verify", "-q", "@{u}"]);
+    let default_probe = probe_default_branch(root, remote.as_deref());
+    let default_branch = default_probe.as_ref().map(|(base, _)| base.clone());
+    let default_base_ref = default_probe
+        .map(|(base, has_remote_ref)| format_base_ref(remote.as_deref(), base, has_remote_ref));
+    let upstream_oid = git(root, &["rev-parse", "--verify", "-q", "@{u}"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let has_upstream = upstream_oid.is_some();
     let mut head_checked = None;
-    let mut has_head_once = || *head_checked.get_or_insert_with(|| has_head(root));
     let (behind, ahead) = if has_upstream {
-        let counts = git(
+        let counts = match git(
             root,
             &["rev-list", "--left-right", "--count", "@{u}...HEAD"],
-        )
-        .unwrap_or_default();
+        ) {
+            Ok(counts) => {
+                head_checked = Some(true);
+                counts
+            }
+            Err(_) => String::new(),
+        };
         let mut counts = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
         (counts.next().unwrap_or(0), counts.next().unwrap_or(0))
-    } else if has_head_once() {
+    } else if *head_checked.get_or_insert_with(|| has_head(root)) {
         (0, rev_count(root, &["HEAD", "--not", "--remotes"]))
     } else {
         (0, 0)
     };
     let on_default = default_branch.as_deref() == Some(branch.as_str());
     let merged = !on_default
-        && has_head_once()
-        && default_branch
+        && *head_checked.get_or_insert_with(|| has_head(root))
+        && default_base_ref
             .as_deref()
-            .map(|base| resolve_base_ref(root, remote.as_deref(), base))
-            .is_some_and(|base| landed(root, &base, "HEAD"));
-    let pull_request = (has_upstream && !on_default && !merged)
-        .then(|| open_pull_request(root))
-        .flatten();
+            .is_some_and(|base| landed(root, base, "HEAD"));
+    let pull_request = match (query_pr, upstream_oid.as_deref()) {
+        (true, Some(oid)) if !on_default && !merged => {
+            open_pull_request_cached(root, &branch, oid, force_pr)
+        }
+        _ => None,
+    };
     GitSyncState {
         merged,
-        has_changes: git(root, &["status", "--porcelain"]).is_ok_and(|s| !s.trim().is_empty()),
         has_remote: remote.is_some(),
         has_upstream,
         ahead,
@@ -552,7 +662,7 @@ pub fn git_sync_state(root: &str) -> GitSyncState {
         branch: Some(branch),
         operation,
         remotes,
-        prepared_message: prepared_message(root),
+        prepared_message: read_prepared_message(&prepared_paths),
     }
 }
 
@@ -645,6 +755,40 @@ pub fn pull_request_checks(pr: &serde_json::Value) -> impl Iterator<Item = &serd
     pr["statusCheckRollup"].as_array().into_iter().flatten()
 }
 
+/// Cached [`open_pull_request`] for `(root, branch, upstream_oid)` within [`PR_CACHE_TTL`].
+fn open_pull_request_cached(
+    root: &str,
+    branch: &str,
+    upstream_oid: &str,
+    force_refresh: bool,
+) -> Option<PullRequest> {
+    let now = Instant::now();
+    if !force_refresh {
+        let cache = OPEN_PRS.locked();
+        if let Some(entry) = cache
+            .iter()
+            .find(|e| e.root == root && e.branch == branch && e.upstream_oid == upstream_oid)
+            && now.saturating_duration_since(entry.at) < PR_CACHE_TTL
+        {
+            return entry.pr.clone();
+        }
+    }
+    let pr = open_pull_request(root);
+    let mut cache = OPEN_PRS.locked();
+    cache.retain(|e| !(e.root == root && e.branch == branch));
+    if cache.len() >= PR_CACHE_MAX {
+        cache.remove(0);
+    }
+    cache.push(OpenPrCacheEntry {
+        root: root.to_owned(),
+        branch: branch.to_owned(),
+        upstream_oid: upstream_oid.to_owned(),
+        at: Instant::now(),
+        pr: pr.clone(),
+    });
+    pr
+}
+
 /// The branch's open pull request, if `gh` can tell, with where its checks stand and how many
 /// comments and reviews it has.
 fn open_pull_request(root: &str) -> Option<PullRequest> {
@@ -672,15 +816,16 @@ fn open_pull_request(root: &str) -> Option<PullRequest> {
 pub fn branch_summary(root: &str) -> Result<(String, String), Error> {
     let branch = git_branch(root).unwrap_or_default();
     let remote = push_remote(root);
-    let base = default_branch(root, remote.as_deref()).ok_or_else(|| {
-        Error::Message("Can't tell which branch the pull request goes into".into())
-    })?;
+    let (base, has_remote_ref) =
+        probe_default_branch(root, remote.as_deref()).ok_or_else(|| {
+            Error::Message("Can't tell which branch the pull request goes into".into())
+        })?;
     if base == branch {
         return Err(Error::Message(format!(
             "{branch} is the default branch: open a pull request from another branch"
         )));
     }
-    let base_ref = resolve_base_ref(root, remote.as_deref(), &base);
+    let base_ref = format_base_ref(remote.as_deref(), base.clone(), has_remote_ref);
     let range = format!("{base_ref}...HEAD");
     let commits = git(
         root,
@@ -716,6 +861,8 @@ pub fn create_pull_request(
     base: &str,
     text: Option<(&str, &str)>,
 ) -> Result<PullRequest, Error> {
+    // Never serve a cached lookup here so closing a PR and opening a new one works immediately.
+    invalidate_open_pr_cache(root);
     if let Some(existing) = open_pull_request(root) {
         return Ok(existing);
     }
@@ -731,6 +878,7 @@ pub fn create_pull_request(
         .map(str::trim)
         .find(|l| l.starts_with("http"))
         .ok_or_else(|| Error::Message(format!("gh opened no pull request: {}", out.trim())))?;
+    invalidate_open_pr_cache(root);
     Ok(PullRequest {
         number: url
             .rsplit('/')

@@ -1,6 +1,7 @@
 use crate::window::Workspace;
+use gpui::Context;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::tree::Split;
 use super::{Axis, Layout, Node, Pane, PaneId};
@@ -8,6 +9,34 @@ use super::{Axis, Layout, Node, Pane, PaneId};
 /// Where the layouts are kept in the app state.
 const LAYOUTS_KEY: &str = "workspace_pane_layouts";
 const LEGACY_KEY: &str = "chat_pane_layouts";
+
+/// In-memory snapshot of one persisted project layout entry, used to detect unchanged frames
+/// without sorting or building JSON.
+#[derive(Debug, Clone)]
+pub(crate) struct SavedProjectLayout {
+    project: Option<String>,
+    root: SavedNode,
+    panes: Vec<SavedPane>,
+    focused: PaneId,
+}
+
+#[derive(Debug, Clone)]
+enum SavedNode {
+    Pane(PaneId),
+    Split {
+        axis: Axis,
+        parts: Vec<SavedNode>,
+        sizes: Vec<f32>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct SavedPane {
+    id: PaneId,
+    tabs: Vec<String>,
+    pinned: Vec<String>,
+    shown: Option<String>,
+}
 
 impl Workspace {
     /// Reads the layouts kept at the last launch, before any chat opens.
@@ -53,29 +82,113 @@ impl Workspace {
         }
         self.layouts.insert(None, layout);
         self.saved_layouts = current.unwrap_or_default();
+        self.saved_layouts_state = None;
     }
 
     /// Keeps the layouts when they changed since they were last kept, unless a line between
     /// panes is still being dragged.
-    pub(crate) fn keep_layouts(&mut self, dragging: bool) {
+    pub(crate) fn keep_layouts(&mut self, dragging: bool, cx: &mut Context<Self>) {
         if dragging {
+            return;
+        }
+        if self
+            .saved_layouts_state
+            .as_deref()
+            .is_some_and(|saved| layouts_match_saved(&self.layouts, saved))
+        {
             return;
         }
         let mut entries: Vec<_> = self.layouts.iter().collect();
         entries.sort_by(|a, b| a.0.cmp(b.0));
+        let snapshot: Vec<SavedProjectLayout> = entries
+            .iter()
+            .map(|(project, layout)| snapshot_layout(project.as_deref(), layout))
+            .collect();
         let saved: Vec<Value> = entries
             .into_iter()
             .map(|(project, layout)| layout_to(project.as_deref(), layout))
             .collect();
         let saved = Value::Array(saved).to_string();
+        self.saved_layouts_state = Some(snapshot);
         if saved == self.saved_layouts {
             return;
         }
-        if let Err(e) = self.core.set_state(LAYOUTS_KEY, &saved) {
-            log::warn!(error:% = e; "could not keep the pane layouts: {{error}}");
-            return;
+        self.saved_layouts.clone_from(&saved);
+        self.queue_state(LAYOUTS_KEY, saved, cx);
+    }
+}
+
+fn snapshot_layout(project: Option<&str>, layout: &Layout) -> SavedProjectLayout {
+    SavedProjectLayout {
+        project: project.map(str::to_owned),
+        root: snapshot_node(&layout.root),
+        panes: layout
+            .panes
+            .iter()
+            .map(|p| SavedPane {
+                id: p.id,
+                tabs: p.tabs.clone(),
+                pinned: p.pinned.iter().cloned().collect(),
+                shown: p.shown.clone(),
+            })
+            .collect(),
+        focused: layout.focused,
+    }
+}
+
+fn snapshot_node(node: &Node) -> SavedNode {
+    match node {
+        Node::Pane(id) => SavedNode::Pane(*id),
+        Node::Split(s) => SavedNode::Split {
+            axis: s.axis,
+            parts: s.parts.iter().map(snapshot_node).collect(),
+            sizes: s.sizes.clone(),
+        },
+    }
+}
+
+fn layouts_match_saved(
+    layouts: &HashMap<Option<String>, Layout>,
+    saved: &[SavedProjectLayout],
+) -> bool {
+    layouts.len() == saved.len()
+        && saved.iter().all(|entry| {
+            layouts
+                .get(&entry.project)
+                .is_some_and(|layout| layout_matches_saved(layout, entry))
+        })
+}
+
+fn layout_matches_saved(layout: &Layout, saved: &SavedProjectLayout) -> bool {
+    layout.focused == saved.focused
+        && node_matches_saved(&layout.root, &saved.root)
+        && layout.panes.len() == saved.panes.len()
+        && layout.panes.iter().zip(&saved.panes).all(|(pane, sp)| {
+            pane.id == sp.id
+                && pane.shown == sp.shown
+                && pane.tabs == sp.tabs
+                && pane.pinned.len() == sp.pinned.len()
+                && sp.pinned.iter().all(|t| pane.pinned.contains(t))
+        })
+}
+
+fn node_matches_saved(node: &Node, saved: &SavedNode) -> bool {
+    match (node, saved) {
+        (Node::Pane(a), SavedNode::Pane(b)) => a == b,
+        (Node::Split(a), SavedNode::Split { axis, parts, sizes }) => {
+            a.axis == *axis
+                && a.parts.len() == parts.len()
+                && a.sizes.len() == sizes.len()
+                && a.sizes
+                    .iter()
+                    .zip(sizes)
+                    .all(|(x, y)| x.to_bits() == y.to_bits())
+                && a.parts
+                    .iter()
+                    .zip(parts)
+                    .all(|(x, y)| node_matches_saved(x, y))
         }
-        self.saved_layouts = saved;
+        _ => false,
     }
 }
 

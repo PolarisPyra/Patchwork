@@ -234,6 +234,8 @@ pub struct Composer {
     pub(super) inline: Vec<String>,
     /// Each agent's models, read off the main thread, and again when a CLI is installed or updated.
     pub(super) models: HashMap<AgentKind, Vec<ModelOption>>,
+    /// Agents currently being queried via `list_models`, to avoid duplicate in-flight tasks.
+    models_loading: std::collections::HashSet<AgentKind>,
     clis: u64,
     api_providers: u64,
     pub(super) draft: Draft,
@@ -326,8 +328,17 @@ impl Composer {
             cx.subscribe_in(&editor, window, |this, _, _: &Tabbed, window, cx| {
                 this.sigil_tab(window, cx);
             }),
-            // The caret moving changes the word a menu is for.
-            cx.observe(&editor, |_, _, cx| cx.notify()),
+            // The caret moving changes the word a menu is for; ignore pure caret-blink ticks.
+            {
+                let mut seen_rev = editor.read(cx).state_rev();
+                cx.observe(&editor, move |_, editor, cx| {
+                    let rev = editor.read(cx).state_rev();
+                    if rev != seen_rev {
+                        seen_rev = rev;
+                        cx.notify();
+                    }
+                })
+            },
             cx.observe_global::<patchwork_client::local::ModelRefresh>(|this: &mut Self, cx| {
                 let mut changed = false;
                 for (kind, models) in &cx.global::<patchwork_client::local::ModelRefresh>().0 {
@@ -340,18 +351,24 @@ impl Composer {
                     cx.notify();
                 }
             }),
-            cx.observe_global::<AppState>(|this: &mut Self, cx| {
+            AppState::observe(cx, |this: &mut Self, cx| {
                 let (clis, api_providers) = {
                     let state = AppState::get(cx);
                     (state.clis, state.api_providers)
                 };
-                if clis != this.clis {
-                    this.clis = clis;
-                    for kind in patchwork_ui::logos::AGENT_KINDS {
-                        load_models(kind, cx);
+                let agents = offered(this.picks(cx).agent, cx);
+                if clis == this.clis {
+                    if api_providers != this.api_providers && agents.contains(&AgentKind::Api) {
+                        this.load_models(AgentKind::Api, cx);
                     }
-                } else if api_providers != this.api_providers {
-                    load_models(AgentKind::Api, cx);
+                    for kind in agents {
+                        this.ensure_models(kind, cx);
+                    }
+                } else {
+                    this.clis = clis;
+                    for kind in agents {
+                        this.load_models(kind, cx);
+                    }
                 }
                 this.api_providers = api_providers;
             }),
@@ -370,16 +387,13 @@ impl Composer {
             });
         })
         .detach();
-        // Each agent's list arrives on its own, so a slow CLI holds up only its own label.
-        for kind in patchwork_ui::logos::AGENT_KINDS {
-            load_models(kind, cx);
-        }
-        Self {
+        let mut this = Self {
             host,
             editor,
             attachments: Vec::new(),
             inline: Vec::new(),
             models: HashMap::new(),
+            models_loading: std::collections::HashSet::new(),
             clis: AppState::get(cx).clis,
             api_providers: AppState::get(cx).api_providers,
             draft: Draft {
@@ -425,7 +439,13 @@ impl Composer {
             voice_read_id: None,
             #[cfg(feature = "voice")]
             voice_cut: lru::LruCache::new(std::num::NonZeroUsize::MIN.saturating_add(15)),
+        };
+        // Only probe connected agents and the active chat/default agent, rather than every CLI on PATH.
+        let initial = offered(this.picks(cx).agent, cx);
+        for kind in initial {
+            this.load_models(kind, cx);
         }
+        this
     }
 
     pub fn models_of(&self, kind: AgentKind) -> Option<&[ModelOption]> {
@@ -461,16 +481,40 @@ impl Composer {
         }
     }
 
+    /// Lists `kind`'s models off the UI thread and keeps them when they arrive.
+    fn load_models(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        self.models_loading.insert(kind);
+        let task = cx.background_spawn(async move {
+            patchwork_client::local::core::provider::list_models(kind)
+        });
+        cx.spawn(async move |this, cx| {
+            let models = task.await;
+            this.update(cx, |this, cx| {
+                this.models_loading.remove(&kind);
+                this.models.insert(kind, models);
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    /// Loads `kind`'s models if neither cached nor already in flight.
+    pub(super) fn ensure_models(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        if !self.models.contains_key(&kind) && !self.models_loading.contains(&kind) {
+            self.load_models(kind, cx);
+        }
+    }
+
     /// Asks again for the models of each of `agents` that offered only its CLI default, and
     /// always for the API agent, whose providers can change while the app runs.
     ///
     /// A CLI installed after the composer was made, as during onboarding, listed nothing but
     /// "Default" when the composer first asked.
-    pub(super) fn reload_bare_models(&self, agents: &[AgentKind], cx: &mut Context<Self>) {
+    pub(super) fn reload_bare_models(&mut self, agents: &[AgentKind], cx: &mut Context<Self>) {
         for &kind in agents {
             if kind == AgentKind::Api || self.models_of(kind).is_none_or(|models| models.len() <= 1)
             {
-                load_models(kind, cx);
+                self.load_models(kind, cx);
             }
         }
     }
@@ -600,23 +644,41 @@ pub(super) fn offered(agent: AgentKind, cx: &App) -> Vec<AgentKind> {
     ordered(&agents)
 }
 
-/// Lists `kind`'s models off the UI thread and keeps them when they arrive.
-fn load_models(kind: AgentKind, cx: &mut Context<Composer>) {
-    let task =
-        cx.background_spawn(
-            async move { patchwork_client::local::core::provider::list_models(kind) },
-        );
-    cx.spawn(async move |this, cx| {
-        let models = task.await;
-        this.update(cx, |this, cx| {
-            this.models.insert(kind, models);
-            cx.notify();
-        })
-    })
-    .detach();
+/// Snapshot of the composer's persisted draft inputs (`editor` text revision, attachments, and
+/// picked chat mentions), used to skip `Workspace::queue_draft_save` on non-draft UI updates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DraftStamp {
+    content_rev: u64,
+    attachments: Vec<Attachment>,
+    picked_chats: Vec<(String, String)>,
 }
 
 impl Composer {
+    #[must_use]
+    pub(crate) fn draft_stamp(&self, cx: &App) -> DraftStamp {
+        DraftStamp {
+            content_rev: self.editor.read(cx).content_rev(),
+            attachments: self.attachments.clone(),
+            picked_chats: self.sigil.picked_chats.clone(),
+        }
+    }
+
+    /// Updates `seen` and returns `true` only when draft text, attachments, or picked chat
+    /// mentions changed since `seen` was recorded.
+    pub(crate) fn sync_draft_stamp(&self, seen: &mut DraftStamp, cx: &App) -> bool {
+        let content_rev = self.editor.read(cx).content_rev();
+        if seen.content_rev == content_rev
+            && seen.attachments == self.attachments
+            && seen.picked_chats == self.sigil.picked_chats
+        {
+            return false;
+        }
+        seen.content_rev = content_rev;
+        seen.attachments.clone_from(&self.attachments);
+        seen.picked_chats.clone_from(&self.sigil.picked_chats);
+        true
+    }
+
     pub(crate) fn swap_draft(
         &mut self,
         draft: (patchwork_ui::editor::EditorDraft, Vec<Attachment>),
@@ -628,6 +690,8 @@ impl Composer {
         let attachments = std::mem::replace(&mut self.attachments, draft.1);
         self.inline.clear();
         self.adopt_inline(cx);
+        let active = self.picks(cx).agent;
+        self.ensure_models(active, cx);
         self.recalled = None;
         self.release_held(cx);
         self.draft_swapped(cx);

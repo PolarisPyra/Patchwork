@@ -5,19 +5,12 @@ use patchwork_client::local::core::Core;
 
 /// The dock's height before the user has changed it.
 pub const PANEL_DEFAULT: f32 = 260.;
-const PANEL_HEIGHT_KEY: &str = "patchwork-panel-height";
+pub const PANEL_HEIGHT_KEY: &str = "patchwork-panel-height";
 
 /// The dock's height as the user last left it.
 #[must_use]
 pub fn kept_height(core: &Core) -> f32 {
     parse_height(core.state(PANEL_HEIGHT_KEY).as_deref())
-}
-
-/// Keeps `height` as the dock's height for the next launch.
-pub fn keep_height(core: &Core, height: f32) {
-    if let Err(e) = core.set_state(PANEL_HEIGHT_KEY, &height.round().to_string()) {
-        log::warn!(error:% = e; "could not keep the panel's height: {{error}}");
-    }
 }
 
 /// The height a kept value gives: the usual one when nothing, or nothing usable, was kept.

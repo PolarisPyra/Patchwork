@@ -107,7 +107,7 @@ fn sync_locked(share: bool) {
         };
         let found = match agent {
             AgentKind::Claude => {
-                claude_servers(&crate::core::provider::claude::settings_file(), &[])
+                claude_servers(&crate::core::provider::claude::settings_file(), &[], false)
             }
             _ => codex_servers(&crate::core::provider::codex::config_file(), &[]),
         };

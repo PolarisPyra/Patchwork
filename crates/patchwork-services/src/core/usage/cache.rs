@@ -188,7 +188,7 @@ impl UsageCache {
             let blocked = e.blocked_until.is_some_and(|until| now < until);
             let expired = has_expired_window(&e.usage, now_ms());
             let keep = if e.complete {
-                !refresh && !expired && age < FRESH_FOR && !e.usage.windows.is_empty()
+                !refresh && !expired && age < FRESH_FOR
             } else {
                 e.asked
                     .is_some_and(|at| now.saturating_duration_since(at) < MIN_REFRESH)
@@ -249,12 +249,13 @@ impl UsageCache {
                 usage.error = Some(failure.message);
                 let wait = failure.retry_after.map(|d| d.max(MIN_REFRESH));
                 usage.retry_at = wait.map(|d| now_ms() + d.as_millis() as u64);
+                let keep_complete = complete && !usage.windows.is_empty();
                 Entry {
                     fetched: now,
                     reported: false,
                     usage,
                     asked: Some(now),
-                    complete,
+                    complete: keep_complete,
                     blocked_until: wait.map(|d| now + d),
                 }
             }

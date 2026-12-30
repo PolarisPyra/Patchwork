@@ -184,6 +184,11 @@ impl Composer {
         )
     }
 
+    /// Whether anything is written or attached, unsent, without cloning the draft.
+    pub fn has_draft(&self, cx: &App) -> bool {
+        !self.attachments.is_empty() || !self.editor.read(cx).content.trim().is_empty()
+    }
+
     /// Replaces what is written and attached.
     pub fn set_draft(&mut self, text: &str, attachments: Vec<Attachment>, cx: &mut Context<Self>) {
         self.editor.update(cx, |e, cx| e.set_text(text, cx));

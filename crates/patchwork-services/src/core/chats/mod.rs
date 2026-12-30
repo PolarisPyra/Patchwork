@@ -29,6 +29,7 @@ pub(crate) use granular::{project_key, sub_agent_of};
 #[doc(inline)]
 pub(crate) use lifecycle::resume_point_key;
 pub use lifecycle::{ForkLineage, NewChat};
+pub use list::{LAST_CHAT_KEY, LAST_PLACE_KEY};
 #[doc(inline)]
 pub use patchwork_domain::chats::{Ask, AskKind, Standing};
 #[doc(inline)]

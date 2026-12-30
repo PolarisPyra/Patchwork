@@ -2,6 +2,7 @@
 //! blocking.
 
 use crate::core::Error;
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -101,9 +102,48 @@ pub fn resolve_inside(root: &str, rel: &str) -> Result<PathBuf, Error> {
     }
 }
 
+/// Fetches the remote helper's [`ssh::fs::sizes`] map for `rels` in one round trip when `root` is
+/// on an SSH host, or returns `None` for a local project.
+#[must_use]
+pub fn remote_file_sizes(
+    root: &str,
+    rels: &[String],
+) -> Option<Result<HashMap<String, Option<u64>>, Error>> {
+    let at = ssh::split(root)?;
+    if rels.is_empty() {
+        return Some(Ok(HashMap::new()));
+    }
+    Some(
+        ssh::fs::sizes(at.host, at.path, rels)
+            .map(|sizes| rels.iter().cloned().zip(sizes).collect()),
+    )
+}
+
 /// The paths of `rels` that no longer exist in the project. A broken link still exists.
 #[must_use]
 pub fn missing_files(root: &str, rels: &[String]) -> Vec<String> {
+    missing_files_with_sizes(root, rels, None)
+}
+
+/// Like [`missing_files`], reusing a pre-fetched remote `sizes` result when provided so callers
+/// do not repeat `Request::Sizes` over SSH.
+#[must_use]
+pub fn missing_files_with_sizes(
+    root: &str,
+    rels: &[String],
+    known_sizes: Option<&Result<HashMap<String, Option<u64>>, Error>>,
+) -> Vec<String> {
+    if let Some(known) = known_sizes {
+        // A host that cannot be reached says nothing is gone, rather than everything.
+        let Ok(sizes) = known else {
+            return Vec::new();
+        };
+        return rels
+            .iter()
+            .filter(|rel| sizes.get(rel.as_str()).is_some_and(Option::is_none))
+            .cloned()
+            .collect();
+    }
     if let Some(at) = ssh::split(root) {
         // A host that cannot be reached says nothing is gone, rather than everything.
         let sizes = ssh::fs::sizes(at.host, at.path, rels).unwrap_or_default();

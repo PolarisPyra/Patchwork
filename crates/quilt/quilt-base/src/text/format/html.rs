@@ -454,7 +454,7 @@ fn parse_paragraph(paragraph: &mut HtmlParagraph, node: &Rc<Node>) {
             local_name!("img") => {
                 let Some(src) = attr_value(attrs, local_name!("src")) else {
                     if cfg!(debug_assertions) {
-                        tracing::warn!("Image node missing src attribute");
+                        log::warn!("Image node missing src attribute");
                     }
                     return;
                 };
@@ -586,7 +586,7 @@ fn parse_node(
                 // leave the paragraph around it as it is.
                 let Some(src) = attr_value(attrs, local_name!("src")) else {
                     if cfg!(debug_assertions) {
-                        tracing::warn!("image node missing src attribute");
+                        log::warn!("image node missing src attribute");
                     }
                     return None;
                 };

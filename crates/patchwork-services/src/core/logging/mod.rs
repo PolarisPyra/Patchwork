@@ -14,7 +14,7 @@ pub use crate::lifecycle::logging::{
     AGENT_LOG, CHAT_LOG, ChatLog, Data, DebugLog, IMPORT_LOG, Json, LogChunk, Source, THEME_LOG,
     WINDOW_LOG, channels, cut, export, follow, hide, local_time, log_part, logs_folder,
     may_report_error, read, redact, scrubbed, session, session_dir, set_known, start,
-    start_main_log,
+    start_main_log, value_reports_error,
 };
 
 use crate::core::{Core, Error};

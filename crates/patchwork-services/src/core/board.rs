@@ -540,6 +540,12 @@ impl Core {
         Ok(out)
     }
 
+    /// Monotonic version of persisted task board and worktree state.
+    #[must_use]
+    pub fn board_state_version(&self) -> u64 {
+        self.store.board_state_version()
+    }
+
     #[allow(
         clippy::missing_errors_doc,
         reason = "Board storage errors are shown by the caller"

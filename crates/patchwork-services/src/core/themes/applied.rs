@@ -49,11 +49,18 @@ impl Core {
     /// Reads their files, so call it off the UI thread once the window is open.
     #[must_use]
     pub fn applied_theme(&self) -> Applied {
+        let project = self
+            .store
+            .with_settings(|s| s.window.active_project_id.clone());
+        self.applied_theme_for(project.as_deref())
+    }
+
+    /// What the appearance settings come to for the given active project id.
+    /// Reads their files, so call it off the UI thread once the window is open.
+    #[must_use]
+    pub fn applied_theme_for(&self, active_project_id: Option<&str>) -> Applied {
         let settings = self.store.settings();
-        let look = settings
-            .window
-            .active_project_id
-            .as_ref()
+        let look = active_project_id
             .and_then(|id| settings.project_looks.get(id))
             .cloned()
             .unwrap_or_default();

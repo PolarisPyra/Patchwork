@@ -20,19 +20,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((chat, _)) = self.core.chat_as_held(id) else {
+        let Some((title, background)) = self.core.chat_background_info(id) else {
             return;
         };
-        if chat.parent.is_some() {
-            return;
-        }
-        let name = display_title(&chat.title);
-        let owner = chat.id;
+        let name = display_title(&title);
         self.open_picker(
-            owner,
+            id.to_owned(),
             name,
             "Background of this chat",
-            chat.background,
+            background,
             window,
             cx,
         );
@@ -40,7 +36,7 @@ impl Workspace {
 
     /// The background chat `id` has of its own, read again.
     fn own_background(&self, id: &str) -> Option<ChatBackground> {
-        self.core.chat_as_held(id).and_then(|(t, _)| t.background)
+        self.core.chat_background(id)
     }
 
     /// Saves `background` as chat `id`'s own.

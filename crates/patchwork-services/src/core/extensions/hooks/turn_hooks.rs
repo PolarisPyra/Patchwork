@@ -1,7 +1,7 @@
 //! The hooks Patchwork runs itself around a turn, for every agent, with the turn in their environment.
 
 use crate::harness::hooks::run_hook_process;
-use super::{HookEvent, HookHandler, list};
+use super::{HookEvent, HookHandler, list_for};
 use crate::core::Error;
 use crate::core::settings::Settings;
 
@@ -24,7 +24,21 @@ pub struct HookContext<'a> {
 /// `"<bundle name>: <why>"` for each one that failed; a failed hook never stops the turn.
 #[must_use]
 pub fn run_hooks(settings: &Settings, context: &HookContext<'_>) -> Vec<String> {
-    let commands: Vec<(String, String, u64)> = list(settings)
+    run_hooks_for(
+        settings.hooks_dir.as_deref(),
+        &settings.disabled_hooks,
+        context,
+    )
+}
+
+/// Like [`run_hooks`], taking only the hooks folder override and disabled bundle ids.
+#[must_use]
+pub fn run_hooks_for(
+    hooks_dir: Option<&str>,
+    disabled_hooks: &[String],
+    context: &HookContext<'_>,
+) -> Vec<String> {
+    let commands: Vec<(String, String, u64)> = list_for(hooks_dir, disabled_hooks)
         .into_iter()
         .filter(|bundle| bundle.enabled)
         .flat_map(|bundle| {

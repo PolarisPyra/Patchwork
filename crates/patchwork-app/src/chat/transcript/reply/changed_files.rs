@@ -12,12 +12,15 @@ use quilt::Sizable as _;
 use gpui::{Div, ObjectFit, Role, SharedString, div, img, prelude::*, px};
 use patchwork_client::local::core::orchestration::changes::checkpoint;
 use patchwork_client::local::core::orchestration::changes::turn_files::{
-    TurnFile, TurnFileState, turns_files,
+    TurnFile, TurnFileState, turns_files_with_sizes,
 };
 use patchwork_client::local::core::chats::{Message, Role as MessageRole, TurnTrees};
 use patchwork_client::local::core::{
     source_control::FileChange,
-    projects::{FileMedia, MAX_MEDIA_PATHS, PreviewKind, file_media, missing_files},
+    projects::{
+        FileMedia, MAX_MEDIA_PATHS, PreviewKind, file_media, missing_files_with_sizes,
+        remote_file_media_from_sizes, remote_file_sizes,
+    },
 };
 
 use patchwork_ui::icons::IconName;
@@ -74,7 +77,15 @@ fn read_reply_files(root: &str, chat_id: &str, replies: Vec<StaleReply>) -> Vec<
             turns.push((turn, reply.files.clone()));
         }
     }
-    let read = turns_files(root, &turns).unwrap_or_else(|e| {
+    let paths: Vec<String> = replies
+        .iter()
+        .flat_map(|reply| &reply.files)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .cloned()
+        .collect();
+    let remote_sizes = remote_file_sizes(root, &paths);
+    let read = turns_files_with_sizes(root, &turns, remote_sizes.as_ref()).unwrap_or_else(|e| {
         log::warn!(
             error:% = e;
             "could not read the turns' files: {{error}}"
@@ -86,32 +97,42 @@ fn read_reply_files(root: &str, chat_id: &str, replies: Vec<StaleReply>) -> Vec<
         .zip(read)
         .filter_map(|(index, files)| Some((index, files?)))
         .collect();
-    let paths: Vec<String> = replies
-        .iter()
-        .flat_map(|reply| &reply.files)
-        .collect::<BTreeSet<_>>()
+    let missing: HashSet<String> = missing_files_with_sizes(root, &paths, remote_sizes.as_ref())
         .into_iter()
-        .cloned()
         .collect();
-    let missing: HashSet<String> = missing_files(root, &paths).into_iter().collect();
-    let media = paths
-        .chunks(MAX_MEDIA_PATHS)
-        .map(|paths| file_media(root, paths))
-        .collect::<Result<Vec<_>, _>>()
-        .inspect_err(|e| {
+    let media: Option<HashMap<String, FileMedia>> = match &remote_sizes {
+        Some(Ok(sizes)) => Some(
+            remote_file_media_from_sizes(root, &paths, sizes)
+                .into_iter()
+                .map(|file| (file.path.clone(), file))
+                .collect(),
+        ),
+        Some(Err(e)) => {
             log::warn!(
                 error:% = e;
                 "could not read the replies' files: {{error}}"
             );
-        })
-        .ok();
-    let media: Option<HashMap<String, FileMedia>> = media.map(|media| {
-        media
-            .into_iter()
-            .flatten()
-            .map(|file| (file.path.clone(), file))
-            .collect()
-    });
+            None
+        }
+        None => paths
+            .chunks(MAX_MEDIA_PATHS)
+            .map(|paths| file_media(root, paths))
+            .collect::<Result<Vec<_>, _>>()
+            .inspect_err(|e| {
+                log::warn!(
+                    error:% = e;
+                    "could not read the replies' files: {{error}}"
+                );
+            })
+            .ok()
+            .map(|media| {
+                media
+                    .into_iter()
+                    .flatten()
+                    .map(|file| (file.path.clone(), file))
+                    .collect()
+            }),
+    };
     replies
         .into_iter()
         .enumerate()

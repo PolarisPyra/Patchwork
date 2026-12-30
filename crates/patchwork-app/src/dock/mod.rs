@@ -21,5 +21,5 @@ mod panel;
 mod tabs;
 mod terminal;
 
-pub use height::{keep_height, kept_height};
+pub use height::{PANEL_HEIGHT_KEY, kept_height};
 pub use open_tabs::{Dock, DockEvent, DockTab};

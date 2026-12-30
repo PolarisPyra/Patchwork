@@ -26,7 +26,7 @@ use crate::chat::backdrop::Backgrounds;
 use crate::chat::panes::{Layout, Node, PaneId};
 use crate::chat::top_right::subagent_list::Lineage;
 use crate::chat::transcript::view_state::TranscriptView;
-use crate::chat::worktree_marks::WorktreeMarksKey;
+use crate::chat::worktree_marks::{WorktreeMarksKey, WorktreeMarksPending};
 
 /// What a running reply's head line adds about it until the reply's next output.
 #[derive(Debug)]
@@ -66,6 +66,8 @@ pub struct ChatUi {
     pub pane_seq: PaneId,
     /// The layouts as last kept in the app state.
     pub saved_layouts: String,
+    /// Snapshot of the layouts last checked or kept, to skip serialization on unchanged frames.
+    pub(crate) saved_layouts_state: Option<Vec<crate::chat::panes::saved::SavedProjectLayout>>,
     /// The chats whose tabs were closed, the latest last, for reopening.
     pub closed_tabs: Vec<String>,
     /// The tab a dragged tab is held over, waiting to show.
@@ -100,8 +102,14 @@ pub struct ChatUi {
     pub worktree_told: HashMap<String, Option<bool>>,
     /// What each task's worktree needs from the user, as the sidebar marks it.
     pub worktree_marks: HashMap<String, WorktreeMark>,
+    /// Incremented whenever `worktree_marks` changes, so observers can check without cloning it.
+    pub worktree_marks_version: u64,
     /// The tasks as they were when the marks were last read, so a change reads them again.
     pub worktree_marks_key: Option<WorktreeMarksKey>,
+    /// Generation counter ensuring older background sweeps never overwrite newer worktree marks.
+    pub worktree_marks_full_gen: u64,
+    /// Queued targeted worktree refreshes accumulated while a targeted refresh is in flight.
+    pub worktree_marks_pending: WorktreeMarksPending,
     /// A redraw is due in a second, for the elapsed times on screen.
     pub ticking: bool,
     pub chat_drafts: ChatDrafts,
@@ -151,6 +159,7 @@ impl ChatUi {
             layouts: HashMap::new(),
             pane_seq: 0,
             saved_layouts: String::new(),
+            saved_layouts_state: None,
             closed_tabs: Vec::new(),
             spring_tab: None,
             tab_drop: None,
@@ -168,7 +177,10 @@ impl ChatUi {
             parked_worktrees: lru::LruCache::new(std::num::NonZeroUsize::MIN.saturating_add(31)),
             worktree_told: HashMap::new(),
             worktree_marks: HashMap::new(),
+            worktree_marks_version: 0,
             worktree_marks_key: None,
+            worktree_marks_full_gen: 0,
+            worktree_marks_pending: WorktreeMarksPending::default(),
             ticking: false,
             chat_drafts: ChatDrafts::default(),
             lineage: Lineage::default(),
