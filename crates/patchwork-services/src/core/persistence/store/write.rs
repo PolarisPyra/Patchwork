@@ -10,6 +10,14 @@ use crate::core::chats::{Chat, Message};
 use super::state::{forget_state, write_state};
 use super::{WRITE_DELAY, Held, err, Store};
 
+/// How a single-message write updates the chat's `unread` flag in the same transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnreadChange {
+    Keep,
+    Mark,
+    Clear,
+}
+
 impl Store {
     /// Edit only chat fields. The closure sees no messages, and the existing
     /// transcript and its output cache stay untouched even if the write fails.
@@ -355,7 +363,7 @@ impl Store {
         message_id: &str,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
-        self.update_message_with_unread(id, message_id, false, f)
+        self.update_message_with_state(id, message_id, UnreadChange::Keep, None, f)
     }
 
     /// Like `update_message`, and when `mark_unread` is set on a top-level chat that is not yet
@@ -367,14 +375,41 @@ impl Store {
         mark_unread: bool,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
+        let unread = if mark_unread {
+            UnreadChange::Mark
+        } else {
+            UnreadChange::Keep
+        };
+        self.update_message_with_state(id, message_id, unread, None, f)
+    }
+
+    /// Like `update_message`, and also applies `unread` and an optional `app_state` upsert
+    /// `(key, value)` in the same SQLite transaction without copying the whole chat.
+    pub(crate) fn update_message_with_state(
+        &self,
+        id: &str,
+        message_id: &str,
+        unread: UnreadChange,
+        state: Option<(&str, &str)>,
+        f: impl FnOnce(&mut Chat),
+    ) -> Result<(), Error> {
         let mut db = self.writer();
         let key = (id.to_owned(), message_id.to_owned());
-        let (message, index, will_mark_unread) = {
+        let (message, index, unread_write, state_write) = {
             let Some((mut inner, index)) = self.whole(id, Some(&db)).transpose()? else {
                 return Ok(());
             };
-            let will_mark_unread =
-                mark_unread && inner.chats[index].parent.is_none() && !inner.chats[index].unread;
+            let unread_write = match unread {
+                UnreadChange::Mark
+                    if inner.chats[index].parent.is_none() && !inner.chats[index].unread =>
+                {
+                    Some(true)
+                }
+                UnreadChange::Clear if inner.chats[index].unread => Some(false),
+                UnreadChange::Keep | UnreadChange::Mark | UnreadChange::Clear => None,
+            };
+            let state_write =
+                state.filter(|(k, v)| inner.state.get(*k).map(String::as_str) != Some(*v));
             let before = inner.chats[index]
                 .messages
                 .iter()
@@ -392,7 +427,11 @@ impl Store {
                 (None, None) => true,
                 _ => false,
             };
-            if unchanged && !inner.unwritten.contains_key(&key) && !will_mark_unread {
+            if unchanged
+                && !inner.unwritten.contains_key(&key)
+                && unread_write.is_none()
+                && state_write.is_none()
+            {
                 if let Some(was) = before
                     && let Some((position, now)) = after
                     && !Arc::ptr_eq(&was, &now)
@@ -401,10 +440,10 @@ impl Store {
                 }
                 return Ok(());
             }
-            if will_mark_unread {
-                inner.chats[index].unread = true;
+            if let Some(next_unread) = unread_write {
+                inner.chats[index].unread = next_unread;
             }
-            (after, index, will_mark_unread)
+            (after, index, unread_write, state_write)
         };
         let row = message.as_ref().map(|(position, msg)| {
             let saved = self.lock().saved_tools(&key);
@@ -412,15 +451,20 @@ impl Store {
             drop(saved);
             (*position, Arc::clone(msg), row)
         });
-        if row.is_none() && !will_mark_unread {
+        if row.is_none() && unread_write.is_none() && state_write.is_none() {
             return Ok(());
         }
         let written = db.transaction().and_then(|tx| {
             if let Some((position, _, row)) = &row {
                 write_message(&tx, id, *position, row)?;
             }
-            if will_mark_unread {
-                write_state(&tx, &format!("unread:{id}"), "1")?;
+            match unread_write {
+                Some(true) => write_state(&tx, &format!("unread:{id}"), "1")?,
+                Some(false) => forget_state(&tx, &format!("unread:{id}"))?,
+                None => {}
+            }
+            if let Some((state_key, state_value)) = state_write {
+                write_state(&tx, state_key, state_value)?;
             }
             tx.commit()
         });
@@ -432,10 +476,13 @@ impl Store {
             }
             return Err(err(e).into());
         }
+        let mut inner = self.lock();
+        if let Some((state_key, state_value)) = state_write {
+            inner.set_state_value(state_key.to_owned(), state_value.to_owned());
+        }
         let Some((_, message, row)) = row else {
             return Ok(());
         };
-        let mut inner = self.lock();
         inner.unwritten.remove(&key);
         let note_msg = inner.chats[index]
             .messages
