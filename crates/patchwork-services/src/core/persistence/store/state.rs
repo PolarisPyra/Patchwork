@@ -143,6 +143,14 @@ impl Store {
         self.lock().state.get(key).cloned()
     }
 
+    /// Every app state key and value whose key starts with `prefix`.
+    pub(crate) fn state_entries(&self, prefix: &str) -> Vec<(String, String)> {
+        self.lock()
+            .state_under(prefix)
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+
     /// Stores `value` under `key` in the app state.
     ///
     /// # Errors

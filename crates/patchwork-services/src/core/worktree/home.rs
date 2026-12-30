@@ -132,16 +132,12 @@ impl Core {
     /// git refuses to move stays where it is, and works from there until a later pass moves it.
     pub(super) fn move_old_worktrees(&self) {
         let records: Vec<(String, Worktree)> = self
-            .store
-            .state_keys("worktree:")
+            .worktree_records()
             .into_iter()
-            .filter_map(|record| {
-                let stored = serde_json::from_str::<Worktree>(&self.store.state(&record)?).ok()?;
-                let id = record.strip_prefix("worktree:")?.to_owned();
-                let at_old = Path::new(&stored.top)
+            .filter(|(_, stored)| {
+                Path::new(&stored.top)
                     .parent()
-                    .is_some_and(|p| self.is_old_home(p));
-                at_old.then_some((id, stored))
+                    .is_some_and(|p| self.is_old_home(p))
             })
             .collect();
         for (chat_id, stored) in records {
