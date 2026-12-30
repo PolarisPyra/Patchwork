@@ -27,10 +27,10 @@ pub use crate::git::{
 };
 pub(crate) use crate::git::{
     CheckState, answer_askpass, base_ref, branch_summary, check_state, committed_since,
-    create_pull_request, fetch_base_ref, gh, ignore, landed, own_commands, pr_merged,
-    pr_merged_cached, pull_request_checks, pull_request_view, run_git, run_git_stdin,
-    set_credential_prompter, set_relay_endpoint_provider, stage_for_commit, staged_summary,
-    truncated, unattended_ssh,
+    committed_since_known_head, create_pull_request, fetch_base_ref, gh, ignore, landed,
+    own_commands, pr_merged, pr_merged_cached, pull_request_checks, pull_request_view, run_git,
+    run_git_stdin, set_credential_prompter, set_relay_endpoint_provider, stage_for_commit,
+    staged_summary, truncated, unattended_ssh,
 };
 
 use crate::core::Error;

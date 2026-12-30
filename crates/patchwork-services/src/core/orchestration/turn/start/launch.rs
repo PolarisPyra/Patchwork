@@ -26,7 +26,6 @@ use crate::core::system::now_ms;
 use crate::core::chats::Role;
 use crate::core::logging::{AGENT_LOG, Data, Source};
 use crate::core::settings::LogLevel;
-use crate::core::source_control;
 use crate::core::orchestration::changes::checkpoint;
 use crate::core::orchestration::output::ingest::{Wake, ingest};
 use crate::core::orchestration::turn::process::AgentStdin;
@@ -417,8 +416,8 @@ impl Runner {
 
         // Agents often edit files through the shell, so changes are also found by
         // comparing git state before and after the turn.
-        let attribution =
-            Attribution::shared(source_control::git_changes(&root).unwrap_or_default());
+        let (baseline, head) = Attribution::snapshot(&root);
+        let attribution = Attribution::shared(baseline, head);
         if !resumes {
             turn_hooks(
                 core,

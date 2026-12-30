@@ -428,6 +428,17 @@ pub fn search_log(
 /// it; this finds it by committer date.
 #[must_use]
 pub fn committed_since(root: &str, since: u64) -> Vec<String> {
+    committed_since_inner(root, since, false)
+}
+
+/// Like [`committed_since`], when the caller already verified from `git status` that `HEAD`
+/// resolves to a real commit, avoiding a redundant `git rev-parse --verify HEAD` subprocess.
+#[must_use]
+pub fn committed_since_known_head(root: &str, since: u64) -> Vec<String> {
+    committed_since_inner(root, since, true)
+}
+
+fn committed_since_inner(root: &str, since: u64, head_verified: bool) -> Vec<String> {
     let since = format!("--since=@{since}");
     let args = [
         "log",
@@ -441,7 +452,7 @@ pub fn committed_since(root: &str, since: u64) -> Vec<String> {
         ".",
     ];
     // A folder with no commits yet, or no repository, has none.
-    if !has_head(root) {
+    if !head_verified && !has_head(root) {
         return Vec::new();
     }
     match git(root, &args) {
