@@ -11,21 +11,21 @@ use serde_json::{Value, json};
 
 use patchwork_domain::provider::api::{ApiModel, ApiProvider, Header, blank};
 use super::secrets::{key, with_headers};
-use super::store::{check_url, provider, providers};
+use super::store::{check_url, provider, providers_arc};
 
 /// Models of every enabled provider, as `provider/model` ids.
 #[must_use]
 pub fn models() -> Vec<ModelOption> {
-    providers()
-        .into_iter()
+    providers_arc()
+        .iter()
         .filter(|p| p.enabled)
         .flat_map(|p| {
-            p.models.into_iter().map(move |m| ModelOption {
+            p.models.iter().map(move |m| ModelOption {
                 id: Some(format!("{}/{}", p.id, m.id)),
                 label: m.name.clone().unwrap_or_else(|| m.id.clone()),
                 default_model: None,
                 is_legacy: false,
-                efforts: m.efforts,
+                efforts: m.efforts.clone(),
                 context_window: m.context_window,
                 needs_cli: None,
             })
@@ -36,7 +36,10 @@ pub fn models() -> Vec<ModelOption> {
 /// The first model of the first enabled provider, which a task with no model uses.
 #[must_use]
 pub fn default_model() -> Option<String> {
-    models().into_iter().next().and_then(|m| m.id)
+    providers_arc()
+        .iter()
+        .filter(|p| p.enabled)
+        .find_map(|p| p.models.first().map(|m| format!("{}/{}", p.id, m.id)))
 }
 
 /// Splits `provider/model` into the provider and the model's own id.
