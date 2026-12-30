@@ -189,6 +189,10 @@ pub struct ChangesView {
     /// Whether the history of the folder shown has been read once, so an empty one means no
     /// commits rather than none read yet.
     pub(super) log_loaded: bool,
+    /// Whether a full `load_log` refresh is currently in flight.
+    log_in_flight: bool,
+    /// Whether an incremental `load_more` page fetch is currently in flight.
+    loading_more: bool,
     pub(super) changes_open: bool,
     pub(super) graph_open: bool,
     /// The sizes of Changes and Graph while both are open, which the divider between them drags.
@@ -280,6 +284,8 @@ impl ChangesView {
             this.commits.clear();
             this.log_error = None;
             this.log_loaded = false;
+            this.log_in_flight = false;
+            this.loading_more = false;
             this.more = false;
             this.log_seq += 1;
             let seq = this.log_seq;
@@ -329,6 +335,8 @@ impl ChangesView {
             more: false,
             log_error: None,
             log_loaded: false,
+            log_in_flight: false,
+            loading_more: false,
             changes_open: true,
             graph_open: true,
             split: cx.new(|_| ResizableState::default()),
@@ -455,6 +463,8 @@ impl ChangesView {
             self.more = false;
             self.log_error = None;
             self.log_loaded = false;
+            self.log_in_flight = false;
+            self.loading_more = false;
             self.error = None;
             self.result = None;
             self.busy = None;
@@ -556,11 +566,15 @@ impl ChangesView {
         let (Some(id), Some(root)) = (self.project_id.clone(), self.root.clone()) else {
             // Nothing to read, so nothing is on its way.
             self.log_loaded = true;
+            self.log_in_flight = false;
+            self.loading_more = false;
             return;
         };
         let core = self.core(cx);
         self.log_seq += 1;
         let seq = self.log_seq;
+        self.log_in_flight = true;
+        self.loading_more = false;
         let query = self.log_search.read(cx).value().trim().to_owned();
         let limit = PAGE * self.pages;
         let chat = self.chat_id(cx);
@@ -575,6 +589,7 @@ impl ChangesView {
                 if Some(&root) != this.root.as_ref() || seq != this.log_seq {
                     return;
                 }
+                this.log_in_flight = false;
                 match log {
                     Ok(list) => {
                         this.more = list.len() == limit;
@@ -662,8 +677,45 @@ impl ChangesView {
     }
 
     pub fn load_more(&mut self, cx: &mut Context<Self>) {
-        self.pages += 1;
-        self.load_log(cx);
+        if self.loading_more || self.log_in_flight || !self.more {
+            return;
+        }
+        let (Some(id), Some(root)) = (self.project_id.clone(), self.root.clone()) else {
+            return;
+        };
+        let core = self.core(cx);
+        let seq = self.log_seq;
+        let skip = self.commits.len();
+        let query = self.log_search.read(cx).value().trim().to_owned();
+        let chat = self.chat_id(cx);
+        self.loading_more = true;
+        let task = cx.background_spawn(async move {
+            let log = core.search_git_log(&id, chat.as_deref(), skip, PAGE, &query);
+            (root, log)
+        });
+        cx.spawn(async move |this, cx| {
+            let (root, log) = task.await;
+            this.update(cx, |this, cx| {
+                if Some(&root) != this.root.as_ref() || seq != this.log_seq {
+                    return;
+                }
+                this.loading_more = false;
+                match log {
+                    Ok(list) => {
+                        this.more = list.len() == PAGE;
+                        this.pages += 1;
+                        let seen: HashSet<String> =
+                            this.commits.iter().map(|c| c.hash.clone()).collect();
+                        this.commits
+                            .extend(list.into_iter().filter(|c| !seen.contains(&c.hash)));
+                        this.log_error = None;
+                    }
+                    Err(e) => this.log_error = Some(e.to_string()),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     /// Reads the changes and the branch again, as the header's Refresh does.

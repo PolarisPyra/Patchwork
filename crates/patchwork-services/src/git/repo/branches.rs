@@ -4,8 +4,7 @@ use crate::platform::Error;
 use crate::git::model::GitBranch;
 
 use super::operation::none_stopped;
-use super::remote::base_ref;
-use super::run::{explained, git, git_branch, git_succeeds};
+use super::run::{explained, git, git_succeeds};
 
 /// What a new branch's first reflog entry says before the name it was made from.
 const CREATED_FROM: &str = "branch: Created from ";
@@ -186,44 +185,12 @@ pub fn remove_remote(root: &str, name: &str) -> Result<(), Error> {
         .map_err(explained)
 }
 
-/// The ref the checked-out branch goes back into, in full: the branch it was made from, by its
-/// first reflog entry, as its upstream when it is a local one; else the remote's default branch.
-pub(crate) fn branch_base(root: &str) -> Option<String> {
-    made_from(root).or_else(|| {
-        base_ref(root)
-            .map(|base| format!("refs/remotes/{base}"))
-            .filter(|base| git_succeeds(root, &["rev-parse", "--verify", "-q", base]))
-    })
-}
-
-/// The branch the checked-out one was made from, as its reflog tells while it still has the
-/// entry.
-fn made_from(root: &str) -> Option<String> {
-    let branch = git_branch(root).filter(|b| b != "HEAD")?;
-    let own = format!("refs/heads/{branch}");
-    let log = git(root, &["reflog", "show", "--format=%gs", &own]).ok()?;
+/// The short branch name `own_ref` (`refs/heads/<branch>`) was created from, according to its
+/// oldest reflog entry.
+pub(crate) fn created_from_in_reflog(root: &str, own_ref: &str) -> Option<String> {
+    let log = git(root, &["reflog", "show", "--format=%gs", own_ref]).ok()?;
     let from = log.lines().last()?.strip_prefix(CREATED_FROM)?.trim();
     let from = from.strip_prefix("refs/remotes/").unwrap_or(from);
     let from = from.strip_prefix("refs/heads/").unwrap_or(from);
-    let remote = format!("refs/remotes/{from}");
-    if has_ref(root, &remote) {
-        return Some(remote);
-    }
-    let local = format!("refs/heads/{from}");
-    if local == own || !has_ref(root, &local) {
-        return None;
-    }
-    let tracked = git(
-        root,
-        &[
-            "rev-parse",
-            "--symbolic-full-name",
-            "-q",
-            &format!("{from}@{{u}}"),
-        ],
-    )
-    .ok()
-    .map(|u| u.trim().to_string())
-    .filter(|u| !u.is_empty());
-    Some(tracked.unwrap_or(local))
+    (!from.is_empty()).then(|| from.to_string())
 }
