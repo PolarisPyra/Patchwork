@@ -4,7 +4,7 @@
 //! once it has sat idle at its prompt for [`UNATTENDED`].
 
 use crate::sidecars::system::Locked;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -62,7 +62,7 @@ pub(super) struct Term {
 
 struct State {
     info: TerminalInfo,
-    screen: String,
+    screen: VecDeque<u8>,
     /// Whether the start of `screen` was cut to keep it within [`SCREEN_BYTES`].
     trimmed: bool,
     /// The screen and modes as all of the output left them.
@@ -169,7 +169,7 @@ impl Terminals {
             closing: Mutex::new(()),
             state: Mutex::new(State {
                 info: info.clone(),
-                screen: String::new(),
+                screen: VecDeque::new(),
                 trimmed: false,
                 model: vt100::Parser::new(view.rows, view.cols, 0),
                 followers: vec![Follower { attachment, sink }],
@@ -408,32 +408,60 @@ impl State {
     /// The output kept to redraw a window. Once its start was cut, the screen and modes as they
     /// stand follow it, since the cut may have taken the switch that set them.
     fn replay(&self) -> String {
+        let (a, b) = self.screen.as_slices();
+        let mut bytes = Vec::with_capacity(self.screen.len());
         if !self.trimmed {
-            return self.screen.clone();
+            bytes.extend_from_slice(a);
+            bytes.extend_from_slice(b);
+            return String::from_utf8(bytes)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
         }
+        // From the first line that starts within the limit, so the screen redraws from a line's
+        // start.
+        if let Some(at) = a.iter().position(|&byte| byte == b'\n') {
+            bytes.extend_from_slice(&a[at + 1..]);
+            bytes.extend_from_slice(b);
+        } else if let Some(at) = b.iter().position(|&byte| byte == b'\n') {
+            bytes.extend_from_slice(&b[at + 1..]);
+        } else {
+            bytes.extend_from_slice(a);
+            bytes.extend_from_slice(b);
+        }
+        let mut out = String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
         let screen = self.model.screen();
         let alternate = if screen.alternate_screen() {
             "\x1b[?1049h"
         } else {
             "\x1b[?1049l"
         };
-        let state = String::from_utf8_lossy(&screen.state_formatted()).into_owned();
-        format!("{}{alternate}{state}", self.screen)
+        out.push_str(alternate);
+        out.push_str(&String::from_utf8_lossy(&screen.state_formatted()));
+        out
     }
 
     fn output(&mut self, data: String) {
-        self.model.process(data.as_bytes());
-        self.screen.push_str(&data);
-        if self.screen.len() > SCREEN_BYTES {
-            // From the first line that starts within the limit, so the screen redraws from a
-            // line's start.
-            let mut cut = self.screen.len() - SCREEN_BYTES;
-            while !self.screen.is_char_boundary(cut) {
-                cut += 1;
+        let bytes = data.as_bytes();
+        self.model.process(bytes);
+        if bytes.len() >= SCREEN_BYTES {
+            self.screen.clear();
+            let mut start = bytes.len() - SCREEN_BYTES;
+            while start < bytes.len() && (bytes[start] & 0xC0) == 0x80 {
+                start += 1;
             }
-            let cut = self.screen[cut..].find('\n').map_or(cut, |at| cut + at + 1);
-            self.screen.drain(..cut);
+            self.screen.extend(&bytes[start..]);
             self.trimmed = true;
+        } else {
+            let total = self.screen.len() + bytes.len();
+            if total > SCREEN_BYTES {
+                let excess = total - SCREEN_BYTES;
+                self.screen.drain(..excess);
+                while self.screen.front().is_some_and(|&b| (b & 0xC0) == 0x80) {
+                    self.screen.pop_front();
+                }
+                self.trimmed = true;
+            }
+            self.screen.extend(bytes);
         }
         self.send(&TerminalFrame::Output { data });
     }
