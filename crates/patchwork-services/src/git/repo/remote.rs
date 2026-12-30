@@ -51,7 +51,8 @@ fn default_branch(root: &str, remote: Option<&str>) -> Option<String> {
 /// fetched, else the local one. None when there is no telling which it is.
 #[must_use]
 pub fn base_ref(root: &str) -> Option<String> {
-    base_ref_of(root, push_remote(root))
+    let remote = push_remote(root);
+    base_ref_of(root, remote.as_deref())
 }
 
 /// [`fetch_remote`] then [`base_ref`], reading the repository's remotes once for both.
@@ -61,18 +62,21 @@ pub fn fetch_base_ref(root: &str) -> Option<String> {
     if let Some(remote) = remote.as_deref() {
         fetch_from(root, remote);
     }
-    base_ref_of(root, remote)
+    base_ref_of(root, remote.as_deref())
 }
 
 /// [`base_ref`] with `remote`, the one pushed to, already known.
-fn base_ref_of(root: &str, remote: Option<String>) -> Option<String> {
-    let base = default_branch(root, remote.as_deref())?;
-    Some(
-        remote
-            .map(|r| format!("{r}/{base}"))
-            .filter(|r| git_succeeds(root, &["rev-parse", "--verify", "-q", r]))
-            .unwrap_or(base),
-    )
+fn base_ref_of(root: &str, remote: Option<&str>) -> Option<String> {
+    let base = default_branch(root, remote)?;
+    Some(resolve_base_ref(root, remote, &base))
+}
+
+/// [`base_ref`] with both `remote` and its `base` branch name already known.
+fn resolve_base_ref(root: &str, remote: Option<&str>, base: &str) -> String {
+    remote
+        .map(|r| format!("{r}/{base}"))
+        .filter(|r| git_succeeds(root, &["rev-parse", "--verify", "-q", r]))
+        .unwrap_or_else(|| base.to_owned())
 }
 
 /// How long after a fetch of a repository's remote the next one is due.
@@ -511,6 +515,8 @@ pub fn git_sync_state(root: &str) -> GitSyncState {
     let remote = remotes.first().cloned();
     let default_branch = default_branch(root, remote.as_deref());
     let has_upstream = git_succeeds(root, &["rev-parse", "--verify", "-q", "@{u}"]);
+    let mut head_checked = None;
+    let mut has_head_once = || *head_checked.get_or_insert_with(|| has_head(root));
     let (behind, ahead) = if has_upstream {
         let counts = git(
             root,
@@ -519,15 +525,18 @@ pub fn git_sync_state(root: &str) -> GitSyncState {
         .unwrap_or_default();
         let mut counts = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
         (counts.next().unwrap_or(0), counts.next().unwrap_or(0))
-    } else if has_head(root) {
+    } else if has_head_once() {
         (0, rev_count(root, &["HEAD", "--not", "--remotes"]))
     } else {
         (0, 0)
     };
     let on_default = default_branch.as_deref() == Some(branch.as_str());
     let merged = !on_default
-        && has_head(root)
-        && base_ref(root).is_some_and(|base| landed(root, &base, "HEAD"));
+        && has_head_once()
+        && default_branch
+            .as_deref()
+            .map(|base| resolve_base_ref(root, remote.as_deref(), base))
+            .is_some_and(|base| landed(root, &base, "HEAD"));
     let pull_request = (has_upstream && !on_default && !merged)
         .then(|| open_pull_request(root))
         .flatten();
@@ -671,10 +680,7 @@ pub fn branch_summary(root: &str) -> Result<(String, String), Error> {
             "{branch} is the default branch: open a pull request from another branch"
         )));
     }
-    let base_ref = remote
-        .map(|r| format!("{r}/{base}"))
-        .filter(|r| git_succeeds(root, &["rev-parse", "--verify", "-q", r]))
-        .unwrap_or_else(|| base.clone());
+    let base_ref = resolve_base_ref(root, remote.as_deref(), &base);
     let range = format!("{base_ref}...HEAD");
     let commits = git(
         root,

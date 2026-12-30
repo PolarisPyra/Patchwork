@@ -68,6 +68,36 @@ pub fn remove_inside(host: &str, dir: &str, rel: &str) -> Result<(), Error> {
     )
 }
 
+/// Deletes each file in `rels` under `dir` on `host` in one helper request, falling back to
+/// individual deletes when talking to an older helper.
+///
+/// # Errors
+///
+/// Returns an error when any path is outside `dir` or cannot be deleted.
+pub fn remove_many_inside(host: &str, dir: &str, rels: &[String]) -> Result<(), Error> {
+    match rels {
+        [] => return Ok(()),
+        [rel] => return remove_inside(host, dir, rel),
+        _ => {}
+    }
+    match call(
+        host,
+        &Request::RemoveMany {
+            dir: dir.into(),
+            rels: rels.to_vec(),
+        },
+    ) {
+        Ok(()) => Ok(()),
+        Err(e) if e.to_string().starts_with("Unreadable request:") => {
+            for rel in rels {
+                remove_inside(host, dir, rel)?;
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// For each of `rels` under `dir` on `host`: its size when it is a file inside `dir`, `Some(0)`
 /// for anything else that is there, and None when it is gone. A broken link is there.
 ///

@@ -53,6 +53,11 @@ pub(crate) fn git_raw(root: &str, args: &[&str]) -> Result<Output, Error> {
     git_output(root, args).map_err(git_failed)
 }
 
+/// Runs `git <args>` in `root` with `input` on its stdin and returns its raw output.
+pub(crate) fn git_raw_stdin(root: &str, args: &[&str], input: &[u8]) -> Result<Output, Error> {
+    git_output_stdin(root, args, Some(input)).map_err(git_failed)
+}
+
 /// How many times a command refused by another git command's lock is run before it fails.
 const LOCK_ATTEMPTS: u64 = 6;
 
@@ -61,6 +66,10 @@ const LOCK_ATTEMPTS: u64 = 6;
 /// timed out. One refused because another git command holds the index or a ref is run again a
 /// few times, waiting longer each time.
 pub(crate) fn git_output(root: &str, args: &[&str]) -> std::io::Result<Output> {
+    git_output_stdin(root, args, None)
+}
+
+fn git_output_stdin(root: &str, args: &[&str], input: Option<&[u8]>) -> std::io::Result<Output> {
     let what = format!("git {}", subcommand(args).unwrap_or_default());
     let mut attempt = 1;
     loop {
@@ -77,11 +86,11 @@ pub(crate) fn git_output(root: &str, args: &[&str]) -> std::io::Result<Output> {
                 // repository"; file names keep the user's own character set.
                 .env_remove("LC_ALL")
                 .env("LC_MESSAGES", "C");
-            if let Some(out) = crate::platform::ssh::output(&cmd, None, limit(args)) {
+            if let Some(out) = crate::platform::ssh::output(&cmd, input, limit(args)) {
                 return out;
             }
             let cmd = crate::platform::ssh::prepare(cmd).map_err(std::io::Error::other)?;
-            output_within(cmd, limit(args), &what)
+            output_within_stdin(cmd, input, limit(args), &what)
         })();
         trace.finish(&result);
         let out = result?;
@@ -97,22 +106,47 @@ pub(crate) fn git_output(root: &str, args: &[&str]) -> std::io::Result<Output> {
 /// Runs `cmd` without input and returns its output. A command still running after `limit` is
 /// killed with what it started, and fails as timed out, naming it as `what`.
 pub(crate) fn output_within(
-    mut cmd: std::process::Command,
+    cmd: std::process::Command,
     limit: Duration,
     what: &str,
 ) -> std::io::Result<Output> {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    output_within_stdin(cmd, None, limit, what)
+}
+
+/// Runs `cmd` with optional `input` written to stdin while its output is read. A command still
+/// running after `limit` is killed with what it started, and fails as timed out, naming it as
+/// `what`.
+pub(crate) fn output_within_stdin(
+    mut cmd: std::process::Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+    what: &str,
+) -> std::io::Result<Output> {
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     // A group of its own, so stopping it also stops the helpers it started.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let child = cmd.spawn()?;
+    let mut child = cmd.spawn()?;
     let pid = child.id();
     let _running = Running::start(pid);
+    let input = input.map(<[u8]>::to_vec);
     let (send, done) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = send.send(child.wait_with_output());
+        let out = std::thread::scope(|scope| {
+            if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+                scope.spawn(move || {
+                    let _ = std::io::Write::write_all(&mut stdin, &bytes);
+                });
+            }
+            child.wait_with_output()
+        });
+        let _ = send.send(out);
     });
     if let Ok(out) = done.recv_timeout(limit) {
         return out;
@@ -199,6 +233,25 @@ pub(crate) fn git_failed(e: std::io::Error) -> Error {
 /// Returns an error when git cannot be spawned, times out, or exits with a non-zero status.
 pub fn git(root: &str, args: &[&str]) -> Result<String, Error> {
     let out = git_raw(root, args)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(Error::Git(format!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+}
+
+/// Runs `git <args>` in `root` with `input` written to stdin and returns stdout; a non-zero exit
+/// becomes an error carrying stderr.
+///
+/// # Errors
+///
+/// Returns an error when git cannot be spawned, times out, or exits with a non-zero status.
+pub fn git_stdin(root: &str, args: &[&str], input: &[u8]) -> Result<String, Error> {
+    let out = git_raw_stdin(root, args, input)?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {

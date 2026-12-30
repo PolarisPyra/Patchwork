@@ -35,6 +35,8 @@ pub enum Request {
     Read { dir: String, rel: String, max: u64 },
     /// Deletes the file `rel` under `dir`.
     Remove { dir: String, rel: String },
+    /// Deletes each file in `rels` under `dir`.
+    RemoveMany { dir: String, rels: Vec<String> },
     /// Each of `rels` under `dir`: its size as a file inside `dir`, 0 for anything else that is
     /// there, and nothing when it is gone.
     Sizes { dir: String, rels: Vec<String> },

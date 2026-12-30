@@ -31,6 +31,18 @@ pub(in crate::core::worktree) fn git(root: &str, args: &[&str]) -> Result<String
     source_control::run_git(root, &all)
 }
 
+/// Runs `git <args>` in `root` with `input` on stdin and the repository's hooks and helpers
+/// turned off.
+pub(in crate::core::worktree) fn git_stdin(
+    root: &str,
+    args: &[&str],
+    input: &[u8],
+) -> Result<String, Error> {
+    let mut all = SAFE.to_vec();
+    all.extend_from_slice(args);
+    source_control::run_git_stdin(root, &all, input)
+}
+
 /// Runs `git <args>` in `worktree` with its work tree pinned to it, so a `core.worktree` set in
 /// the repository can't turn a commit or a reset onto another folder.
 pub(super) fn in_worktree(worktree: &Worktree, args: &[&str]) -> Result<String, Error> {

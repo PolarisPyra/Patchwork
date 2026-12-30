@@ -6,7 +6,7 @@ use crate::core::system::ssh;
 use crate::core::chats::Role;
 use crate::core::source_control::{self, FileChange, landed};
 use crate::core::{Core, Error};
-use super::git::{git, off_branch};
+use super::git::{git, git_stdin, off_branch};
 use super::state::{Worktree, WorktreeMark, failed_key};
 
 /// Deletes `branch` from the repository at `top` when it is there and the default branch
@@ -113,8 +113,14 @@ fn mark_for(unshipped: usize) -> WorktreeMark {
     }
 }
 
-/// The most changed files the check for changes already landed compares, one git call each.
+/// The most changed files the check for changes already landed compares.
 const LANDED_MAX: usize = 50;
+
+/// Whether `path` can be passed verbatim to line-delimited git stdin commands (`hash-object
+/// --stdin-paths` and `cat-file --batch-check`) without quoting or newline ambiguity.
+fn safe_stdin_path(path: &str) -> bool {
+    !path.is_empty() && !path.contains(['\n', '\r']) && !path.starts_with('"')
+}
 
 /// The first of `candidates`, as (name, commit), whose files match each of `changes`, named from
 /// the worktree's top, as the worktree has it. Files are hashed without the repository's
@@ -126,6 +132,18 @@ fn changes_on(
 ) -> Option<(String, String)> {
     if changes.is_empty() || changes.len() > LANDED_MAX {
         return None;
+    }
+    // A rename's old path and a conflict can't be told apart this way; bail out before running git.
+    if !changes.iter().all(|c| {
+        matches!(
+            c.status.as_str(),
+            "deleted" | "modified" | "added" | "untracked"
+        )
+    }) {
+        return None;
+    }
+    if changes.iter().all(|c| safe_stdin_path(&c.path)) {
+        return changes_on_batched(worktree, changes, candidates);
     }
     let matches = |rev: &str, change: &FileChange| -> bool {
         let at = format!("{rev}:{}", change.path);
@@ -139,13 +157,75 @@ fn changes_on(
                 let theirs = git(&worktree.top, &["rev-parse", "--verify", "-q", &at]);
                 matches!((ours, theirs), (Ok(a), Ok(b)) if a.trim() == b.trim())
             }
-            // A rename's old path and a conflict can't be told apart this way.
             _ => false,
         }
     };
     candidates
         .into_iter()
         .find(|(_, rev)| changes.iter().all(|change| matches(rev, change)))
+}
+
+/// Batched implementation of [`changes_on`]: hashes all working-tree files once via
+/// `git hash-object --no-filters --stdin-paths` and checks every `<rev>:<path>` per candidate in
+/// a single `git cat-file --batch-check` call.
+fn changes_on_batched(
+    worktree: &Worktree,
+    changes: &[FileChange],
+    candidates: Vec<(String, String)>,
+) -> Option<(String, String)> {
+    let mut present_indices = Vec::new();
+    let mut paths_stdin = String::new();
+    for (idx, change) in changes.iter().enumerate() {
+        if change.status != "deleted" {
+            present_indices.push(idx);
+            paths_stdin.push_str(&change.path);
+            paths_stdin.push('\n');
+        }
+    }
+    let mut ours: Vec<Option<String>> = vec![None; changes.len()];
+    if !present_indices.is_empty() {
+        let hashed = git_stdin(
+            &worktree.top,
+            &["hash-object", "--no-filters", "--stdin-paths"],
+            paths_stdin.as_bytes(),
+        )
+        .ok()?;
+        let oids: Vec<&str> = hashed.lines().map(str::trim).collect();
+        if oids.len() != present_indices.len() {
+            return None;
+        }
+        for (idx, oid) in present_indices.into_iter().zip(oids) {
+            ours[idx] = Some(oid.to_owned());
+        }
+    }
+    candidates.into_iter().find(|(_, rev)| {
+        let mut specs = String::new();
+        for change in changes {
+            specs.push_str(rev);
+            specs.push(':');
+            specs.push_str(&change.path);
+            specs.push('\n');
+        }
+        let Ok(out) = git_stdin(
+            &worktree.top,
+            &["cat-file", "--batch-check=ok %(objectname)"],
+            specs.as_bytes(),
+        ) else {
+            return false;
+        };
+        let lines: Vec<&str> = out.lines().collect();
+        if lines.len() != changes.len() {
+            return false;
+        }
+        changes
+            .iter()
+            .zip(ours.iter())
+            .zip(lines)
+            .all(|((change, our_oid), line)| match our_oid.as_deref() {
+                None => line == format!("{rev}:{} missing", change.path),
+                Some(our_oid) => line.strip_prefix("ok ").is_some_and(|oid| oid == our_oid),
+            })
+    })
 }
 
 impl Core {

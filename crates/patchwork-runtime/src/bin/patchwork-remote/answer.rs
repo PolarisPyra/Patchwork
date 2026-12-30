@@ -78,22 +78,14 @@ fn handle(request: Request) -> Result<serde_json::Value, Error> {
         Request::Resolve { dir, rel } => json(portable(&inside(&dir, &rel)?)),
         Request::Read { dir, rel, max } => json(read(&dir, &rel, max)?),
         Request::Remove { dir, rel } => {
-            // Gone already counts as done: a request whose reply was lost is sent again.
-            let joined = Path::new(&dir).join(rel.trim_start_matches('/'));
-            if std::fs::symlink_metadata(&joined)
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            {
-                return json(());
+            remove_one(&dir, &rel)?;
+            json(())
+        }
+        Request::RemoveMany { dir, rels } => {
+            for rel in &rels {
+                remove_one(&dir, rel)?;
             }
-            // A link is deleted itself, never what it leads to.
-            let path =
-                patchwork_runtime::platform::files::paths::entry_inside(Path::new(&dir), &rel)?;
-            match std::fs::remove_file(&path) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    Err(format!("Cannot delete {rel}: {e}").into())
-                }
-                _ => json(()),
-            }
+            json(())
         }
         Request::Sizes { dir, rels } => json(sizes(&dir, &rels)),
         Request::LineCounts { dir, rels } => json(line_counts(&dir, &rels)),
@@ -192,6 +184,22 @@ fn create_dir(parent: &str, name: &str) -> Result<String, Error> {
     std::fs::create_dir_all(&path)
         .map_err(|e| format!("Cannot create {}: {e}", portable(&path)))?;
     dir(&path)
+}
+
+fn remove_one(dir: &str, rel: &str) -> Result<(), Error> {
+    // Gone already counts as done: a request whose reply was lost is sent again.
+    let joined = Path::new(dir).join(rel.trim_start_matches('/'));
+    if std::fs::symlink_metadata(&joined).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(());
+    }
+    // A link is deleted itself, never what it leads to.
+    let path = patchwork_runtime::platform::files::paths::entry_inside(Path::new(dir), rel)?;
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("Cannot delete {rel}: {e}").into())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn read(dir: &str, rel: &str, max: u64) -> Result<String, Error> {

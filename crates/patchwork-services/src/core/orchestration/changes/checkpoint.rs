@@ -157,9 +157,31 @@ pub(in crate::core::orchestration) fn record_end(
     let after = snapshot(root)
         .map_err(|e| log::warn!(error:% = e; "failed to snapshot a turn's end: {{error}}"))
         .ok()?;
-    for id in replies {
-        if let Err(e) = git(root, &["update-ref", &end_ref(chat_id, id), &after]) {
-            log::warn!(error:% = e; "failed to record a turn's end: {{error}}");
+    match replies {
+        [] => {}
+        [id] => {
+            if let Err(e) = git(root, &["update-ref", &end_ref(chat_id, id), &after]) {
+                log::warn!(error:% = e; "failed to record a turn's end: {{error}}");
+            }
+        }
+        _ => {
+            let mut input = Vec::new();
+            for id in replies {
+                let name = end_ref(chat_id, id);
+                input.extend_from_slice(b"update ");
+                input.extend_from_slice(name.as_bytes());
+                input.push(0);
+                input.extend_from_slice(after.as_bytes());
+                input.push(0);
+                input.push(0);
+            }
+            if run(root, None, &["update-ref", "--stdin", "-z"], Some(&input)).is_err() {
+                for id in replies {
+                    if let Err(e) = git(root, &["update-ref", &end_ref(chat_id, id), &after]) {
+                        log::warn!(error:% = e; "failed to record a turn's end: {{error}}");
+                    }
+                }
+            }
         }
     }
     Some(TurnTrees { before, after })
@@ -280,13 +302,19 @@ pub(super) fn files_on_disk(root: &str, paths: &[String]) -> Vec<bool> {
     }
 }
 
-/// Deletes the file `rel` of the project at `root`, which a turn created.
-fn remove_added(root: &str, rel: &str) -> Result<(), Error> {
-    if let Some(at) = crate::core::system::ssh::split(root) {
-        return crate::core::system::ssh::fs::remove_inside(at.host, at.path, rel);
+/// Deletes the files `rels` of the project at `root`, which a turn created.
+fn remove_added_many(root: &str, rels: &[String]) -> Result<(), Error> {
+    if rels.is_empty() {
+        return Ok(());
     }
-    let path = Path::new(root).join(rel);
-    std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()).into())
+    if let Some(at) = crate::core::system::ssh::split(root) {
+        return crate::core::system::ssh::fs::remove_many_inside(at.host, at.path, rels);
+    }
+    for rel in rels {
+        let path = Path::new(root).join(rel);
+        std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Puts the project's files back as they were before the turn for `message_id`.
@@ -368,9 +396,12 @@ pub fn restore(root: &str, chat_id: &str, message_id: &str) -> Result<(), Error>
     .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
     .unwrap_or_default();
     let ignored: std::collections::HashSet<&str> = ignored.lines().collect();
-    for path in added.iter().filter(|p| !ignored.contains(p.as_str())) {
-        remove_added(root, path)?;
-    }
+    let to_remove: Vec<String> = added
+        .iter()
+        .filter(|p| !ignored.contains(p.as_str()))
+        .cloned()
+        .collect();
+    remove_added_many(root, &to_remove)?;
     Ok(())
 }
 
@@ -425,28 +456,66 @@ pub fn undo(root: &str, turn: &TurnTrees, files: &[String]) -> Result<(), Error>
 
 /// Drops the snapshots of the given messages, or of the whole chat when `message_ids` is None.
 pub fn remove(root: &str, chat_id: &str, message_ids: Option<&[String]>) {
-    let ids = match message_ids {
-        Some(ids) => ids.to_vec(),
-        None => list(root, chat_id),
-    };
-    for id in ids {
-        delete_ref(root, &ref_name(chat_id, &id));
-        delete_ref(root, &end_ref(chat_id, &id));
-    }
-    // Replies have end snapshots but no snapshot of their own, so they are not in `list`.
-    if message_ids.is_none() {
-        let ends = git(
+    let refs: Vec<String> = if let Some(ids) = message_ids {
+        let mut names = Vec::with_capacity(ids.len() * 2);
+        for id in ids {
+            names.push(ref_name(chat_id, id));
+            names.push(end_ref(chat_id, id));
+        }
+        names
+    } else {
+        let start_prefix = chat_refs(chat_id);
+        let end_prefix = format!("{END_REFS}/{chat_id}/");
+        let pre_restore = format!("{PRE_RESTORE_REFS}/{chat_id}");
+        git(
             root,
             &[
                 "for-each-ref",
                 "--format=%(refname)",
-                &format!("{END_REFS}/{chat_id}/"),
+                &start_prefix,
+                &end_prefix,
+                &pre_restore,
             ],
-        );
-        for name in ends.unwrap_or_default().lines() {
+        )
+        .unwrap_or_default()
+        .lines()
+        .filter(|name| !name.is_empty())
+        .map(String::from)
+        .collect()
+    };
+    delete_refs(root, &refs);
+}
+
+/// Deletes every ref in `names` in a single `git update-ref --stdin -z` call, falling back to
+/// individual deletes if the batch fails.
+fn delete_refs(root: &str, names: &[String]) {
+    match names {
+        [] => return,
+        [name] => {
             delete_ref(root, name);
+            return;
         }
-        delete_ref(root, &format!("{PRE_RESTORE_REFS}/{chat_id}"));
+        _ => {}
+    }
+    let mut input = Vec::new();
+    for name in names {
+        if name.is_empty() {
+            continue;
+        }
+        input.extend_from_slice(b"delete ");
+        input.extend_from_slice(name.as_bytes());
+        input.push(0);
+        input.push(0);
+    }
+    if input.is_empty() {
+        return;
+    }
+    if run(root, None, &["update-ref", "--stdin", "-z"], Some(&input)).is_err() {
+        for name in names {
+            if !name.is_empty() {
+                delete_ref(root, name);
+            }
+        }
     }
 }
 
