@@ -274,13 +274,27 @@ impl Core {
         let Some(worktree) = self.chat_worktree(chat_id) else {
             return Ok(None);
         };
-        let project = self.project_top(chat_id)?;
-        let head = git(&project, &["rev-parse", "HEAD"])?;
-        let since = git(&worktree.top, &["merge-base", "HEAD", head.trim()])?
+        let project_id = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.project_id.clone())
+            .flatten()
+            .ok_or(NOT_FOUND)?;
+        let project = self.project_root(&project_id)?;
+        let rev = git(
+            &project,
+            &["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"],
+        )?;
+        let mut lines = rev.lines().map(str::trim);
+        let head = lines.next().unwrap_or_default();
+        let base = lines
+            .next()
+            .and_then(|sym| sym.strip_prefix("refs/heads/"))
+            .filter(|name| !name.is_empty())
+            .unwrap_or("HEAD")
+            .to_owned();
+        let since = git(&worktree.top, &["merge-base", "HEAD", head])?
             .trim()
             .to_owned();
-        let base =
-            source_control::git_branch(&project).unwrap_or_else(|| "the project's HEAD".into());
         let commits = git(
             &worktree.top,
             &["rev-list", "--count", &format!("{since}..HEAD")],

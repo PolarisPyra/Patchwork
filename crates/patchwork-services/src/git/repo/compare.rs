@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::git::model::{DiffSide, FileChange};
 
-use super::changes::{git_changes, git_file_diff, parse_numstat};
+use super::changes::{git_file_diff, untracked_changes};
 use super::run::{git, is_untracked};
 
 /// The files under `root`, named from it, that differ from commit `base`: what commits made since
@@ -14,24 +14,24 @@ use super::run::{git, is_untracked};
 ///
 /// # Errors
 ///
-/// Returns an error when `git diff` or `git status` fails, as for a commit the repository lacks.
+/// Returns an error when `git diff` or `git ls-files` fails, as for a commit the repository lacks.
 pub fn changes_since(root: &str, base: &str) -> Result<Vec<FileChange>, Error> {
-    let diff = |what: &str| {
-        git(
-            root,
-            &["diff", "-z", "-M", "--relative", what, base, "--", "."],
-        )
-    };
-    let counts: HashMap<String, (u32, u32)> = parse_numstat(&diff("--numstat")?)
-        .into_iter()
-        .map(|(path, added, deleted)| (path, (added, deleted)))
-        .collect();
-    let mut files = name_status(&diff("--name-status")?, &counts);
-    files.extend(
-        git_changes(root)?
-            .into_iter()
-            .filter(|c| c.status == "untracked"),
-    );
+    let out = git(
+        root,
+        &[
+            "diff",
+            "-z",
+            "-M",
+            "--relative",
+            "--raw",
+            "--numstat",
+            base,
+            "--",
+            ".",
+        ],
+    )?;
+    let mut files = parse_raw_numstat(&out);
+    files.extend(untracked_changes(root)?);
     Ok(files)
 }
 
@@ -48,29 +48,63 @@ pub fn diff_since(root: &str, rel: &str, base: &str) -> Result<String, Error> {
     git(root, &["diff", "-M", base, "--", rel])
 }
 
-/// Reads `git diff --name-status -z` into changes, with their line counts from `counts`.
-pub(super) fn name_status(names: &str, counts: &HashMap<String, (u32, u32)>) -> Vec<FileChange> {
+/// Reads combined `git diff -z --raw --numstat` output into changes with line counts in one pass.
+pub(super) fn parse_raw_numstat(out: &str) -> Vec<FileChange> {
     let mut files = Vec::new();
-    let mut fields = names.split('\0');
-    while let Some(code) = fields.next().filter(|c| !c.is_empty()) {
-        let renamed = code.starts_with(['R', 'C']);
-        let from = renamed.then(|| fields.next()).flatten();
-        let Some(path) = fields.next() else { break };
-        let (additions, deletions) = counts.get(path).copied().unwrap_or((0, 0));
-        files.push(FileChange {
-            path: path.to_string(),
-            status: match code.chars().next() {
-                Some('A' | 'C') => "added",
-                Some('D') => "deleted",
-                Some('R') => "renamed",
-                _ => "modified",
+    let mut counts: HashMap<&str, (u32, u32)> = HashMap::new();
+    let mut fields = out.split('\0');
+    let mut in_raw = true;
+    while let Some(token) = fields.next() {
+        if token.is_empty() {
+            continue;
+        }
+        if in_raw {
+            if token.starts_with(':') {
+                let code = token.rsplit_once(' ').map_or("", |(_, c)| c);
+                let renamed = code.starts_with(['R', 'C']);
+                let from = renamed.then(|| fields.next()).flatten();
+                let Some(path) = fields.next() else { break };
+                files.push(FileChange {
+                    path: path.to_string(),
+                    status: match code.chars().next() {
+                        Some('A' | 'C') => "added",
+                        Some('D') => "deleted",
+                        Some('R') => "renamed",
+                        _ => "modified",
+                    }
+                    .into(),
+                    renamed_from: from.filter(|_| code.starts_with('R')).map(String::from),
+                    ..FileChange::default()
+                });
+                continue;
             }
-            .into(),
-            additions,
-            deletions,
-            renamed_from: from.filter(|_| code.starts_with('R')).map(String::from),
-            ..FileChange::default()
-        });
+            in_raw = false;
+        }
+        let mut parts = token.splitn(3, '\t');
+        let (Some(added), Some(deleted), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let path = if path.is_empty() {
+            fields.next(); // origin path of a rename
+            match fields.next() {
+                Some(new) => new,
+                None => break,
+            }
+        } else {
+            path
+        };
+        // Binary files report "-" for both counts.
+        counts.insert(
+            path,
+            (added.parse().unwrap_or(0), deleted.parse().unwrap_or(0)),
+        );
+    }
+    for file in &mut files {
+        if let Some(&(additions, deletions)) = counts.get(file.path.as_str()) {
+            file.additions = additions;
+            file.deletions = deletions;
+        }
     }
     files
 }
