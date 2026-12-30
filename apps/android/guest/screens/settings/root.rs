@@ -3,7 +3,7 @@
 use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_client::{Capabilities, Compatibility, Features, Pairing, Session};
-use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, theme};
+use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, radius_xl, theme};
 use crate::shared::compat::VERSION;
 use crate::shared::prefs::{ColorMode, MobilePrefs};
 use crate::shared::{DEV_BUILD, Haptic, channel, haptic, install};
@@ -11,7 +11,7 @@ use patchwork_domain::update_channel::UpdateChannel;
 use patchwork_domain::themes::TextSize;
 use patchwork_protocol::app::DesktopUpdateState;
 
-use super::kit::{group, ink, link, plain, switch, version_item};
+use super::kit::{group, icon_badge, ink, item, link, soft_fill, switch, version_item};
 use super::status::{
     Tone, Update, about_detail, about_tone, desktop_action, desktop_detail, explain,
     version_copy_text,
@@ -24,14 +24,16 @@ use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, row, text};
 pub(super) fn view(cx: &App) -> Vec<Element> {
     let t = theme(cx);
     let mut rows = Vec::with_capacity(5);
+    rows.push(connection_card(cx, t));
     if let Some(banner) = compat_banner(cx) {
         rows.push(banner);
     }
     rows.extend([
-        group("Computer", computer(cx, t), t),
-        group("This phone", phone(cx, t), t),
+        group("Connection", connection_links(cx, t), t),
+        group("Appearance", appearance(cx, t), t),
+        group("Interaction", interaction(cx, t), t),
         group(
-            "About",
+            "Updates & about",
             vec![
                 version_row(cx, t),
                 channel_row(cx, t),
@@ -44,8 +46,8 @@ pub(super) fn view(cx: &App) -> Vec<Element> {
     rows
 }
 
-/// The paired computer: how the connection stands, where it is, and the pages about it.
-fn computer(cx: &App, t: &Theme) -> Vec<Element> {
+/// Live connection status card for the paired computer, with a quick refresh action.
+fn connection_card(cx: &App, t: &Theme) -> Element {
     let session = Session::get(cx);
     let server = session.server.as_ref();
     let address = match &session.connection.pairing {
@@ -104,25 +106,32 @@ fn computer(cx: &App, t: &Theme) -> Vec<Element> {
         }
         parts.join(", ")
     };
-    let state = row()
-        .min_h(56.0)
-        .pad_left(14.0)
-        .pad_right(4.0)
-        .pad_v(10.0)
-        .gap(12.0)
+    row()
+        .with_key("computer-state")
+        .fill_w()
+        .pad_left(16.0)
+        .pad_right(8.0)
+        .pad_v(16.0)
+        .gap(14.0)
         .align("center")
+        .bg(t.bg_panel)
+        .radius(radius_xl())
+        .with_child(
+            row()
+                .w(44.0)
+                .h(44.0)
+                .justify("center")
+                .align("center")
+                .radius(22.0)
+                .bg(soft_fill(tone, t))
+                .with_child(icon("desktop", 22.0, ink(tone, t))),
+        )
         .with_child(
             col()
                 .grow(1.0)
                 .gap(2.0)
                 .label(&summary_label)
-                .with_child(
-                    row()
-                        .gap(8.0)
-                        .align("center")
-                        .with_child(row().w(8.0).h(8.0).radius(4.0).bg(ink(tone, t)))
-                        .with_child(text(status).size(fs_md()).fg(t.text).lines(1)),
-                )
+                .with_child(text(status).size(fs_lg()).bold().fg(t.text).lines(1))
                 .with_children((!place.is_empty()).then(|| {
                     text(place.join(" \u{b7} "))
                         .size(fs_sm())
@@ -139,35 +148,49 @@ fn computer(cx: &App, t: &Theme) -> Vec<Element> {
                         .map(|error| text(explain(error)).size(fs_sm()).fg(t.danger).lines(3)),
                 ),
         )
-        .with_child(refresh);
+        .with_child(refresh)
+}
+
+/// Sub-pages for the paired computer: devices and protocol capabilities.
+fn connection_links(cx: &App, t: &Theme) -> Vec<Element> {
+    let session = Session::get(cx);
+    let server = session.server.as_ref();
+    let devices = &session.devices;
     let local = Capabilities::current();
     let shared = server.map(|server| (local.check(server.capabilities), server.capabilities));
     let (capabilities, capabilities_ink) = match shared {
         Some((Compatibility::Compatible, peer)) => (
-            format!(
+            Some(format!(
                 "v{} \u{b7} {} of {}",
                 local.current.0,
                 local.negotiated_features(peer).count(),
                 Features::ALL_NAMED.len()
-            ),
+            )),
             t.text_muted,
         ),
-        Some(_) => ("Mismatch".to_string(), t.warning),
-        None => ("\u{2026}".to_string(), t.text_muted),
+        Some(_) => (Some("Mismatch".to_string()), t.warning),
+        None => (None, t.text_muted),
     };
-    let device_count = if devices.loaded {
-        devices.list.len().to_string()
-    } else {
-        "\u{2026}".to_string()
-    };
+    let device_count = devices.loaded.then(|| devices.list.len().to_string());
     vec![
-        state.with_key("computer-state"),
-        link("Paired devices", &device_count, t.text_muted, t)
-            .with_key("computer-devices")
-            .tap(|shell, cx| open(shell, Page::Devices, cx)),
-        link("Capabilities", &capabilities, capabilities_ink, t)
-            .with_key("computer-capabilities")
-            .tap(|shell, cx| open(shell, Page::Capabilities, cx)),
+        link(
+            "devices",
+            "Paired devices",
+            device_count.as_deref(),
+            t.text_muted,
+            t,
+        )
+        .with_key("computer-devices")
+        .tap(|shell, cx| open(shell, Page::Devices, cx)),
+        link(
+            "shield-check",
+            "Capabilities",
+            capabilities.as_deref(),
+            capabilities_ink,
+            t,
+        )
+        .with_key("computer-capabilities")
+        .tap(|shell, cx| open(shell, Page::Capabilities, cx)),
     ]
 }
 
@@ -181,8 +204,8 @@ fn platform(platform: &str) -> &str {
     }
 }
 
-/// The color mode, true black, text size, and haptics.
-fn phone(cx: &App, t: &Theme) -> Vec<Element> {
+/// Color mode, true black, and text size.
+fn appearance(cx: &App, t: &Theme) -> Vec<Element> {
     let prefs = MobilePrefs::get(cx);
     let light = Theme::light();
     let dark = if prefs.oled {
@@ -205,11 +228,10 @@ fn phone(cx: &App, t: &Theme) -> Vec<Element> {
             }),
     );
     let sizes = row()
-        .h(56.0)
-        .pad(4.0)
-        .gap(4.0)
-        .radius(radius_lg())
-        .bg(t.bg_hover)
+        .h(48.0)
+        .gap(2.0)
+        .radius(radius_xl())
+        .clip()
         .with_children(
             [
                 ("Small", TextSize::Small, fs_sm()),
@@ -220,16 +242,21 @@ fn phone(cx: &App, t: &Theme) -> Vec<Element> {
             .map(|(words, size, scale)| {
                 let chosen = prefs.text_size == size;
                 let (fill, letters) = if chosen {
-                    (t.accent, t.text_on_accent)
+                    (t.bg_accent_soft, t.accent_text)
                 } else {
-                    (t.bg_hover, t.text)
+                    (t.bg_hover, t.text_muted)
+                };
+                let label = if chosen {
+                    text(words).size(scale).bold().fg(letters).lines(1)
+                } else {
+                    text(words).size(scale).fg(letters).lines(1)
                 };
                 row()
                     .grow(1.0)
                     .fill_h()
                     .justify("center")
                     .align("center")
-                    .radius(radius_lg() - 2.0)
+                    .radius(radius_sm())
                     .bg(fill)
                     .press(t.bg_selected)
                     .label(&if chosen {
@@ -237,15 +264,15 @@ fn phone(cx: &App, t: &Theme) -> Vec<Element> {
                     } else {
                         words.to_string()
                     })
-                    .with_child(text(words).size(scale).fg(letters).lines(1))
+                    .with_child(label)
                     .tap(move |_, cx| set(cx, |prefs| prefs.text_size = size))
             }),
         );
     let oled = prefs.oled;
-    let mut rows = vec![choice("Theme", modes, t).with_key("appearance-theme")];
+    let mut rows = vec![choice("palette", "Theme", modes, t).with_key("appearance-theme")];
     if prefs.color_mode != ColorMode::Light {
         rows.push(
-            plain("True black", Vec::new(), vec![switch(oled, t)], t)
+            item("moon", "True black", Vec::new(), vec![switch(oled, t)], t)
                 .with_key("appearance-true-black")
                 .label(&format!("True black, {}", if oled { "on" } else { "off" }))
                 .press(t.bg_hover)
@@ -262,18 +289,29 @@ fn phone(cx: &App, t: &Theme) -> Vec<Element> {
                 }),
         );
     }
-    rows.push(choice("Text size", sizes, t).with_key("appearance-text-size"));
-    rows.push(haptics_row(cx, t).with_key("appearance-haptics"));
-    rows.push(hold_row(cx, t).with_key("appearance-hold-to-record"));
+    rows.push(choice("text-b", "Text size", sizes, t).with_key("appearance-text-size"));
     rows
+}
+
+/// Tactile and voice input preferences.
+fn interaction(cx: &App, t: &Theme) -> Vec<Element> {
+    vec![
+        haptics_row(cx, t).with_key("appearance-haptics"),
+        hold_row(cx, t).with_key("appearance-hold-to-record"),
+    ]
 }
 
 /// One color mode to pick: `look` framed, ringed in the accent when `chosen`, over its name.
 fn mode_choice(mode: ColorMode, look: Element, chosen: bool, t: &Theme) -> Element {
-    let (ring, width) = if chosen {
-        (t.accent, 2.0)
+    let (ring, width, ink) = if chosen {
+        (t.accent, 2.0, t.text)
     } else {
-        (t.border, 1.0)
+        (t.border, 1.0, t.text_muted)
+    };
+    let name = if chosen {
+        text(mode.label()).size(fs_sm()).bold().fg(ink)
+    } else {
+        text(mode.label()).size(fs_sm()).fg(ink)
     };
     col()
         .grow(1.0)
@@ -300,7 +338,7 @@ fn mode_choice(mode: ColorMode, look: Element, chosen: bool, t: &Theme) -> Eleme
                         .clip(),
                 ),
         )
-        .with_child(text(mode.label()).size(fs_sm()).fg(t.text))
+        .with_child(name)
         .tap(move |_, cx| set(cx, |prefs| prefs.color_mode = mode))
 }
 
@@ -329,13 +367,19 @@ fn preview(palette: &Theme, accent: Hsla) -> Element {
         )
 }
 
-/// A row titled `title` over its `control`.
-fn choice(title: &str, control: Element, t: &Theme) -> Element {
+/// A row with a leading icon badge and `title` over its `control`.
+fn choice(glyph: &str, title: &str, control: Element, t: &Theme) -> Element {
     col()
-        .pad_h(14.0)
+        .pad_h(16.0)
         .pad_v(14.0)
         .gap(12.0)
-        .with_child(text(title).size(fs_md()).fg(t.text))
+        .with_child(
+            row()
+                .gap(14.0)
+                .align("center")
+                .with_child(icon_badge(glyph, t.text_muted, t.bg_hover))
+                .with_child(text(title).size(fs_md()).fg(t.text)),
+        )
         .with_child(control)
 }
 
@@ -353,30 +397,42 @@ fn set(cx: &mut Cx<'_>, change: impl FnOnce(&mut MobilePrefs)) {
 /// Whether controls vibrate.
 fn haptics_row(cx: &App, t: &Theme) -> Element {
     let on = MobilePrefs::get(cx).haptics;
-    plain("Haptic feedback", Vec::new(), vec![switch(on, t)], t)
-        .label(&format!(
-            "Haptic feedback, {}",
-            if on { "on" } else { "off" }
-        ))
-        .press(t.bg_hover)
-        .tap(move |_, cx| {
-            set(cx, |prefs| prefs.haptics = !on);
-            haptic(Haptic::ToggleOn, cx);
-        })
+    item(
+        "waveform",
+        "Haptic feedback",
+        Vec::new(),
+        vec![switch(on, t)],
+        t,
+    )
+    .label(&format!(
+        "Haptic feedback, {}",
+        if on { "on" } else { "off" }
+    ))
+    .press(t.bg_hover)
+    .tap(move |_, cx| {
+        set(cx, |prefs| prefs.haptics = !on);
+        haptic(Haptic::ToggleOn, cx);
+    })
 }
 
 /// Whether a live conversation hears the person only while they hold the microphone.
 fn hold_row(cx: &App, t: &Theme) -> Element {
     let on = MobilePrefs::get(cx).hold_to_record;
-    plain("Hold to record", Vec::new(), vec![switch(on, t)], t)
-        .label(&format!(
-            "Hold to record, {}",
-            if on { "on" } else { "off" }
-        ))
-        .press(t.bg_hover)
-        .tap(move |_, cx| {
-            set(cx, |prefs| prefs.hold_to_record = !on);
-        })
+    item(
+        "microphone",
+        "Hold to record",
+        Vec::new(),
+        vec![switch(on, t)],
+        t,
+    )
+    .label(&format!(
+        "Hold to record, {}",
+        if on { "on" } else { "off" }
+    ))
+    .press(t.bg_hover)
+    .tap(move |_, cx| {
+        set(cx, |prefs| prefs.hold_to_record = !on);
+    })
 }
 
 /// Patchwork on the computer, which a tap updates when it can.
@@ -401,10 +457,10 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
             None => ("Checking for updates".to_string(), Tone::Muted, false),
         },
     };
-    let version = version.unwrap_or_else(|| "\u{2026}".to_string());
     let item = version_item(
+        "desktop",
         "Patchwork on your computer",
-        &version,
+        version.as_deref(),
         &detail,
         ink(tone, t),
         t,
@@ -448,7 +504,14 @@ fn version_row(cx: &App, t: &Theme) -> Element {
     } else {
         VERSION.to_string()
     };
-    let item = version_item("Patchwork for Android", &shown, &detail, ink(tone, t), t);
+    let item = version_item(
+        "device-mobile",
+        "Patchwork for Android",
+        Some(&shown),
+        &detail,
+        ink(tone, t),
+        t,
+    );
     match release {
         Some(release) => {
             let release = release.clone();
@@ -464,7 +527,8 @@ fn version_row(cx: &App, t: &Theme) -> Element {
 /// The channel this app takes its updates from, picked from a menu.
 fn channel_row(cx: &App, t: &Theme) -> Element {
     let chosen = channel::chosen(cx);
-    plain(
+    item(
+        "git-branch",
         "Update channel",
         Vec::new(),
         vec![
@@ -497,7 +561,7 @@ fn channel_row(cx: &App, t: &Theme) -> Element {
 
 /// Copies both sides' versions, protocols and features, for a bug report.
 fn diagnostics_row(t: &Theme) -> Element {
-    plain("Copy diagnostics", Vec::new(), Vec::new(), t)
+    item("copy", "Copy diagnostics", Vec::new(), Vec::new(), t)
         .label("Copy diagnostics")
         .press(t.bg_hover)
         .tap(|shell, cx| {

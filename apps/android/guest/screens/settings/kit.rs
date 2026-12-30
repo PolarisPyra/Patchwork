@@ -1,8 +1,9 @@
-//! The pieces Settings' pages are built from: groups of rows, switches and small buttons.
+//! The pieces Settings' pages are built from: Material 3 Expressive segmented groups,
+//! tonal icon badges, switches, and small buttons.
 
 use gpui::{App, Hsla};
 use loom_core::Element;
-use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg};
+use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, radius_xl};
 use crate::shared::TOUCH;
 
 use super::Page;
@@ -34,21 +35,48 @@ pub(super) fn sub_bar(title: &str, t: &Theme, cx: &App) -> Element {
         )
 }
 
-/// `rows` on one surface under the group's `label`.
+/// `rows` as a Material 3 Expressive segmented list under `label`: large outer corners
+/// (`radius_xl`), tight 2 dp gaps, and subtle inner corners (`radius_sm`) per item.
 pub(super) fn group(label: &str, rows: Vec<Element>, t: &Theme) -> Element {
-    col()
-        .gap(8.0)
-        .with_child(text(label).size(fs_sm()).bold().fg(t.text_muted))
-        .with_child(
+    let cards: Vec<Element> = rows
+        .into_iter()
+        .map(|entry| {
             col()
                 .bg(t.bg_panel)
-                .radius(radius_lg())
+                .radius(radius_sm())
                 .clip()
-                .with_children(rows),
+                .with_child(entry)
+        })
+        .collect();
+    col()
+        .gap(8.0)
+        .with_child(
+            row()
+                .pad_h(8.0)
+                .with_child(text(label).size(fs_sm()).bold().fg(t.accent_text)),
+        )
+        .with_child(
+            col()
+                .radius(radius_xl())
+                .clip()
+                .gap(2.0)
+                .with_children(cards),
         )
 }
 
-/// A row: its icon, its `title`, the `detail` lines under it, then `trailing`.
+/// A circular tonal container holding a leading icon.
+pub(super) fn icon_badge(glyph: &str, ink: Hsla, fill: Hsla) -> Element {
+    row()
+        .w(40.0)
+        .h(40.0)
+        .justify("center")
+        .align("center")
+        .radius(20.0)
+        .bg(fill)
+        .with_child(icon(glyph, 20.0, ink))
+}
+
+/// A row: its tonal icon badge, its `title`, the `detail` lines under it, then `trailing`.
 pub(super) fn item(
     glyph: &str,
     title: &str,
@@ -56,52 +84,14 @@ pub(super) fn item(
     trailing: Vec<Element>,
     t: &Theme,
 ) -> Element {
-    item_with_action(Some(glyph), title, detail, None, trailing, t)
-}
-
-/// A row like `item` without an icon.
-pub(super) fn plain(
-    title: &str,
-    detail: Vec<(String, Hsla)>,
-    trailing: Vec<Element>,
-    t: &Theme,
-) -> Element {
-    item_with_action(None, title, detail, None, trailing, t)
-}
-
-/// A row like `plain` that opens a page: its `value`, then a chevron.
-pub(super) fn link(title: &str, value: &str, value_ink: Hsla, t: &Theme) -> Element {
-    plain(
-        title,
-        Vec::new(),
-        vec![
-            text(value).size(fs_sm()).fg(value_ink).lines(1),
-            icon("caret-right", 16.0, t.text_muted),
-        ],
-        t,
-    )
-    .label(&format!("{title}, {value}"))
-    .press(t.bg_hover)
-}
-
-/// A row like `item`, with `action` under the detail lines, aligned with the title.
-pub(super) fn item_with_action(
-    glyph: Option<&str>,
-    title: &str,
-    detail: Vec<(String, Hsla)>,
-    action: Option<Element>,
-    trailing: Vec<Element>,
-    t: &Theme,
-) -> Element {
-    let action = action.map(|action| row().pad_top(8.0).with_child(action));
     row()
-        .min_h(56.0)
-        .pad_h(14.0)
-        .pad_v(10.0)
-        .gap(12.0)
+        .min_h(60.0)
+        .pad_h(16.0)
+        .pad_v(12.0)
+        .gap(14.0)
         .align("center")
         .label(title)
-        .with_children(glyph.map(|glyph| icon(glyph, 20.0, t.text_muted)))
+        .with_child(icon_badge(glyph, t.text_muted, t.bg_hover))
         .with_child(
             col()
                 .grow(1.0)
@@ -111,21 +101,42 @@ pub(super) fn item_with_action(
                     detail
                         .into_iter()
                         .map(|(line, ink)| text(line).size(fs_sm()).fg(ink).lines(3)),
-                )
-                .with_children(action),
+                ),
         )
         .with_children(trailing)
+}
+
+/// A row that opens a sub-page: its leading icon badge, title, optional value, and chevron.
+pub(super) fn link(
+    glyph: &str,
+    title: &str,
+    value: Option<&str>,
+    value_ink: Hsla,
+    t: &Theme,
+) -> Element {
+    let mut trailing = Vec::with_capacity(2);
+    if let Some(value) = value {
+        trailing.push(text(value).size(fs_sm()).fg(value_ink).lines(1));
+    }
+    trailing.push(icon("caret-right", 16.0, t.text_muted));
+    let label = match value {
+        Some(value) => format!("{title}, {value}"),
+        None => title.to_string(),
+    };
+    item(glyph, title, Vec::new(), trailing, t)
+        .label(&label)
+        .press(t.bg_hover)
 }
 
 /// A muted line of text inside a group, such as a list's empty state.
 pub(super) fn note(words: impl Into<String>, ink: Hsla) -> Element {
     col()
-        .pad_h(14.0)
-        .pad_v(14.0)
+        .pad_h(16.0)
+        .pad_v(16.0)
         .with_child(text(words).size(fs_sm()).fg(ink))
 }
 
-/// The theme's color for `tone`.
+/// The theme's foreground color for `tone`.
 pub(super) fn ink(tone: Tone, t: &Theme) -> Hsla {
     match tone {
         Tone::Muted => t.text_muted,
@@ -136,53 +147,91 @@ pub(super) fn ink(tone: Tone, t: &Theme) -> Hsla {
     }
 }
 
-/// A switch showing `on`.
-pub(super) fn switch(on: bool, t: &Theme) -> Element {
-    let (track, knob, side) = if on {
-        (t.accent, t.text_on_accent, "end")
-    } else {
-        (t.bg_hover, t.text_muted, "start")
-    };
-    row()
-        .w(44.0)
-        .h(26.0)
-        .pad_h(3.0)
-        .radius(13.0)
-        .bg(track)
-        .justify(side)
-        .align("center")
-        .with_child(row().w(20.0).h(20.0).radius(10.0).bg(knob))
+/// The theme's tonal surface fill for `tone`.
+pub(super) fn soft_fill(tone: Tone, t: &Theme) -> Hsla {
+    match tone {
+        Tone::Muted => t.bg_hover,
+        Tone::Success => t.success_soft(),
+        Tone::Accent => t.bg_accent_soft,
+        Tone::Warning => t.warning_soft,
+        Tone::Danger => t.danger_soft,
+    }
 }
 
-/// A row titled `title` over one line: `version`, then `detail` in `detail_ink`.
+/// A Material 3 Expressive switch showing `on`.
+pub(super) fn switch(on: bool, t: &Theme) -> Element {
+    if on {
+        row()
+            .w(52.0)
+            .h(32.0)
+            .pad_h(4.0)
+            .radius(16.0)
+            .bg(t.accent)
+            .justify("end")
+            .align("center")
+            .with_child(
+                row()
+                    .w(24.0)
+                    .h(24.0)
+                    .radius(12.0)
+                    .bg(t.text_on_accent)
+                    .justify("center")
+                    .align("center")
+                    .with_child(icon("check", 14.0, t.accent)),
+            )
+    } else {
+        row()
+            .w(52.0)
+            .h(32.0)
+            .pad_h(6.0)
+            .radius(16.0)
+            .bg(t.bg_hover)
+            .border(1.5, t.border_strong)
+            .justify("start")
+            .align("center")
+            .with_child(row().w(16.0).h(16.0).radius(8.0).bg(t.text_muted))
+    }
+}
+
+/// A row titled `title` with a leading icon badge over an optional `version` and `detail` in
+/// `detail_ink`.
 pub(super) fn version_item(
+    glyph: &str,
     title: &str,
-    version: &str,
+    version: Option<&str>,
     detail: &str,
     detail_ink: Hsla,
     t: &Theme,
 ) -> Element {
+    let label = match version {
+        Some(version) => format!("{title}, {version}, {detail}"),
+        None => format!("{title}, {detail}"),
+    };
+    let subtitle = match version {
+        Some(version) => row()
+            .with_child(
+                text(format!("{version} \u{b7} "))
+                    .size(fs_sm())
+                    .fg(t.text_muted)
+                    .lines(1),
+            )
+            .with_child(text(detail).size(fs_sm()).fg(detail_ink).lines(2).grow(1.0)),
+        None => text(detail).size(fs_sm()).fg(detail_ink).lines(2),
+    };
     row()
-        .min_h(56.0)
-        .pad_h(14.0)
-        .pad_v(10.0)
+        .min_h(60.0)
+        .pad_h(16.0)
+        .pad_v(12.0)
+        .gap(14.0)
         .align("center")
-        .label(&format!("{title}, {version}, {detail}"))
+        .label(&label)
+        .with_child(icon_badge(glyph, t.text_muted, t.bg_hover))
         .with_child(
             col()
                 .grow(1.0)
                 .gap(2.0)
                 .with_child(text(title).size(fs_md()).fg(t.text).lines(2))
-                .with_child(
-                    row()
-                        .with_child(
-                            text(format!("{version} \u{b7} "))
-                                .size(fs_sm())
-                                .fg(t.text_muted)
-                                .lines(1),
-                        )
-                        .with_child(text(detail).size(fs_sm()).fg(detail_ink).lines(2).grow(1.0)),
-                ),
+                .with_child(subtitle),
         )
 }
 
@@ -190,7 +239,7 @@ pub(super) fn version_item(
 pub(super) fn text_button(words: &str, ink: Hsla, t: &Theme) -> Element {
     row()
         .h(TOUCH)
-        .pad_h(10.0)
+        .pad_h(12.0)
         .justify("center")
         .align("center")
         .radius(radius_lg())
