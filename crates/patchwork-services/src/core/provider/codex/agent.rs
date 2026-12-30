@@ -1,23 +1,29 @@
 //! Codex behind the provider interface.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::core::chats::{BackgroundTask, ToolCall};
 use crate::core::events::ChatEvent;
 use crate::core::extensions::skills::Skill;
-use crate::core::provider::cli_info::{
-    CliFeature, CliModel, CliPage, CliReading, CliRows, InfoCommand, SHARED_COMMANDS,
-};
+use crate::core::mcp::overrides::overrides;
 use crate::core::provider::agent::{
     AgentProvider, Capabilities, Identity, Logo, ShellChoice, SkillCall,
 };
-use crate::core::settings::Settings;
+use crate::core::provider::cli_info::{
+    CliFeature, CliModel, CliPage, CliReading, CliRows, InfoCommand, SHARED_COMMANDS,
+};
 use crate::core::provider::line_reader::{LineReader, Route};
-use crate::core::mcp::overrides::overrides;
 use crate::core::provider::turn::prompt_text;
-use crate::core::provider::{AgentKind, Parsed, Prompt, TurnSpec};
+use crate::core::provider::{AgentKind, Parsed, Prompt, TurnSpec, text_delta};
+use crate::core::settings::Settings;
+
+/// Coalescing window for streamed Codex `item/agentMessage/delta` chunks.
+const DELTA_FLUSH: Duration = Duration::from_millis(50);
+
+type ItemKey = (String, String, String);
 
 /// Codex, run as `codex app-server` over JSON-RPC.
 #[derive(Debug)]
@@ -43,6 +49,7 @@ impl AgentProvider for Codex {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities {
+            streams_text: true,
             exits_on_stdin_close: true,
             lists_open_calls: true,
             subagent_chats: true,
@@ -150,7 +157,7 @@ impl AgentProvider for Codex {
     }
 
     fn reader(&self) -> Box<dyn LineReader> {
-        Box::new(CodexReader)
+        Box::new(CodexReader::default())
     }
 
     fn steer_input(
@@ -189,9 +196,242 @@ impl AgentProvider for Codex {
     }
 }
 
-/// Codex sends a subagent's notifications on the same stream, under the subagent's thread.
-#[derive(Debug)]
-struct CodexReader;
+/// Buffered streaming state for one Codex `agentMessage` item.
+#[derive(Debug, Default)]
+struct StreamedItem {
+    /// Text already emitted as `ChatEvent::TextDelta` for this item.
+    emitted: String,
+    /// Deltas buffered since the last 50ms flush.
+    pending: String,
+    /// Timestamp of the first un-flushed delta currently in `pending`.
+    pending_since: Option<Instant>,
+}
+
+/// Codex sends a subagent's notifications on the same stream, under the subagent's thread,
+/// and streams ordinary assistant text via `item/agentMessage/delta` before `item/completed`.
+#[derive(Debug, Default)]
+struct CodexReader {
+    last_message_id: String,
+    items: HashMap<ItemKey, StreamedItem>,
+    order: Vec<ItemKey>,
+    async_items: HashSet<ItemKey>,
+    completed_items: HashSet<ItemKey>,
+    emitted_any: bool,
+    need_paragraph_break: bool,
+    last_was_non_text: bool,
+    last_emitted_item: Option<ItemKey>,
+}
+
+impl CodexReader {
+    fn item_key(params: &Value, item_id: &str) -> Option<ItemKey> {
+        if item_id.is_empty() {
+            return None;
+        }
+        let thread = params["threadId"].as_str().unwrap_or_default().to_owned();
+        let turn = params["turnId"].as_str().unwrap_or_default().to_owned();
+        Some((thread, turn, item_id.to_owned()))
+    }
+
+    fn sync_message_id(&mut self, message_id: &str) {
+        if self.last_message_id == message_id {
+            return;
+        }
+        message_id.clone_into(&mut self.last_message_id);
+        self.items.clear();
+        self.order.clear();
+        self.async_items.clear();
+        self.completed_items.clear();
+        self.emitted_any = false;
+        self.need_paragraph_break = false;
+        self.last_was_non_text = false;
+        self.last_emitted_item = None;
+    }
+
+    fn emit_chunk(
+        &mut self,
+        key: Option<&ItemKey>,
+        message_id: &str,
+        mut chunk: String,
+        include_non_text_break: bool,
+        out: &mut Vec<Parsed>,
+    ) {
+        if chunk.is_empty() {
+            return;
+        }
+        let different_item = self.last_emitted_item.as_ref() != key;
+        let needs_break =
+            self.need_paragraph_break || (include_non_text_break && self.last_was_non_text);
+        if self.emitted_any && needs_break && different_item {
+            chunk.insert_str(0, "\n\n");
+        }
+        self.need_paragraph_break = false;
+        self.last_was_non_text = false;
+        self.emitted_any = true;
+        self.last_emitted_item = key.cloned();
+        out.push(text_delta(message_id, &chunk));
+    }
+
+    fn flush_pending(
+        &mut self,
+        message_id: &str,
+        only_due: bool,
+        include_non_text_break: bool,
+        out: &mut Vec<Parsed>,
+    ) {
+        let mut remaining = Vec::with_capacity(self.order.len());
+        let order = std::mem::take(&mut self.order);
+        for key in order {
+            let due = self.items.get(&key).is_some_and(|item| {
+                !item.pending.is_empty()
+                    && (!only_due
+                        || item
+                            .pending_since
+                            .is_some_and(|t| t.elapsed() >= DELTA_FLUSH))
+            });
+            if !due {
+                if self.items.get(&key).is_some_and(|i| !i.pending.is_empty()) {
+                    remaining.push(key);
+                }
+                continue;
+            }
+            let chunk = if let Some(item) = self.items.get_mut(&key) {
+                item.pending_since = None;
+                let chunk = std::mem::take(&mut item.pending);
+                item.emitted.push_str(&chunk);
+                chunk
+            } else {
+                String::new()
+            };
+            self.emit_chunk(Some(&key), message_id, chunk, include_non_text_break, out);
+        }
+        self.order = remaining;
+    }
+
+    fn flush_other_items(
+        &mut self,
+        keep: Option<&ItemKey>,
+        message_id: &str,
+        out: &mut Vec<Parsed>,
+    ) {
+        let mut remaining = Vec::with_capacity(self.order.len());
+        let order = std::mem::take(&mut self.order);
+        for key in order {
+            if keep == Some(&key) {
+                remaining.push(key);
+                continue;
+            }
+            let chunk = if let Some(item) = self.items.get_mut(&key) {
+                item.pending_since = None;
+                let chunk = std::mem::take(&mut item.pending);
+                item.emitted.push_str(&chunk);
+                chunk
+            } else {
+                String::new()
+            };
+            if !chunk.is_empty() {
+                self.emit_chunk(Some(&key), message_id, chunk, false, out);
+                self.need_paragraph_break = true;
+            }
+        }
+        self.order = remaining;
+    }
+
+    fn reconcile_completed(
+        &mut self,
+        key: Option<&ItemKey>,
+        final_text: &str,
+        message_id: &str,
+        parsed: &mut Vec<Parsed>,
+    ) {
+        let has_approval = parsed.iter().any(|p| matches!(p, Parsed::Approval { .. }));
+        if has_approval {
+            if let Some(k) = key {
+                self.items.remove(k);
+                self.order.retain(|o| o != k);
+                self.async_items.remove(k);
+                self.completed_items.insert(k.clone());
+            }
+            let mut prefix = Vec::new();
+            self.flush_pending(message_id, false, false, &mut prefix);
+            if !prefix.is_empty() {
+                self.need_paragraph_break = true;
+                prefix.append(parsed);
+                *parsed = prefix;
+            }
+            return;
+        }
+
+        if let Some(k) = key
+            && !self.completed_items.insert(k.clone())
+        {
+            // Repeated `item/completed` for an item already reconciled: drop duplicate prose.
+            parsed.retain(|p| !matches!(p, Parsed::Event(ChatEvent::TextDelta { .. })));
+            return;
+        }
+
+        let mut out = Vec::new();
+        self.flush_other_items(key, message_id, &mut out);
+
+        let state = key.and_then(|k| {
+            self.order.retain(|o| o != k);
+            self.async_items.remove(k);
+            self.items.remove(k)
+        });
+
+        let chunk = match state {
+            None => final_text.to_owned(),
+            Some(state) if state.emitted.is_empty() && state.pending.is_empty() => {
+                final_text.to_owned()
+            }
+            Some(state) => {
+                if final_text == state.emitted {
+                    String::new()
+                } else if let Some(rest) = final_text.strip_prefix(&state.emitted) {
+                    rest.to_owned()
+                } else if final_text.is_empty() {
+                    state.pending
+                } else if !state.emitted.is_empty() && state.emitted.starts_with(final_text) {
+                    String::new()
+                } else {
+                    state.pending
+                }
+            }
+        };
+
+        let streamed_earlier = key.is_some_and(|k| self.last_emitted_item.as_ref() == Some(k));
+        self.emit_chunk(key, message_id, chunk, false, &mut out);
+        if !self.last_was_non_text
+            && (streamed_earlier
+                || out
+                    .iter()
+                    .any(|p| matches!(p, Parsed::Event(ChatEvent::TextDelta { .. }))))
+        {
+            self.need_paragraph_break = true;
+        }
+
+        parsed.retain(|p| !matches!(p, Parsed::Event(ChatEvent::TextDelta { .. })));
+        out.append(parsed);
+        *parsed = out;
+    }
+}
+
+fn should_flush_before(item: &Parsed) -> bool {
+    !matches!(
+        item,
+        Parsed::Event(ChatEvent::Thinking { .. } | ChatEvent::TextDelta { .. })
+            | Parsed::RequestUsage { .. }
+            | Parsed::Usage(_)
+            | Parsed::Decided(_)
+    )
+}
+
+fn breaks_text_run(item: &Parsed) -> bool {
+    matches!(
+        item,
+        Parsed::Event(event)
+            if !matches!(event, ChatEvent::TextDelta { .. } | ChatEvent::Thinking { .. })
+    )
+}
 
 impl LineReader for CodexReader {
     fn starts_reply(&self, value: &Value) -> bool {
@@ -219,5 +459,116 @@ impl LineReader for CodexReader {
         message_id: &str,
     ) -> Vec<ChatEvent> {
         super::subagent_events(value, spec, message_id)
+    }
+
+    fn poll_every(&self) -> Option<Duration> {
+        let oldest = self
+            .order
+            .iter()
+            .filter_map(|k| self.items.get(k)?.pending_since)
+            .min()?;
+        Some(DELTA_FLUSH.saturating_sub(oldest.elapsed()))
+    }
+
+    fn tick(&mut self, _session_id: &str, message_id: &str) -> Vec<Parsed> {
+        self.sync_message_id(message_id);
+        let mut out = Vec::new();
+        self.flush_pending(message_id, true, false, &mut out);
+        out
+    }
+
+    fn after_parse(
+        &mut self,
+        value: &Value,
+        _session_id: &str,
+        message_id: &str,
+        parsed: &mut Vec<Parsed>,
+    ) {
+        if value.is_null() {
+            return;
+        }
+        self.sync_message_id(message_id);
+        let params = &value["params"];
+        if value.get("id").is_none_or(Value::is_null) {
+            match value["method"].as_str() {
+                Some("item/started") if params["item"]["type"] == "agentMessage" => {
+                    if params["item"]["delivery"].as_str() == Some("async")
+                        && let Some(key) = Self::item_key(
+                            params,
+                            params["item"]["id"].as_str().unwrap_or_default(),
+                        )
+                    {
+                        self.async_items.insert(key);
+                    }
+                    return;
+                }
+                Some("item/agentMessage/delta") => {
+                    let delta = params["delta"].as_str().unwrap_or_default();
+                    if delta.is_empty() {
+                        return;
+                    }
+                    let Some(key) =
+                        Self::item_key(params, params["itemId"].as_str().unwrap_or_default())
+                    else {
+                        return;
+                    };
+                    if self.async_items.contains(&key) || self.completed_items.contains(&key) {
+                        return;
+                    }
+                    self.flush_other_items(Some(&key), message_id, parsed);
+                    let entry = self.items.entry(key.clone()).or_default();
+                    if entry.pending.is_empty() {
+                        entry.pending_since = Some(Instant::now());
+                        if !self.order.contains(&key) {
+                            self.order.push(key);
+                        }
+                    }
+                    entry.pending.push_str(delta);
+                    self.flush_pending(message_id, true, false, parsed);
+                    return;
+                }
+                Some("item/completed") if params["item"]["type"] == "agentMessage" => {
+                    let key =
+                        Self::item_key(params, params["item"]["id"].as_str().unwrap_or_default());
+                    let final_text = params["item"]["text"].as_str().unwrap_or_default();
+                    self.reconcile_completed(key.as_ref(), final_text, message_id, parsed);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        if parsed.iter().any(should_flush_before) {
+            let mut prefix = Vec::new();
+            self.flush_pending(message_id, false, false, &mut prefix);
+            if !prefix.is_empty() {
+                prefix.append(parsed);
+                *parsed = prefix;
+            }
+        }
+        if parsed.iter().any(breaks_text_run) {
+            // `Reading::event` will clear `last_was_text`, so the next text block will get its
+            // paragraph separator from `Reading::event` rather than here.
+            self.need_paragraph_break = false;
+            self.last_was_non_text = true;
+        }
+        if parsed
+            .iter()
+            .any(|p| matches!(p, Parsed::Finished | Parsed::Steered))
+        {
+            self.items.clear();
+            self.order.clear();
+            self.async_items.clear();
+            self.completed_items.clear();
+            self.need_paragraph_break = self.emitted_any && !self.last_was_non_text;
+        }
+    }
+
+    fn finish_open(&mut self, message_id: &str, _failed: bool) -> Vec<Parsed> {
+        let mut out = Vec::new();
+        self.flush_pending(message_id, false, true, &mut out);
+        self.items.clear();
+        self.order.clear();
+        out
     }
 }
