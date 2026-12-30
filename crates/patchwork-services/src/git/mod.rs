@@ -29,7 +29,7 @@ pub use repo::{
     truncated, unattended_ssh, undo_commit, unstage_all, unstage_file, warning_message,
 };
 #[doc(inline)]
-pub use hunks::{apply_hunk, staged_hunks};
+pub use hunks::{apply_hunk, staged_hunks, staged_hunks_in_diff};
 #[doc(inline)]
 pub use model::{
     BlameRange, CommitDetail, CommitOptions, CommitReply, Conflict, DiffSide, FileChange,

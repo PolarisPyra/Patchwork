@@ -440,7 +440,7 @@ pub fn git_file_diff(
         None
     };
     let diff = |how: &[&str]| {
-        let mut args = vec!["diff", "-M"];
+        let mut args = vec!["diff", "--no-color", "--no-ext-diff", "-M"];
         args.extend_from_slice(how);
         args.push("--");
         args.extend(origin.as_deref());
