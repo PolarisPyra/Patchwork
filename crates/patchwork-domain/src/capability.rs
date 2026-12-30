@@ -101,6 +101,8 @@ impl Features {
     /// Subscribing a WebSocket to message body pushes for the visible chat (`chats.subscribe`),
     /// keeping background chats to list summaries and approvals with per-socket sequencing.
     pub const CHAT_SUBSCRIPTIONS: Self = Self(1 << 16);
+    /// Server generation and monotonic per-resource versions in `server.info` for verified resume.
+    pub const SYNC_VERSIONS: Self = Self(1 << 17);
 
     /// Every named feature known to this build, in bit order, for diagnostics and settings UI.
     pub const ALL_NAMED: &'static [(Self, &'static str)] = &[
@@ -121,6 +123,7 @@ impl Features {
         (Self::ATTACHMENT_THUMBS, "Image thumbnails & streaming"),
         (Self::PAGED_MESSAGES, "Paged chat history"),
         (Self::CHAT_SUBSCRIPTIONS, "Visible chat subscriptions"),
+        (Self::SYNC_VERSIONS, "Sync resource versions"),
     ];
 
     /// Features present in the initial `BASELINE` capability version before explicit feature
@@ -147,7 +150,8 @@ impl Features {
             | Self::HANDOFFS.0
             | Self::ATTACHMENT_THUMBS.0
             | Self::PAGED_MESSAGES.0
-            | Self::CHAT_SUBSCRIPTIONS.0,
+            | Self::CHAT_SUBSCRIPTIONS.0
+            | Self::SYNC_VERSIONS.0,
     );
 
     /// Creates a bitmask from raw `u64` bits, preserving unknown future bits.

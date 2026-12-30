@@ -17,6 +17,7 @@ pub use agents::AgentsStore;
 pub use approvals::{ApprovalsStore, PendingApproval};
 pub use chats::{ChatsStore, Draft};
 pub use connection::{ConnectionState, Pairing};
+pub(crate) use connection::{AppActivity, NetworkState};
 pub use devices::DevicesStore;
 pub use handoffs::{HandoffState, HandoffsStore};
 pub use messages::{HistoryMeta, MessagesStore};

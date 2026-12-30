@@ -39,15 +39,25 @@ impl Session {
         if !supported {
             return;
         }
-        Self::load::<ListApprovals>(NoParams {}, Loaded::Approvals, cx, |session, answer| {
-            match answer {
+        let target = Self::get(cx)
+            .sync_target
+            .as_ref()
+            .map(|(generation, versions)| (generation.clone(), versions.approvals));
+        Self::load::<ListApprovals>(
+            NoParams {},
+            Loaded::Approvals,
+            cx,
+            move |session, answer| match answer {
                 Ok((snapshot, _)) => {
                     session.approvals.replace(snapshot);
                     session.prune_archived_approvals();
+                    if let Some((generation, version)) = target {
+                        session.commit_sync(&generation, |cp| cp.approvals = Some(version));
+                    }
                 }
                 Err(e) => session.connection.error = Some(e.short()),
-            }
-        });
+            },
+        );
     }
 
     fn submit_answer(

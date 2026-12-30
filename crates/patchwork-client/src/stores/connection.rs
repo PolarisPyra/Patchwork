@@ -21,6 +21,34 @@ pub enum Pairing {
     Failed(String),
 }
 
+/// Whether the app is currently visible to the user or backgrounded by the OS.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum AppActivity {
+    #[default]
+    Foreground,
+    Background {
+        keep_alive: bool,
+    },
+}
+
+/// Last known OS network availability reported by the platform host.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum NetworkState {
+    #[default]
+    Online,
+    Offline,
+}
+
+/// Foreground/background and network availability state used to pause unused reconnect loops
+/// while backgrounded or offline and wake promptly when returning.
+#[derive(Debug, Default)]
+pub(crate) struct Reachability {
+    pub(crate) activity: AppActivity,
+    pub(crate) network: NetworkState,
+    pub(crate) network_changed_while_paused: bool,
+    pub(crate) reconnect_paused: bool,
+}
+
 /// The transport a client calls through, how pairing stands, and the last call that failed.
 #[derive(Default)]
 pub struct ConnectionState {
@@ -36,6 +64,11 @@ pub struct ConnectionState {
     /// Identifies the current connection attempt, so an old socket's watcher or a call on it
     /// cannot act on the session after a newer connection replaces it.
     pub(crate) connection_id: u64,
+    /// Saved `(address, token)` target for an initial `Session::resume` attempt so it can wake
+    /// after being paused while backgrounded or offline.
+    pub(crate) resume_target: Option<(String, String)>,
+    /// Platform activity and network reachability state.
+    pub(crate) reachability: Reachability,
 }
 
 /// How long a connection lasts before it counts as one that held.
@@ -54,6 +87,11 @@ impl std::fmt::Debug for ConnectionState {
             .field("error", &self.error)
             .field("retry", &self.retry)
             .field("connection_id", &self.connection_id)
+            .field(
+                "resume_target",
+                &self.resume_target.as_ref().map(|(addr, _)| addr),
+            )
+            .field("reachability", &self.reachability)
             .finish()
     }
 }
@@ -109,5 +147,15 @@ impl ConnectionState {
     #[must_use]
     pub(crate) fn saved_for(&self, id: u64) -> Option<(&str, &str)> {
         (self.connection_id == id).then(|| self.saved()).flatten()
+    }
+
+    /// Whether reconnect loops should pause instead of retrying in the background or offline.
+    #[must_use]
+    pub(crate) fn should_pause_reconnect(&self, active_sends: bool) -> bool {
+        self.reachability.network == NetworkState::Offline
+            || (matches!(
+                self.reachability.activity,
+                AppActivity::Background { keep_alive: false }
+            ) && !active_sends)
     }
 }

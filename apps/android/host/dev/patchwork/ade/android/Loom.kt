@@ -81,6 +81,8 @@ object Loom {
     const val PRESS = 15
     const val RELEASE = 16
     const val LOW_MEMORY = 17
+    const val NETWORK_CHANGED = 18
+    const val BACKGROUND = 19
     private const val ARRIVE_MS = 150L
     private const val MOST_ARRIVED = 3
     private const val MORPH_MS = 330L

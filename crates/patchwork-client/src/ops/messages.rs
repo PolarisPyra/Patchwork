@@ -100,6 +100,10 @@ impl Session {
             });
             return;
         }
+        let target = Self::get(cx)
+            .sync_target
+            .as_ref()
+            .map(|(generation, versions)| (generation.clone(), versions.chats));
         let params = ChatParams {
             chat_id: chat_id.clone(),
         };
@@ -123,6 +127,11 @@ impl Session {
             }
             if session.chats.is_open(&chat_id) {
                 session.messages.replace_open(messages);
+                if let Some((generation, version)) = target {
+                    session.commit_sync(&generation, |cp| {
+                        cp.open_messages = Some((chat_id.clone(), version));
+                    });
+                }
             } else {
                 session.messages.keep(&chat_id, messages);
             }

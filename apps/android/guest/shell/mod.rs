@@ -318,6 +318,15 @@ impl Shell {
                     self.screens.chat.trim_memory();
                     Session::forget_kept_messages(cx);
                 }
+                HostEvent::NetworkChanged { available } => {
+                    Session::on_network_changed(available, cx);
+                }
+                HostEvent::Background { backgrounded } => {
+                    let voice_active = self.screens.chat.dictating()
+                        || !self.screens.chat.pending_dictations.is_empty()
+                        || self.screens.chat.talk.is_some();
+                    Session::set_backgrounded(backgrounded, voice_active, cx);
+                }
                 HostEvent::Speech(speech) => phone::heard(speech, cx),
                 HostEvent::File { token, name, data } => phone::picked(token, name, data, cx),
                 HostEvent::Install(step) => phone::installing(step, cx),
