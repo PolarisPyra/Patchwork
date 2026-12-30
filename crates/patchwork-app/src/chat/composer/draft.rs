@@ -328,8 +328,17 @@ impl Composer {
             cx.subscribe_in(&editor, window, |this, _, _: &Tabbed, window, cx| {
                 this.sigil_tab(window, cx);
             }),
-            // The caret moving changes the word a menu is for.
-            cx.observe(&editor, |_, _, cx| cx.notify()),
+            // The caret moving changes the word a menu is for; ignore pure caret-blink ticks.
+            {
+                let mut seen_rev = editor.read(cx).state_rev();
+                cx.observe(&editor, move |_, editor, cx| {
+                    let rev = editor.read(cx).state_rev();
+                    if rev != seen_rev {
+                        seen_rev = rev;
+                        cx.notify();
+                    }
+                })
+            },
             cx.observe_global::<patchwork_client::local::ModelRefresh>(|this: &mut Self, cx| {
                 let mut changed = false;
                 for (kind, models) in &cx.global::<patchwork_client::local::ModelRefresh>().0 {
@@ -635,7 +644,41 @@ pub(super) fn offered(agent: AgentKind, cx: &App) -> Vec<AgentKind> {
     ordered(&agents)
 }
 
+/// Snapshot of the composer's persisted draft inputs (`editor` text revision, attachments, and
+/// picked chat mentions), used to skip `Workspace::queue_draft_save` on non-draft UI updates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DraftStamp {
+    content_rev: u64,
+    attachments: Vec<Attachment>,
+    picked_chats: Vec<(String, String)>,
+}
+
 impl Composer {
+    #[must_use]
+    pub(crate) fn draft_stamp(&self, cx: &App) -> DraftStamp {
+        DraftStamp {
+            content_rev: self.editor.read(cx).content_rev(),
+            attachments: self.attachments.clone(),
+            picked_chats: self.sigil.picked_chats.clone(),
+        }
+    }
+
+    /// Updates `seen` and returns `true` only when draft text, attachments, or picked chat
+    /// mentions changed since `seen` was recorded.
+    pub(crate) fn sync_draft_stamp(&self, seen: &mut DraftStamp, cx: &App) -> bool {
+        let content_rev = self.editor.read(cx).content_rev();
+        if seen.content_rev == content_rev
+            && seen.attachments == self.attachments
+            && seen.picked_chats == self.sigil.picked_chats
+        {
+            return false;
+        }
+        seen.content_rev = content_rev;
+        seen.attachments.clone_from(&self.attachments);
+        seen.picked_chats.clone_from(&self.sigil.picked_chats);
+        true
+    }
+
     pub(crate) fn swap_draft(
         &mut self,
         draft: (patchwork_ui::editor::EditorDraft, Vec<Attachment>),

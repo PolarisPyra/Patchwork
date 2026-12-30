@@ -207,6 +207,10 @@ pub struct TextArea {
     pub(crate) styled: std::cell::RefCell<Styled>,
     /// The chats named in the text, each as `# Title`, drawn as chips.
     pub(crate) mentions: Vec<String>,
+    /// Incremented on every non-blink state change so observers can ignore pure caret-blink ticks.
+    state_rev: u64,
+    /// Incremented whenever `content` is mutated so observers can detect text edits cheaply.
+    content_rev: u64,
 }
 
 /// What a masked field draws for each character.
@@ -230,7 +234,7 @@ impl TextArea {
                 let at = this.cursor();
                 this.selected = at..at;
                 this.reversed = false;
-                cx.notify();
+                this.notify(cx);
             }
         })
         .detach();
@@ -274,7 +278,31 @@ impl TextArea {
                 std::rc::Rc::from([]),
             )),
             mentions: Vec::new(),
+            state_rev: 0,
+            content_rev: 0,
         }
+    }
+
+    /// Monotonic revision bumped on every non-blink state change (edits, selection, focus/window
+    /// activation, formatting). Pure caret-blink visibility toggles do not advance it.
+    #[must_use]
+    pub fn state_rev(&self) -> u64 {
+        self.state_rev
+    }
+
+    /// Monotonic revision bumped whenever the field's text content changes.
+    #[must_use]
+    pub fn content_rev(&self) -> u64 {
+        self.content_rev
+    }
+
+    pub(crate) fn bump_content(&mut self) {
+        self.content_rev = self.content_rev.wrapping_add(1);
+    }
+
+    pub(crate) fn notify(&mut self, cx: &mut Context<Self>) {
+        self.state_rev = self.state_rev.wrapping_add(1);
+        cx.notify();
     }
 
     /// The text as drawn: the content, or a dot for each of its characters.
@@ -344,22 +372,24 @@ impl TextArea {
     pub fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.record(&(0..self.content.len()), "");
         self.content.clear();
+        self.bump_content();
         Self::changed(cx);
         self.selected = 0..0;
         self.reversed = false;
         self.marked = None;
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     /// Replaces the text, with the cursor at its end.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.forget_history();
         self.content = text.to_string();
+        self.bump_content();
         self.selected = text.len()..text.len();
         self.reversed = false;
         self.marked = None;
-        cx.notify();
+        self.notify(cx);
     }
 
     /// Wraps the selection in `before` and `after`, keeping it selected, as the format bar does.
@@ -368,13 +398,14 @@ impl TextArea {
         self.record(&range, before);
         self.content.insert_str(range.end, after);
         self.content.insert_str(range.start, before);
+        self.bump_content();
         // Its range was measured before the text moved.
         self.marked = None;
         Self::changed(cx);
         self.selected = range.start + before.len()..range.end + before.len();
         self.reversed = false;
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     /// Starts each line the selection touches, or the cursor's line, with `prefix`, as the list
@@ -407,6 +438,7 @@ impl TextArea {
         let range = start..end;
         self.record(&range, &text);
         self.content.replace_range(range, &text);
+        self.bump_content();
         // Its range was measured before the text moved.
         self.marked = None;
         Self::changed(cx);
@@ -423,7 +455,7 @@ impl TextArea {
         };
         self.reversed = false;
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     /// Where the caret is, unless text is selected.
@@ -442,13 +474,14 @@ impl TextArea {
     ) {
         self.record(&range, text);
         self.content.replace_range(range.clone(), text);
+        self.bump_content();
         Self::changed(cx);
         let end = range.start + text.len();
         self.selected = end..end;
         self.reversed = false;
         self.marked = None;
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     pub(crate) fn cursor(&self) -> usize {
@@ -464,7 +497,7 @@ impl TextArea {
         self.selected = offset..offset;
         self.reversed = false;
         window.notify_text_selection_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     pub(crate) fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -478,7 +511,7 @@ impl TextArea {
             self.selected = self.selected.end..self.selected.start;
         }
         window.notify_text_selection_changed(&self.focus);
-        cx.notify();
+        self.notify(cx);
     }
 
     /// Selects to `offset` as the user asked, which makes this the latest selection.
@@ -627,7 +660,8 @@ impl TextArea {
         self.scrolling = None;
         self.pointer = None;
         self.lines.clear();
-        cx.notify();
+        self.bump_content();
+        self.notify(cx);
         previous
     }
 }
