@@ -75,8 +75,8 @@ fn page_view(shell: &Shell, page: Page, cx: &App) -> Element {
             col()
                 .pad_h(16.0)
                 .pad_top(8.0)
-                .pad_bottom(24.0)
-                .gap(16.0)
+                .pad_bottom(28.0)
+                .gap(20.0)
                 .with_children(body),
         ),
     )

@@ -8,10 +8,10 @@ use crate::shared::time::now_ms;
 use crate::shared::{Haptic, compat, haptic, install};
 use patchwork_protocol::devices::Device;
 
-use super::kit::{group, item, note, text_button};
+use super::kit::{group, icon_badge, item, note, text_button};
 use super::status::{device_icon, device_lines, explain};
 use crate::shell::{Confirm, Menu, MenuItem, Shell};
-use crate::ui::{Cx, Ui as _, icon, row, text};
+use crate::ui::{Cx, Ui as _, row, text};
 
 pub(super) fn view(cx: &App) -> Vec<Element> {
     let t = theme(cx);
@@ -106,12 +106,13 @@ fn unpair(shell: &mut Shell, id: String, name: &str, cx: &mut Cx<'_>) {
 
 fn this_phone(t: &Theme) -> Element {
     row()
-        .min_h(56.0)
-        .pad_h(14.0)
-        .gap(12.0)
+        .min_h(60.0)
+        .pad_h(16.0)
+        .pad_v(12.0)
+        .gap(14.0)
         .align("center")
         .label("Unpair this phone")
-        .with_child(icon("plugs", 20.0, t.danger))
+        .with_child(icon_badge("plugs", t.danger, t.danger_soft))
         .with_child(text("Unpair this phone").size(fs_md()).fg(t.danger))
         .press(t.bg_hover)
         .tap(|shell, cx| {
