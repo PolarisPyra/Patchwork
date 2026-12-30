@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui::Context;
-use patchwork_client::local::core::costs::{CostFilter, CostRange, CostReport};
+use patchwork_client::local::core::costs::{CostFilter, CostRange, CostReport, CostSnapshot};
 
 use crate::settings::SettingsDialog;
 
@@ -15,12 +15,16 @@ pub(super) enum CostMetric {
     Tokens,
 }
 
-/// The latest report, the range it covers, and the chart bar picked.
+/// The latest report, the cached reply snapshot, the range it covers, and the chart bar picked.
 #[derive(Default)]
 pub struct CostsState {
     pub(super) report: Option<CostReport>,
+    /// Counted replies from the last database load, reused across range and filter changes.
+    snapshot: Option<Arc<CostSnapshot>>,
+    /// Bumped on every invalidation so an older off-thread load cannot overwrite newer state.
+    generation: u64,
     /// Set once a report has been asked for since the pane opened or the replies changed.
-    pub(crate) asked: bool,
+    asked: bool,
     pub(super) range: CostRange,
     pub(super) metric: CostMetric,
     /// The provider, model or project the page is narrowed to.
@@ -29,20 +33,63 @@ pub struct CostsState {
     pub(super) bar: Option<usize>,
 }
 
+impl CostsState {
+    /// Drops the cached reply snapshot so the next load reads fresh data from the store.
+    pub(crate) fn invalidate(&mut self) {
+        self.snapshot = None;
+        self.asked = false;
+        self.generation = self.generation.wrapping_add(1);
+    }
+}
+
 impl SettingsDialog {
     /// Makes a new report off the UI thread when none was asked for since the last change. The
     /// last one stays up until it is ready.
     pub(super) fn load_costs(&mut self, cx: &mut Context<Self>) {
+        if self
+            .costs
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.is_today())
+        {
+            self.costs.invalidate();
+        }
         if self.costs.asked {
             return;
         }
         self.costs.asked = true;
-        let core = Arc::clone(&self.core);
+        let generation = self.costs.generation;
         let range = self.costs.range;
         let filter = self.costs.filter.clone();
+        if let Some(snapshot) = self.costs.snapshot.as_ref().map(Arc::clone) {
+            self.run(
+                move || snapshot.report(range, filter),
+                move |d, report, _| {
+                    // A report for a range, filter or snapshot since left is dropped; the newer
+                    // one is on its way.
+                    if d.costs.generation == generation
+                        && report.range == d.costs.range
+                        && report.filter == d.costs.filter
+                    {
+                        d.costs.report = Some(report);
+                    }
+                },
+                cx,
+            );
+            return;
+        }
+        let core = Arc::clone(&self.core);
         self.run(
-            move || core.cost_report(range, filter),
-            |d, report, _| {
+            move || {
+                let snapshot = Arc::new(core.cost_snapshot());
+                let report = snapshot.report(range, filter);
+                (snapshot, report)
+            },
+            move |d, (snapshot, report), _| {
+                if d.costs.generation != generation {
+                    return;
+                }
+                d.costs.snapshot = Some(snapshot);
                 // A report for a range or filter since left is dropped; the newer one is on its
                 // way.
                 if report.range == d.costs.range && report.filter == d.costs.filter {
@@ -86,7 +133,7 @@ impl SettingsDialog {
 
     /// Adds the costs up again, as a reply finished.
     pub fn refresh_costs(&mut self, cx: &mut Context<Self>) {
-        self.costs.asked = false;
+        self.costs.invalidate();
         if self.section == "usage" {
             cx.notify();
         }

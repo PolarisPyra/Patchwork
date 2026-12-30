@@ -124,6 +124,11 @@ impl Store {
         self.database.writer()
     }
 
+    /// A connection that only reads, and sees every write committed before its first query.
+    pub(in super::super) fn reader(&self) -> rusqlite::Result<Connection> {
+        self.database.reader()
+    }
+
     pub fn settings(&self) -> Settings {
         self.lock().settings.clone()
     }
