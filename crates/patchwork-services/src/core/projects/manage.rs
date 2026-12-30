@@ -75,7 +75,8 @@ impl Core {
             let Some(core) = core.upgrade() else {
                 return;
             };
-            let changes = source_control::git_changes(&folder).ok();
+            let (branch, changes) = source_control::git_changes_with_branch(&folder);
+            let changes = changes.ok();
             if let Some(changes) = changes.as_ref() {
                 core.note_project_changes(&id, &folder, changes, &burst);
             }
@@ -83,7 +84,7 @@ impl Core {
                 project_id: id.clone(),
                 root: folder.clone(),
                 paths: burst.into_iter().map(|c| c.path).collect(),
-                branch: source_control::git_branch(&folder),
+                branch,
                 changes,
             });
         })?;
