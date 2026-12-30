@@ -513,8 +513,8 @@ impl Dock {
             self.kill(id, cx);
             return;
         }
-        if self.find.open && is_active {
-            if terminal_visible {
+        if self.find.open && (is_active || self.find.shell == Some(id)) {
+            if terminal_visible && is_active {
                 self.schedule_find_refresh(cx);
             } else {
                 self.find.stale = true;
