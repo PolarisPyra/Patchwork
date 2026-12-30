@@ -3,7 +3,7 @@
 use gpui::{App, Hsla};
 use loom_core::Element;
 use patchwork_client::{Capabilities, Compatibility, Features, Pairing, Session};
-use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, theme};
+use patchwork_ui::{Theme, fs_lg, fs_md, fs_sm, radius_lg, radius_sm, radius_xl, theme};
 use crate::shared::compat::VERSION;
 use crate::shared::prefs::{ColorMode, MobilePrefs};
 use crate::shared::{DEV_BUILD, Haptic, channel, haptic, install};
@@ -24,14 +24,45 @@ use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, row, text};
 pub(super) fn view(cx: &App) -> Vec<Element> {
     let t = theme(cx);
     let mut rows = Vec::with_capacity(5);
+    rows.push(
+        row()
+            .fill_w()
+            .pad(18.0)
+            .gap(14.0)
+            .align("center")
+            .bg(t.bg_panel)
+            .radius(radius_xl())
+            .with_child(
+                row()
+                    .w(48.0)
+                    .h(48.0)
+                    .justify("center")
+                    .align("center")
+                    .radius(radius_lg())
+                    .bg(t.bg_accent_soft)
+                    .with_child(icon("sliders-horizontal", 24.0, t.accent_text)),
+            )
+            .with_child(
+                col()
+                    .grow(1.0)
+                    .gap(4.0)
+                    .with_child(text("Make Patchwork yours").size(fs_lg()).bold().fg(t.text))
+                    .with_child(
+                        text("Your connection, appearance, and app updates")
+                            .size(fs_sm())
+                            .fg(t.text_muted)
+                            .lines(2),
+                    ),
+            ),
+    );
     if let Some(banner) = compat_banner(cx) {
         rows.push(banner);
     }
     rows.extend([
-        group("Computer", computer(cx, t), t),
-        group("This phone", phone(cx, t), t),
+        group("Connection", computer(cx, t), t),
+        group("Appearance and interaction", phone(cx, t), t),
         group(
-            "About",
+            "Versions and updates",
             vec![
                 version_row(cx, t),
                 channel_row(cx, t),

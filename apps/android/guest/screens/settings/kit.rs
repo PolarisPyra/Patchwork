@@ -36,9 +36,22 @@ pub(super) fn sub_bar(title: &str, t: &Theme, cx: &App) -> Element {
 
 /// `rows` on one surface under the group's `label`.
 pub(super) fn group(label: &str, rows: Vec<Element>, t: &Theme) -> Element {
+    let glyph = match label {
+        "Connection" | "Devices on this Patchwork" => "devices",
+        "Appearance and interaction" | "This phone" => "palette",
+        "Versions and updates" => "info",
+        "Protocol" => "desktop",
+        "Features" => "sparkle",
+        _ => "info",
+    };
     col()
         .gap(8.0)
-        .with_child(text(label).size(fs_sm()).bold().fg(t.text_muted))
+        .with_child(
+            row()
+                .gap(8.0)
+                .with_child(icon(glyph, 16.0, t.text_muted))
+                .with_child(text(label).size(fs_sm()).bold().fg(t.text_muted)),
+        )
         .with_child(
             col()
                 .bg(t.bg_panel)
