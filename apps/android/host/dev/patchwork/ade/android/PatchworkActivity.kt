@@ -432,6 +432,7 @@ class PatchworkActivity : Activity() {
         busyRetries = 0
         recognizer?.cancel()
 
+        cancelSpeechStartWatchdog()
         pendingChunks.clear()
         streamClosed = false
         streamSpeaking = false
@@ -747,6 +748,7 @@ class PatchworkActivity : Activity() {
     private val pieceWords = ConcurrentHashMap<String, String>()
     private var sessionPieces = 0
     private var activeUtterance: String? = null
+    private var speechStartWatchdog: Runnable? = null
     private var listenWhenAllowed = false
     /** Whether the recognizer listens for a held microphone, through pauses. */
     private var listenHolding = false
@@ -1124,6 +1126,7 @@ class PatchworkActivity : Activity() {
     fun speak(words: String?) {
         runOnUiThread {
             val text = (words ?: "").trim()
+            cancelSpeechStartWatchdog()
             pendingChunks.clear()
             activeSession += 1
             pieceWords.clear()
@@ -1155,6 +1158,7 @@ class PatchworkActivity : Activity() {
                 return@runOnUiThread
             }
             if (!activityResumed || isFinishing || isDestroyed || !requestVoiceAudioFocus()) {
+                cancelSpeechStartWatchdog()
                 pendingChunks.clear()
                 streamClosed = false
                 streamSpeaking = false
@@ -1168,6 +1172,7 @@ class PatchworkActivity : Activity() {
                 return@runOnUiThread
             }
             if (!streamSpeaking) {
+                cancelSpeechStartWatchdog()
                 pendingChunks.clear()
                 activeSession += 1
                 pieceWords.clear()
@@ -1190,6 +1195,7 @@ class PatchworkActivity : Activity() {
             streamClosed = true
             val engine = voice
             if (engine == null && pendingChunks.isEmpty()) {
+                cancelSpeechStartWatchdog()
                 streamClosed = false
                 streamSpeaking = false
                 abandonVoiceAudioFocusIfIdle()
@@ -1197,8 +1203,8 @@ class PatchworkActivity : Activity() {
                 return@runOnUiThread
             }
             if (engine != null && voiceReady) {
-                drainSpeech(engine)
-                if (activeUtterance == null && pendingChunks.isEmpty()) {
+                if (drainSpeech(engine) && streamClosed && activeUtterance == null && pendingChunks.isEmpty()) {
+                    cancelSpeechStartWatchdog()
                     streamClosed = false
                     streamSpeaking = false
                     abandonVoiceAudioFocusIfIdle()
@@ -1210,6 +1216,7 @@ class PatchworkActivity : Activity() {
 
     fun speakStop() {
         runOnUiThread {
+            cancelSpeechStartWatchdog()
             pendingChunks.clear()
             streamClosed = false
             streamSpeaking = false
@@ -1222,18 +1229,60 @@ class PatchworkActivity : Activity() {
         }
     }
 
+    private fun cancelSpeechStartWatchdog() {
+        speechStartWatchdog?.let { mainHandler.removeCallbacks(it) }
+        speechStartWatchdog = null
+    }
+
+    private fun scheduleSpeechStartWatchdog(session: Int) {
+        cancelSpeechStartWatchdog()
+        val watchdog =
+            Runnable {
+                speechStartWatchdog = null
+                failSpeech(session)
+            }
+        speechStartWatchdog = watchdog
+        mainHandler.postDelayed(watchdog, SPEECH_START_TIMEOUT_MS)
+    }
+
+    private fun failSpeech(session: Int) {
+        if (session != activeSession) {
+            return
+        }
+        cancelSpeechStartWatchdog()
+        pendingChunks.clear()
+        activeUtterance = null
+        streamClosed = false
+        streamSpeaking = false
+        activeSession += 1
+        pieceWords.clear()
+        if (!voiceReady) {
+            voice?.shutdown()
+            voice = null
+        } else {
+            voice?.stop()
+        }
+        Loom.voiceLevel(0f)
+        abandonVoiceAudioFocusIfIdle()
+        speech(SPEECH_SPOKEN, null, 0f)
+    }
+
     private fun ensureVoiceAndDrain() {
         val engine = voice
         if (engine == null) {
+            scheduleSpeechStartWatchdog(activeSession)
             voice = TextToSpeech(this) { status -> runOnUiThread { voiceStarted(status) } }
         } else if (voiceReady) {
             drainSpeech(engine)
+        } else if (speechStartWatchdog == null) {
+            scheduleSpeechStartWatchdog(activeSession)
         }
     }
 
     private fun voiceStarted(status: Int) {
         val engine = voice ?: return
         if (status != TextToSpeech.SUCCESS || !pickVoice(engine)) {
+            cancelSpeechStartWatchdog()
             engine.shutdown()
             voice = null
             voiceReady = false
@@ -1242,6 +1291,9 @@ class PatchworkActivity : Activity() {
             streamClosed = false
             streamSpeaking = false
             activeUtterance = null
+            activeSession += 1
+            pieceWords.clear()
+            Loom.voiceLevel(0f)
             abandonVoiceAudioFocusIfIdle()
             if (hadWork) {
                 speech(SPEECH_SPOKEN, null, 0f)
@@ -1251,8 +1303,8 @@ class PatchworkActivity : Activity() {
         engine.setAudioAttributes(voiceAudioAttributes())
         voiceReady = true
         engine.setOnUtteranceProgressListener(Reader())
-        drainSpeech(engine)
-        if (streamClosed && activeUtterance == null && pendingChunks.isEmpty()) {
+        if (drainSpeech(engine) && streamClosed && activeUtterance == null && pendingChunks.isEmpty()) {
+            cancelSpeechStartWatchdog()
             streamClosed = false
             streamSpeaking = false
             abandonVoiceAudioFocusIfIdle()
@@ -1296,34 +1348,59 @@ class PatchworkActivity : Activity() {
         return engine.defaultVoice != null
     }
 
-    private fun drainSpeech(engine: TextToSpeech) {
+    private fun drainSpeech(engine: TextToSpeech): Boolean {
+        val session = activeSession
+        val wasIdle = activeUtterance == null
+        var queuedAny = false
         while (pendingChunks.isNotEmpty()) {
             val chunk = pendingChunks.removeFirst()
             val items = pieces(chunk, TextToSpeech.getMaxSpeechInputLength())
             for (piece in items) {
-                val id = "words-$activeSession-$sessionPieces"
+                val id = "words-$session-$sessionPieces"
                 val mode = if (sessionPieces == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 sessionPieces += 1
                 pieceWords[id] = piece
                 activeUtterance = id
-                engine.speak(piece, mode, null, id)
+                val queued =
+                    try {
+                        engine.speak(piece, mode, null, id)
+                    } catch (failed: RuntimeException) {
+                        Log.w("Patchwork", "text-to-speech failed to queue piece", failed)
+                        TextToSpeech.ERROR
+                    }
+                if (queued != TextToSpeech.SUCCESS) {
+                    failSpeech(session)
+                    return false
+                }
+                queuedAny = true
             }
         }
+        if (queuedAny && wasIdle) {
+            scheduleSpeechStartWatchdog(session)
+        }
+        return true
     }
 
     private inner class Reader : UtteranceProgressListener() {
         override fun onStart(id: String?) {
-            Loom.voicePulse(0.75f)
+            runOnUiThread {
+                if (id == null || !id.startsWith("words-$activeSession-")) {
+                    return@runOnUiThread
+                }
+                cancelSpeechStartWatchdog()
+                Loom.voicePulse(0.75f)
+            }
         }
 
         override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-            Loom.voicePulse(0.9f)
             val utterance = utteranceId ?: return
             val piece = pieceWords[utterance] ?: return
             val from = start.coerceIn(0, piece.length)
             val word = piece.substring(from, end.coerceIn(from, piece.length))
             runOnUiThread {
                 if (utterance.startsWith("words-$activeSession-")) {
+                    cancelSpeechStartWatchdog()
+                    Loom.voicePulse(0.9f)
                     speech(SPEECH_WORD, word, 0f)
                 }
             }
@@ -1331,13 +1408,17 @@ class PatchworkActivity : Activity() {
 
         override fun onDone(id: String?) {
             runOnUiThread {
-                // Engines that report no words still light each piece once it is read.
                 val piece = id?.let { pieceWords.remove(it) }
+                if (id == null || !id.startsWith("words-$activeSession-")) {
+                    return@runOnUiThread
+                }
+                cancelSpeechStartWatchdog()
+                // Engines that report no words still light each piece once it is read.
                 val last = piece?.trim()?.split(Regex("\\s+"))?.lastOrNull()
-                if (last != null && id?.startsWith("words-$activeSession-") == true) {
+                if (last != null) {
                     speech(SPEECH_WORD, last, 0f)
                 }
-                if (id != null && id == activeUtterance && pendingChunks.isEmpty()) {
+                if (id == activeUtterance && pendingChunks.isEmpty()) {
                     activeUtterance = null
                     Loom.voiceLevel(0f)
                     if (streamClosed) {
@@ -1346,6 +1427,8 @@ class PatchworkActivity : Activity() {
                         abandonVoiceAudioFocusIfIdle()
                         speech(SPEECH_SPOKEN, null, 1f)
                     }
+                } else if (activeUtterance != null) {
+                    scheduleSpeechStartWatchdog(activeSession)
                 }
             }
         }
@@ -1361,15 +1444,9 @@ class PatchworkActivity : Activity() {
 
         private fun failed(id: String?) {
             runOnUiThread {
-                val prefix = "words-$activeSession-"
-                if (id != null && id.startsWith(prefix)) {
-                    pendingChunks.clear()
-                    activeUtterance = null
-                    streamClosed = false
-                    streamSpeaking = false
-                    Loom.voiceLevel(0f)
-                    abandonVoiceAudioFocusIfIdle()
-                    speech(SPEECH_SPOKEN, null, 0f)
+                val session = activeSession
+                if (id != null && id.startsWith("words-$session-")) {
+                    failSpeech(session)
                 }
             }
         }
@@ -1393,6 +1470,7 @@ class PatchworkActivity : Activity() {
     override fun onDestroy() {
         pendingListen?.let { mainHandler.removeCallbacks(it) }
         pendingListen = null
+        cancelSpeechStartWatchdog()
         waitingScanner = null
         setKeepScreenOn(false)
         dismissPopup()
@@ -1557,6 +1635,8 @@ class PatchworkActivity : Activity() {
         /** How long the microphone's level must stay unchanged to count as silent. */
         private const val SILENT_MS = 3_000L
         private const val HOLD_SILENCE_MS = 10_000L
+        /** How long to wait for TextToSpeech to start a queued utterance before recovering. */
+        private const val SPEECH_START_TIMEOUT_MS = 8_000L
         private const val HOLD_PAD_DP = 16f
 
         // The connected devices a call can listen with instead of the phone's own microphone.

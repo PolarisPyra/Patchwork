@@ -352,6 +352,7 @@ pub(super) fn spoken(shell: &mut Shell, voiced: bool, cx: &mut Cx<'_>) {
         }
         listen(&mut shell.screens.chat);
     } else {
+        call("speak_stop", "");
         shell.screens.chat.talk = Some(Talk::Muted);
         shell.toast(
             "Couldn't read the reply aloud. Check your phone's text-to-speech settings",
