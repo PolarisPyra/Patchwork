@@ -54,20 +54,28 @@ pub(super) fn in_worktree(worktree: &Worktree, args: &[&str]) -> Result<String, 
 
 /// Whether the checkout at `top` is in the middle of a merge, rebase, cherry-pick or revert.
 pub(super) fn in_progress(top: &str) -> bool {
-    [
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-    ]
-    .iter()
-    .any(|name| {
-        git(
-            top,
-            &["rev-parse", "--path-format=absolute", "--git-path", name],
-        )
-        .is_ok_and(|path| Path::new(path.trim()).exists())
+    git(
+        top,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "MERGE_HEAD",
+            "--git-path",
+            "CHERRY_PICK_HEAD",
+            "--git-path",
+            "REVERT_HEAD",
+            "--git-path",
+            "rebase-merge",
+            "--git-path",
+            "rebase-apply",
+        ],
+    )
+    .is_ok_and(|out| {
+        out.lines()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+            .any(|path| Path::new(path).exists())
     })
 }
 
