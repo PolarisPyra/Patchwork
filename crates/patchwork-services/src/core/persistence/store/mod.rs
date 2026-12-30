@@ -64,6 +64,8 @@ pub(super) struct Inner {
     pub(super) folders_version: u64,
     /// Monotonic version bumped on persisted gateway binding or dispatcher changes.
     pub(super) chat_apps_state_version: u64,
+    /// Monotonic version bumped on persisted task board or worktree state changes.
+    pub(super) board_state_version: u64,
     /// Messages changed in memory and not yet written, by chat and message id, with when each
     /// was first left unwritten.
     unwritten: HashMap<(String, String), Instant>,

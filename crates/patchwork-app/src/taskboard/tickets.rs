@@ -465,9 +465,49 @@ impl Orchestrator {
         }
     }
 
+    fn current_board_key(&self, cx: &App) -> (String, u64) {
+        let project = self.board_key(cx);
+        let version = AppState::get(cx).core().board_state_version();
+        (project, version)
+    }
+
+    fn is_board_current(&self, key: &(String, u64)) -> bool {
+        self.loaded_key.as_ref() == Some(key) || self.in_flight_key.as_ref() == Some(key)
+    }
+
+    /// Tracks whether the orchestrator page is on screen so background chat updates do not reload
+    /// a hidden board.
+    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if !visible {
+            return;
+        }
+        if self.loaded_key.is_none() {
+            self.reload_tickets(cx);
+        } else {
+            // Re-check disk worktree state once on show even if app_state versions match.
+            self.reload_tickets_quietly_inner(true, cx);
+            cx.notify();
+        }
+    }
+
+    /// Re-reads the board off the UI thread even when `app_state` did not change, for external
+    /// worktree changes detected when the window returns to focus.
+    pub(crate) fn refresh_board(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            self.reload_tickets_quietly_inner(true, cx);
+        }
+    }
+
     pub(crate) fn reload_tickets(&mut self, cx: &mut Context<Self>) {
-        let read = ReadBoard::read(AppState::get(cx).core(), &self.board_key(cx));
+        let key = self.current_board_key(cx);
+        let read = ReadBoard::read(AppState::get(cx).core(), &key.0);
         self.show_board(read);
+        self.loaded_key = Some(key);
+        self.in_flight_key = None;
         self.reloaded = Some(Instant::now());
         cx.notify();
     }
@@ -494,26 +534,42 @@ impl Orchestrator {
     }
 
     /// Reads the board off the UI thread, and draws it again only when it changed.
-    fn reload_tickets_quietly(&mut self, cx: &mut Context<Self>) {
-        let project = self.board_key(cx);
+    fn reload_tickets_quietly_inner(&mut self, force: bool, cx: &mut Context<Self>) {
+        let key = self.current_board_key(cx);
+        if !force && self.is_board_current(&key) {
+            return;
+        }
+        let project = key.0.clone();
         let core = Arc::clone(AppState::get(cx).core());
         let started = Instant::now();
         self.reloaded = Some(started);
+        self.in_flight_key = Some(key.clone());
         patchwork_ui::tasks::off_thread(
             cx,
             move || ReadBoard::read(&core, &project),
             move |this, read, cx| {
                 // The board was read again since, after a change this read may have missed.
-                if this.reloaded == Some(started) && this.show_board(read) {
-                    cx.notify();
+                if this.reloaded == Some(started) {
+                    this.in_flight_key = None;
+                    this.loaded_key = Some(key);
+                    if this.show_board(read) {
+                        cx.notify();
+                    }
                 }
             },
         );
     }
 
     pub(super) fn reload_tickets_soon(&mut self, cx: &mut Context<Self>) {
+        if !self.visible {
+            return;
+        }
+        let key = self.current_board_key(cx);
+        if self.is_board_current(&key) {
+            return;
+        }
         if self.reloaded.is_none_or(|at| at.elapsed() > RELOAD_GAP) {
-            self.reload_tickets_quietly(cx);
+            self.reload_tickets_quietly_inner(false, cx);
             return;
         }
         if self.reload_pending {
@@ -524,7 +580,9 @@ impl Orchestrator {
             cx.background_executor().timer(RELOAD_GAP).await;
             let _ = this.update(cx, |this, cx| {
                 this.reload_pending = false;
-                this.reload_tickets_quietly(cx);
+                if this.visible {
+                    this.reload_tickets_quietly_inner(false, cx);
+                }
             });
         })
         .detach();

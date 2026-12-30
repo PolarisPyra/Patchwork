@@ -55,7 +55,7 @@ impl Workspace {
         // The chat comes from memory; a long one's tool outputs are read in off the UI thread.
         let opened = if let Some((chat, whole)) = self.core.chat_as_held(id) {
             // A chat opened from the orchestrator page is shown in place of the page.
-            self.page = Page::Chats;
+            self.set_page(Page::Chats, cx);
             self.peeking = false;
             let changed_project =
                 self.chat.as_ref().map(|t| &t.project_id) != Some(&chat.project_id);

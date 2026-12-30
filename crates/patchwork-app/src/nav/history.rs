@@ -61,7 +61,7 @@ impl Workspace {
             Some(LastPlace::Chat(_) | LastPlace::Orchestrator) | None => false,
         };
         if !shown {
-            self.page = Page::Orchestrator;
+            self.set_page(Page::Orchestrator, cx);
         }
         self.saved_place = self.last_place();
     }

@@ -304,6 +304,9 @@ impl Workspace {
             if window.is_window_active() {
                 this.reload_worktree_marks(cx);
                 this.read_git(false, cx);
+                if this.page == Page::Orchestrator {
+                    this.orchestrator.update(cx, Orchestrator::refresh_board);
+                }
             }
         })
         .detach();
@@ -419,8 +422,15 @@ impl Workspace {
             && (self.chat.as_ref().is_some_and(|t| t.id == id) || self.pane_chat(id).is_some())
     }
 
+    pub(crate) fn set_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        let visible = page == Page::Orchestrator;
+        self.orchestrator
+            .update(cx, |page, cx| page.set_visible(visible, cx));
+    }
+
     pub(crate) fn show_chats_page(&mut self, cx: &mut Context<Self>) {
-        self.page = Page::Chats;
+        self.set_page(Page::Chats, cx);
         self.mark_visible_chats_read(cx);
     }
 

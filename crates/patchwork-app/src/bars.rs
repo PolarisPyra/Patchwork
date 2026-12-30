@@ -368,7 +368,7 @@ impl Workspace {
 
     /// Shows the orchestrator page, which never has the sidebar beside it.
     fn show_orchestrator(&mut self, cx: &mut Context<Self>) {
-        self.page = Page::Orchestrator;
+        self.set_page(Page::Orchestrator, cx);
         cx.notify();
     }
 
