@@ -94,6 +94,7 @@ impl Store {
                 folders_version: 0,
                 chat_apps_state_version: 0,
                 board_state_version: 0,
+                worktree_state_version: 0,
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,
                 rewrites: HashMap::new(),

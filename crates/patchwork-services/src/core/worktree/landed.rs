@@ -312,6 +312,22 @@ impl Core {
         Ok(changes_on(worktree, changes, candidates))
     }
 
+    /// Monotonic version bumped whenever a `worktree:` or `worktree-failed:` state entry changes.
+    #[must_use]
+    pub fn worktree_state_version(&self) -> u64 {
+        self.store.worktree_state_version()
+    }
+
+    /// Every chat id that currently has a persisted `worktree:*` record.
+    #[must_use]
+    pub fn worktree_record_chat_ids(&self) -> HashSet<String> {
+        self.store
+            .state_keys("worktree:")
+            .into_iter()
+            .filter_map(|key| key.strip_prefix("worktree:").map(str::to_owned))
+            .collect()
+    }
+
     /// What each task worktree has, by task id: work not merged yet, a branch other than its
     /// own, or nothing at all. A worktree whose folder a cleanup removed is marked by its
     /// branch. A worktree tasks share is marked on the first of them only. It runs git in each
@@ -328,6 +344,60 @@ impl Core {
     #[must_use]
     pub fn worktree_marks_local(&self) -> HashMap<String, WorktreeMark> {
         self.read_worktree_marks(false, true)
+    }
+
+    /// Refreshes sidebar worktree marks locally (without `git fetch` or `gh`) for only the
+    /// worktrees shared by any chat in `chat_ids` or belonging to a project in `project_ids`.
+    ///
+    /// Returns `(owner_chat_id, mark)` for each matched worktree with an unarchived owner, where
+    /// `None` clears any previously cached mark.
+    #[must_use]
+    pub fn worktree_marks_for_targets(
+        &self,
+        chat_ids: &HashSet<String>,
+        project_ids: &HashSet<String>,
+    ) -> Vec<(String, Option<WorktreeMark>)> {
+        if chat_ids.is_empty() && project_ids.is_empty() {
+            return Vec::new();
+        }
+        let mut updates = Vec::new();
+        let mut seen = HashSet::new();
+        let mut projects: HashMap<String, Option<ProjectBase>> = HashMap::new();
+        let snapshot = self.worktree_records_by_top();
+        for (_, record) in &snapshot.records {
+            if !seen.insert(record.top.as_str()) {
+                continue;
+            }
+            let Some(sharers) = snapshot.by_top.get(&record.top) else {
+                continue;
+            };
+            let Some(owner) = self.unarchived_mark_owner_among(sharers) else {
+                continue;
+            };
+            let matches_chat = sharers.iter().any(|id| chat_ids.contains(id));
+            let matches_project = !matches_chat
+                && !project_ids.is_empty()
+                && self
+                    .store
+                    .with_chat_as_held(&owner, |c| {
+                        c.project_id
+                            .as_deref()
+                            .is_some_and(|pid| project_ids.contains(pid))
+                    })
+                    .unwrap_or(false);
+            if !matches_chat && !matches_project {
+                continue;
+            }
+            let mark = if record.parked {
+                self.parked_mark(&owner, record, &mut projects, false)
+            } else if self.owns(record) && Path::new(&record.top).is_dir() {
+                self.live_mark(&owner, record, &mut projects, false)
+            } else {
+                None
+            };
+            updates.push((owner, mark));
+        }
+        updates
     }
 
     fn read_worktree_marks(&self, fetch: bool, only_busy: bool) -> HashMap<String, WorktreeMark> {

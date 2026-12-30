@@ -99,6 +99,10 @@ fn is_board_state_key(key: &str) -> bool {
     key.starts_with("board:") || key.starts_with("worktree:")
 }
 
+fn is_worktree_state_key(key: &str) -> bool {
+    key.starts_with("worktree:") || key.starts_with("worktree-failed:")
+}
+
 impl Inner {
     /// Records `key => value` in `state` and invalidates any cached parsed view of `key`.
     pub(super) fn set_state_value(&mut self, key: String, value: String) {
@@ -108,6 +112,9 @@ impl Inner {
         }
         if is_board_state_key(&key) {
             self.board_state_version = self.board_state_version.wrapping_add(1);
+        }
+        if is_worktree_state_key(&key) {
+            self.worktree_state_version = self.worktree_state_version.wrapping_add(1);
         }
         self.state.insert(key, value);
     }
@@ -120,6 +127,9 @@ impl Inner {
         }
         if is_board_state_key(key) {
             self.board_state_version = self.board_state_version.wrapping_add(1);
+        }
+        if is_worktree_state_key(key) {
+            self.worktree_state_version = self.worktree_state_version.wrapping_add(1);
         }
         self.state.remove(key);
     }
@@ -607,5 +617,11 @@ impl Store {
     #[must_use]
     pub fn board_state_version(&self) -> u64 {
         self.lock().board_state_version
+    }
+
+    /// Monotonic version of persisted `worktree:` and `worktree-failed:` state.
+    #[must_use]
+    pub fn worktree_state_version(&self) -> u64 {
+        self.lock().worktree_state_version
     }
 }
