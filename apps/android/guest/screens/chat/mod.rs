@@ -206,7 +206,6 @@ pub(crate) struct State {
 }
 
 impl State {
-<<<<<<< HEAD
     pub(crate) fn clear_open_picked_preview(&mut self) {
         if let Some((key, alive)) = self.open_picked_preview.take() {
             alive.store(false, Ordering::Release);
@@ -221,7 +220,8 @@ impl State {
         self.clear_open_picked_preview();
         self.files.clear();
         self.drafts.clear();
-=======
+    }
+
     pub(crate) fn dictating(&self) -> bool {
         self.dictation.is_some()
     }
@@ -229,7 +229,6 @@ impl State {
     pub(crate) fn allocate_speech_id(&mut self) -> u64 {
         self.next_speech_id = self.next_speech_id.saturating_add(1).max(1);
         self.next_speech_id
->>>>>>> origin/main
     }
 
     fn follow(&mut self, chat: Option<String>, keep_draft: bool) {
