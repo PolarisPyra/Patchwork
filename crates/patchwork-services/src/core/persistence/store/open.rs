@@ -11,9 +11,30 @@ use crate::core::settings::Settings;
 use crate::core::vault::VaultTimeout;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
-use super::db::{Database, Reader, Writer};
+use super::db::{AUTO_VACUUM_INCREMENTAL, Database, Reader, Writer};
 use super::{DraftCache, GatewayCache, Held, Inner, Store, enc, err, stop_streaming};
 use crate::core::system::Locked;
+
+/// Databases up to this size are upgraded automatically to `auto_vacuum = INCREMENTAL` on open;
+/// larger databases keep startup instant and expose explicit compaction instead.
+const AUTO_MIGRATE_MAX_BYTES: u64 = 64 << 20;
+
+/// Storage usage and auto-vacuum mode of `patchwork.db`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DatabaseStorageStats {
+    pub file_bytes: u64,
+    pub reclaimable_bytes: u64,
+    pub incremental_vacuum: bool,
+}
+
+/// Before/after measurements from compacting `patchwork.db`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DatabaseCompaction {
+    pub before_bytes: u64,
+    pub after_bytes: u64,
+    pub reclaimed_bytes: u64,
+    pub enabled_incremental: bool,
+}
 
 impl Store {
     /// Opens the database in `dir`, bringing its schema up to date and loading what it holds.
@@ -32,7 +53,7 @@ impl Store {
             log::warn!(error:% = e; "could not make the data folder private: {{error}}");
         }
         let owner = claim(dir);
-        let mut conn = open(dir)?;
+        let mut conn = open(dir, owner.is_some())?;
         // A reply still streaming in the database belongs to an app that is gone: it was cut
         // off, and its turn can be resumed. Beside a running Patchwork the reply may be live in
         // that one, so the database is left alone and the reply is only shown as stopped here.
@@ -158,6 +179,78 @@ impl Store {
         self.lock().settings.vault.timeout
     }
 
+    /// Current size, reclaimable freelist bytes, and incremental auto-vacuum status of `patchwork.db`.
+    #[must_use]
+    pub fn database_storage_stats(&self) -> Option<DatabaseStorageStats> {
+        let file_bytes = std::fs::metadata(self.database.path()).ok()?.len();
+        let conn = self.reader().ok()?;
+        let page_size: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0)).ok()?;
+        let freelist: i64 = conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))
+            .ok()?;
+        let mode: i64 = conn
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .ok()?;
+        let reclaimable_bytes = u64::try_from(freelist.max(0))
+            .unwrap_or(0)
+            .saturating_mul(u64::try_from(page_size.max(0)).unwrap_or(0));
+        Some(DatabaseStorageStats {
+            file_bytes,
+            reclaimable_bytes,
+            incremental_vacuum: mode == AUTO_VACUUM_INCREMENTAL,
+        })
+    }
+
+    /// Reclaims dead freelist pages and enables `PRAGMA auto_vacuum = INCREMENTAL` if not yet set.
+    ///
+    /// For existing databases still in `auto_vacuum = NONE`, this performs the one-time `VACUUM`
+    /// SQLite requires to rewrite the database header into incremental mode. Databases already in
+    /// incremental mode run `PRAGMA incremental_vacuum` without rewriting live pages.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if another Patchwork instance owns the data folder or SQLite cannot
+    /// compact the file.
+    pub fn compact_database(&self) -> Result<DatabaseCompaction, Error> {
+        if !self.owns_data() {
+            return Err(Error::Message(
+                "Close other Patchwork windows before compacting the database.".into(),
+            ));
+        }
+        let path = self.database.path().to_path_buf();
+        let before_bytes = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+        self.database.clear_readers();
+        let db = self.writer();
+        let mode: i64 = db
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .map_err(err)?;
+        let enabled_incremental = mode != AUTO_VACUUM_INCREMENTAL;
+        if enabled_incremental {
+            db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")
+                .map_err(err)?;
+        } else {
+            db.execute_batch("PRAGMA incremental_vacuum;")
+                .map_err(err)?;
+        }
+        let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        drop(db);
+        let after_bytes = std::fs::metadata(&path).map_or(before_bytes, |meta| meta.len());
+        let reclaimed_bytes = before_bytes.saturating_sub(after_bytes);
+        log::info!(
+            before_bytes,
+            after_bytes,
+            reclaimed_bytes,
+            enabled_incremental;
+            "compacted database ({before_bytes} -> {after_bytes} bytes, reclaimed {reclaimed_bytes})"
+        );
+        Ok(DatabaseCompaction {
+            before_bytes,
+            after_bytes,
+            reclaimed_bytes,
+            enabled_incremental,
+        })
+    }
+
     /// Changes the settings with `f` and saves what `stored` makes of them, returning what `f`
     /// returns. The settings in memory are the ones `f` left.
     ///
@@ -236,9 +329,20 @@ fn claim(dir: &Path) -> Option<std::fs::File> {
 }
 
 /// Opens the database in `dir`, creating it if need be, with the schema up to date.
-fn open(dir: &Path) -> Result<Connection, Error> {
+fn open(dir: &Path, owns_data: bool) -> Result<Connection, Error> {
     std::fs::create_dir_all(dir).map_err(err)?;
-    let mut conn = Connection::open(dir.join(DB_FILE)).map_err(err)?;
+    let db_path = dir.join(DB_FILE);
+    let mut conn = Connection::open(&db_path).map_err(err)?;
+    // Brand-new databases can enable incremental auto-vacuum before creating tables with zero
+    // VACUUM cost so deleted chats and messages return pages to the OS over time.
+    let page_count: i64 = conn
+        .query_row("PRAGMA page_count", [], |r| r.get(0))
+        .unwrap_or(1);
+    if page_count == 0
+        && let Err(e) = conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")
+    {
+        log::warn!(error:% = e; "could not set auto_vacuum on new database: {{error}}");
+    }
     // With WAL, NORMAL syncs at checkpoints instead of every commit. A commit made a 4 ms fsync,
     // while holding the writer, for each tool event of a streaming reply. The database cannot be
     // corrupted this way; a power cut or OS crash can lose only the last commits.
@@ -252,5 +356,20 @@ fn open(dir: &Path) -> Result<Connection, Error> {
     conn.execute_batch("PRAGMA cache_size = -256;")
         .map_err(err)?;
     migrations::run(&mut conn).map_err(|e| Error::Message(e.to_string()))?;
+    // Existing small databases still in NONE mode switch to INCREMENTAL once at startup; larger
+    // databases avoid blocking launch and can be compacted on demand in Settings > About.
+    if owns_data && page_count > 0 {
+        let mode: i64 = conn
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .unwrap_or(AUTO_VACUUM_INCREMENTAL);
+        let file_bytes = std::fs::metadata(&db_path).map_or(u64::MAX, |m| m.len());
+        if mode == 0 && file_bytes <= AUTO_MIGRATE_MAX_BYTES {
+            if let Err(e) = conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;") {
+                log::warn!(error:% = e; "could not migrate database to incremental auto_vacuum: {{error}}");
+            } else {
+                log::info!(file_bytes; "migrated database to incremental auto_vacuum");
+            }
+        }
+    }
     Ok(conn)
 }

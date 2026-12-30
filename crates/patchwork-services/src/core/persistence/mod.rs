@@ -17,5 +17,5 @@ mod chats;
 #[doc(inline)]
 pub(crate) use store::{DB_FILE, StateChange, UnreadChange};
 pub use devices::{CodeGrant, Device, PairedDevice};
-pub use store::Store;
+pub use store::{DatabaseCompaction, DatabaseStorageStats, Store};
 use store::{dec, enc, err, from_json, json};
