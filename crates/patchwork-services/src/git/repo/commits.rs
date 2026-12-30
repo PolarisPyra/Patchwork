@@ -5,9 +5,10 @@ use std::collections::HashSet;
 
 use crate::git::model::{CommitDetail, CommitOptions, GitCommit, GitRef};
 
-use super::branches::branch_base;
+use super::branches::created_from_in_reflog;
 use super::compare::parse_raw_numstat;
 use super::run::{explained, git, git_branch, git_raw, git_succeeds, has_head};
+use super::sync::remote_summary;
 
 /// Stages every change under `root`, untracked files included, for a commit of everything there.
 /// The rest of the repository stays as it is when `root` is one of its folders. Refused while a
@@ -207,6 +208,136 @@ fn parse_refs(decoration: &str) -> Vec<GitRef> {
         .collect()
 }
 
+struct LogRefs {
+    has_upstream: bool,
+    base: Option<String>,
+    has_any_remote: bool,
+}
+
+/// Resolves `HEAD` liveness, `@{u}`, the branch base ref, and remote presence in at most 4
+/// targeted git calls (`rev-parse`, optional `reflog`, `remote -v`, `for-each-ref`).
+fn resolve_log_refs(root: &str) -> Option<LogRefs> {
+    // Fails on unborn HEAD or outside a repository; succeeds with `<sha>\n<full-ref-or-HEAD>`.
+    let head = git(root, &["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"]).ok()?;
+    let own_ref = head
+        .lines()
+        .nth(1)
+        .map(str::trim)
+        .filter(|line| line.starts_with("refs/heads/"))
+        .map(ToOwned::to_owned);
+
+    let created_from = own_ref
+        .as_deref()
+        .and_then(|own| created_from_in_reflog(root, own));
+    let (has_any_remote, push_remote) = remote_summary(root);
+
+    let from_remote = created_from.as_deref().map(|f| format!("refs/remotes/{f}"));
+    let from_local = created_from
+        .as_deref()
+        .map(|f| format!("refs/heads/{f}"))
+        .filter(|local| own_ref.as_deref() != Some(local.as_str()));
+    let remote_head = push_remote
+        .as_deref()
+        .map(|r| format!("refs/remotes/{r}/HEAD"));
+    let remote_main = push_remote
+        .as_deref()
+        .map(|r| format!("refs/remotes/{r}/main"));
+    let remote_master = push_remote
+        .as_deref()
+        .map(|r| format!("refs/remotes/{r}/master"));
+
+    let mut candidates = Vec::with_capacity(6);
+    for candidate in [
+        own_ref.as_deref(),
+        from_remote.as_deref(),
+        from_local.as_deref(),
+        remote_head.as_deref(),
+        remote_main.as_deref(),
+        remote_master.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+
+    let mut has_upstream = false;
+    let mut has_from_remote = false;
+    let mut from_local_exists = false;
+    let mut from_local_upstream: Option<String> = None;
+    let mut remote_head_target: Option<String> = None;
+    let mut has_remote_main = false;
+    let mut has_remote_master = false;
+
+    if !candidates.is_empty() {
+        let mut args = vec![
+            "for-each-ref",
+            "--format=%(refname)%09%(symref)%09%(upstream)%09%(upstream:trackshort)",
+        ];
+        args.extend_from_slice(&candidates);
+        if let Ok(out) = git(root, &args) {
+            for line in out.lines() {
+                let mut fields = line.split('\t');
+                let Some(name) = fields.next() else {
+                    continue;
+                };
+                let symref = fields.next().unwrap_or_default();
+                let upstream = fields.next().unwrap_or_default();
+                // `%(upstream:trackshort)` is non-empty (`=`, `>`, `<`, `<>`) iff the upstream ref
+                // currently resolves to an object, avoiding locale-dependent `[gone]` matching.
+                let live_upstream = (!upstream.is_empty()
+                    && !fields.next().unwrap_or_default().is_empty())
+                .then(|| upstream.to_string());
+
+                if own_ref.as_deref() == Some(name) {
+                    has_upstream = live_upstream.is_some();
+                }
+                if from_remote.as_deref() == Some(name) {
+                    has_from_remote = true;
+                }
+                if from_local.as_deref() == Some(name) {
+                    from_local_exists = true;
+                    from_local_upstream = live_upstream;
+                }
+                if remote_head.as_deref() == Some(name)
+                    && let Some(r) = push_remote.as_deref()
+                    && symref.starts_with(&format!("refs/remotes/{r}/"))
+                {
+                    remote_head_target = Some(symref.to_string());
+                }
+                if remote_main.as_deref() == Some(name) {
+                    has_remote_main = true;
+                }
+                if remote_master.as_deref() == Some(name) {
+                    has_remote_master = true;
+                }
+            }
+        }
+    }
+
+    let base = if has_from_remote {
+        from_remote
+    } else if from_local_exists {
+        from_local_upstream.or(from_local)
+    } else if remote_head_target.is_some() {
+        remote_head_target
+    } else if has_remote_main {
+        remote_main
+    } else if has_remote_master {
+        remote_master
+    } else {
+        None
+    };
+
+    Some(LogRefs {
+        has_upstream,
+        base,
+        has_any_remote,
+    })
+}
+
 /// Up to `limit` commits after the first `skip`, newest first in graph order.
 ///
 /// They are those of the checked-out branch, its upstream, and the branch it was made from, else
@@ -214,16 +345,16 @@ fn parse_refs(decoration: &str) -> Vec<GitRef> {
 ///
 /// # Errors
 ///
-/// Returns an error when `git log`, `git remote`, or `git rev-list` fails.
+/// Returns an error when `git log` or `git rev-list` fails.
 pub fn search_log(
     root: &str,
     skip: usize,
     limit: usize,
     query: &str,
 ) -> Result<Vec<GitCommit>, Error> {
-    if !has_head(root) {
+    let Some(refs) = resolve_log_refs(root) else {
         return Ok(vec![]);
-    }
+    };
     let skip = format!("--skip={skip}");
     let limit = format!("--max-count={limit}");
     let filter = if let Some(author) = query.strip_prefix("author:") {
@@ -246,24 +377,26 @@ pub fn search_log(
         args.extend(["--fixed-strings", "--regexp-ignore-case", &filter]);
     }
     args.push("HEAD");
-    if git_succeeds(root, &["rev-parse", "--verify", "-q", "@{u}"]) {
+    if refs.has_upstream {
         args.push("@{u}");
     }
     // The branch this one goes back into, so what it has that the branch lacks shows too.
-    let base = branch_base(root);
-    if let Some(base) = &base {
+    if let Some(base) = &refs.base {
         args.push(base);
     }
     args.push("--");
     let out = git(root, &args)?;
+    if out.trim().is_empty() {
+        return Ok(vec![]);
+    }
     // Commits no remote branch has are not pushed yet; with no remote there is nowhere to push.
-    let unpushed: HashSet<String> = if git(root, &["remote"])?.trim().is_empty() {
-        HashSet::new()
-    } else {
+    let unpushed: HashSet<String> = if refs.has_any_remote {
         git(root, &["rev-list", "HEAD", "--not", "--remotes"])?
             .lines()
             .map(String::from)
             .collect()
+    } else {
+        HashSet::new()
     };
     Ok(out
         .split('\x1e')

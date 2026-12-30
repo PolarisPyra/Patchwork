@@ -19,32 +19,76 @@ fn push_remote(root: &str) -> Option<String> {
     push_remotes(root).into_iter().next()
 }
 
+/// Resolves the default branch name and whether its remote tracking ref exists in one targeted
+/// `git for-each-ref` pass.
+fn probe_default_branch(root: &str, remote: Option<&str>) -> Option<(String, bool)> {
+    let mut refs = Vec::with_capacity(5);
+    let remote_head = remote.map(|r| format!("refs/remotes/{r}/HEAD"));
+    let remote_main = remote.map(|r| format!("refs/remotes/{r}/main"));
+    let remote_master = remote.map(|r| format!("refs/remotes/{r}/master"));
+    if let Some(ref head) = remote_head {
+        refs.push(head.as_str());
+    }
+    if let Some(ref main) = remote_main {
+        refs.push(main.as_str());
+    }
+    if let Some(ref master) = remote_master {
+        refs.push(master.as_str());
+    }
+    refs.push("refs/heads/main");
+    refs.push("refs/heads/master");
+
+    let mut args = vec!["for-each-ref", "--format=%(refname)%09%(symref)"];
+    args.extend_from_slice(&refs);
+    let out = git(root, &args).ok()?;
+
+    let mut head_target: Option<String> = None;
+    let mut has_remote_main = false;
+    let mut has_remote_master = false;
+    let mut has_local_main = false;
+    let mut has_local_master = false;
+
+    for line in out.lines() {
+        let (name, symref) = line.split_once('\t').unwrap_or((line, ""));
+        if remote_head.as_deref() == Some(name)
+            && let Some(r) = remote
+            && let Some(branch) = symref
+                .strip_prefix(&format!("refs/remotes/{r}/"))
+                .filter(|b| !b.is_empty())
+        {
+            head_target = Some(branch.to_string());
+        } else if remote_main.as_deref() == Some(name) {
+            has_remote_main = true;
+        } else if remote_master.as_deref() == Some(name) {
+            has_remote_master = true;
+        } else if name == "refs/heads/main" {
+            has_local_main = true;
+        } else if name == "refs/heads/master" {
+            has_local_master = true;
+        }
+    }
+
+    if let Some(branch) = head_target {
+        return Some((branch, true));
+    }
+    if has_remote_main {
+        return Some(("main".to_string(), true));
+    }
+    if has_local_main {
+        return Some(("main".to_string(), false));
+    }
+    if has_remote_master {
+        return Some(("master".to_string(), true));
+    }
+    if has_local_master {
+        return Some(("master".to_string(), false));
+    }
+    None
+}
+
 /// The branch pull requests go into: the remote's HEAD, else `main` or `master`.
 fn default_branch(root: &str, remote: Option<&str>) -> Option<String> {
-    if let Some(remote) = remote
-        && let Ok(head) = git(
-            root,
-            &[
-                "symbolic-ref",
-                "--short",
-                &format!("refs/remotes/{remote}/HEAD"),
-            ],
-        )
-        && let Some(branch) = head.trim().strip_prefix(&format!("{remote}/"))
-    {
-        return Some(branch.to_string());
-    }
-    ["main", "master"]
-        .into_iter()
-        .map(String::from)
-        .find(|name| {
-            let remote_ref = remote.map(|r| format!("refs/remotes/{r}/{name}"));
-            remote_ref.is_some_and(|r| git_succeeds(root, &["show-ref", "--verify", "-q", &r]))
-                || git_succeeds(
-                    root,
-                    &["show-ref", "--verify", "-q", &format!("refs/heads/{name}")],
-                )
-        })
+    probe_default_branch(root, remote).map(|(branch, _)| branch)
 }
 
 /// The default branch to compare the checked-out one with: its remote branch when that was
@@ -67,8 +111,12 @@ pub fn fetch_base_ref(root: &str) -> Option<String> {
 
 /// [`base_ref`] with `remote`, the one pushed to, already known.
 fn base_ref_of(root: &str, remote: Option<&str>) -> Option<String> {
-    let base = default_branch(root, remote)?;
-    Some(resolve_base_ref(root, remote, &base))
+    let (base, has_remote_ref) = probe_default_branch(root, remote)?;
+    if has_remote_ref && let Some(r) = remote {
+        Some(format!("{r}/{base}"))
+    } else {
+        Some(base)
+    }
 }
 
 /// [`base_ref`] with both `remote` and its `base` branch name already known.
