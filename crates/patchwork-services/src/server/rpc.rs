@@ -315,7 +315,10 @@ fn downgrade_expired_messages(value: &mut Value) {
 }
 
 /// Rejects calls from a peer whose declared capability range does not overlap `server`.
-fn check_peer_capabilities(server: Capabilities, peer: Capabilities) -> Result<(), Error> {
+pub(crate) fn check_peer_capabilities(
+    server: Capabilities,
+    peer: Capabilities,
+) -> Result<(), Error> {
     match server.check(peer) {
         Compatibility::Compatible => Ok(()),
         Compatibility::PeerTooOld { required } => Err(format!(

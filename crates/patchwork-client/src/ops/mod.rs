@@ -12,7 +12,7 @@ mod drafts;
 pub(crate) use drafts::{DraftSync, PendingSend};
 mod handoffs;
 mod messages;
-pub use messages::{AttachmentLoadError, LoadedAttachment};
+pub use messages::{AttachmentLoadError, INLINE_THUMBNAIL_MAX_DIMENSION, LoadedAttachment};
 mod projects;
 mod server;
 mod turns;

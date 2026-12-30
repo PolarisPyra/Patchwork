@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use patchwork_protocol::Capabilities;
 use patchwork_protocol::devices::DeviceAbout;
 use patchwork_protocol::frames::{Answer, ErrorMessage, Health, Rejected};
+use patchwork_protocol::Method;
+use patchwork_protocol::methods::GetAttachment;
 use serde_json::Value;
 
 use super::answers::{failure, params_of};
@@ -15,6 +17,10 @@ use crate::core::Core;
 use crate::server::http::{self, Bad, Refused};
 use crate::server::now_ms;
 use crate::server::pairing;
+use crate::server::requests::{
+    AttachmentResolveError, image_dimensions_from_path, load_image_attachment,
+    resolve_image_attachment,
+};
 use crate::server::rpc::{self, CLAIM};
 
 /// Counts a connection while it is served.
@@ -85,6 +91,7 @@ fn serve(live: &Arc<Live>, mut stream: TcpStream) {
             },
         ),
         ("POST", "/rpc") => rpc_over_http(live, &backend, &mut stream, &request),
+        ("GET", "/attachment") => attachment_over_http(live, &backend, &mut stream, &request),
         ("GET", "/ws") if request.is_upgrade() => {
             // The socket looks the backend up for each request, so it does not keep it alive.
             drop(backend);
@@ -174,6 +181,130 @@ fn rpc_over_http(
         Err(e) => http::respond_json(stream, 200, &failure(request_id, &e.to_string())),
     }
 }
+/// Serves an image attachment as raw binary bytes over `GET /attachment` so large images stay
+/// off the WebSocket RPC loop and avoid base64 expansion. Enforces the same token, scope,
+/// capability, and chat/message/attachment lookup rules as `messages.attachment`.
+fn attachment_over_http(
+    live: &Live,
+    backend: &Arc<Core>,
+    stream: &mut TcpStream,
+    request: &http::Request,
+) {
+    let peer = request.capabilities();
+    let local_ip = stream.local_addr().ok().map(|addr| addr.ip());
+    let resolved_network = live.resolve_request_network(backend, local_ip, request);
+    let caller = match rpc::caller(
+        live,
+        backend.store(),
+        request.token(),
+        peer,
+        resolved_network
+            .as_ref()
+            .map(|(n, u)| (n.as_str(), u.as_str())),
+    ) {
+        Ok(Some(caller)) => caller,
+        Ok(None) => {
+            http::respond_json(
+                stream,
+                401,
+                &Rejected {
+                    error: ErrorMessage::new("Unauthorized"),
+                },
+            );
+            return;
+        }
+        Err(_) => {
+            http::respond(stream, 503, "Service Unavailable", &[], b"");
+            return;
+        }
+    };
+    if !caller.may_call(GetAttachment::NAME) {
+        http::respond(stream, 403, "Forbidden", &[], b"");
+        return;
+    }
+    if let Some(peer) = peer
+        && rpc::check_peer_capabilities(Capabilities::current(), peer).is_err()
+    {
+        http::respond(stream, 426, "Upgrade Required", &[], b"");
+        return;
+    }
+    let Some(chat_id) = request.param("chatId").filter(|v| !v.is_empty()) else {
+        http::respond(stream, 400, "Bad Request", &[], b"");
+        return;
+    };
+    let Some(message_id) = request.param("messageId").filter(|v| !v.is_empty()) else {
+        http::respond(stream, 400, "Bad Request", &[], b"");
+        return;
+    };
+    let Some(index) = request.param("index").and_then(|v| v.parse::<usize>().ok()) else {
+        http::respond(stream, 400, "Bad Request", &[], b"");
+        return;
+    };
+    let max_dimension = match request.param("maxDimension") {
+        None => None,
+        Some(raw) => match raw.parse::<u32>() {
+            Ok(dim) if dim > 0 => Some(dim),
+            _ => {
+                http::respond(stream, 400, "Bad Request", &[], b"");
+                return;
+            }
+        },
+    };
+
+    let resolved = match resolve_image_attachment(backend, chat_id, message_id, index) {
+        Ok(resolved) => resolved,
+        Err(AttachmentResolveError { status, reason, .. }) => {
+            http::respond(stream, status, reason, &[], b"");
+            return;
+        }
+    };
+
+    if max_dimension.is_some() {
+        let Ok(payload) = load_image_attachment(&resolved, max_dimension) else {
+            http::respond(stream, 500, "Internal Server Error", &[], b"");
+            return;
+        };
+        let width_str = payload.dims.map(|(w, _)| w.to_string());
+        let height_str = payload.dims.map(|(_, h)| h.to_string());
+        let mut headers = vec![
+            ("Content-Type", payload.media_type),
+            ("Cache-Control", "private, max-age=3600"),
+            (
+                "X-Image-Thumbnail",
+                if payload.thumbnail { "1" } else { "0" },
+            ),
+        ];
+        if let Some(w) = width_str.as_deref() {
+            headers.push(("X-Image-Width", w));
+        }
+        if let Some(h) = height_str.as_deref() {
+            headers.push(("X-Image-Height", h));
+        }
+        http::respond(stream, 200, "OK", &headers, &payload.bytes);
+        return;
+    }
+
+    let Ok(mut file) = std::fs::File::open(&resolved.path) else {
+        http::respond(stream, 404, "Not Found", &[], b"");
+        return;
+    };
+    let dims = image_dimensions_from_path(&resolved.path);
+    let width_str = dims.map(|(w, _)| w.to_string());
+    let height_str = dims.map(|(_, h)| h.to_string());
+    let mut headers = vec![
+        ("Content-Type", resolved.media_type),
+        ("Cache-Control", "private, max-age=3600"),
+        ("X-Image-Thumbnail", "0"),
+    ];
+    if let Some(w) = width_str.as_deref() {
+        headers.push(("X-Image-Width", w));
+    }
+    if let Some(h) = height_str.as_deref() {
+        headers.push(("X-Image-Height", h));
+    }
+    http::respond_reader(stream, 200, "OK", &headers, resolved.len, &mut file);
+}
+
 /// The form on the pairing page, sent: pairs this browser and, when the web app is served, opens
 /// it signed in.
 fn pair_over_form(live: &Live, backend: &Core, stream: &mut TcpStream, request: &http::Request) {
