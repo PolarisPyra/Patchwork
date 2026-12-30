@@ -175,23 +175,28 @@ pub fn ensure_contrast(fg: Hsla, bg: Hsla, ratio: f32) -> Hsla {
     let (f, b) = (Rgba::from(fg), Rgba::from(bg));
     let bg_l = luminance([b.r, b.g, b.b]);
     let fg_rgb = [f.r, f.g, f.b];
-    if contrast(luminance(fg_rgb), bg_l) >= ratio {
+    let fg_l = luminance(fg_rgb);
+    if contrast(fg_l, bg_l) >= ratio {
         return fg;
     }
-    let darker = step_until(fg_rgb, bg_l, ratio, |c| c - (c * 255. * 0.1).ceil() / 255.);
-    let lighter = step_until(fg_rgb, bg_l, ratio, |c| {
-        c + ((1. - c) * 255. * 0.1).ceil() / 255.
-    });
+    let step_dark = |c: f32| c - (c * 255. * 0.1).ceil() / 255.;
+    let step_light = |c: f32| c + ((1. - c) * 255. * 0.1).ceil() / 255.;
     let ratio_of = |c: [f32; 3]| contrast(luminance(c), bg_l);
-    let (first, second) = if luminance(fg_rgb) < bg_l {
-        (darker, lighter)
+    let (first, second_step): ([f32; 3], fn(f32) -> f32) = if fg_l < bg_l {
+        (step_until(fg_rgb, bg_l, ratio, step_dark), step_light)
     } else {
-        (lighter, darker)
+        (step_until(fg_rgb, bg_l, ratio, step_light), step_dark)
     };
-    let best = if ratio_of(first) >= ratio || ratio_of(first) > ratio_of(second) {
+    let first_ratio = ratio_of(first);
+    let best = if first_ratio >= ratio {
         first
     } else {
-        second
+        let second = step_until(fg_rgb, bg_l, ratio, second_step);
+        if first_ratio > ratio_of(second) {
+            first
+        } else {
+            second
+        }
     };
     Rgba {
         r: best[0],

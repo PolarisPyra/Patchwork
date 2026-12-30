@@ -12,6 +12,7 @@ mod shell;
 mod active_shell;
 mod find;
 
+pub(crate) use cells::StyleCache;
 pub(crate) use find::FindState;
 pub(crate) use scroll::TermScroll;
 pub(crate) use select::Drag;
