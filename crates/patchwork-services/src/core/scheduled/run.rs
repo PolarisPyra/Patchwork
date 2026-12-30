@@ -125,14 +125,22 @@ impl Core {
         })
     }
 
-    /// Starts every scheduled task whose time has come, and returns their names. Called on a
-    /// timer by the desktop shell; a task that fails to start is logged and recorded. A task whose
-    /// project has a reply under way waits for a later tick, and a slot that went by too long ago
-    /// is skipped.
+    /// Starts every event-triggered scheduled task whose GitHub event arrived since the last
+    /// poll, and returns their names. Runs on its own thread so slow `gh` calls never delay
+    /// time-based schedules.
+    pub fn run_due_event_tasks(self: &Arc<Self>) -> Vec<String> {
+        let tasks = self.store.scheduled_tasks();
+        self.run_event_tasks(&tasks)
+    }
+
+    /// Starts every time-based scheduled task whose time has come, and returns their names.
+    /// Called on a timer by the desktop shell; a task that fails to start is logged and recorded.
+    /// A task whose project has a reply under way waits for a later tick, and a slot that went by
+    /// too long ago is skipped.
     pub fn run_due_scheduled_tasks(self: &Arc<Self>) -> Vec<String> {
         let now = now_ms() as i64;
         let tasks = self.store.scheduled_tasks();
-        let mut started = self.run_event_tasks(&tasks);
+        let mut started = Vec::new();
         for task in &tasks {
             let next = || scheduled::next_for(task, chrono::Local::now());
             match scheduled::action(task, now) {
