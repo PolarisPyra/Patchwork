@@ -294,13 +294,15 @@ impl Agent {
         self.request.base_url.to_lowercase().contains(host)
     }
 
-    /// The mark a model that caches only up to marked points needs, as Claude models through
-    /// OpenRouter do; None for the rest, which cache the longest prefix a request shares with
-    /// earlier ones on their own. Requests here only append to the conversation, so that prefix
-    /// is everything up to the latest message.
+    /// The mark a model that caches only up to marked points needs, as Claude and Gemini models
+    /// through OpenRouter do; None for the rest, which cache the longest prefix a request shares
+    /// with earlier ones on their own. Requests here only append to the conversation, so that
+    /// prefix is everything up to the latest message.
     fn cache_mark(&self) -> Option<Value> {
-        (self.on_host("openrouter.ai") && self.request.model.starts_with("anthropic/"))
-            .then(|| json!({"type": "ephemeral"}))
+        (self.on_host("openrouter.ai")
+            && (self.request.model.starts_with("anthropic/")
+                || self.request.model.starts_with("google/gemini-")))
+        .then(|| json!({"type": "ephemeral"}))
     }
 
     /// Sends the conversation and streams the reply, retrying a request that failed before

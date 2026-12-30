@@ -352,8 +352,20 @@ impl Core {
     }
 
     /// The board's tools as Patchwork's own server lists them for the chat's agent.
+    ///
+    /// Advertised inline only when the project already has tasks on its board; projects with an
+    /// empty board keep them discoverable on demand through `find_patchwork_tools` (`board`
+    /// category) and `call_patchwork_tool` so unused board schemas do not spend tokens every turn.
     pub(crate) fn board_tools(&self, chat_id: &str) -> Vec<Value> {
-        if self.board_project(chat_id).is_none() {
+        let Some(project) = self.board_project(chat_id) else {
+            return Vec::new();
+        };
+        let has_tasks = self
+            .store
+            .state(&key(&project))
+            .and_then(|saved| serde_json::from_str::<Board>(&saved).ok())
+            .is_some_and(|board| !board.tasks.is_empty());
+        if !has_tasks {
             return Vec::new();
         }
         listed()

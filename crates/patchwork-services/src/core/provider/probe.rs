@@ -100,7 +100,7 @@ fn version_text(kind: AgentKind) -> Option<String> {
 }
 
 /// How long a slow CLI model listing is reused before asking the CLI again.
-const MODEL_CACHE_TTL: Duration = Duration::from_secs(60);
+const MODEL_CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 /// Shorter TTL when the CLI returned only the default entry, so signing in or starting a local
 /// server recovers promptly without repeatedly hammering a failing CLI.
 const MODEL_CACHE_FAILED_TTL: Duration = Duration::from_secs(5);

@@ -16,7 +16,9 @@ pub use health::{DiscoveredServer, ProviderHealth, discover, probe};
 #[doc(inline)]
 pub use crate::harness::error_text;
 #[doc(inline)]
-pub use models::{ModelsQuery, connection, default_model, fetch_models, models, resolve};
+pub use models::{
+    ModelsQuery, connection, default_model, fetch_models, models, remember_context_window, resolve,
+};
 #[doc(inline)]
 pub use secrets::{
     delete_secret, forget_secrets, key, old_copies, read_secret, remove_old_copies, store_secret,
