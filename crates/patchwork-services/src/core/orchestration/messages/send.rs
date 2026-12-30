@@ -661,7 +661,7 @@ impl Core {
         match delivery {
             Delivery::Steered => {
                 msg.steer = true;
-                self.store.update_chat(chat_id, |t| {
+                self.store.update_message(chat_id, &msg.id, |t| {
                     if let Some(m) = t
                         .messages
                         .iter_mut()
@@ -674,14 +674,11 @@ impl Core {
             }
             Delivery::Queued => {
                 let is_queued = self.runner.is_queued(chat_id, &msg.id);
-                self.store.update_chat(chat_id, |t| {
-                    if let Some(m) = t
-                        .messages
-                        .iter_mut()
-                        .find(|m| m.id == msg.id)
-                        .map(Arc::make_mut)
-                    {
-                        m.queued |= is_queued;
+                self.store.update_message(chat_id, &msg.id, |t| {
+                    if let Some(m) = t.messages.iter_mut().find(|m| m.id == msg.id) {
+                        if is_queued && !m.queued {
+                            Arc::make_mut(m).queued = true;
+                        }
                         msg.queued = m.queued;
                     }
                 })?;

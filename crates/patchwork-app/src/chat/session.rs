@@ -335,12 +335,21 @@ impl Workspace {
                 if self.chat.as_ref().is_some_and(|t| t.id == envelope.chat_id) {
                     self.read_git(false, cx);
                 }
-                if visible && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
+                if visible
+                    && matches!(status, MessageStatus::Complete | MessageStatus::Error)
+                    && self.core.chat_unread(&envelope.chat_id)
+                {
+                    let core = Arc::clone(&self.core);
                     let id = envelope.chat_id.clone();
-                    self.change(
-                        "mark the chat read",
-                        move |core| core.chats().set_unread(&id, false),
+                    patchwork_ui::tasks::off_thread(
                         cx,
+                        move || core.chats().set_unread(&id, false),
+                        move |this, done, cx| {
+                            if let Err(e) = done {
+                                log::warn!(error:% = e; "could not mark the chat read: {{error}}");
+                            }
+                            this.reload(cx);
+                        },
                     );
                 }
                 self.refresh_costs(cx);
@@ -441,7 +450,7 @@ impl Workspace {
         if let Some(chat) = self.chat.as_mut()
             && (chat.unread
                 || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread)
-                || core.chat_as_held(&chat.id).is_some_and(|(c, _)| c.unread))
+                || core.chat_unread(&chat.id))
         {
             chat.unread = false;
             to_clear.push(chat.id.clone());
@@ -451,7 +460,7 @@ impl Workspace {
                 if let Some(chat) = pane.view.as_mut().and_then(|v| v.chat_mut())
                     && (chat.unread
                         || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread)
-                        || core.chat_as_held(&chat.id).is_some_and(|(c, _)| c.unread))
+                        || core.chat_unread(&chat.id))
                 {
                     chat.unread = false;
                     to_clear.push(chat.id.clone());
@@ -459,15 +468,20 @@ impl Workspace {
             }
         }
         if !to_clear.is_empty() {
-            self.change(
-                "mark visible chats read",
-                move |core| {
+            patchwork_ui::tasks::off_thread(
+                cx,
+                move || {
                     for id in to_clear {
                         core.chats().set_unread(&id, false)?;
                     }
-                    Ok(())
+                    Ok::<(), patchwork_client::local::core::Error>(())
                 },
-                cx,
+                move |this, done, cx| {
+                    if let Err(e) = done {
+                        log::warn!(error:% = e; "could not mark visible chats read: {{error}}");
+                    }
+                    this.reload(cx);
+                },
             );
         }
     }
