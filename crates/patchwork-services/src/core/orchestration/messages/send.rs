@@ -524,35 +524,43 @@ impl Core {
         let mut first_title = None;
         let mut has_open_questions = false;
         let question_key = orchestration::goal::question_pause_key(chat_id);
-        self.store.update_chat(chat_id, |t| {
-            has_open_questions = t.messages.iter().any(|message| {
-                message.approvals.iter().any(|a| {
-                    a.by_message
-                        && a.status == ApprovalStatus::Pending
-                        && answering_approval_id != Some(a.id.as_str())
-                })
-            });
-            if t.messages.is_empty() && t.parent.is_none() {
-                first_title = Some((
-                    t.title.clone(),
-                    t.agent,
-                    t.model.clone(),
-                    t.project_id.clone(),
-                ));
-            }
-            subagents = t
-                .messages
-                .iter()
-                .flat_map(|m| &m.tools)
-                .filter(|c| {
-                    c.subagent.is_some() && c.parent.is_none() && c.status == StepStatus::Running
-                })
-                .map(|c| c.id.clone())
-                .collect();
-            t.unread = false;
-            t.messages.push(Arc::new(m));
-            session_id.clone_from(&t.session_id);
-        })?;
+        let msg_id = msg.id.clone();
+        self.store.update_message_with_state(
+            chat_id,
+            &msg_id,
+            crate::core::persistence::UnreadChange::Clear,
+            None,
+            |t| {
+                has_open_questions = t.messages.iter().any(|message| {
+                    message.approvals.iter().any(|a| {
+                        a.by_message
+                            && a.status == ApprovalStatus::Pending
+                            && answering_approval_id != Some(a.id.as_str())
+                    })
+                });
+                if t.messages.is_empty() && t.parent.is_none() {
+                    first_title = Some((
+                        t.title.clone(),
+                        t.agent,
+                        t.model.clone(),
+                        t.project_id.clone(),
+                    ));
+                }
+                subagents = t
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.tools)
+                    .filter(|c| {
+                        c.subagent.is_some()
+                            && c.parent.is_none()
+                            && c.status == StepStatus::Running
+                    })
+                    .map(|c| c.id.clone())
+                    .collect();
+                t.messages.push(Arc::new(m));
+                session_id.clone_from(&t.session_id);
+            },
+        )?;
         if has_open_questions {
             images.clear();
         }

@@ -33,6 +33,7 @@ pub(super) use codec::{dec, decode_list, enc, err, from_json, json};
 use state::{DraftCache, GatewayCache};
 pub(super) use state::{forget_state, write_state};
 pub(crate) use open::DB_FILE;
+pub(crate) use write::UnreadChange;
 
 #[derive(Debug)]
 pub struct Store {
@@ -223,7 +224,7 @@ impl Inner {
 
     /// Notes that `message`, at `key`, was written as a row of `size` bytes.
     fn note_write(&mut self, key: (String, String), message: &Message, size: usize) {
-        if message.finished_at.is_some() {
+        if message.finished_at.is_some() || !message.is_streaming() {
             self.rewrites.remove(&key);
         } else {
             let last = Rewrite {
