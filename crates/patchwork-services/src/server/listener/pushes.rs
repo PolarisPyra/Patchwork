@@ -132,11 +132,15 @@ pub(super) fn downgrade_expired(push: &Push) -> Push {
     Push::MessageUpserted(message)
 }
 
-/// A push's frame as the text sent on a socket: its name, its data and its number, in the order
-/// [`patchwork_protocol::frames::PushFrame`] has them.
-pub(super) fn push_frame(push: &Push, seq: u64) -> Utf8Bytes {
+/// Serializes `push`'s data payload once so it can be wrapped in per-socket frames without
+/// re-encoding JSON for each connected client.
+pub(super) fn push_data(push: &Push) -> String {
     // Pushes are maps of strings and numbers, which always serialize.
-    let data = push.data_json().unwrap_or_else(|_| "null".into());
-    let name = push.name();
+    push.data_json().unwrap_or_else(|_| "null".into())
+}
+
+/// Wraps a pre-serialized push payload `data` with its push `name` and sequence number `seq`, in
+/// the order [`patchwork_protocol::frames::PushFrame`] has them.
+pub(super) fn push_frame_with_data(name: &str, data: &str, seq: u64) -> Utf8Bytes {
     Utf8Bytes::from(format!(r#"{{"push":"{name}","data":{data},"seq":{seq}}}"#))
 }

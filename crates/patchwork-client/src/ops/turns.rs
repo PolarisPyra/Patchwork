@@ -34,6 +34,7 @@ impl Session {
                 effort: picked.effort,
             });
         });
+        Self::sync_chat_subscription(cx);
     }
 
     pub fn pick_draft_location(
@@ -238,6 +239,7 @@ impl Session {
                         cx.update_global::<Self, _>(|session, _| {
                             session.made_from_draft(chat);
                         });
+                        Self::sync_chat_subscription(cx);
                         let params = Self::with_send_id(
                             SendParams {
                                 chat_id,

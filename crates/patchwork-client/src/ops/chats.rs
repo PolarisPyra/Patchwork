@@ -1,6 +1,8 @@
 //! Listing, opening and changing chats.
 
-use gpui::{App, BorrowAppContext as _};
+use std::sync::Arc;
+
+use gpui::{App, AppContext as _, BorrowAppContext as _};
 use patchwork_protocol::NoParams;
 use patchwork_protocol::chats::{ArchiveParams, ChatParams, NewChatParams, UpdateChatParams};
 use patchwork_protocol::methods::{ArchiveChat, CreateChat, DeleteChat, ListChats, UpdateChat};
@@ -54,6 +56,7 @@ impl Session {
                 was_unread,
             )
         });
+        Self::sync_chat_subscription(cx);
         if was_unread {
             Self::mark_read(chat_id.clone(), cx);
         }
@@ -118,29 +121,57 @@ impl Session {
             let was = session.chats.open.take();
             session.messages.switch(was.as_deref(), None);
         });
+        Self::sync_chat_subscription(cx);
+        let Some(transport) = Self::get(cx).connection.transport.clone() else {
+            return;
+        };
+        let source = Arc::downgrade(&transport);
         let params = NewChatParams {
             project_id,
             ..NewChatParams::default()
         };
-        Self::call::<CreateChat>(params, cx, |session, chat| {
-            session.chats.open = Some(chat.id.clone());
-            session.chats.upsert(chat);
-        });
+        let task = cx.background_spawn(async move { transport.call::<CreateChat>(&params) });
+        cx.spawn(async move |cx| {
+            let answer = task.await;
+            cx.update(|cx| {
+                if !Self::get(cx).connection.is_through(&source) {
+                    return;
+                }
+                match answer {
+                    Ok(chat) => {
+                        cx.update_global::<Self, _>(|session, _| {
+                            session.chats.open = Some(chat.id.clone());
+                            session.chats.upsert(chat);
+                        });
+                        Self::sync_chat_subscription(cx);
+                    }
+                    Err(e) => cx.update_global::<Self, _>(|session, _| {
+                        session.connection.error = Some(e.short());
+                    }),
+                }
+            });
+        })
+        .detach();
     }
 
     /// Moves chat `chat_id` to the archive on the Patchwork, closing it when it is open. The list
     /// marks it archived at once; a failure loads the chats again, which brings it back.
     pub fn archive_chat(chat_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
+        let closed_open = cx.update_global::<Self, _>(|session, _| {
             session.approvals.forget_chat(&chat_id);
             session.messages.forget(&chat_id);
-            if session.chats.close(&chat_id) {
+            let closed = session.chats.close(&chat_id);
+            if closed {
                 session.messages.clear();
             }
             session
                 .chats
                 .update(&chat_id, |c| c.archived_at = Some(now_ms()));
+            closed
         });
+        if closed_open {
+            Self::sync_chat_subscription(cx);
+        }
         let params = ArchiveParams {
             chat_id,
             archived: true,
@@ -198,13 +229,18 @@ impl Session {
     /// Deletes chat `chat_id` for good on the Patchwork. The list drops it at once; a failure
     /// loads the chats again, which brings it back.
     pub fn delete_chat(chat_id: String, cx: &mut App) {
-        cx.update_global::<Self, _>(|session, _| {
+        let closed_open = cx.update_global::<Self, _>(|session, _| {
             session.approvals.forget_chat(&chat_id);
             session.messages.forget(&chat_id);
-            if session.chats.remove(&chat_id) {
+            let closed = session.chats.remove(&chat_id);
+            if closed {
                 session.messages.clear();
             }
+            closed
         });
+        if closed_open {
+            Self::sync_chat_subscription(cx);
+        }
         Self::change::<DeleteChat>(ChatParams { chat_id }, cx);
     }
 }

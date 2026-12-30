@@ -9,14 +9,15 @@ use std::time::{Duration, Instant};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
-use patchwork_protocol::{Capabilities, Method, NoParams};
 use patchwork_protocol::app::{DesktopUpdate, ServerInfo};
+use patchwork_protocol::chats::SubscribeChatParams;
 use patchwork_protocol::devices::{DeviceAbout, DeviceParams};
 use patchwork_protocol::methods::{
-    DescribeDevice, GetServerInfo, ListDevices, ListProjects, RevokeDevice,
+    DescribeDevice, GetServerInfo, ListDevices, ListProjects, RevokeDevice, SubscribeChat,
 };
 use patchwork_protocol::pushes::{Appended, Push};
 use patchwork_protocol::turns::SendParams;
+use patchwork_protocol::{Capabilities, Features, Method, NoParams};
 
 use crate::diagnostics::ConnectionLog;
 use crate::stores::{
@@ -77,6 +78,8 @@ pub struct Session {
     pub(crate) unsent: Option<SendParams>,
     /// The composer text on its way to the Patchwork.
     pub(crate) drafts: crate::ops::DraftSync,
+    /// The `(connection_id, chat_id)` last sent to `chats.subscribe`, to skip redundant RPCs.
+    pub(crate) subscribed_chat: Option<(u64, Option<String>)>,
 }
 
 impl Global for Session {}
@@ -158,6 +161,10 @@ impl Order {
 
 /// What a round of pushes showed to be behind, to load again.
 #[derive(Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent follow-up refresh flags collected in one push round"
+)]
 struct Behind {
     /// Pushes were missed, so every list is.
     everything: bool,
@@ -166,6 +173,7 @@ struct Behind {
     /// The chats whose messages are.
     chats: Vec<String>,
     mark_read: Vec<String>,
+    sync_subscription: bool,
 }
 
 impl Session {
@@ -394,6 +402,7 @@ impl Session {
 
     /// Loads the projects, chats, and open chat's messages once compatibility has been verified.
     fn reload_lists(cx: &mut App) {
+        Self::sync_chat_subscription(cx);
         Self::call::<ListProjects>(NoParams {}, cx, |session, projects| {
             session.projects.list = projects;
             session.projects.loaded = true;
@@ -405,6 +414,42 @@ impl Session {
         }
         Self::load_agents(cx);
         Self::load_desktop_update(cx);
+    }
+
+    /// Whether the connected Patchwork server supports visible-chat detail subscriptions.
+    #[must_use]
+    pub(crate) fn supports_chat_subscriptions(&self) -> bool {
+        self.server
+            .as_ref()
+            .is_some_and(|info| info.capabilities.has_feature(Features::CHAT_SUBSCRIPTIONS))
+    }
+
+    /// Keeps the server's per-socket message subscription aligned with the currently open chat.
+    pub(crate) fn sync_chat_subscription(cx: &mut App) {
+        let target = {
+            let session = Self::get(cx);
+            if session.connection.transport.is_none() || !session.supports_chat_subscriptions() {
+                return;
+            }
+            let desired = (session.connection.connection_id, session.chats.open.clone());
+            if session.subscribed_chat.as_ref() == Some(&desired) {
+                return;
+            }
+            desired
+        };
+        let chat_id = target.1.clone();
+        cx.update_global::<Self, _>(|session, _| {
+            session.subscribed_chat = Some(target.clone());
+        });
+        Self::call_then::<SubscribeChat>(
+            SubscribeChatParams { chat_id },
+            cx,
+            move |session, answer| {
+                if answer.is_err() && session.subscribed_chat.as_ref() == Some(&target) {
+                    session.subscribed_chat = None;
+                }
+            },
+        );
     }
 
     /// Opens `transport`'s socket again once it closes, while it is the session's transport.
@@ -570,6 +615,7 @@ impl Session {
     pub(crate) fn clear_in_flight_loads(&mut self) {
         self.agents.clear_loading();
         self.usage.clear_loading();
+        self.subscribed_chat = None;
     }
 
     /// Starts the session over, unpaired, keeping what this device says about itself.
@@ -799,6 +845,9 @@ impl Session {
         for chat_id in behind.mark_read {
             Self::mark_read(chat_id, cx);
         }
+        if behind.sync_subscription {
+            Self::sync_chat_subscription(cx);
+        }
     }
 
     pub(crate) fn is_archived(&self, chat_id: &str) -> bool {
@@ -893,6 +942,17 @@ impl Session {
                 if chat.archived_at.is_some() {
                     self.approvals.forget_chat(&chat.id);
                 }
+                if self.supports_chat_subscriptions() && !self.chats.is_open(&chat.id) {
+                    let detail_may_have_changed = self.chats.find(&chat.id).is_none_or(|prev| {
+                        prev.updated_at != chat.updated_at
+                            || prev.status != chat.status
+                            || prev.unread != chat.unread
+                            || prev.goal_running != chat.goal_running
+                    });
+                    if detail_may_have_changed {
+                        self.order.messages_at.remove(&chat.id);
+                    }
+                }
                 self.drafts.keep_typed(&mut chat);
                 if self.chats.is_open(&chat.id) && chat.unread {
                     chat.unread = false;
@@ -907,6 +967,7 @@ impl Session {
                 self.messages.forget(&gone.id);
                 if self.chats.remove(&gone.id) {
                     self.messages.clear();
+                    behind.sync_subscription = true;
                 }
             }
             Push::MessageUpserted(message) => {
@@ -920,7 +981,10 @@ impl Session {
                 }
                 if self.chats.is_open(&message.chat_id) {
                     self.messages.upsert(message);
-                } else if !unlisted {
+                } else if !unlisted
+                    && (!self.supports_chat_subscriptions()
+                        || self.order.messages_at.contains_key(&message.chat_id))
+                {
                     self.messages.upsert_kept(message);
                 }
                 if unlisted && !archived {

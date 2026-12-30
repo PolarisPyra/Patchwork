@@ -217,6 +217,7 @@ impl Session {
                                 session.chats.update(&chat_id, |c| put(c, Some(written)));
                             }
                         });
+                        Self::sync_chat_subscription(cx);
                         Self::flush_draft(cx);
                         let pending = cx.update_global::<Self, _>(|session, _| {
                             session.drafts.pending_send.take()

@@ -8,7 +8,9 @@ use crate::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate, ModelInfo,
     ProjectInfo, ProjectParams, ServerInfo, Settings, UpdateProjectParams, UpdateSettingsParams,
 };
-use crate::chats::{ArchiveParams, Chat, ChatParams, Handoff, NewChatParams, UpdateChatParams};
+use crate::chats::{
+    ArchiveParams, Chat, ChatParams, Handoff, NewChatParams, SubscribeChatParams, UpdateChatParams,
+};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
 use crate::messages::{AttachmentData, AttachmentParams, Message};
 use crate::turns::{AnswerParams, PendingApprovals, QueuedParams, SendParams, Sent};
@@ -49,6 +51,14 @@ method!(
     "chats.list",
     NoParams,
     Vec<Chat>
+);
+method!(
+    /// `chats.subscribe`: subscribe this WebSocket to message body pushes for one visible chat,
+    /// or `None` to receive only list summaries and approvals.
+    SubscribeChat,
+    "chats.subscribe",
+    SubscribeChatParams,
+    ()
 );
 method!(
     /// `messages.list`: one chat's messages, oldest first.

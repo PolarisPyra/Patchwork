@@ -111,6 +111,15 @@ pub struct ChatParams {
     pub chat_id: String,
 }
 
+/// The params of `chats.subscribe`: which chat's message body pushes this WebSocket wants, or
+/// `None` to unsubscribe from message bodies while keeping list summaries and approvals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscribeChatParams {
+    #[serde(default)]
+    pub chat_id: Option<String>,
+}
+
 /// The params of `chats.archive`: which chat, and whether it goes to the archive or comes back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
