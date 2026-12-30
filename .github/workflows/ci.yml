@@ -1,7 +1,7 @@
 name: CI
 
 # Checks every PR, every push to main, hotfix/** or preview/**, a run started by hand and a weekly run on main. Jobs run in
-# parallel and skip unchanged areas on PRs so feedback is fast:
+# parallel and skip unchanged areas on PRs and single-commit pushes to main:
 #
 #   changes ─┬─► fmt            (rustfmt)
 #            ├─► clippy         (workspace clippy, Linux desktop)
@@ -55,8 +55,14 @@ jobs:
         id: changed
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
+          # With depth two we can prove the full push range only for a single
+          # commit. Keep full coverage for other pushes and scheduled/manual runs.
+          if [ "$EVENT_NAME" != "pull_request" ] && ! {
+            [ "$EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
+              [ -n "$BEFORE" ] && [ "$BEFORE" = "$(git rev-parse --verify HEAD^1)" ]
+          }; then
             {
               echo "rust=true"
               echo "android_rust=true"
@@ -66,19 +72,24 @@ jobs:
             exit 0
           fi
 
-          files=$(git diff --name-only HEAD^1 HEAD)
+          files=$(git diff --no-renames --name-only HEAD^1 HEAD)
 
           match() {
-            if printf '%s\n' "$files" | grep -qE "$1"; then
+            if grep -qE "$1" <<< "$files"; then
               echo "$2=true" >> "$GITHUB_OUTPUT"
             else
               echo "$2=false" >> "$GITHUB_OUTPUT"
             fi
           }
 
-          match '^(apps/|crates/|assets/|\.github/scripts/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$|rustfmt\.toml$|CHANGELOG\.md$|\.github/workflows/ci\.yml$)' rust
-          match '^(apps/android/|crates/loom/|crates/patchwork-client/|crates/patchwork-domain/|crates/patchwork-protocol/|crates/patchwork-socket/|crates/patchwork-ui/|assets/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$|\.github/workflows/ci\.yml$)' android_rust
-          match '^(apps/android/(host/|res/|gradle/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle\.properties$|gradlew$|AndroidManifest\.xml$|proguard-rules\.pro$)|Cargo\.toml$|\.github/workflows/ci\.yml$)' android_host
+          # Keep the full desktop checks on every push.
+          if [ "$EVENT_NAME" = push ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            match '^(\.cargo/|apps/|crates/|assets/|\.github/scripts/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$|rustfmt\.toml$|CHANGELOG\.md$|\.github/workflows/ci\.yml$)' rust
+          fi
+          match '^(\.cargo/|rust-toolchain(\.toml)?$|.*/Cargo\.toml$|apps/android/|crates/quilt/|crates/patchwork-clipboard/|crates/loom/|crates/patchwork-client/|crates/patchwork-domain/|crates/patchwork-protocol/|crates/patchwork-socket/|crates/patchwork-ui/|assets/|Cargo\.toml$|Cargo\.lock$|clippy\.toml$|\.github/workflows/ci\.yml$)' android_rust
+          match '^(apps/android/(src/|host/|res/|gradle/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle\.properties$|gradlew$|AndroidManifest\.xml$|proguard-rules\.pro$)|Cargo\.toml$|\.github/workflows/ci\.yml$)' android_host
           match '^(\.github/workflows/|\.github/zizmor\.yml$)' workflows
 
   fmt:
