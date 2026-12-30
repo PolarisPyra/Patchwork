@@ -111,6 +111,8 @@ object Loom {
     private const val AT_BOTTOM_DP = 48
     private const val MAX_IMAGE_SIDE = 3200
     private const val MAX_IMAGE_PIXELS = 8_000_000L
+    private const val MAX_THUMB_SIDE = 256
+    private const val MAX_THUMB_PIXELS = 256L * 256L
 
     private const val TAG = "Patchwork"
     private val UI = Handler(Looper.getMainLooper())
@@ -178,7 +180,7 @@ object Loom {
 
     @JvmStatic
     fun image(key: String, data: ByteArray) {
-        val bitmap: Bitmap? = decodeBitmap(data)
+        val bitmap: Bitmap? = decodeBitmap(data, key.startsWith("chat-file-thumb-"))
         UI.post {
             if (bitmap == null) {
                 IMAGES.remove(key)
@@ -195,10 +197,12 @@ object Loom {
         }
     }
 
-    private fun decodeBitmap(data: ByteArray): Bitmap? {
+    private fun decodeBitmap(data: ByteArray, thumb: Boolean): Bitmap? {
         if (data.isEmpty()) {
             return null
         }
+        val maxSide = if (thumb) MAX_THUMB_SIDE else MAX_IMAGE_SIDE
+        val maxPixels = if (thumb) MAX_THUMB_PIXELS else MAX_IMAGE_PIXELS
         val bounds = BitmapFactory.Options()
         bounds.inJustDecodeBounds = true
         BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
@@ -209,9 +213,9 @@ object Loom {
         }
         var sample = 1
         while (
-            w / sample > MAX_IMAGE_SIDE ||
-            h / sample > MAX_IMAGE_SIDE ||
-            (w / sample).toLong() * (h / sample).toLong() > MAX_IMAGE_PIXELS
+            w / sample > maxSide ||
+            h / sample > maxSide ||
+            (w / sample).toLong() * (h / sample).toLong() > maxPixels
         ) {
             sample *= 2
         }

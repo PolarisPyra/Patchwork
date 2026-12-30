@@ -168,6 +168,7 @@ impl Shell {
                 self.new_chat(None, None, true, cx);
             } else {
                 self.haptics = None;
+                self.screens.chat.clear_picked_files();
                 self.restart(Screen::Pairing, cx);
             }
         }
