@@ -1,3 +1,4 @@
+mod aliases;
 pub(crate) mod chime;
 pub(crate) mod engine;
 pub(crate) mod models;
@@ -1154,23 +1155,40 @@ impl Session {
                     }
                     cx.notify();
                 }
-                Event::Transcript(text) if self.dictate => {
+                Event::Transcript(raw) if self.dictate => {
+                    let aliased = aliases::apply(
+                        &raw,
+                        &AppState::get(cx).settings.voice.dictation_aliases,
+                        self.project.as_deref(),
+                    );
                     composer.editor.update(cx, |field, cx| {
                         let end = field.content.len();
-                        let insert = if field.content.is_empty()
+                        let prefix = if field.content.is_empty()
                             || field.content.ends_with(char::is_whitespace)
                         {
-                            text
+                            ""
                         } else {
-                            format!(" {text}")
+                            " "
                         };
-                        field.replace(end..end, &insert, window, cx);
+                        let raw_insert = format!("{prefix}{raw}");
+                        field.replace(end..end, &raw_insert, window, cx);
+                        if aliased != raw {
+                            // Keep the raw transcript on the undo stack so one Undo reverts alias
+                            // replacements without discarding what was spoken.
+                            let aliased_insert = format!("{prefix}{aliased}");
+                            field.replace(end..end + raw_insert.len(), &aliased_insert, window, cx);
+                        }
                     });
                     composer.focus(window, cx);
                     changed_ui = true;
                     break Ok(false);
                 }
-                Event::Transcript(text) => {
+                Event::Transcript(raw) => {
+                    let text = aliases::apply(
+                        &raw,
+                        &AppState::get(cx).settings.voice.dictation_aliases,
+                        self.project.as_deref(),
+                    );
                     let turn = Turn::new(composer.host.chat(cx), &text);
                     composer.dispatch(text.clone(), false, window, cx);
                     self.chat = composer.host.chat(cx).map(|c| c.id.clone());
