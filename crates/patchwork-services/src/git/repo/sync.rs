@@ -68,6 +68,7 @@ pub fn push(root: &str, remote: Option<&str>, force: bool) -> Result<String, Err
         let to = format!("HEAD:{}", branch_config(root, &branch, "merge")?);
         args.extend([remote.as_str(), to.as_str()]);
         git(root, &args).map_err(explained)?;
+        super::remote::invalidate_open_pr_cache(root);
         return Ok(git(root, &["rev-parse", "--abbrev-ref", "@{u}"])?
             .trim()
             .to_string());
@@ -96,6 +97,7 @@ pub fn push(root: &str, remote: Option<&str>, force: bool) -> Result<String, Err
     }
     args.extend([remote.as_str(), to.as_str()]);
     git(root, &args).map_err(explained)?;
+    super::remote::invalidate_open_pr_cache(root);
     Ok(format!("{remote}/{branch}"))
 }
 
