@@ -8,7 +8,7 @@ use gpui::{
 };
 use patchwork_ui::{Theme, font_mono, fs_sm};
 use super::parse::{Parsed, Row, Kind};
-use super::toolbar::find_in;
+use super::toolbar::{count_in, find_in};
 
 /// Maximum modified line pairs kept in the inline word/character diff cache for one diff.
 const MAX_INLINE_CACHE_ENTRIES: usize = 4096;
@@ -49,6 +49,8 @@ pub(crate) struct DiffState {
     active: Option<usize>,
     pub(crate) find_lines: Vec<usize>,
     pub(crate) find_active: Option<usize>,
+    find_query: Option<String>,
+    find_total: usize,
     pub(super) widest_chars: usize,
     inline_cache: RefCell<InlineCache>,
 }
@@ -64,6 +66,8 @@ impl DiffState {
             active: None,
             find_lines: Vec::new(),
             find_active: None,
+            find_query: None,
+            find_total: 0,
             widest_chars: 0,
             list: ListState::new(0, ListAlignment::Top, px(100.)),
             inline_cache: RefCell::new(InlineCache::default()),
@@ -97,38 +101,48 @@ impl DiffState {
         self.list.scroll_to_reveal_item(self.changes[i]);
     }
     pub(crate) fn update_find(&mut self, query: &str) -> usize {
-        self.find_lines.clear();
         let query = query.trim();
         let Some(parsed) = &self.parsed else {
+            self.find_lines.clear();
             self.find_active = None;
+            self.find_query = None;
+            self.find_total = 0;
             return 0;
         };
         if query.is_empty() {
+            self.find_lines.clear();
             self.find_active = None;
+            self.find_query = None;
+            self.find_total = 0;
             return 0;
         }
-        let rows = &parsed.rows;
-        let mut total = 0usize;
-        for (line_ix, &line) in self.lines.iter().enumerate() {
-            let line_hits = match line {
-                Line::Fold(_) => 0,
-                Line::Single(i, _) => find_in(&rows[i].text, query).len(),
-                Line::Pair(left, right) => {
-                    left.map_or(0, |i| find_in(&rows[i].text, query).len())
-                        + right.map_or(0, |i| find_in(&rows[i].text, query).len())
+        if self.find_query.as_deref() != Some(query) {
+            self.find_lines.clear();
+            let rows = &parsed.rows;
+            let mut total = 0usize;
+            for (line_ix, &line) in self.lines.iter().enumerate() {
+                let line_hits = match line {
+                    Line::Fold(_) => 0,
+                    Line::Single(i, _) => count_in(&rows[i].text, query),
+                    Line::Pair(left, right) => {
+                        left.map_or(0, |i| count_in(&rows[i].text, query))
+                            + right.map_or(0, |i| count_in(&rows[i].text, query))
+                    }
+                };
+                if line_hits > 0 {
+                    self.find_lines.push(line_ix);
+                    total += line_hits;
                 }
-            };
-            if line_hits > 0 {
-                self.find_lines.push(line_ix);
-                total += line_hits;
             }
+            self.find_query = Some(query.to_owned());
+            self.find_total = total;
         }
         if self.find_lines.is_empty() {
             self.find_active = None;
         } else if let Some(i) = self.find_active {
             self.find_active = Some(i.min(self.find_lines.len() - 1));
         }
-        total
+        self.find_total
     }
     pub(crate) fn jump_find(&mut self, forward: bool) {
         let n = self.find_lines.len();
@@ -151,6 +165,8 @@ impl DiffState {
         self.active = None;
         self.find_lines.clear();
         self.find_active = None;
+        self.find_query = None;
+        self.find_total = 0;
         self.widest_chars = 0;
         let Some(parsed) = &self.parsed else {
             self.list.reset(0);
