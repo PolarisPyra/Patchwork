@@ -114,7 +114,13 @@ pub(crate) fn caller(
             return Err(e);
         }
     };
-    if let Err(e) = store.touch_device(&paired.device.id, now_ms()) {
+    let now = now_ms();
+    if paired
+        .device
+        .last_seen_ms
+        .is_none_or(|seen| seen < now.saturating_sub(patchwork_storage::devices::SEEN_EVERY_MS))
+        && let Err(e) = store.touch_device(&paired.device.id, now)
+    {
         log::warn!(error:% = e; "could not note when a device was last seen: {{error}}");
     }
     if let Some(caps) = peer

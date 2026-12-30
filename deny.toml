@@ -6,7 +6,6 @@ no-default-features = false
 version = 2
 ignore = [
   { id = "RUSTSEC-2026-0543", reason = "chrono is used directly and transitively by gpui-pre" },
-  { id = "RUSTSEC-2026-0724", reason = "zbus 5.19 has no patched 5.x release; GPUI's accesskit_unix and tray-icon's ksni still require zbus 5. Patchwork's own zbus use is on 6.9.0" },
   { id = "RUSTSEC-2026-0367", reason = "zip is a build dependency of sherpa-onnx-sys, which pins it to 2.x and extracts only its own prebuilt library archive" },
   { id = "RUSTSEC-2026-0368", reason = "zip is a build dependency of sherpa-onnx-sys, which pins it to 2.x and extracts only its own prebuilt library archive" },
   { id = "RUSTSEC-2026-0369", reason = "zip is a build dependency of sherpa-onnx-sys, which pins it to 2.x and extracts only its own prebuilt library archive" },
