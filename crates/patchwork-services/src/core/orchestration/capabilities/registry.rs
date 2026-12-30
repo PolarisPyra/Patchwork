@@ -46,8 +46,26 @@ enum Standing {
     Done(String),
 }
 
+/// Meta-tool name for invoking any deferred capability discovered through `list_capabilities`.
+pub(crate) const CALL_TOOL: &str = "call_capability";
+
+/// Core dispatcher capabilities exposed inline on every turn; all other capabilities are
+/// discovered via `list_capabilities` and invoked via `call_capability` (or directly by id).
+const CORE_INLINE: &[&str] = &[
+    "list_capabilities",
+    "list_tasks",
+    "read_chat",
+    "start_chat",
+    "send_to_chat",
+    "stop_chat",
+    "answer_chat",
+    "list_projects",
+    "wait_for_chat",
+    "notify_when_done",
+];
+
 pub(crate) fn has_tool(name: &str) -> bool {
-    all().any(|c| c.id == name)
+    name == CALL_TOOL || all().any(|c| c.id == name)
 }
 
 /// The message the caller's turn answers.
@@ -102,9 +120,11 @@ fn find(id: &str) -> Option<&'static Capability> {
     all().find(|c| c.id == id)
 }
 
-/// The capabilities as Patchwork's own server lists them to a dispatcher, one tool each.
+/// The core capabilities as Patchwork's own server lists them inline to a dispatcher, plus
+/// `call_capability` for invoking any deferred capability discovered through `list_capabilities`.
 pub(crate) fn tools() -> Vec<Value> {
-    all()
+    let mut listed: Vec<Value> = all()
+        .filter(|c| CORE_INLINE.contains(&c.id))
         .map(|c| {
             let properties: Map<String, Value> = c
                 .args
@@ -136,15 +156,50 @@ pub(crate) fn tools() -> Vec<Value> {
                 },
             })
         })
-        .collect()
+        .collect();
+    listed.push(json!({
+        "name": CALL_TOOL,
+        "description": "Run any Patchwork capability discovered via list_capabilities by its id and JSON arguments object. Preserves all permission and approval checks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "capability": {
+                    "type": "string",
+                    "description": "The capability id returned by list_capabilities, such as get_settings, usage_limits, or list_scheduled_tasks.",
+                },
+                "arguments": {
+                    "type": "object",
+                    "description": "The capability's arguments as a JSON object; omit or pass {} when it takes none.",
+                },
+            },
+            "required": ["capability"],
+            "additionalProperties": false,
+        },
+    }));
+    listed
 }
 
 /// Every capability as `list_capabilities` tells it: what it is, what it takes and gives back,
 /// and what it needs before it runs.
 pub(super) fn describe(_: &Ctx<'_>, args: &Value) -> Result<String, Error> {
-    let area = args["area"].as_str().unwrap_or_default();
+    let area = args["area"].as_str().unwrap_or_default().trim();
+    let query_terms: Vec<String> = args["query"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
     let listed: Vec<Value> = all()
         .filter(|c| area.is_empty() || c.area == area)
+        .filter(|c| {
+            query_terms.is_empty()
+                || query_terms.iter().all(|term| {
+                    c.id.to_lowercase().contains(term)
+                        || c.area.to_lowercase().contains(term)
+                        || c.about.to_lowercase().contains(term)
+                        || c.resources.iter().any(|r| r.to_lowercase().contains(term))
+                })
+        })
         .map(|c| {
             let args: Vec<Value> = c
                 .args
@@ -183,6 +238,9 @@ pub(super) fn describe(_: &Ctx<'_>, args: &Value) -> Result<String, Error> {
         })
         .collect();
     if listed.is_empty() {
+        if !query_terms.is_empty() {
+            return Ok("[]".to_string());
+        }
         let mut areas: Vec<&str> = all().map(|c| c.area).collect();
         areas.sort_unstable();
         areas.dedup();
@@ -289,6 +347,25 @@ fn permit(ctx: &Ctx<'_>, capability: &Capability, args: &Value) -> Result<(), Er
 /// Returns an error when no capability has that name, the arguments do not fit it, the person
 /// declines it, or it fails. The error says what went wrong, as the operation under it did.
 pub(crate) fn invoke(ctx: &Ctx<'_>, id: &str, args: &Value) -> Result<String, Error> {
+    if id == CALL_TOOL {
+        let given = args.as_object().ok_or("The arguments must be an object")?;
+        let target = given
+            .get("capability")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("Give the capability")?;
+        if target == CALL_TOOL {
+            return Err("call_capability cannot call itself".into());
+        }
+        let empty = Value::Object(Map::new());
+        let target_args = match given.get("arguments") {
+            None | Some(Value::Null) => &empty,
+            Some(obj @ Value::Object(_)) => obj,
+            Some(_) => return Err("The argument arguments must be an object".into()),
+        };
+        return invoke(ctx, target, target_args);
+    }
     let capability = find(id).ok_or_else(|| {
         Error::from(format!(
             "Patchwork has no capability {id}; list_capabilities lists them"

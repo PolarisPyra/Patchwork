@@ -18,11 +18,17 @@ const APP: &[Capability] = &[
     Capability {
         id: "list_capabilities",
         area: "patchwork",
-        about: "List everything Patchwork can be asked to do from here: each capability's id, what it does, its arguments, what it returns, and whether the person is asked first. Pass area to keep to one part of Patchwork. Use it when unsure whether something can be done; what is not listed cannot be done.",
-        args: &[text(
-            "area",
-            "One of the areas: chats, tasks, projects, navigation, files, import-export, settings, themes, usage, gateway, providers, integrations, extensions, scheduled or patchwork.",
-        )],
+        about: "List everything Patchwork can be asked to do from here: each capability's id, what it does, its arguments, what it returns, and whether the person is asked first. Pass area or query to narrow the list, then run non-inline capabilities with call_capability. What is not listed cannot be done.",
+        args: &[
+            text(
+                "area",
+                "One of the areas: chats, tasks, projects, navigation, files, import-export, settings, themes, usage, gateway, providers, integrations, extensions, scheduled or patchwork.",
+            ),
+            text(
+                "query",
+                "Optional space-separated keywords to match capability ids, areas, descriptions, or resources.",
+            ),
+        ],
         returns: "The capabilities, as JSON.",
         resources: &[],
         permission: Permission::Read,
