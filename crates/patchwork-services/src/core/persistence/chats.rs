@@ -1,7 +1,7 @@
 //! The `chats`, `messages` and `folders` tables.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -295,10 +295,12 @@ pub(super) struct MessageRow {
 impl MessageRow {
     /// The row of `m`, whose tool calls were `saved` when it was last written. A long reply has
     /// thousands of them, and all but the last few stay as they were.
-    pub(super) fn new(m: &Message, saved: &[Arc<ToolCall>]) -> Self {
+    pub(super) fn new(m: &Message, saved: &[Weak<ToolCall>]) -> Self {
         let tools: Vec<ToolCall> = m.tools.iter().map(|tool| without_output(tool)).collect();
         let changed = |(i, tool): &(usize, &Arc<ToolCall>)| {
-            saved.get(*i).is_none_or(|was| !Arc::ptr_eq(was, tool))
+            saved.get(*i).is_none_or(|was| {
+                was.strong_count() == 0 || !std::ptr::eq(was.as_ptr(), Arc::as_ptr(tool))
+            })
         };
         Self {
             outputs: m
@@ -352,6 +354,35 @@ impl MessageRow {
         .chain(&self.turn)
         .map(String::len)
         .sum()
+    }
+
+    /// Trims finished tool outputs in `message` that match a tool call persisted by this row,
+    /// keeping only an excerpt in memory while SQLite holds the full output.
+    pub(super) fn trim_persisted(&self, message: &mut Arc<Message>) {
+        for persisted in &self.outputs {
+            if persisted.output_cut
+                || !matches!(persisted.status, StepStatus::Done | StepStatus::Error)
+            {
+                continue;
+            }
+            let Some(output) = persisted.output.as_deref() else {
+                continue;
+            };
+            if !cuts(output) {
+                continue;
+            }
+            let Some(idx) = message
+                .tools
+                .iter()
+                .position(|live| Arc::ptr_eq(live, persisted))
+            else {
+                continue;
+            };
+            let held = HeldOutput::of(output, false);
+            let tool = Arc::make_mut(&mut Arc::make_mut(message).tools[idx]);
+            tool.output = Some(held.text);
+            tool.output_cut = held.cut;
+        }
     }
 }
 
