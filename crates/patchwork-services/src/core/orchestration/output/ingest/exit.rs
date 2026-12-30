@@ -25,7 +25,11 @@ impl Reading {
         // The stream has closed, whether the turn finished, failed, or was cancelled.
         self.flush_deltas();
         self.turn.save_text(&mut self.unsaved);
-        self.turn.core.store.write_chat_now(&self.turn.chat_id);
+        // Active segments in `segments[completed..]` are flushed by `TurnCompleted` in `finish`.
+        self.turn
+            .core
+            .store
+            .write_chat_now_except(&self.turn.chat_id, &self.segments[self.completed..]);
         // An idle agent changes files only through shell commands it left running; other changes
         // since its last reply are the user's own.
         let idle_untouched =
