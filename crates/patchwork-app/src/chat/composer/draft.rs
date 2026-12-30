@@ -222,7 +222,7 @@ pub struct Composer {
     /// Replies the user cut short in a live conversation, as the words queued to be said and
     /// how many bytes of them were said, by message id.
     #[cfg(feature = "voice")]
-    pub(super) voice_cut: std::collections::HashMap<String, (String, usize)>,
+    pub(super) voice_cut: lru::LruCache<String, (String, usize)>,
     /// The editor's events, held for as long as the composer lives.
     _subscriptions: Vec<Subscription>,
     pub(super) host: Rc<dyn ChatHost>,
@@ -424,7 +424,7 @@ impl Composer {
             #[cfg(feature = "voice")]
             voice_read_id: None,
             #[cfg(feature = "voice")]
-            voice_cut: std::collections::HashMap::new(),
+            voice_cut: lru::LruCache::new(std::num::NonZeroUsize::MIN.saturating_add(15)),
         }
     }
 

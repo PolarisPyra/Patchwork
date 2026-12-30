@@ -12,8 +12,8 @@ use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -35,8 +35,15 @@ const HELD_BYTES: usize = 256 * 1024;
 /// let go of theirs, so a long session that used many chats keeps only the recent ones' lines.
 const HELD_TOTAL: usize = 2 * 1024 * 1024;
 
-/// Open chat files past this many are closed, so a long session holds few files open.
+/// Open chat files past this many are closed least-recently-used first, so a long session holds
+/// few files open without thrashing active chats.
 const MAX_OPEN: usize = 32;
+
+/// Maximum per-chat log files created automatically in a single launch session.
+const MAX_FILES: usize = 128;
+
+/// Maximum messages buffered for the chat log writer before new records are dropped.
+const QUEUE_CAP: usize = 4096;
 
 /// How long Open logs waits for the writer.
 const REPORT_WAIT: Duration = Duration::from_secs(5);
@@ -49,9 +56,10 @@ pub static CHAT_LOG: ChatLog = ChatLog::new();
 
 #[derive(Debug)]
 pub struct ChatLog {
-    writer: OnceLock<Sender<Message>>,
+    writer: OnceLock<SyncSender<Message>>,
     dir: OnceLock<PathBuf>,
     level: AtomicU8,
+    dropped: AtomicU64,
 }
 
 enum Message {
@@ -68,7 +76,7 @@ enum Message {
 
 impl LaunchLog for ChatLog {
     fn init(&self, session: &Path) {
-        let (tx, rx) = mpsc::channel::<Message>();
+        let (tx, rx) = mpsc::sync_channel::<Message>(QUEUE_CAP);
         if self.writer.set(tx).is_err() {
             return;
         }
@@ -81,6 +89,7 @@ impl LaunchLog for ChatLog {
             chats: HashMap::new(),
             held: 0,
             tick: 0,
+            files_created: 0,
         };
         std::thread::spawn(move || {
             while let Ok(message) = rx.recv() {
@@ -104,7 +113,14 @@ impl ChatLog {
             writer: OnceLock::new(),
             dir: OnceLock::new(),
             level: AtomicU8::new(LogLevel::Off as u8),
+            dropped: AtomicU64::new(0),
         }
+    }
+
+    /// How many log records were dropped because the writer queue was full.
+    #[must_use]
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
     }
 
     /// Whether a record at `level` is written.
@@ -117,15 +133,20 @@ impl ChatLog {
         if source.chat.is_none() || !self.logs(level) {
             return;
         }
-        if let Some(tx) = self.writer.get() {
-            let _ = tx.send(Message::Record(Record {
-                at: now_ms(),
-                level,
-                file: "",
-                event,
-                source: source.clone(),
-                data,
-            }));
+        if let Some(tx) = self.writer.get()
+            && matches!(
+                tx.try_send(Message::Record(Record {
+                    at: now_ms(),
+                    level,
+                    file: "",
+                    event,
+                    source: source.clone(),
+                    data,
+                })),
+                Err(TrySendError::Full(_))
+            )
+        {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -225,6 +246,8 @@ struct Writer {
     held: usize,
     /// Counts records, so each chat knows when it last logged.
     tick: u64,
+    /// Number of `chat-*.log` files created automatically in this launch session.
+    files_created: usize,
 }
 
 impl Writer {
@@ -266,7 +289,10 @@ impl Writer {
         chat.last = self.tick;
         let before = chat.held_bytes;
         chat.push(line);
-        if problem {
+        if problem && (chat.file.is_some() || self.files_created < MAX_FILES) {
+            if chat.file.is_none() {
+                self.files_created += 1;
+            }
             chat.keep(&path);
         }
         self.held = self.held - before + chat.held_bytes;
@@ -276,17 +302,23 @@ impl Writer {
     /// Lets go of the lines held by the chats logged to least lately until all fit `HELD_TOTAL`.
     fn trim_held(&mut self) {
         while self.held > HELD_TOTAL {
-            let Some(chat) = self
+            let Some(oldest) = self
                 .chats
-                .values_mut()
-                .filter(|chat| chat.held_bytes > 0)
-                .min_by_key(|chat| chat.last)
+                .iter()
+                .filter(|(_, chat)| chat.held_bytes > 0)
+                .min_by_key(|(_, chat)| chat.last)
+                .map(|(id, _)| id.clone())
             else {
                 return;
             };
-            self.held -= chat.held_bytes;
-            chat.held = VecDeque::new();
-            chat.held_bytes = 0;
+            if let Some(chat) = self.chats.get_mut(&oldest) {
+                self.held -= chat.held_bytes;
+                chat.held = VecDeque::new();
+                chat.held_bytes = 0;
+                if chat.file.is_none() {
+                    self.chats.remove(&oldest);
+                }
+            }
         }
     }
 
@@ -303,19 +335,32 @@ impl Writer {
         Ok(path)
     }
 
-    /// Writes out what is buffered, and closes the files if too many are open.
+    /// Writes out what is buffered, and closes only the least-recently-used open files past
+    /// `MAX_OPEN` so active chats stay open.
     fn flush(&mut self) {
-        let files: Vec<&mut ChatFile> = self
+        let mut open: Vec<(String, u64)> = self
             .chats
-            .values_mut()
-            .filter_map(|chat| chat.file.as_mut())
+            .iter()
+            .filter_map(|(id, chat)| {
+                chat.file
+                    .as_ref()
+                    .filter(|file| file.out.is_some())
+                    .map(|_| (id.clone(), chat.last))
+            })
             .collect();
-        // Only the open ones: a chat's file stays in the list after it is closed.
-        let close = files.iter().filter(|file| file.out.is_some()).count() > MAX_OPEN;
-        for file in files {
-            if close {
-                file.close();
-            } else {
+        if open.len() > MAX_OPEN {
+            open.sort_by_key(|(_, last)| *last);
+            let to_close = open.len() - MAX_OPEN;
+            for (id, _) in open.into_iter().take(to_close) {
+                if let Some(file) = self.chats.get_mut(&id).and_then(|chat| chat.file.as_mut()) {
+                    file.close();
+                }
+            }
+        }
+        for chat in self.chats.values_mut() {
+            if let Some(file) = chat.file.as_mut()
+                && file.out.is_some()
+            {
                 file.flush();
             }
         }

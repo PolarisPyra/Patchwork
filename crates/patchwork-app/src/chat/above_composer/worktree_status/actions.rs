@@ -41,7 +41,7 @@ impl Workspace {
             strip.key = key.clone();
         } else {
             self.park_worktree();
-            let strip = match self.parked_worktrees.remove(&key.0) {
+            let strip = match self.parked_worktrees.pop(&key.0) {
                 Some(parked) => WorktreeStrip {
                     key: key.clone(),
                     read: Read::Done,
@@ -129,7 +129,7 @@ impl Workspace {
             || strip.note.is_some()
             || strip.conflicted
         {
-            self.parked_worktrees.insert(strip.key.0.clone(), strip);
+            self.parked_worktrees.put(strip.key.0.clone(), strip);
         }
     }
 

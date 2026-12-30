@@ -79,10 +79,7 @@ impl Core {
                 };
                 self.bind_conversation(platform, conversation, None);
                 HUB.lock()
-                    .conversations
-                    .entry((platform, conversation.to_string()))
-                    .or_default()
-                    .project = project;
+                    .set_conversation_project((platform, conversation.to_string()), project);
                 match name {
                     Some(name) => format!("Your next message starts a new chat in {name}."),
                     None => "Your next message starts a new chat.".to_string(),

@@ -63,7 +63,7 @@ impl Workspace {
             if self.chat.as_ref().map(|t| t.id.as_str()) != Some(id)
                 && let Some(shown) = self.shown_choice.take()
             {
-                self.dismissed_choices.insert(shown);
+                self.dismissed_choices.put(shown, ());
             }
             self.remember_project(chat.project_id.clone(), cx);
             if self.core.in_cli(id) {

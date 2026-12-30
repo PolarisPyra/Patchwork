@@ -86,6 +86,13 @@ pub fn focused_chat(
     // A reply seen streaming keeps its steps open once it settles.
     let ui: &mut crate::chat::ChatUi = w;
     if let Some(chat) = &ui.chat {
+        if ui.transcript.streamed.len() >= 256 {
+            let live: std::collections::HashSet<&str> =
+                chat.messages.iter().map(|m| m.id.as_str()).collect();
+            ui.transcript
+                .streamed
+                .retain(|id| live.contains(id.as_str()));
+        }
         for m in &chat.messages {
             if m.is_streaming() {
                 ui.transcript.streamed.insert(m.id.clone());

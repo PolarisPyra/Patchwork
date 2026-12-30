@@ -47,8 +47,8 @@ impl Workspace {
         };
         let mut paths = Vec::new();
         for a in chat.messages.iter().flat_map(|m| &m.attachments) {
-            if is_brief_file(a) && !ui.transcript.user.briefs.contains_key(&a.path) {
-                ui.transcript.user.briefs.insert(a.path.clone(), None);
+            if is_brief_file(a) && !ui.transcript.user.briefs.contains(&a.path) {
+                ui.transcript.user.briefs.put(a.path.clone(), None);
                 paths.push(a.path.clone());
             }
         }
@@ -94,7 +94,9 @@ impl Workspace {
                             .collect()
                     })
                     .unwrap_or_default();
-                this.transcript.user.briefs.extend(loaded);
+                for (path, brief) in loaded {
+                    this.transcript.user.briefs.put(path, brief);
+                }
                 for id in &changed {
                     this.remeasure_message(id);
                 }
@@ -136,7 +138,7 @@ pub(crate) fn brief_panels(
         .enumerate()
         .filter(|(_, a)| is_brief_file(a))
         .filter_map(|(i, a)| {
-            let loaded = w.transcript.user.briefs.get(&a.path)?.as_ref()?;
+            let loaded = w.transcript.user.briefs.peek(&a.path)?.as_ref()?;
             let chat = chats.iter().find(|c| context_name(c) == a.name);
             if chat.is_none() && loaded.brief.writer.is_empty() {
                 return None;
@@ -160,7 +162,7 @@ pub(crate) fn shown_as_panel(w: &Workspace, a: &Attachment, known_chat: bool) ->
         && w.transcript
             .user
             .briefs
-            .get(&a.path)
+            .peek(&a.path)
             .and_then(Option::as_ref)
             .is_some_and(|l| known_chat || !l.brief.writer.is_empty())
 }

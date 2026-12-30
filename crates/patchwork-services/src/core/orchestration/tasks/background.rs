@@ -76,6 +76,14 @@ impl Background {
         }
     }
 
+    /// Whether `tool_id` belongs to a background task that is still active or awaiting a deferred
+    /// return.
+    pub(in crate::core::orchestration) fn has_live_tool(&self, tool_id: &str) -> bool {
+        self.tasks.get(tool_id).is_some_and(|e| !e.ended)
+            || self.expected.contains(tool_id)
+            || self.deferred_calls.contains_key(tool_id)
+    }
+
     /// Records a Codex command or subagent that the agent reports no end for. It is listed by
     /// `list_unreported` if its turn completes with it still open.
     pub(in crate::core::orchestration) fn start_unreported(&mut self, task: BackgroundTask) {

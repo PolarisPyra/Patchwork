@@ -109,9 +109,7 @@ impl Core {
         }
         let before = {
             let mut state = HUB.lock();
-            state
-                .subject
-                .insert(caller.to_string(), (target.to_string(), now_ms()));
+            state.record_subject(caller.to_string(), target.to_string(), now_ms());
             state
                 .visiting
                 .insert(caller.to_string(), target.to_string())
@@ -198,7 +196,7 @@ impl Core {
     }
 
     pub(super) fn chat_app_used(&self, chat_id: &str) {
-        HUB.lock().used.insert(chat_id.to_string(), now_ms());
+        HUB.lock().record_used(chat_id.to_string(), now_ms());
         self.chat_apps_changed(&[Some(chat_id)]);
     }
 

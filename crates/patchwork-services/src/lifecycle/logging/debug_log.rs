@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{LazyLock, OnceLock};
 
 use regex::{Regex, RegexBuilder};
@@ -62,10 +62,15 @@ pub(super) fn app_logs(level: log::Level) -> bool {
     level as u8 <= APP_LEVEL.load(Ordering::Relaxed)
 }
 
+/// Maximum log records buffered per writer thread before new records are dropped instead of
+/// growing memory unboundedly.
+const QUEUE_CAP: usize = 4096;
+
 #[derive(Debug)]
 pub struct DebugLog {
-    writer: OnceLock<Sender<Record>>,
+    writer: OnceLock<SyncSender<Record>>,
     level: AtomicU8,
+    dropped: AtomicU64,
     /// The log's file in the launch's folder, for records from no agent.
     file: &'static str,
 }
@@ -125,7 +130,7 @@ fn agent_file(agent: AgentKind) -> &'static str {
 
 impl LaunchLog for DebugLog {
     fn init(&self, session: &Path) {
-        let (tx, rx) = mpsc::channel::<Record>();
+        let (tx, rx) = mpsc::sync_channel::<Record>(QUEUE_CAP);
         if self.writer.set(tx).is_err() {
             return;
         }
@@ -153,8 +158,15 @@ impl DebugLog {
         Self {
             writer: OnceLock::new(),
             level: AtomicU8::new(LogLevel::Off as u8),
+            dropped: AtomicU64::new(0),
             file,
         }
+    }
+
+    /// How many records were dropped because the writer queue was full.
+    #[must_use]
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
     }
 
     /// Whether a record at `level` is written.
@@ -195,15 +207,20 @@ impl DebugLog {
         if !self.logs(level) {
             return;
         }
-        if let Some(tx) = self.writer.get() {
-            let _ = tx.send(Record {
-                at: now_ms(),
-                level,
-                file: source.agent.map_or(self.file, agent_file),
-                event,
-                source: source.clone(),
-                data,
-            });
+        if let Some(tx) = self.writer.get()
+            && matches!(
+                tx.try_send(Record {
+                    at: now_ms(),
+                    level,
+                    file: source.agent.map_or(self.file, agent_file),
+                    event,
+                    source: source.clone(),
+                    data,
+                }),
+                Err(TrySendError::Full(_))
+            )
+        {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 

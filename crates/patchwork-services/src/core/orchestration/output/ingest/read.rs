@@ -281,6 +281,17 @@ impl Reading {
             stopped,
             error,
         );
+        // Drop completed tool bookkeeping between turns on persistent agents while retaining any
+        // open or backgrounded tool ids.
+        let open_calls = &self.open_calls;
+        let background = &self.background;
+        let keep = |id: &String| open_calls.contains(id) || background.has_live_tool(id);
+        self.tool_owner.retain(|id, _| keep(id));
+        self.tool_shown.retain(|id, _| keep(id));
+        self.early_finished.retain(|id, _| keep(id));
+        if self.asked_questions.len() > 256 {
+            self.asked_questions.clear();
+        }
     }
 
     /// Starts the next reply of the turn, with no text in it yet.
