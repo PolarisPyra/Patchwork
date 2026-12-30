@@ -6,9 +6,6 @@ use serde_json::{Value, json};
 use super::request::{Failure, Reply};
 use super::{Agent, ModelWindow, emit};
 
-/// Tool results kept whole each time a conversation is cut to fit: older ones become a note.
-const KEEP_RESULTS: [usize; 3] = [8, 2, 0];
-
 const LEFT_OUT: &str = "(Earlier messages were left out to fit the context window.)";
 
 /// Phrases of the errors endpoints answer a too-long request with: OpenAI, DeepSeek, vLLM, and
@@ -82,6 +79,10 @@ pub(super) fn fixed_size(system: &str, tools: &Value) -> u64 {
 /// Characters per token, for sizing text the endpoint has not counted.
 const CHARS_PER_TOKEN: u64 = 4;
 
+/// Conservative character equivalent per attached image (~1,200 tokens), so conversations with
+/// screenshots compact proactively instead of overflowing the model's context window.
+const IMAGE_ESTIMATE_CHARS: usize = 1_200 * CHARS_PER_TOKEN as usize;
+
 /// The share of the model's context window a conversation fills before it is compacted, leaving
 /// room for the reply and the next tool output.
 const MODEL_SHARE: (u64, u64) = (4, 5);
@@ -90,15 +91,20 @@ const MODEL_SHARE: (u64, u64) = (4, 5);
 /// at, so the model still has the work it was in the middle of.
 const TAIL_SHARE: u64 = 5;
 
-/// The characters of a message the model reads as text: its content, without image data, and the
-/// arguments of the calls it makes.
+/// The characters of a message the model reads as text (plus a conservative token budget per
+/// attached image) and the arguments of the calls it makes.
 fn text_len(message: &Value) -> usize {
     let content = match &message["content"] {
         Value::String(text) => text.len(),
         Value::Array(parts) => parts
             .iter()
-            .filter_map(|p| p["text"].as_str())
-            .map(str::len)
+            .map(|p| {
+                if p["type"] == "image_url" {
+                    IMAGE_ESTIMATE_CHARS
+                } else {
+                    p["text"].as_str().map_or(0, str::len)
+                }
+            })
             .sum(),
         _ => 0,
     };
@@ -450,24 +456,24 @@ impl Agent {
     }
 
     /// Retries a request the provider refused for the conversation's size or its images, after
-    /// making it fit: images out, then old tool output cut, then the whole thing summarized.
+    /// making it fit: images out, then summarizing directly (avoiding multi-step uncached tool
+    /// trims), with at most one aggressive tool-output trim if the remaining messages still do not
+    /// fit.
     pub(super) fn recover(&mut self, mut failure: Failure) -> Result<Reply, Error> {
-        let (mut imageless, mut stage, mut summarized) = (false, 0, false);
+        let (mut imageless, mut summarized, mut trimmed) = (false, false, false);
         loop {
             match failure {
                 Failure::Images(_) if !imageless && self.drop_images() => imageless = true,
-                Failure::Context(_) if stage < KEEP_RESULTS.len() => {
-                    // A stage that cut nothing is skipped without a request.
-                    let cut = self.trim_results(KEEP_RESULTS[stage]);
-                    stage += 1;
-                    if !cut {
-                        continue;
-                    }
-                }
-                Failure::Context(_) if !summarized => {
+                Failure::Context(_) if !summarized && self.messages.len() > 2 => {
                     emit(&json!({"type": "api.compacting"}));
                     self.summarize(true)?;
                     summarized = true;
+                }
+                Failure::Context(_) if !trimmed => {
+                    trimmed = true;
+                    if !self.trim_results(0) {
+                        return Err(failure.into());
+                    }
                 }
                 failure => return Err(failure.into()),
             }
