@@ -83,7 +83,7 @@ pub fn subagent_events(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Chat
     if let Some(kind @ ("item/started" | "item/completed")) = v["method"].as_str() {
         codex_item(
             kind == "item/completed",
-            &v["params"]["item"],
+            &v["params"],
             spec,
             message_id,
             &mut out,

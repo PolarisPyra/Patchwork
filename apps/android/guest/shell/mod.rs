@@ -168,6 +168,7 @@ impl Shell {
                 self.new_chat(None, None, true, cx);
             } else {
                 self.haptics = None;
+                self.screens.chat.clear_picked_files();
                 self.restart(Screen::Pairing, cx);
             }
         }
@@ -291,7 +292,7 @@ impl Shell {
                     Session::forget_kept_messages(cx);
                 }
                 HostEvent::Speech(speech) => phone::heard(speech, cx),
-                HostEvent::File { name, data } => phone::picked(name, data, cx),
+                HostEvent::File { token, name, data } => phone::picked(token, name, data, cx),
                 HostEvent::Install(step) => phone::installing(step, cx),
                 HostEvent::Camera(picture) => screens::pairing::camera(self, picture, cx),
                 HostEvent::Drawer { open } => {

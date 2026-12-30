@@ -21,12 +21,16 @@ const LOG_MAX: u64 = 32 << 20;
 /// The shortest time between two looks at the log.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
-/// The database: one connection for every write, and connections of their own for reads that
-/// should not wait on a write.
+/// The most idle read-only connections kept ready to reuse.
+const MAX_READERS: usize = 4;
+
+/// The database: one connection for every write, and read-only connections of their own for reads
+/// that should not wait on a write.
 #[derive(Debug)]
 pub(super) struct Database {
     path: PathBuf,
     conn: Arc<Mutex<Connection>>,
+    readers: Mutex<Vec<Connection>>,
     written: SyncSender<()>,
 }
 
@@ -36,6 +40,13 @@ pub(super) struct Database {
 pub(in super::super) struct Writer<'a> {
     conn: MutexGuard<'a, Connection>,
     written: &'a SyncSender<()>,
+}
+
+/// A read-only connection checked out from the database, returned to the pool when dropped.
+#[derive(Debug)]
+pub(in super::super) struct Reader<'a> {
+    conn: Option<Connection>,
+    pool: &'a Mutex<Vec<Connection>>,
 }
 
 impl Database {
@@ -59,6 +70,7 @@ impl Database {
         Ok(Self {
             path,
             conn,
+            readers: Mutex::new(Vec::new()),
             written,
         })
     }
@@ -75,8 +87,41 @@ impl Database {
     }
 
     /// A connection that only reads, and sees every write committed before its first query.
-    pub(super) fn reader(&self) -> rusqlite::Result<Connection> {
-        Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    pub(super) fn reader(&self) -> rusqlite::Result<Reader<'_>> {
+        let conn = if let Some(conn) = self.readers.locked().pop() {
+            conn
+        } else {
+            let conn = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            conn.execute_batch("PRAGMA cache_size = -256;")?;
+            conn
+        };
+        Ok(Reader {
+            conn: Some(conn),
+            pool: &self.readers,
+        })
+    }
+}
+
+impl Deref for Reader<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.conn
+            .as_ref()
+            .expect("reader connection held until drop")
+    }
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take()
+            && conn.is_autocommit()
+        {
+            let mut pool = self.pool.locked();
+            if pool.len() < MAX_READERS {
+                pool.push(conn);
+            }
+        }
     }
 }
 
@@ -114,24 +159,54 @@ fn keep_log_short(path: &Path, writer: &Weak<Mutex<Connection>>, woken: &Receive
             return;
         }
     };
+    if let Err(e) = conn.pragma_update(None, "journal_size_limit", LOG_KEPT as i64) {
+        log::warn!(error:% = e; "could not set journal_size_limit on log mover: {{error}}");
+    }
+    if let Err(e) = conn.busy_timeout(Duration::from_secs(1)) {
+        log::warn!(error:% = e; "could not set busy_timeout on log mover: {{error}}");
+    }
     while woken.recv().is_ok() {
         if size() > LOG_KEPT {
-            checkpoint(&conn);
+            checkpoint(&conn, false);
         }
         if size() > LOG_MAX
             && let Some(writer) = writer.upgrade()
         {
-            // Little is left to move by now, and the next write starts the log over.
+            // Little is left to move by now, and TRUNCATE shrinks the WAL back to journal_size_limit.
             let _held = writer.locked();
-            checkpoint(&conn);
+            checkpoint(&conn, true);
         }
         std::thread::sleep(LOOK_EVERY);
     }
 }
 
-/// Moves what it can of the log into the database without waiting for anyone.
-fn checkpoint(conn: &Connection) {
-    if let Err(e) = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
-        log::warn!(error:% = e; "could not move the database log: {{error}}");
+/// Moves the log into the database: `PASSIVE` alongside writers, or `TRUNCATE` when the writer
+/// lock is held and the log grew past `LOG_MAX`.
+fn checkpoint(conn: &Connection, truncate: bool) {
+    let sql = if truncate {
+        "PRAGMA wal_checkpoint(TRUNCATE)"
+    } else {
+        "PRAGMA wal_checkpoint(PASSIVE)"
+    };
+    match conn.query_row(sql, [], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    }) {
+        Ok((busy, log, checkpointed)) if busy != 0 => {
+            log::debug!(
+                busy,
+                log,
+                checkpointed,
+                truncate;
+                "database WAL checkpoint finished busy (busy={busy}, log={log}, checkpointed={checkpointed}, truncate={truncate})"
+            );
+        }
+        Ok(_) => {}
+        Err(e) => {
+            log::warn!(error:% = e; "could not move the database log: {{error}}");
+        }
     }
 }

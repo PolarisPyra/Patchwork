@@ -141,12 +141,26 @@ impl Composer {
 
     pub(super) fn load_skills(&mut self, cx: &mut Context<Self>) {
         let settings = AppState::get(cx).settings.shared();
+        let project = self.host.project(cx);
+        let listed = project.map(|p| p.id.clone());
+        let root = project.map(|p| std::path::PathBuf::from(&p.path));
         let task = cx.background_spawn(async move {
-            patchwork_client::local::core::extensions::skills::all(&settings)
+            patchwork_client::local::core::extensions::skills::all_in_project(
+                &settings,
+                root.as_deref(),
+            )
         });
         cx.spawn(async move |this, cx| {
             let skills = task.await;
             this.update(cx, |this, cx| {
+                let current = this
+                    .sigil
+                    .kind
+                    .as_ref()
+                    .and_then(|(_, project)| project.as_ref());
+                if current != listed.as_ref() {
+                    return;
+                }
                 this.sigil.skills = skills
                     .into_iter()
                     .filter(|s| s.enabled)

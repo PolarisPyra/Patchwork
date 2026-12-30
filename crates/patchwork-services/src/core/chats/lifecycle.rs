@@ -305,14 +305,15 @@ impl Core {
     pub(crate) fn delete_chat(&self, id: &str) {
         // Its subagents' chats go with it, and stop first: they work in its worktree, which
         // goes with it.
-        let children: Vec<_> = self
-            .store
-            .chats()
-            .into_iter()
-            .filter(|t| t.parent.as_ref().is_some_and(|p| p.chat_id == id))
-            .collect();
-        for child in &children {
-            self.forget_chat(&child.id);
+        let children: Vec<String> = self.store.with_chats(|chats| {
+            chats
+                .iter()
+                .filter(|t| t.parent.as_ref().is_some_and(|p| p.chat_id == id))
+                .map(|t| t.id.clone())
+                .collect()
+        });
+        for child_id in &children {
+            self.forget_chat(child_id);
         }
         self.forget_chat(id);
         if self
@@ -323,15 +324,15 @@ impl Core {
             let _ = std::fs::remove_dir_all(self.chat_dir(id));
         }
         // What its replies cost still counts in Settings → Costs.
-        self.keep_reply_costs(id, 0);
-        for child in &children {
-            self.keep_reply_costs(&child.id, 0);
-        }
+        let chat_ids: Vec<&str> = std::iter::once(id)
+            .chain(children.iter().map(String::as_str))
+            .collect();
+        self.keep_chats_reply_costs(&chat_ids);
         if let Err(e) = self.store.delete_chat(id) {
             log::warn!(error:% = e; "failed to delete chat: {{error}}");
         }
-        for child in &children {
-            if let Err(e) = self.store.delete_chat(&child.id) {
+        for child_id in &children {
+            if let Err(e) = self.store.delete_chat(child_id) {
                 log::warn!(error:% = e; "failed to delete a subagent's chat: {{error}}");
             }
         }
@@ -360,10 +361,13 @@ impl Core {
     /// Deletes the saved conversation of an API task, which Patchwork keeps itself, and the tool
     /// output saved beside it.
     fn remove_api_session(&self, chat_id: &str) {
-        let Some(chat) = self.store.chat(chat_id) else {
+        let Some((agent, session_id)) = self
+            .store
+            .with_chat_as_held(chat_id, |chat| (chat.agent, chat.session_id.clone()))
+        else {
             return;
         };
-        if let (AgentKind::Api, Some(session)) = (chat.agent, &chat.session_id) {
+        if let (AgentKind::Api, Some(session)) = (agent, &session_id) {
             let dir = crate::core::provider::api::sessions_dir();
             let _ = std::fs::remove_file(dir.join(format!("{session}.json")));
             if crate::core::system::files::paths::is_plain_file_name(session) {

@@ -1,7 +1,7 @@
 //! The `chats`, `messages` and `folders` tables.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -295,10 +295,12 @@ pub(super) struct MessageRow {
 impl MessageRow {
     /// The row of `m`, whose tool calls were `saved` when it was last written. A long reply has
     /// thousands of them, and all but the last few stay as they were.
-    pub(super) fn new(m: &Message, saved: &[Arc<ToolCall>]) -> Self {
+    pub(super) fn new(m: &Message, saved: &[Weak<ToolCall>]) -> Self {
         let tools: Vec<ToolCall> = m.tools.iter().map(|tool| without_output(tool)).collect();
         let changed = |(i, tool): &(usize, &Arc<ToolCall>)| {
-            saved.get(*i).is_none_or(|was| !Arc::ptr_eq(was, tool))
+            saved.get(*i).is_none_or(|was| {
+                was.strong_count() == 0 || !std::ptr::eq(was.as_ptr(), Arc::as_ptr(tool))
+            })
         };
         Self {
             outputs: m
@@ -352,6 +354,35 @@ impl MessageRow {
         .chain(&self.turn)
         .map(String::len)
         .sum()
+    }
+
+    /// Trims finished tool outputs in `message` that match a tool call persisted by this row,
+    /// keeping only an excerpt in memory while SQLite holds the full output.
+    pub(super) fn trim_persisted(&self, message: &mut Arc<Message>) {
+        for persisted in &self.outputs {
+            if persisted.output_cut
+                || !matches!(persisted.status, StepStatus::Done | StepStatus::Error)
+            {
+                continue;
+            }
+            let Some(output) = persisted.output.as_deref() else {
+                continue;
+            };
+            if !cuts(output) {
+                continue;
+            }
+            let Some(idx) = message
+                .tools
+                .iter()
+                .position(|live| Arc::ptr_eq(live, persisted))
+            else {
+                continue;
+            };
+            let held = HeldOutput::of(output, false);
+            let tool = Arc::make_mut(&mut Arc::make_mut(message).tools[idx]);
+            tool.output = Some(held.text);
+            tool.output_cut = held.cut;
+        }
     }
 }
 
@@ -610,14 +641,16 @@ fn light_ids(conn: &Connection) -> rusqlite::Result<Vec<(String, bool)>> {
 
 /// The chat rows, or only that of `id`, with their settings from `app_state` and no messages.
 fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<Chat>> {
-    let mut stmt = conn.prepare(
+    // An optional predicate with OR makes SQLite scan even for a single id.
+    let filter = if id.is_some() { "WHERE id = ?1" } else { "" };
+    let mut stmt = conn.prepare(&format!(
         "SELECT id, project_id, title, agent, model, session_id, created_at, access_mode, goal,
                 position, folder_id, effort, archived_at, parent, slash_commands, imported_from,
                 context_pending, role, role_pending
-         FROM chats WHERE ?1 IS NULL OR id = ?1 ORDER BY position",
-    )?;
+         FROM chats {filter} ORDER BY position",
+    ))?;
     let mut chats: Vec<Chat> = stmt
-        .query_map([id], |r| {
+        .query_map(rusqlite::params_from_iter(id), |r| {
             Ok(Chat {
                 id: r.get(0)?,
                 project_id: r.get(1)?,
@@ -739,22 +772,27 @@ fn load_messages(
     keep: Option<&HashMap<String, bool>>,
     mut outputs: Option<&mut Outputs>,
 ) -> rusqlite::Result<()> {
-    let mut stmt = conn.prepare(
-        "SELECT chat_id, id, role, text, created_at, status, tools, plan, files, error, approvals,
-                attachments, steer, finished_at, usage, queued, parts, cut_off, refusal, turn,
-                checks, cursor, review, via, background
-         FROM messages WHERE ?1 IS NULL OR chat_id = ?1 ORDER BY chat_id, position",
-    )?;
     let only = match ids {
         [id] => Some(id.as_str()),
         _ => None,
     };
+    let filter = if only.is_some() {
+        "WHERE chat_id = ?1"
+    } else {
+        ""
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT chat_id, id, role, text, created_at, status, tools, plan, files, error, approvals,
+                attachments, steer, finished_at, usage, queued, parts, cut_off, refusal, turn,
+                checks, cursor, review, via, background
+         FROM messages {filter} ORDER BY chat_id, position",
+    ))?;
     let mut by_chat: HashMap<_, _> = ids
         .iter()
         .map(String::as_str)
         .zip(lists.iter_mut())
         .collect();
-    let mut rows = stmt.query([only])?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(only))?;
     while let Some(r) = rows.next()? {
         let Some(messages) = by_chat.get_mut(r.get_ref(0)?.as_str()?) else {
             continue;
