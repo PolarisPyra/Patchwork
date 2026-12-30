@@ -307,12 +307,17 @@ impl Workspace {
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_secs(60))
                     .await;
-                if this.update(cx, Self::reload_worktree_marks).is_err() {
+                let ok = this.update_in(cx, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.reload_worktree_marks(cx);
+                    }
+                });
+                if ok.is_err() {
                     break;
                 }
             }

@@ -6,6 +6,7 @@
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::types::Trigger;
@@ -29,6 +30,37 @@ const BODY_LIMIT: usize = 4000;
 /// How long a caller has to send its request.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Maximum concurrent loopback webhook handler threads so bursts cannot exhaust OS threads.
+const MAX_WEBHOOK_THREADS: usize = 16;
+
+struct WebhookSlot(Arc<AtomicUsize>);
+
+impl WebhookSlot {
+    fn try_acquire(active: &Arc<AtomicUsize>) -> Option<Self> {
+        let mut current = active.load(Ordering::Relaxed);
+        loop {
+            if current >= MAX_WEBHOOK_THREADS {
+                return None;
+            }
+            match active.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self(Arc::clone(active))),
+                Err(next) => current = next,
+            }
+        }
+    }
+}
+
+impl Drop for WebhookSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl Core {
     /// Starts listening for webhooks on this computer, on a thread of its own, for the life of
     /// the app. The port it gets is kept, so a task's address stays the same next time.
@@ -50,14 +82,29 @@ impl Core {
             log::warn!(error:% = e; "could not keep the webhook port: {{error}}");
         }
         let core = Arc::clone(self);
+        let active = Arc::new(AtomicUsize::new(0));
         let spawned = std::thread::Builder::new()
             .name("webhooks".into())
             .spawn(move || {
-                for stream in listener.incoming().flatten() {
+                for mut stream in listener.incoming().flatten() {
+                    let Some(slot) = WebhookSlot::try_acquire(&active) else {
+                        let _ = stream.set_nonblocking(true);
+                        let body = "Too many concurrent webhook requests";
+                        let reply = format!(
+                            "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(reply.as_bytes());
+                        continue;
+                    };
                     let core = Arc::clone(&core);
                     let handled = std::thread::Builder::new()
                         .name("webhook".into())
-                        .spawn(move || core.answer_webhook(stream));
+                        .spawn(move || {
+                            let _slot = slot;
+                            core.answer_webhook(stream);
+                        });
                     if let Err(e) = handled {
                         log::warn!(error:% = e; "could not answer a webhook: {{error}}");
                     }

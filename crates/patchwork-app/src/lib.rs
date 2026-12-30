@@ -118,15 +118,16 @@ fn run_helper() -> Option<i32> {
     patchwork_services::core::helper_role(&arg).map(|run| run())
 }
 
-/// Starts the tasks whose time or event has come, on a timer of its own, for the life of the
+/// Starts the tasks whose time or event has come, on timers of their own, for the life of the
 /// app, and listens for the webhooks that start tasks.
 fn start_scheduled_tasks(core: Arc<Core>) {
     core.listen_for_webhooks();
+    let timed = Arc::clone(&core);
     std::thread::Builder::new()
         .name("scheduled-tasks".into())
         .spawn(move || {
             loop {
-                for name in core.run_due_scheduled_tasks() {
+                for name in timed.run_due_scheduled_tasks() {
                     log::info!(name:%; "scheduled task started: {{name}}");
                 }
                 std::thread::sleep(SCHEDULED_TICK);
@@ -134,6 +135,22 @@ fn start_scheduled_tasks(core: Arc<Core>) {
         })
         .map_or_else(
             |e| log::warn!(error:% = e; "scheduled tasks will not run: {{error}}"),
+            |_| (),
+        );
+    // GitHub event polling shells out to `gh`, so keep it on a separate thread from time-based
+    // schedules.
+    std::thread::Builder::new()
+        .name("scheduled-events".into())
+        .spawn(move || {
+            loop {
+                for name in core.run_due_event_tasks() {
+                    log::info!(name:%; "scheduled event task started: {{name}}");
+                }
+                std::thread::sleep(SCHEDULED_TICK);
+            }
+        })
+        .map_or_else(
+            |e| log::warn!(error:% = e; "scheduled event tasks will not run: {{error}}"),
             |_| (),
         );
 }
