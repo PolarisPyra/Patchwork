@@ -48,30 +48,51 @@ pub fn located_or(kind: AgentKind, search: impl FnOnce() -> Option<PathBuf>) -> 
 /// Directories searched when `which` cannot find the agent CLI on PATH.
 fn fallback_dirs() -> Vec<PathBuf> {
     let home = home_dir().unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = [".local/bin", ".cargo/bin", ".bun/bin"]
+    let mut dirs: Vec<PathBuf> = [(".local", "bin"), (".cargo", "bin"), (".bun", "bin")]
         .iter()
-        .map(|d| home.join(d))
+        .map(|(a, b)| home.join(a).join(b))
         .collect();
-    dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    if !cfg!(windows) {
+        dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         dirs.push(PathBuf::from(appdata).join("npm"));
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push(PathBuf::from(local).join(r"Programs\OpenAI\Codex\bin"));
+        let local = PathBuf::from(local);
+        dirs.push(
+            local
+                .join("Programs")
+                .join("OpenAI")
+                .join("Codex")
+                .join("bin"),
+        );
+        if let Ok(entries) = std::fs::read_dir(local.join("OpenAI").join("Codex").join("bin")) {
+            let mut bins: Vec<_> = entries
+                .flatten()
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                .collect();
+            bins.sort_by_key(|a| std::cmp::Reverse(a.0));
+            dirs.extend(bins.into_iter().map(|(_, path)| path));
+        }
     }
-    if let Some(entries) = std::env::var_os("LOCALAPPDATA")
-        .and_then(|local| std::fs::read_dir(PathBuf::from(local).join("OpenAI/Codex/bin")).ok())
-    {
-        let mut bins: Vec<_> = entries
-            .flatten()
-            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-            .collect();
-        bins.sort_by_key(|a| std::cmp::Reverse(a.0));
-        dirs.extend(bins.into_iter().map(|(_, path)| path));
-    }
-    if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+    if let Ok(entries) = std::fs::read_dir(home.join(".nvm").join("versions").join("node")) {
         let mut nvm: Vec<PathBuf> = entries.flatten().map(|e| e.path().join("bin")).collect();
-        nvm.sort();
+        nvm.sort_by(|a, b| {
+            let ver = |p: &Path| {
+                p.parent()
+                    .and_then(|v| v.file_name())
+                    .and_then(|n| n.to_str())
+                    .map(|s| {
+                        s.trim_start_matches('v')
+                            .split('.')
+                            .filter_map(|part| part.parse::<u64>().ok())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            };
+            ver(b).cmp(&ver(a))
+        });
         dirs.extend(nvm);
     }
     dirs
@@ -81,15 +102,20 @@ fn fallback_dirs() -> Vec<PathBuf> {
 #[must_use]
 pub fn find_binary(name: &str) -> Option<PathBuf> {
     crate::platform::find_program(name).or_else(|| {
-        let names: &[&str] = if cfg!(windows) {
+        let exts: &[&str] = if cfg!(windows) {
             &["exe", "cmd", "bat"]
         } else {
             &[""]
         };
         fallback_dirs().into_iter().find_map(|d| {
-            names
-                .iter()
-                .map(|ext| d.join(name).with_extension(ext))
+            exts.iter()
+                .map(|ext| {
+                    if ext.is_empty() {
+                        d.join(name)
+                    } else {
+                        d.join(format!("{name}.{ext}"))
+                    }
+                })
                 .find(|p| p.is_file())
         })
     })
@@ -184,13 +210,64 @@ fn cmd_shim_target(text: &str) -> Option<&str> {
         .rfind(|rest| !rest.eq_ignore_ascii_case("node.exe"))
 }
 
-/// A command the user configured, such as an MCP server, run with the user's shell PATH.
 #[must_use]
 pub fn user_command(program: &str) -> Command {
     let bin = find_binary(program).unwrap_or_else(|| PathBuf::from(program));
     let mut cmd = program_command(&bin);
-    if let Some(path) = crate::platform::search_path() {
-        cmd.env("PATH", path);
+    for (key, value) in crate::platform::login_env().iter() {
+        if key != "PATH" {
+            cmd.env(key, value);
+        }
+    }
+    let mut paths = Vec::new();
+    if let Some(dir) = bin.parent().filter(|d| !d.as_os_str().is_empty()) {
+        paths.push(dir.to_path_buf());
+    }
+    if let Some(search) = crate::platform::search_path() {
+        for dir in std::env::split_paths(&search) {
+            if !paths.contains(&dir) {
+                paths.push(dir);
+            }
+        }
+    }
+    if !paths.is_empty()
+        && let Ok(joined) = std::env::join_paths(paths)
+    {
+        cmd.env("PATH", joined);
+    }
+    cmd
+}
+
+#[must_use]
+pub fn launch_command(program: &str) -> Command {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let caller_path = std::env::var_os("PATH");
+    let bin = crate::platform::processes::programs::find_in(program, caller_path.clone(), &cwd)
+        .or_else(|| find_binary(program))
+        .unwrap_or_else(|| PathBuf::from(program));
+    let mut cmd = program_command(&bin);
+    let mut paths = Vec::new();
+    if let Some(dir) = bin.parent().filter(|d| !d.as_os_str().is_empty()) {
+        paths.push(dir.to_path_buf());
+    }
+    if let Some(caller) = caller_path {
+        for dir in std::env::split_paths(&caller) {
+            if !paths.contains(&dir) {
+                paths.push(dir);
+            }
+        }
+    }
+    if let Some(search) = crate::platform::search_path() {
+        for dir in std::env::split_paths(&search) {
+            if !paths.contains(&dir) {
+                paths.push(dir);
+            }
+        }
+    }
+    if !paths.is_empty()
+        && let Ok(joined) = std::env::join_paths(paths)
+    {
+        cmd.env("PATH", joined);
     }
     cmd
 }

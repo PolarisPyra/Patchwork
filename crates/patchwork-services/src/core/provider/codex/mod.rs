@@ -3,6 +3,7 @@
 mod agent;
 pub(crate) use agent::Codex;
 mod input;
+pub(crate) use input::{native_objective, oversized_goal, turn_start};
 mod parse;
 mod subagents;
 

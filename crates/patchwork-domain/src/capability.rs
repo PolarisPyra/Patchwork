@@ -24,9 +24,6 @@ use serde::{Deserialize, Serialize};
 pub struct CapabilityVersion(pub u32);
 
 impl CapabilityVersion {
-    /// A peer built before capability versions existed (desktop `<= 26.12.6`).
-    pub const LEGACY: Self = Self(0);
-
     /// The first capability-versioned contract: chats, messages, approvals, file uploads, queued
     /// turns (`queue`, `turn.steer`, `turn.unqueue`), and paired device management
     /// (`auth.devices*`).
@@ -243,8 +240,8 @@ impl fmt::Display for Features {
 
 /// The capability version range and feature bitmask a build speaks and accepts.
 ///
-/// Missing on the wire from builds before capability versions existed, which deserialize as
-/// [`Capabilities::LEGACY`].
+/// Missing on the wire from builds before capability versions existed, which deserialize with
+/// the default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Capabilities {
@@ -257,13 +254,6 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    /// What a peer built before capability versions existed advertises: `0..=0`, no feature bits.
-    pub const LEGACY: Self = Self {
-        current: CapabilityVersion::LEGACY,
-        min: CapabilityVersion::LEGACY,
-        features: Features::EMPTY,
-    };
-
     /// The capabilities of this build.
     #[must_use]
     pub const fn current() -> Self {
@@ -310,12 +300,6 @@ impl Capabilities {
     pub const fn negotiated_features(self, peer: Self) -> Features {
         self.effective_features()
             .intersection(peer.effective_features())
-    }
-
-    /// Whether `self` came from a build before capability versions existed.
-    #[must_use]
-    pub const fn is_legacy(self) -> bool {
-        self.current.0 == CapabilityVersion::LEGACY.0
     }
 
     /// Whether `self` (this build) and `peer` (the remote build) can talk.

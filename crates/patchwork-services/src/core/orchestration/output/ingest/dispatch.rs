@@ -77,6 +77,19 @@ fn send_steers(turn: &Turn) -> bool {
     };
     let session_id = turn.session_id.as_deref();
     let line = provider::resume_input(turn.agent, prompt, session_id, None).map(|line| {
+        let line = if turn.agent.speaks_acp()
+            && let Some(at) = crate::core::system::ssh::split(&turn.root)
+        {
+            match crate::core::system::ssh::mirrored(at.host, &line) {
+                Ok(mirrored) => mirrored,
+                Err(error) => {
+                    log::warn!(error:% = error; "failed to mirror SSH attachments for ACP steer: {{error}}");
+                    line
+                }
+            }
+        } else {
+            line
+        };
         let mode = *turn.mode.locked();
         turn.settings
             .locked()
@@ -116,7 +129,7 @@ fn steer_on_start(turn: &Turn) {
 impl Reading {
     /// Hands one parsed event to what handles it. `value` is the line it came from.
     pub(super) fn dispatch(&mut self, item: Parsed, value: &Value) {
-        let Some(item) = approvals::screen(&self.turn, item) else {
+        let Some(item) = approvals::screen(&self.turn, &mut self.unsaved, item) else {
             return;
         };
         match item {
@@ -124,31 +137,43 @@ impl Reading {
                 send(&self.turn, &mut self.commands, item);
             }
             Parsed::SendInOrder(lines) => {
+                let mut settings = self.turn.settings.locked();
+                for item in &lines {
+                    if let Parsed::Send(line) | Parsed::SendAfterCommands(line) = item {
+                        settings.record_config_line(line);
+                    }
+                }
                 let mut lines = VecDeque::from(lines);
                 let first = lines.pop_front();
-                self.turn.settings.locked().chain = lines;
+                settings.chain = lines;
+                drop(settings);
                 if let Some(first) = first {
                     send(&self.turn, &mut self.commands, first);
                 }
             }
             Parsed::SendNext => {
-                let next = self.turn.settings.locked().chain.pop_front();
-                if let Some(next) = next {
+                if !self.turn.cancelled.load(Ordering::SeqCst)
+                    && let Some(next) = self.turn.settings.locked().chain.pop_front()
+                {
                     send(&self.turn, &mut self.commands, next);
                 }
             }
+            Parsed::ConfigApplied(req_id) => {
+                if self.turn.settings.locked().apply_pending_set(req_id) {
+                    self.fallback_model = None;
+                }
+            }
             Parsed::AgentConfig(config) => {
-                self.turn.settings.locked().reported = config;
-                // The model may have changed, and prices what follows.
+                self.turn.settings.locked().apply_config_update(config);
                 self.fallback_model = None;
             }
             Parsed::AgentMode(mode) => {
-                // So the next reply sets the chat's own mode again.
                 let mut settings = self.turn.settings.locked();
                 let option = settings.reported.as_array_mut().and_then(|options| {
-                    options
-                        .iter_mut()
-                        .find(|opt| opt["id"].as_str() == Some("mode"))
+                    options.iter_mut().find(|opt| {
+                        opt["id"].as_str() == Some("mode")
+                            || opt["category"].as_str() == Some("mode")
+                    })
                 });
                 if let Some(option) = option {
                     option["currentValue"] = Value::String(mode);
@@ -166,15 +191,23 @@ impl Reading {
                 reply,
                 questions,
                 target,
-            } => approvals::request_approval(
-                &self.turn,
-                &mut self.unsaved,
-                title,
-                detail,
-                reply,
-                questions,
-                target,
-            ),
+            } => {
+                if reply.get(provider::antigravity::BY_MESSAGE).is_some()
+                    && let Some(call_id) = reply["call_id"].as_str()
+                    && !self.asked_questions.insert(call_id.to_owned())
+                {
+                    return;
+                }
+                approvals::request_approval(
+                    &self.turn,
+                    &mut self.unsaved,
+                    title,
+                    detail,
+                    reply,
+                    questions,
+                    target,
+                );
+            }
             // Answered above.
             Parsed::Check { .. } => {}
             Parsed::Finished => self.reply_finished(value),
@@ -186,23 +219,46 @@ impl Reading {
             }
             Parsed::Steered => self.steered(),
             Parsed::SteerRejected(message) => self.steer_rejected(&message),
+            Parsed::SubagentsKilled(which) => {
+                self.agy_parent_transcript
+                    .locked()
+                    .note_killed(which.as_deref());
+                match which {
+                    Some(ids) => {
+                        for id in ids {
+                            if let Some(flag) = self.agy_subagent_kills.remove(&id) {
+                                flag.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                    None => {
+                        for (_, flag) in self.agy_subagent_kills.drain() {
+                            flag.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+            }
             Parsed::SessionId(id) => self.session_started(id),
             Parsed::GoalReviewRequested(id) => {
-                let chat = self.turn.core.store.chat(&self.turn.chat_id);
-                let mut goal = chat
-                    .as_ref()
-                    .and_then(|chat| chat.goal.clone())
-                    .filter(|goal| {
-                        goal.status == crate::core::chats::GoalStatus::Active
-                            && !self.turn.cancelled.load(Ordering::SeqCst)
-                            && self.stream_error.is_none()
-                            && !chat
-                                .as_ref()
-                                .is_some_and(super::super::super::goal::has_pending_question)
-                    });
-                let last_user = chat
-                    .as_ref()
-                    .and_then(super::super::super::goal::last_user_message);
+                let (goal, pending_question, last_user, has_queued) = self
+                    .turn
+                    .core
+                    .store
+                    .with_chat_as_held(&self.turn.chat_id, |chat| {
+                        (
+                            chat.goal.clone(),
+                            super::super::super::goal::has_pending_question(chat),
+                            super::super::super::goal::last_user_message(chat),
+                            chat.messages.iter().any(|message| message.queued),
+                        )
+                    })
+                    .unwrap_or((None, false, None, false));
+                let mut goal = goal.filter(|goal| {
+                    goal.status == crate::core::chats::GoalStatus::Active
+                        && !self.turn.cancelled.load(Ordering::SeqCst)
+                        && self.stream_error.is_none()
+                        && !pending_question
+                });
                 self.goal_review = None;
                 if !self.children.is_empty() {
                     self.goal_review = goal.take().map(|goal| {
@@ -217,11 +273,7 @@ impl Reading {
                         )
                     });
                 }
-                if self.goal_review.is_none()
-                    && chat
-                        .as_ref()
-                        .is_some_and(|chat| chat.messages.iter().any(|message| message.queued))
-                {
+                if self.goal_review.is_none() && has_queued {
                     self.goal_review = goal.take().map(|goal| {
                         (
                             goal,
@@ -279,12 +331,13 @@ impl Reading {
                         .turn
                         .core
                         .store
-                        .chat(&self.turn.chat_id)
-                        .and_then(|chat| chat.goal);
+                        .with_chat_as_held(&self.turn.chat_id, |chat| chat.goal.clone())
+                        .flatten();
                     let wrote = if super::super::super::goal::native_keeps_up(&self.turn)
-                        && current
-                            .as_ref()
-                            .is_some_and(|goal| goal.objective == objective)
+                        && current.as_ref().is_some_and(|goal| {
+                            goal.objective == objective
+                                || provider::codex::native_objective(&goal.objective) == objective
+                        })
                         && let Some(session) = self.turn.session_id.as_deref()
                         && let Some(line) = provider::goal_line(
                             self.turn.agent,
@@ -391,12 +444,80 @@ impl Reading {
                 self.stream_error.get_or_insert(message);
             }
             Parsed::SessionLost => self.session_lost = true,
-            Parsed::Replaying(on) => self.replaying = on,
+            Parsed::Replaying(on) => {
+                self.replaying = on;
+                if !on
+                    && self.turn.agent == provider::AgentKind::Antigravity
+                    && crate::core::system::ssh::split(&self.turn.root).is_none()
+                {
+                    self.agy_parent_transcript.locked().sync_to_end_if_unread();
+                }
+            }
             // A reply Stop interrupted ends as stopped, not as cut short by a steering message.
             Parsed::Event(ChatEvent::MessageCutOff { .. })
                 if self.turn.cancelled.load(Ordering::SeqCst) => {}
             Parsed::Event(event) => self.event(event),
         }
+    }
+
+    /// Luna can send a final answer before updating the last plan step.
+    /// Check once before `TurnCompleted` resets running steps to pending.
+    fn check_unfinished_plan(&mut self, value: &Value) -> bool {
+        if self.checked_plan
+            || self.turn.agent != provider::AgentKind::Codex
+            || self.turn.model.as_deref() != Some("gpt-6-luna")
+            || value["params"]["turn"]["status"] != "completed"
+            || self.stream_error.is_some()
+            || self.turn.cancelled.load(Ordering::SeqCst)
+            || !self.turn.queue.locked().is_empty()
+            || self.background.keeps_stdin_open()
+            || !self.turn.pending.locked().is_empty()
+            || !self.children.is_empty()
+        {
+            return false;
+        }
+        let Some(id) = self.turn.session_id.as_deref() else {
+            return false;
+        };
+        let unfinished = self
+            .turn
+            .core
+            .store
+            .with_chat_as_held(&self.turn.chat_id, |chat| {
+                chat.goal.is_none()
+                    && chat.messages.last().is_some_and(|m| {
+                        m.id == self.turn.message_id
+                            && m.approvals.is_empty()
+                            && m.refusal.is_none()
+                            && !m.text.contains('?')
+                            && !m.cut_off
+                            && m.plan.iter().any(|step| {
+                                matches!(
+                                    step.status,
+                                    crate::core::chats::StepStatus::Pending
+                                        | crate::core::chats::StepStatus::Running
+                                )
+                            })
+                    })
+            });
+        if unfinished != Some(true) {
+            return false;
+        }
+        let request = provider::codex::turn_start(
+            &provider::TurnSpec {
+                attachments: &[],
+                skills_dir: None,
+                ..self.turn.spec()
+            },
+            id,
+            "Reconcile the checklist with the original request and the work already verified. \
+             Use update_plan to mark verified steps complete. Do not repeat completed actions. \
+             Continue only remaining authorized work. Honor stops, blockers and requests for input. \
+             Leave any unverified steps open and explain what prevents completion.",
+            None,
+        );
+        self.checked_plan = true;
+        write_line(&self.turn.stdin, &request)
     }
 
     /// The agent ended its reply: the turn goes idle, answers steers, compacts or ends.
@@ -410,6 +531,10 @@ impl Reading {
         if self.turn.cancelled.load(Ordering::SeqCst) && self.turn.interrupts.waiting() {
             self.turn.compacting.store(false, Ordering::SeqCst);
             self.stopped();
+            return;
+        }
+        if self.session_lost {
+            self.turn.close_unless_steered();
             return;
         }
         let was_compacting = self.compaction.is_compacting();
@@ -472,6 +597,10 @@ impl Reading {
         // The finished turn can no longer be steered; until Codex starts the
         // next one, messages wait for the run to end.
         *self.turn.native.locked() = None;
+        if self.check_unfinished_plan(value) {
+            self.ended = false;
+            return;
+        }
         // The calls still open are what the turn left running, or commands the agent moved to
         // the background, so they are listed under the background now.
         if self.caps.lists_open_calls {
@@ -600,8 +729,28 @@ impl Reading {
 
     /// The agent named its session, which later turns resume.
     fn session_started(&mut self, id: String) {
+        if self.turn.cancelled.load(Ordering::SeqCst) {
+            return;
+        }
+        *self.turn.live_session_id.locked() = Some(id.clone());
+        if self.turn.restoring {
+            if self.turn.agent == provider::AgentKind::Antigravity
+                && crate::core::system::ssh::split(&self.turn.root).is_none()
+            {
+                let mut tracker = self.agy_parent_transcript.locked();
+                if !tracker.has_session() {
+                    tracker.set_session(&id, self.replaying);
+                }
+            }
+            self.turn.session_id = Some(id);
+            return;
+        }
         let store = &self.turn.core.store;
-        if let Err(e) = store.update_chat(&self.turn.chat_id, |t| t.session_id = Some(id.clone())) {
+        if let Err(e) = store.try_update_chat_metadata(&self.turn.chat_id, |t| {
+            if t.agent == self.turn.agent && !t.context_pending {
+                t.session_id = Some(id.clone());
+            }
+        }) {
             log::warn!(error:% = e; "failed to save session id: {{error}}");
         }
         // The session has gone on from an undo's or a fork's point, and a later
@@ -610,6 +759,14 @@ impl Reading {
             && let Err(e) = self.turn.core.set_resume_point(&self.turn.chat_id, None)
         {
             log::warn!(error:% = e; "failed to forget a resume point: {{error}}");
+        }
+        if self.turn.agent == provider::AgentKind::Antigravity
+            && crate::core::system::ssh::split(&self.turn.root).is_none()
+        {
+            let mut tracker = self.agy_parent_transcript.locked();
+            if !tracker.has_session() {
+                tracker.set_session(&id, self.replaying);
+            }
         }
         self.turn.session_id = Some(id);
     }
@@ -696,7 +853,7 @@ impl Reading {
             };
             let model = self.fallback_model();
             usage.cost_micros = crate::core::costs::priced(model.as_deref(), &usage);
-            let id = format!("{TURN_OUTPUT}{}", self.requests.len());
+            let id = format!("{TURN_OUTPUT}{}", uuid::Uuid::new_v4());
             let message_id =
                 record_request(&mut self.requests, id, usage, false, &self.turn.message_id);
             self.turn.publish(ChatEvent::Usage {

@@ -3,7 +3,7 @@
 //! The call that starts them returns at once, and they work on alone. Their steps are not sent
 //! over ACP, so they are read from the transcript agy writes for each conversation.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -31,26 +31,99 @@ const PROFILES: [&str; 3] = ["antigravity-cli", "antigravity-acp", "antigravity"
 /// Where a conversation's transcript is, under its folder.
 const TRANSCRIPT: &str = ".system_generated/logs/transcript.jsonl";
 
-/// The transcripts of the sub agents a finished `invoke_subagent` call's `output` names.
+fn file_uri_path(uri: &str) -> Option<PathBuf> {
+    url::Url::parse(uri).ok()?.to_file_path().ok()
+}
+
+fn candidate_paths(id: &str, uri: Option<&str>) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(path) = uri.and_then(file_uri_path) {
+        paths.push(path);
+    }
+    if let Some(home) = home() {
+        for profile in PROFILES {
+            let path = home.join(profile).join("brain").join(id).join(TRANSCRIPT);
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+fn collect_value_transcripts(value: &Value, out: &mut Vec<(String, Option<String>)>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(id) = map.get("conversationId").and_then(Value::as_str)
+                && is_conversation_id(id)
+            {
+                let uri = map
+                    .get("logAbsoluteUri")
+                    .and_then(Value::as_str)
+                    .map(String::from);
+                out.push((id.to_owned(), uri));
+            }
+            for child in map.values() {
+                if child.is_object() || child.is_array() {
+                    collect_value_transcripts(child, out);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_value_transcripts(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn extract_str_field<'a>(slice: &'a str, key: &str) -> Option<&'a str> {
+    let at = slice.find(key)?;
+    let rest = slice[at + key.len()..].trim_start().strip_prefix('"')?;
+    Some(&rest[..rest.find('"')?])
+}
+
 #[must_use]
 pub fn child_transcripts(output: &str) -> Vec<Transcript> {
-    const KEY: &str = "\"conversationId\":";
-    let Some(home) = home() else {
-        return Vec::new();
-    };
-    output
-        .match_indices(KEY)
-        .filter_map(|(at, _)| {
-            let rest = output[at + KEY.len()..].trim_start().strip_prefix('"')?;
-            let id = &rest[..rest.find('"')?];
+    let mut entries = Vec::new();
+    if let Ok(parsed) = serde_json::from_str::<Value>(output) {
+        collect_value_transcripts(&parsed, &mut entries);
+    }
+    if entries.is_empty() {
+        const KEY: &str = "\"conversationId\":";
+        const URI_KEY: &str = "\"logAbsoluteUri\":";
+        for (at, _) in output.match_indices(KEY) {
+            let Some(rest) = output[at + KEY.len()..].trim_start().strip_prefix('"') else {
+                continue;
+            };
+            let Some(end) = rest.find('"') else {
+                continue;
+            };
+            let id = &rest[..end];
             if !is_conversation_id(id) {
-                return None;
+                continue;
             }
-            PROFILES
-                .iter()
-                .map(|profile| home.join(profile).join("brain").join(id).join(TRANSCRIPT))
-                .find(|path| path.is_file())
-                .map(|path| Transcript::new(id, path, Ends::Answered))
+            let tail = &rest[end + 1..];
+            let window = tail.find(KEY).map_or(tail, |next| &tail[..next]);
+            let uri = extract_str_field(window, URI_KEY).map(String::from);
+            entries.push((id.to_owned(), uri));
+        }
+    }
+    let mut seen = Vec::new();
+    entries
+        .into_iter()
+        .filter(|(id, _)| {
+            if seen.contains(id) {
+                false
+            } else {
+                seen.push(id.clone());
+                true
+            }
+        })
+        .filter_map(|(id, uri)| {
+            let candidates = candidate_paths(&id, uri.as_deref());
+            (!candidates.is_empty()).then(|| Transcript::new(&id, candidates, Ends::Answered))
         })
         .take(MAX_CHILDREN)
         .collect()
@@ -83,72 +156,114 @@ enum Ends {
     Killed(Arc<AtomicBool>),
 }
 
-/// One sub agent's or swarm worker's transcript, read as it grows.
 #[derive(Debug)]
 pub struct Transcript {
     id: String,
-    path: PathBuf,
+    path: Option<PathBuf>,
+    candidates: Vec<PathBuf>,
     ends: Ends,
+    killed: Arc<AtomicBool>,
     offset: u64,
-    /// The end of the last read, up to a line not yet complete.
     partial: Vec<u8>,
-    /// Calls it started whose results have not been written yet, oldest first.
     open: VecDeque<String>,
-    /// Its last step was an answer that called nothing, so it has stopped.
     answered: bool,
-    /// Its newest step ends a turn: an answer, or the `swarm_wait` of a batch whose own result
-    /// is `DONE`. agy's board reads the same, so this is its `turnEnded`.
     ended: bool,
-    /// The `swarm_wait` among the calls of the reply in flight (its index), and the results of
-    /// that batch read so far.
+    failed: bool,
+    final_output: Option<String>,
     waiting: Option<(usize, usize)>,
 }
 
 impl Transcript {
-    fn new(id: &str, path: PathBuf, ends: Ends) -> Self {
+    fn new(id: &str, candidates: Vec<PathBuf>, ends: Ends) -> Self {
+        let path = candidates.iter().find(|p| p.is_file()).cloned();
+        let killed = match &ends {
+            Ends::Killed(flag) => Arc::clone(flag),
+            Ends::Answered => Arc::new(AtomicBool::new(false)),
+        };
         Self {
             id: id.into(),
             path,
+            candidates,
             ends,
+            killed,
             offset: 0,
             partial: Vec::new(),
             open: VecDeque::new(),
             answered: false,
             ended: false,
+            failed: false,
+            final_output: None,
             waiting: None,
         }
     }
 
-    /// A swarm worker's transcript, followed until `killed` is set.
     pub(super) fn worker(id: &str, killed: Arc<AtomicBool>) -> Option<Self> {
-        Some(Self::new(id, transcript_path(id)?, Ends::Killed(killed)))
+        Some(Self::new(
+            id,
+            vec![transcript_path(id)?],
+            Ends::Killed(killed),
+        ))
     }
 
-    /// Whether it has nothing more to follow.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    #[must_use]
+    pub fn kill_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.killed)
+    }
+
+    #[must_use]
+    pub fn is_killed(&self) -> bool {
+        self.killed.load(Ordering::SeqCst)
+    }
+
+    #[must_use]
+    pub fn has_failed(&self) -> bool {
+        self.failed
+    }
+
+    #[must_use]
+    pub fn final_output(&self) -> Option<&str> {
+        self.final_output.as_deref()
+    }
+
     #[must_use]
     pub fn is_done(&self) -> bool {
+        if self.killed.load(Ordering::SeqCst) {
+            return true;
+        }
         match &self.ends {
-            Ends::Answered => self.answered && self.open.is_empty(),
+            Ends::Answered => (self.answered || self.failed) && self.open.is_empty(),
             Ends::Killed(killed) => killed.load(Ordering::SeqCst),
         }
     }
 
-    /// Whether going quiet for a long time means it has stopped. A parked worker is quiet too.
     #[must_use]
     pub fn ends_when_quiet(&self) -> bool {
         matches!(self.ends, Ends::Answered)
     }
 
-    /// Whether its newest step ends a turn, so it stopped by itself rather than being cut off
-    /// partway through one.
     #[must_use]
     pub fn has_ended(&self) -> bool {
         self.ended
     }
 
-    /// The events for the steps written since the last read, under `message_id`.
+    #[must_use]
+    pub fn has_open_calls(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     pub fn read_new(&mut self, message_id: &str, root: &str) -> Vec<ChatEvent> {
-        let Ok(mut file) = File::open(&self.path) else {
+        if self.path.is_none() {
+            self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
+        }
+        let Some(path) = self.path.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(mut file) = File::open(path) else {
             return Vec::new();
         };
         if file.seek(SeekFrom::Start(self.offset)).is_err() {
@@ -178,6 +293,7 @@ impl Transcript {
         match step["type"].as_str() {
             Some("PLANNER_RESPONSE") => {
                 if let Some(text) = step["content"].as_str().filter(|t| !t.trim().is_empty()) {
+                    self.final_output = Some(text.to_owned());
                     parsed.push(text_delta(message_id, text));
                 }
                 let calls = step["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
@@ -195,8 +311,6 @@ impl Transcript {
                 }
                 self.answered = calls.is_empty();
                 self.ended = self.answered;
-                // A batch's results follow in call order, so the wait's own result is the one at
-                // its index; the turn ends only once that one is DONE.
                 self.waiting = calls
                     .iter()
                     .position(|call| call["name"] == "swarm_wait")
@@ -218,7 +332,20 @@ impl Transcript {
                     }
                 }
             }
-            // Its instructions, which its chat opens with, and messages sent to it.
+            Some("ERROR_MESSAGE") => {
+                let text = step["error"]
+                    .as_str()
+                    .or_else(|| step["message"].as_str())
+                    .or_else(|| step["content"].as_str())
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or("The subagent encountered an error.");
+                self.failed = true;
+                self.answered = true;
+                self.ended = true;
+                self.open.clear();
+                self.final_output = Some(text.to_owned());
+            }
             _ => {}
         }
         events.extend(parsed.into_iter().filter_map(|p| match p {
@@ -243,4 +370,275 @@ fn arguments(args: &Value) -> Value {
         })
         .collect::<serde_json::Map<_, _>>()
         .into()
+}
+
+#[derive(Debug, Clone)]
+struct SpawnMeta {
+    role: Option<String>,
+    prompt: Option<String>,
+}
+
+#[derive(Debug)]
+struct DiscoveredSpawn {
+    role: Option<String>,
+    prompt: Option<String>,
+    transcripts: Vec<Transcript>,
+    failed: bool,
+    error: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ClaimedSpawn {
+    pub transcripts: Vec<Transcript>,
+    pub failed: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct ParentTranscriptTracker {
+    candidates: Vec<PathBuf>,
+    path: Option<PathBuf>,
+    offset: u64,
+    has_read: bool,
+    partial: Vec<u8>,
+    pending_calls: VecDeque<Option<SpawnMeta>>,
+    spawns: VecDeque<DiscoveredSpawn>,
+    reports: HashMap<String, String>,
+    killed_ids: HashSet<String>,
+    kill_all_gen: u64,
+    stop_all_gen: u64,
+}
+
+impl ParentTranscriptTracker {
+    #[must_use]
+    pub fn has_session(&self) -> bool {
+        !self.candidates.is_empty()
+    }
+
+    pub fn set_session(&mut self, session_id: &str, seek_to_end: bool) {
+        if !is_conversation_id(session_id) {
+            return;
+        }
+        self.candidates = candidate_paths(session_id, None);
+        self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
+        self.offset = if seek_to_end {
+            self.path
+                .as_ref()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .map_or(0, |m| m.len())
+        } else {
+            0
+        };
+        self.has_read = false;
+        self.partial.clear();
+        self.pending_calls.clear();
+    }
+
+    pub fn sync_to_end_if_unread(&mut self) {
+        if self.has_read {
+            return;
+        }
+        if self.path.is_none() {
+            self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
+        }
+        if let Some(len) = self
+            .path
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+        {
+            self.offset = len;
+        }
+    }
+
+    #[must_use]
+    pub fn generations(&self) -> (u64, u64) {
+        (self.kill_all_gen, self.stop_all_gen)
+    }
+
+    pub fn note_killed(&mut self, which: Option<&[String]>) {
+        match which {
+            Some(ids) => {
+                for id in ids {
+                    self.killed_ids.insert(id.clone());
+                }
+            }
+            None => {
+                self.kill_all_gen = self.kill_all_gen.saturating_add(1);
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn is_stopped(
+        &self,
+        child_ids: &[String],
+        spawn_kill_gen: u64,
+        spawn_stop_gen: u64,
+    ) -> bool {
+        self.kill_all_gen > spawn_kill_gen
+            || self.stop_all_gen > spawn_stop_gen
+            || child_ids.iter().any(|id| self.killed_ids.contains(id))
+    }
+
+    #[must_use]
+    pub fn child_report(&self, child_id: &str) -> Option<&str> {
+        self.reports.get(child_id).map(String::as_str)
+    }
+
+    pub fn poll(&mut self) {
+        if self.path.is_none() {
+            self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
+        }
+        let Some(path) = self.path.as_ref() else {
+            return;
+        };
+        let Ok(mut file) = File::open(path) else {
+            return;
+        };
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return;
+        }
+        let mut bytes = Vec::new();
+        let Ok(read) = file.take(MAX_READ_BYTES).read_to_end(&mut bytes) else {
+            return;
+        };
+        if read == 0 {
+            return;
+        }
+        self.offset += read as u64;
+        self.has_read = true;
+        self.partial.extend_from_slice(&bytes);
+        let Some(end) = self.partial.iter().rposition(|b| *b == b'\n') else {
+            return;
+        };
+        let complete: Vec<u8> = self.partial.drain(..=end).collect();
+        for line in complete.split(|b| *b == b'\n') {
+            if let Ok(step) = serde_json::from_slice::<Value>(line) {
+                self.ingest_step(&step);
+            }
+        }
+    }
+
+    fn ingest_step(&mut self, step: &Value) {
+        match step["type"].as_str() {
+            Some("PLANNER_RESPONSE") => {
+                let calls = step["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
+                for call in calls {
+                    let name = call["name"].as_str().unwrap_or_default();
+                    if matches!(name, "invoke_subagent" | "start_subagent") {
+                        let args = arguments(&call["args"]);
+                        let role = args["Role"]
+                            .as_str()
+                            .or_else(|| {
+                                args["Subagents"]
+                                    .as_array()
+                                    .and_then(|arr| arr.first())
+                                    .and_then(|item| item["Role"].as_str())
+                            })
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(crate::core::provider::one_line);
+                        let prompt = args["Prompt"]
+                            .as_str()
+                            .or_else(|| {
+                                args["Subagents"]
+                                    .as_array()
+                                    .and_then(|arr| arr.first())
+                                    .and_then(|item| item["Prompt"].as_str())
+                            })
+                            .map(String::from);
+                        self.pending_calls
+                            .push_back(Some(SpawnMeta { role, prompt }));
+                    } else {
+                        self.pending_calls.push_back(None);
+                    }
+                }
+            }
+            Some("GENERIC") => {
+                let planned = self.pending_calls.pop_front().flatten();
+                let failed = step["status"] == "ERROR";
+                let content = step["content"].as_str().unwrap_or_default();
+                let error = if failed {
+                    step["error"]
+                        .as_str()
+                        .or(Some(content))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                } else {
+                    None
+                };
+                let transcripts = if failed {
+                    Vec::new()
+                } else {
+                    child_transcripts(content)
+                };
+                if planned.is_some() || !transcripts.is_empty() {
+                    let (role, prompt) = match planned {
+                        Some(meta) => (meta.role, meta.prompt),
+                        None => (None, None),
+                    };
+                    self.spawns.push_back(DiscoveredSpawn {
+                        role,
+                        prompt,
+                        transcripts,
+                        failed,
+                        error,
+                    });
+                }
+            }
+            Some("SYSTEM_MESSAGE") => {
+                let sender = step["sender"].as_str().unwrap_or_default().trim();
+                let content = step["content"].as_str().unwrap_or_default().trim();
+                if content.contains("All your subagents and background tasks have been stopped") {
+                    self.stop_all_gen = self.stop_all_gen.saturating_add(1);
+                } else if is_conversation_id(sender)
+                    && !sender.eq_ignore_ascii_case("system")
+                    && !content.is_empty()
+                {
+                    self.reports.insert(sender.to_owned(), content.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn claim_spawn(&mut self, role: &str, prompt: Option<&str>) -> Option<ClaimedSpawn> {
+        let role = role.trim();
+        let at = if let Some(prompt) = prompt
+            && !role.is_empty()
+        {
+            self.spawns.iter().position(|s| {
+                s.role.as_deref() == Some(role) && s.prompt.as_deref() == Some(prompt)
+            })
+        } else {
+            None
+        }
+        .or_else(|| {
+            (!role.is_empty())
+                .then(|| {
+                    self.spawns
+                        .iter()
+                        .position(|s| s.role.as_deref() == Some(role))
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            prompt.and_then(|p| {
+                self.spawns
+                    .iter()
+                    .position(|s| s.prompt.as_deref() == Some(p))
+            })
+        })
+        .or_else(|| self.spawns.iter().position(|s| s.role.is_none()))
+        .or_else(|| (role.is_empty() && !self.spawns.is_empty()).then_some(0))?;
+
+        let claimed = self.spawns.remove(at)?;
+        Some(ClaimedSpawn {
+            transcripts: claimed.transcripts,
+            failed: claimed.failed,
+            error: claimed.error,
+        })
+    }
 }

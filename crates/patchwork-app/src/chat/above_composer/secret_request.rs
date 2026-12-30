@@ -112,6 +112,7 @@ impl Workspace {
                 match answered {
                     Ok(()) => {
                         // The field goes with what was typed in it.
+                        this.secrets.busy.remove(&id);
                         this.secrets.fields.remove(&id);
                     }
                     Err(e) => {
@@ -144,10 +145,12 @@ pub fn secret_card(
         .map(|(field, _)| field)
         .filter(|_| waiting(a));
     let Some(field) = field else {
-        let (name, color) = if status == SecretStatus::Saved {
-            (IconName::CheckCircle, t.success)
-        } else {
-            (IconName::XCircle, t.danger)
+        let (name, color) = match status {
+            SecretStatus::Pending => (IconName::Key, t.warning),
+            SecretStatus::Saved => (IconName::CheckCircle, t.success),
+            SecretStatus::Declined | SecretStatus::Cancelled | SecretStatus::TimedOut => {
+                (IconName::XCircle, t.danger)
+            }
         };
         return div()
             .flex()

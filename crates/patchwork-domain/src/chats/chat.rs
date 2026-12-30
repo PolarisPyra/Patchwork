@@ -142,8 +142,8 @@ pub struct Chat {
     /// The OpenCode session this chat was imported from, so a re-import does not add it again.
     #[serde(default)]
     pub imported_from: Option<String>,
-    /// An imported chat whose transcript the next turn sends as context, since no agent session
-    /// holds it yet. Cleared once a turn has started.
+    /// Rebuild from saved messages or a native fork point. Cleared together with
+    /// the receiving session ID after a successful reply.
     #[serde(default)]
     pub context_pending: bool,
     /// The primary custom agent the chat is in the role of (see `agents`).
@@ -401,12 +401,20 @@ impl Chat {
     /// A change with no message sent since the one before joins it, and is forgotten when it
     /// comes back to where that one started.
     pub fn note_model_change(&mut self, to: ModelChoice, at: u64) {
+        let last_sent_at = self
+            .messages
+            .iter()
+            .filter(|m| !m.queued)
+            .map(|m| m.created_at)
+            .max();
+        self.note_model_change_since(to, at, last_sent_at);
+    }
+
+    /// Notes a move to `to` at `at` from `last_sent_at` (the newest non-queued message's
+    /// `created_at`), for metadata-only updates whose chat snapshot carries no messages.
+    pub fn note_model_change_since(&mut self, to: ModelChoice, at: u64, last_sent_at: Option<u64>) {
         let from = self.choice();
-        let sent = |after: u64| {
-            self.messages
-                .iter()
-                .any(|m| !m.queued && m.created_at > after)
-        };
+        let sent = |after: u64| last_sent_at.is_some_and(|created_at| created_at > after);
         if from == to || !sent(0) {
             return;
         }

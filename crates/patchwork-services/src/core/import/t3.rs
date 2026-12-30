@@ -4,13 +4,15 @@
 //! or Codex chat id, so imported chats resume the original conversation.
 //! The database is only ever opened read-only.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::Value;
 
 use super::{Session, SessionMessage, ilog, push_merged};
-use crate::core::system::time::parse_rfc3339_ms;
-use crate::core::provider::AgentKind;
 use crate::core::chats::Role;
+use crate::core::provider::AgentKind;
+use crate::core::system::time::parse_rfc3339_ms;
 
 pub fn sessions() -> Vec<Session> {
     let Some(path) = crate::core::system::files::paths::home_dir()
@@ -46,6 +48,21 @@ fn agent_of(provider: &str) -> Option<AgentKind> {
     }
 }
 
+struct ThreadRow {
+    chat_id: String,
+    title: Option<String>,
+    provider: String,
+    agent: AgentKind,
+    created_at: u64,
+    cwd: String,
+    model: Option<String>,
+}
+
+fn json_id_list<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
+    let ids: Vec<&str> = ids.into_iter().collect();
+    serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())
+}
+
 fn read(conn: &Connection) -> rusqlite::Result<Vec<Session>> {
     let mut chats = conn.prepare(
         "SELECT t.thread_id, t.title, t.default_provider, t.created_at, p.workspace_root,
@@ -54,15 +71,6 @@ fn read(conn: &Connection) -> rusqlite::Result<Vec<Session>> {
          JOIN projection_projects p ON p.project_id = t.project_id
          WHERE t.deleted_at IS NULL AND t.archived_at IS NULL",
     )?;
-    let mut native = conn.prepare(
-        "SELECT payload_json FROM orchestration_v2_projection_provider_threads
-         WHERE thread_id = ?1 AND provider = ?2 ORDER BY updated_at DESC",
-    )?;
-    let mut messages = conn.prepare(
-        "SELECT role, payload_json FROM orchestration_v2_projection_messages
-         WHERE thread_id = ?1 AND streaming = 0 ORDER BY created_at",
-    )?;
-
     let rows = chats.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -73,7 +81,8 @@ fn read(conn: &Connection) -> rusqlite::Result<Vec<Session>> {
             r.get::<_, String>(5)?,
         ))
     })?;
-    let mut out = Vec::new();
+
+    let mut threads = Vec::new();
     for row in rows {
         let (chat_id, title, provider, created, root, payload) = row?;
         let Some(agent) = agent_of(&provider) else {
@@ -84,52 +93,160 @@ fn read(conn: &Connection) -> rusqlite::Result<Vec<Session>> {
         if payload["lineage"]["relationshipToParent"] == "subagent" {
             continue;
         }
-        // The native session id is what lets a follow-up resume the conversation.
-        let session_id = native
-            .query_map(params![chat_id, provider], |r| r.get::<_, String>(0))?
-            .filter_map(Result::ok)
-            .filter_map(|p| serde_json::from_str::<Value>(&p).ok())
-            .find_map(|p| p["nativeThreadRef"]["nativeId"].as_str().map(String::from));
-        let Some(session_id) = session_id else {
-            ilog!("T3: skipped {chat_id}: no native session id");
-            continue;
-        };
-
-        let created_at = parse_rfc3339_ms(&created).unwrap_or(0);
-        let mut msgs: Vec<SessionMessage> = Vec::new();
-        let rows = messages.query_map([&chat_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (role, payload) = row?;
-            let role = match role.as_str() {
-                "user" => Role::User,
-                "assistant" => Role::Assistant,
-                _ => continue,
-            };
-            let m: Value = serde_json::from_str(&payload).unwrap_or_default();
-            let at = m["createdAt"]
-                .as_str()
-                .and_then(parse_rfc3339_ms)
-                .unwrap_or(created_at);
-            let text = m["text"].as_str().unwrap_or_default().to_string();
-            push_merged(&mut msgs, role, &text, at);
-        }
-
-        out.push(Session {
+        threads.push(ThreadRow {
+            chat_id,
+            title: Some(title).filter(|t| t != "New thread"),
+            provider,
             agent,
-            session_id,
-            imported: false,
+            created_at: parse_rfc3339_ms(&created).unwrap_or(0),
             // A chat run in a T3 worktree resumes from that worktree.
             cwd: payload["worktreePath"].as_str().map_or(root, String::from),
-            title: Some(title).filter(|t| t != "New thread"),
             model: payload["modelSelection"]["model"]
                 .as_str()
                 .map(String::from),
-            created_at,
-            messages: msgs,
-            subagent: false,
         });
+    }
+    if threads.is_empty() {
+        return Ok(vec![]);
+    }
+
+    // The native session id is what lets a follow-up resume the conversation.
+    // Walk rows in `updated_at DESC` order per thread and take the first with a native id.
+    let mut native_ids = native_session_ids(conn, &threads)?;
+    let mut ready = Vec::with_capacity(threads.len());
+    for thread in threads {
+        let Some(session_id) = native_ids.remove(&thread.chat_id) else {
+            ilog!("T3: skipped {}: no native session id", thread.chat_id);
+            continue;
+        };
+        ready.push((thread, session_id));
+    }
+    if ready.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let mut msgs_by_thread = thread_messages(conn, &ready)?;
+    Ok(ready
+        .into_iter()
+        .map(|(thread, session_id)| {
+            let messages = msgs_by_thread.remove(&thread.chat_id).unwrap_or_default();
+            Session {
+                agent: thread.agent,
+                session_id,
+                imported: false,
+                cwd: thread.cwd,
+                title: thread.title,
+                model: thread.model,
+                created_at: thread.created_at,
+                messages,
+                subagent: false,
+            }
+        })
+        .collect())
+}
+
+fn native_session_ids(
+    conn: &Connection,
+    threads: &[ThreadRow],
+) -> rusqlite::Result<HashMap<String, String>> {
+    let ids_json = json_id_list(threads.iter().map(|t| t.chat_id.as_str()));
+    let wanted_provider: HashMap<&str, &str> = threads
+        .iter()
+        .map(|t| (t.chat_id.as_str(), t.provider.as_str()))
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT thread_id, provider, payload_json
+         FROM orchestration_v2_projection_provider_threads
+         WHERE thread_id IN (SELECT value FROM json_each(?1))
+         ORDER BY thread_id, updated_at DESC",
+    )?;
+    let rows = stmt.query_map(params![ids_json], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    let mut native_ids: HashMap<String, String> = HashMap::new();
+    for row in rows {
+        let (thread_id, provider, payload) = row?;
+        if wanted_provider.get(thread_id.as_str()) != Some(&provider.as_str()) {
+            continue;
+        }
+        if native_ids.contains_key(&thread_id) {
+            continue;
+        }
+        let Some(payload) = payload else {
+            continue;
+        };
+        if let Ok(p) = serde_json::from_str::<Value>(&payload)
+            && let Some(id) = p["nativeThreadRef"]["nativeId"].as_str()
+        {
+            native_ids.insert(thread_id, id.to_string());
+        }
+    }
+    Ok(native_ids)
+}
+
+fn thread_messages(
+    conn: &Connection,
+    ready: &[(ThreadRow, String)],
+) -> rusqlite::Result<HashMap<String, Vec<SessionMessage>>> {
+    let ids_json = json_id_list(ready.iter().map(|(t, _)| t.chat_id.as_str()));
+    let created_by_thread: HashMap<&str, u64> = ready
+        .iter()
+        .map(|(t, _)| (t.chat_id.as_str(), t.created_at))
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT thread_id, role, payload_json
+         FROM orchestration_v2_projection_messages
+         WHERE thread_id IN (SELECT value FROM json_each(?1))
+           AND streaming = 0
+           AND role IN ('user', 'assistant')
+         ORDER BY thread_id, created_at",
+    )?;
+    let rows = stmt.query_map(params![ids_json], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut out: HashMap<String, Vec<SessionMessage>> = HashMap::new();
+    let mut cur_thread: Option<String> = None;
+    let mut cur_msgs: Vec<SessionMessage> = Vec::new();
+    let mut cur_created_at = 0u64;
+    for row in rows {
+        let (thread_id, role, payload) = row?;
+        if cur_thread.as_deref() != Some(thread_id.as_str()) {
+            if let Some(prev) = cur_thread.take()
+                && !cur_msgs.is_empty()
+            {
+                out.insert(prev, std::mem::take(&mut cur_msgs));
+            }
+            cur_created_at = created_by_thread
+                .get(thread_id.as_str())
+                .copied()
+                .unwrap_or(0);
+            cur_thread = Some(thread_id);
+        }
+        let role = match role.as_str() {
+            "user" => Role::User,
+            "assistant" => Role::Assistant,
+            _ => continue,
+        };
+        let m: Value = serde_json::from_str(&payload).unwrap_or_default();
+        let at = m["createdAt"]
+            .as_str()
+            .and_then(parse_rfc3339_ms)
+            .unwrap_or(cur_created_at);
+        let text = m["text"].as_str().unwrap_or_default();
+        push_merged(&mut cur_msgs, role, text, at);
+    }
+    if let Some(prev) = cur_thread
+        && !cur_msgs.is_empty()
+    {
+        out.insert(prev, cur_msgs);
     }
     Ok(out)
 }

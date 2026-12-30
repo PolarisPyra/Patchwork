@@ -16,25 +16,6 @@ use crate::core::{Core, Error, provider};
 /// Where the time a chat went to its CLI is kept, so only turns taken since come back.
 const HANDOFF_KEY: &str = "cli_handoff:";
 
-/// The command that carries a chat on in its agent's CLI.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CliHandoff {
-    /// The CLI to run.
-    pub program: String,
-    /// Its arguments, which resume the chat's session.
-    pub args: Vec<String>,
-    /// The folder the chat works in.
-    pub cwd: String,
-    /// The CLI's name, for the terminal's tab.
-    pub label: &'static str,
-}
-
-/// Whether chats of `agent` can be carried on in its CLI and brought back.
-#[must_use]
-pub fn hands_off(agent: AgentKind) -> bool {
-    matches!(agent, AgentKind::Claude | AgentKind::Codex)
-}
-
 impl Core {
     /// Whether chat `chat_id` went to its CLI and has not been brought back.
     #[must_use]

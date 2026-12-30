@@ -5,7 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::process::{Child, ChildStdout};
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use serde_json::Value;
@@ -22,7 +23,9 @@ use crate::core::orchestration::tasks::background::Background;
 use crate::core::orchestration::tasks::subagents::SubagentChat;
 use crate::core::orchestration::turn::start::Turn;
 use crate::core::orchestration::turn::stuck::Repeats;
-use crate::core::provider::{Capabilities, LineReader, ProviderKind, Route, Steer};
+use crate::core::provider::{
+    AgentKind, Capabilities, LineReader, ProviderKind, Route, Steer, antigravity,
+};
 use crate::core::settings::LogLevel;
 use crate::core::system::{Locked, now_ms};
 
@@ -97,7 +100,7 @@ fn stream_delta_kind(value: &Value) -> Option<&'static str> {
         }
         _ => {}
     }
-    if value.get("id").is_none() {
+    if value.get("id").is_none_or(Value::is_null) {
         match value["method"].as_str() {
             Some("item/agentMessage/delta") => return Some("item/agentMessage/delta"),
             Some("item/reasoning/summaryTextDelta") => {
@@ -144,6 +147,7 @@ pub(super) struct Reading {
     pub(super) goal: Option<Goal>,
     pub(super) goal_review_pending: Option<(Goal, Option<String>)>,
     pub(super) goal_review: Option<(Goal, Option<String>, GoalStatus, Option<String>)>,
+    pub(super) checked_plan: bool,
     pub(super) has_text: bool,
     /// Whether the last event was text, which a streaming agent's next chunk continues.
     pub(super) last_was_text: bool,
@@ -151,11 +155,12 @@ pub(super) struct Reading {
     pub(super) steer_reply_empty: bool,
     /// Tool id → the message it was started in, which a steer may since have moved on from.
     pub(super) tool_owner: HashMap<String, String>,
-    /// The name and summary each restated call was last shown with.
-    pub(super) tool_shown: HashMap<String, (String, String)>,
-    /// The chats of the subagents still running, by the call that started each.
+    pub(super) tool_shown: HashMap<String, (String, String, Option<crate::core::chats::EditLines>)>,
+    pub(super) asked_questions: HashSet<String>,
     pub(super) children: HashMap<String, SubagentChat>,
-    /// The tasks the agent started, and which of them are listed under the background.
+    pub(super) agy_subagent_kills: HashMap<String, Arc<AtomicBool>>,
+    pub(super) agy_parent_transcript: Arc<Mutex<antigravity::ParentTranscriptTracker>>,
+    pub(super) early_finished: HashMap<String, (bool, Option<String>)>,
     pub(super) background: Background,
     /// Every message of the turn: the first reply, then one per steering message taken.
     pub(super) segments: Vec<String>,
@@ -203,6 +208,13 @@ impl Reading {
     fn new(turn: Turn, pid: u32) -> Self {
         let provider = turn.agent.provider();
         let goal = turn.core.store.chat(&turn.chat_id).and_then(|t| t.goal);
+        let mut agy_parent_transcript = antigravity::ParentTranscriptTracker::default();
+        if turn.agent == AgentKind::Antigravity
+            && crate::core::system::ssh::split(&turn.root).is_none()
+            && let Some(id) = turn.session_id.as_deref()
+        {
+            agy_parent_transcript.set_session(id, true);
+        }
         Self {
             segments: vec![turn.message_id.clone()],
             reader: provider.reader(),
@@ -212,12 +224,17 @@ impl Reading {
             goal,
             goal_review_pending: None,
             goal_review: None,
+            checked_plan: false,
             has_text: false,
             last_was_text: false,
             steer_reply_empty: false,
             tool_owner: HashMap::new(),
             tool_shown: HashMap::new(),
+            asked_questions: HashSet::new(),
             children: HashMap::new(),
+            agy_subagent_kills: HashMap::new(),
+            agy_parent_transcript: Arc::new(Mutex::new(agy_parent_transcript)),
+            early_finished: HashMap::new(),
             background: Background::default(),
             completed: 0,
             stream_error: None,
@@ -249,6 +266,12 @@ impl Reading {
 
     /// Completes the replies not yet completed and leaves the agent idle.
     pub(super) fn idle(&mut self, stopped: bool, error: Option<&str>) {
+        if !stopped && error.is_none() {
+            self.turn.commit_session();
+        }
+        if self.turn.restoring {
+            self.turn.stale.store(true, Ordering::SeqCst);
+        }
         self.flush_deltas();
         go_idle(
             &self.turn,
@@ -345,8 +368,19 @@ impl Reading {
             return true;
         }
         self.own_work(&value);
-        // The conversation a loaded session replays was shown before; only the answer counts.
-        if self.replaying && value.get("id").is_none() && value["method"] == "session/update" {
+        if self.replaying
+            && value.get("id").is_none_or(Value::is_null)
+            && value["method"] == "session/update"
+            && !matches!(
+                value["params"]["update"]["sessionUpdate"].as_str(),
+                Some(
+                    "available_commands_update"
+                        | "current_mode_update"
+                        | "config_option_update"
+                        | "usage_update"
+                )
+            )
+        {
             return true;
         }
         let mut parsed = if tick {

@@ -5,13 +5,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, AvailableSpace, Bounds, Context, DismissEvent, Element, ElementId,
-    Entity, FocusHandle, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement,
-    LayoutId, MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, canvas, deferred,
-    div, px,
+    Anchor, AnyElement, App, Bounds, Context, DismissEvent, Element, ElementId, Entity,
+    FocusHandle, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
+    MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
 };
-use quilt_seam::dropdown_origin;
 
 use super::{Cancel, Confirm, DROPDOWN_CONTENT_CONTEXT, DROPDOWN_CONTEXT, MENU_PRIORITY, PopupMenu};
 
@@ -20,8 +18,6 @@ type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) ->
 /// Told the new open state when a dropdown opens or closes.
 type OpenChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
-/// The gap a dropdown's menu keeps from the window's edges.
-const WINDOW_MARGIN: Pixels = px(8.);
 /// The gap between a trigger and its menu, in rems.
 const TRIGGER_GAP_REMS: f32 = 0.25;
 
@@ -265,7 +261,17 @@ impl<T: DropdownMenu> DropdownMenuPopover<T> {
         let gap = window.rem_size() * TRIGGER_GAP_REMS;
         root.child(
             canvas(
-                move |trigger, window, cx| place_menu(content, anchor, trigger, gap, window, cx),
+                move |trigger, window, cx| {
+                    crate::overlay::hang_over(
+                        content,
+                        anchor,
+                        trigger,
+                        gap,
+                        MENU_PRIORITY,
+                        window,
+                        cx,
+                    )
+                },
                 |_, mut layer, window, cx| layer.paint(window, cx),
             )
             .absolute()
@@ -275,29 +281,6 @@ impl<T: DropdownMenu> DropdownMenuPopover<T> {
         )
         .into_any_element()
     }
-}
-
-/// Lays `content` over the window with its `anchor` corner against `trigger`, kept inside the
-/// window.
-fn place_menu(
-    content: AnyElement,
-    anchor: Anchor,
-    trigger: Bounds<Pixels>,
-    gap: Pixels,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let mut layer = deferred(
-        anchored()
-            .position(dropdown_origin(anchor, trigger, gap))
-            .anchor(anchor)
-            .snap_to_window_with_margin(WINDOW_MARGIN)
-            .child(content),
-    )
-    .with_priority(MENU_PRIORITY)
-    .into_any_element();
-    layer.prepaint_as_root(trigger.origin, AvailableSpace::min_size(), window, cx);
-    layer
 }
 
 type TriggerFocusBuild = Box<dyn FnOnce(FocusHandle, &mut Window, &mut App) -> AnyElement>;

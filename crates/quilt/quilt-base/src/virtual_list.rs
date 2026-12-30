@@ -28,8 +28,6 @@ use smallvec::SmallVec;
 use crate::{AxisExt, InteractiveElementExt as _};
 
 struct VirtualListScrollHandleState {
-    axis: Axis,
-    items_count: usize,
     /// Content bounds size (excluding padding and border) from the last frame.
     last_content_size: Option<Size<Pixels>>,
     pub deferred_scroll_to_item: Option<DeferredScrollToItem>,
@@ -97,8 +95,6 @@ impl VirtualListScrollHandle {
     pub fn new() -> Self {
         VirtualListScrollHandle {
             state: Rc::new(RefCell::new(VirtualListScrollHandleState {
-                axis: Axis::Vertical,
-                items_count: 0,
                 last_content_size: None,
                 deferred_scroll_to_item: None,
                 deferred_scroll_to_bottom: false,
@@ -114,17 +110,12 @@ impl VirtualListScrollHandle {
 
     /// Scroll to the item at the given index.
     pub fn scroll_to_item(&self, ix: usize, strategy: ScrollStrategy) {
-        self.scroll_to_item_with_offset(ix, strategy, 0);
-    }
-
-    /// Scroll to the item at the given index, with an additional offset items.
-    fn scroll_to_item_with_offset(&self, ix: usize, strategy: ScrollStrategy, offset: usize) {
         let mut state = self.state.borrow_mut();
         state.deferred_scroll_to_bottom = false;
         state.deferred_scroll_to_item = Some(DeferredScrollToItem {
             item_index: ix,
             strategy,
-            offset,
+            offset: 0,
             scroll_strict: false,
         });
     }
@@ -388,7 +379,6 @@ pub struct ItemSizeLayout {
     /// The snapped gap between items, included in every `sizes` entry but
     /// the last.
     gap: Pixels,
-    last_layout_bounds: Bounds<Pixels>,
 }
 
 impl ItemSizeLayout {
@@ -565,66 +555,43 @@ impl Element for VirtualList {
                     },
                 );
 
-                let axis = self.axis;
-                let layout_id =
-                    match self.sizing_behavior {
-                        ListSizingBehavior::Infer => {
-                            window.with_text_style(style.text_style().cloned(), |window| {
-                                let size_layout = size_layout.clone();
+                let layout_id = match self.sizing_behavior {
+                    ListSizingBehavior::Infer => {
+                        window.with_text_style(style.text_style().cloned(), |window| {
+                            let size_layout = size_layout.clone();
 
-                                window.request_measured_layout(style, {
-                                    move |known_dimensions, available_space, _, _| {
-                                        let mut size = Size::default();
-                                        if axis.is_horizontal() {
-                                            size.width = known_dimensions.width.unwrap_or(
-                                                match available_space.width {
-                                                    AvailableSpace::Definite(x) => x,
-                                                    AvailableSpace::MinContent
-                                                    | AvailableSpace::MaxContent => {
-                                                        size_layout.content_size.width
-                                                    }
-                                                },
-                                            );
-                                            size.height = known_dimensions.height.unwrap_or(
-                                                match available_space.height {
-                                                    AvailableSpace::Definite(x) => x,
-                                                    AvailableSpace::MinContent
-                                                    | AvailableSpace::MaxContent => {
-                                                        size_layout.content_size.height
-                                                    }
-                                                },
-                                            );
-                                        } else {
-                                            size.width = known_dimensions.width.unwrap_or(
-                                                match available_space.width {
-                                                    AvailableSpace::Definite(x) => x,
-                                                    AvailableSpace::MinContent
-                                                    | AvailableSpace::MaxContent => {
-                                                        size_layout.content_size.width
-                                                    }
-                                                },
-                                            );
-                                            size.height = known_dimensions.height.unwrap_or(
-                                                match available_space.height {
-                                                    AvailableSpace::Definite(x) => x,
-                                                    AvailableSpace::MinContent
-                                                    | AvailableSpace::MaxContent => {
-                                                        size_layout.content_size.height
-                                                    }
-                                                },
-                                            );
-                                        }
+                            window.request_measured_layout(style, {
+                                move |known_dimensions, available_space, _, _| {
+                                    let mut size = Size::default();
+                                    size.width = known_dimensions.width.unwrap_or(
+                                        match available_space.width {
+                                            AvailableSpace::Definite(x) => x,
+                                            AvailableSpace::MinContent
+                                            | AvailableSpace::MaxContent => {
+                                                size_layout.content_size.width
+                                            }
+                                        },
+                                    );
+                                    size.height = known_dimensions.height.unwrap_or(
+                                        match available_space.height {
+                                            AvailableSpace::Definite(x) => x,
+                                            AvailableSpace::MinContent
+                                            | AvailableSpace::MaxContent => {
+                                                size_layout.content_size.height
+                                            }
+                                        },
+                                    );
 
-                                        size
-                                    }
-                                })
+                                    size
+                                }
                             })
-                        }
-                        ListSizingBehavior::Auto => window
-                            .with_text_style(style.text_style().cloned(), |window| {
-                                window.request_layout(style, None, cx)
-                            }),
-                    };
+                        })
+                    }
+                    ListSizingBehavior::Auto => window
+                        .with_text_style(style.text_style().cloned(), |window| {
+                            window.request_layout(style, None, cx)
+                        }),
+                };
 
                 layout_id
             },
@@ -648,8 +615,6 @@ impl Element for VirtualList {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        layout.size_layout.last_layout_bounds = bounds;
-
         let style = self
             .base
             .interactivity()
@@ -675,11 +640,7 @@ impl Element for VirtualList {
                 ),
         );
 
-        let axis = self.axis;
-
         let mut scroll_state = self.scroll_handle.state.borrow_mut();
-        scroll_state.axis = axis;
-        scroll_state.items_count = self.items_count;
         scroll_state.last_content_size = Some(content_bounds.size);
 
         if std::mem::take(&mut scroll_state.deferred_scroll_to_bottom) && self.items_count > 0 {
@@ -720,24 +681,6 @@ impl Element for VirtualList {
             cx,
             |_style, _, hitbox, window, cx| {
                 if self.items_count > 0 {
-                    let min_scroll_offset = content_bounds.size.along(self.axis)
-                        - layout.size_layout.content_size.along(self.axis);
-
-                    let is_scrolled = !scroll_offset.along(self.axis).is_zero();
-                    if is_scrolled {
-                        match self.axis {
-                            Axis::Horizontal if scroll_offset.x < min_scroll_offset => {
-                                scroll_offset.x = min_scroll_offset;
-                                self.scroll_handle.set_offset(scroll_offset);
-                            }
-                            Axis::Vertical if scroll_offset.y < min_scroll_offset => {
-                                scroll_offset.y = min_scroll_offset;
-                                self.scroll_handle.set_offset(scroll_offset);
-                            }
-                            _ => {}
-                        }
-                    }
-
                     // The viewport in content space: the scroll offset is
                     // negative, and the leading padding is admitted at the
                     // start so an item under it is still drawn.
@@ -769,14 +712,19 @@ impl Element for VirtualList {
                                 }
                             };
 
+                            let item_size = if ix + 1 < item_sizes.len() {
+                                item_sizes[ix] - layout.size_layout.gap
+                            } else {
+                                item_sizes[ix]
+                            };
                             let available_space = match self.axis {
                                 Axis::Horizontal => size(
-                                    AvailableSpace::Definite(item_sizes[ix]),
+                                    AvailableSpace::Definite(item_size),
                                     AvailableSpace::Definite(content_bounds.size.height),
                                 ),
                                 Axis::Vertical => size(
                                     AvailableSpace::Definite(content_bounds.size.width),
-                                    AvailableSpace::Definite(item_sizes[ix]),
+                                    AvailableSpace::Definite(item_size),
                                 ),
                             };
 

@@ -129,7 +129,8 @@ impl Core {
         background: Option<ChatBackground>,
     ) -> Result<(), Error> {
         self.store
-            .update_chat(id, move |t| t.background = background)
+            .try_update_chat_metadata(id, move |t| t.background = background)?;
+        Ok(())
     }
 
     /// Copies a picture into Patchwork's folder, so the background stays when the original is
@@ -347,7 +348,8 @@ impl Core {
                 .collect()
         });
         for id in &chats {
-            self.store.update_chat(id, |t| t.background = None)?;
+            self.store
+                .try_update_chat_metadata(id, |t| t.background = None)?;
         }
         let settings = self.store.settings();
         let shared = settings.chat_background == picture;
@@ -387,7 +389,7 @@ impl Core {
             file: file.to_owned(),
         };
         for id in &removed.chats {
-            self.store.update_chat(id, |t| {
+            self.store.try_update_chat_metadata(id, |t| {
                 if t.background.is_none() {
                     t.background = Some(picture.clone());
                 }

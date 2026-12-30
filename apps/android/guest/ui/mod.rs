@@ -204,6 +204,22 @@ pub(crate) fn connection_banner(message: String, cx: &App) -> Element {
         .with_child(text(message).size(fs_sm()).fg(t.text).grow(1.0))
 }
 
+/// The connection banner padded for a list, when the connection to the Patchwork failed.
+#[must_use]
+pub(crate) fn connection_notice(session: &Session, cx: &App) -> Option<Element> {
+    let notice = session
+        .connection
+        .error
+        .as_ref()
+        .filter(|notice| !notice.trim().is_empty())?;
+    Some(
+        col()
+            .pad_h(16.0)
+            .pad_top(8.0)
+            .with_child(connection_banner(notice.clone(), cx)),
+    )
+}
+
 /// Plays the tap of picking an item: a firm one when it starts picking, a light one after.
 pub(crate) fn picked_haptic(picking: bool, cx: &App) {
     haptic(

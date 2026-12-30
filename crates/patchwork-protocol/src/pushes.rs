@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::DesktopUpdate;
+use crate::app::{DesktopUpdate, Settings};
 use crate::chats::Chat;
 use crate::messages::{Message, Part};
 
@@ -22,6 +22,8 @@ pub enum Push {
     ChatDeleted(ChatGone),
     /// `update.changed`: where updating Patchwork on the computer stands changed.
     UpdateChanged(DesktopUpdate),
+    ProjectsChanged,
+    SettingsChanged(Settings),
 }
 
 impl Push {
@@ -35,22 +37,8 @@ impl Push {
             Self::MessageDeleted(_) => "message.deleted",
             Self::ChatDeleted(_) => "chat.deleted",
             Self::UpdateChanged(_) => "update.changed",
-        }
-    }
-
-    /// The push's `data`.
-    ///
-    /// # Errors
-    ///
-    /// Returns the serializer's message; these types always serialize.
-    pub fn data(&self) -> Result<serde_json::Value, serde_json::Error> {
-        match self {
-            Self::ChatUpserted(chat) => serde_json::to_value(chat),
-            Self::MessageUpserted(message) => serde_json::to_value(message),
-            Self::MessageAppended(appended) => serde_json::to_value(appended),
-            Self::MessageDeleted(gone) => serde_json::to_value(gone),
-            Self::ChatDeleted(gone) => serde_json::to_value(gone),
-            Self::UpdateChanged(update) => serde_json::to_value(update),
+            Self::ProjectsChanged => "projects.changed",
+            Self::SettingsChanged(_) => "settings.changed",
         }
     }
 
@@ -67,6 +55,8 @@ impl Push {
             Self::MessageDeleted(gone) => serde_json::to_string(gone),
             Self::ChatDeleted(gone) => serde_json::to_string(gone),
             Self::UpdateChanged(update) => serde_json::to_string(update),
+            Self::ProjectsChanged => Ok("{}".into()),
+            Self::SettingsChanged(settings) => serde_json::to_string(settings),
         }
     }
 
@@ -85,6 +75,8 @@ impl Push {
             "message.deleted" => Self::MessageDeleted(serde_json::from_str(data)?),
             "chat.deleted" => Self::ChatDeleted(serde_json::from_str(data)?),
             "update.changed" => Self::UpdateChanged(serde_json::from_str(data)?),
+            "projects.changed" => Self::ProjectsChanged,
+            "settings.changed" => Self::SettingsChanged(serde_json::from_str(data)?),
             _ => return Ok(None),
         }))
     }

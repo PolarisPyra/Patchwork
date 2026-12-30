@@ -1,6 +1,9 @@
 //! The sidebar drawn: its sections and their labels.
 
-use gpui::{AnyElement, ClickEvent, Div, ExternalPaths, FontWeight, Role, div, prelude::*, px};
+use gpui::{
+    AnyElement, ClickEvent, Div, ExternalPaths, FontWeight, Role, Stateful, div, prelude::*, px,
+};
+use quilt::Sizable as _;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::Empty;
 use quilt::Kbd;
@@ -8,9 +11,84 @@ use patchwork_ui::icons::{IconName, icon};
 use patchwork_ui::{Theme, fs_md, fs_sm, radius_sm, theme};
 
 use crate::sidebar::archived_list::archived_view;
-use crate::sidebar::chat_row::TREE_ROW_H;
+use crate::sidebar::chat_row::{TREE_ROW_H, TREE_SECTION_H};
 use crate::sidebar::task_list::tasks_view;
 use crate::sidebar::{Sidebar, SidebarEvent, View};
+
+/// A collapsible sidebar section's heading: a caret toggle, its title, and `action` at the end.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate piece of the heading or its toggle"
+)]
+pub(super) fn section_heading(
+    id: &'static str,
+    toggle_id: &'static str,
+    section: &'static str,
+    label: &str,
+    title: &'static str,
+    open: bool,
+    first: bool,
+    action: AnyElement,
+    t: &Theme,
+    cx: &mut Context<Sidebar>,
+) -> Stateful<Div> {
+    let collapse = format!("Collapse {label}");
+    let expand = format!("Expand {label}");
+    div()
+        .id(id)
+        .role(Role::TreeItem)
+        .aria_level(1)
+        .aria_label(label.to_string())
+        .aria_expanded(open)
+        .flex_none()
+        .mr(px(-patchwork_ui::roomy(4.)))
+        .flex()
+        .items_center()
+        .justify_between()
+        .mt(px(if first { 4. } else { 10. }))
+        .h(px(patchwork_ui::roomy(TREE_SECTION_H)))
+        .mb_0p5()
+        .pl_0p5()
+        .pr_2()
+        .text_size(px(patchwork_ui::fs_sm()))
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.text_subtle)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(t.text))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.toggle_collapsed(section, cx);
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_1()
+                .child(
+                    patchwork_ui::button(toggle_id)
+                        .ghost()
+                        .small()
+                        .w_4()
+                        .h_5()
+                        .p_0()
+                        .flex_none()
+                        .icon(if open {
+                            IconName::CaretDown
+                        } else {
+                            IconName::CaretRight
+                        })
+                        .accessibility_label(if open { collapse } else { expand })
+                        .aria_expanded(open)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_collapsed(section, cx);
+                        })),
+                )
+                .child(div().min_w_0().truncate().child(title)),
+        )
+        .child(action)
+}
 
 /// The sidebar showing `view`.
 pub(crate) fn render(
@@ -21,7 +99,7 @@ pub(crate) fn render(
 ) -> impl IntoElement + use<> {
     let t = *theme(cx);
     let body = match view {
-        View::Tasks => tasks_view(w, cx).into_any_element(),
+        View::Tasks => tasks_view(w, window, cx).into_any_element(),
         View::Archived => archived_view(w, cx).into_any_element(),
         View::Changes => div()
             .flex_1()
@@ -53,8 +131,8 @@ pub(crate) fn render(
                     .is_some_and(|files| files.paths().iter().all(|p| p.is_dir()))
             })
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(t.bg_hover))
-            .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
-                this.add_dropped_folders(files.paths(), cx);
+            .on_drop(cx.listener(|_, files: &ExternalPaths, _, cx| {
+                cx.emit(SidebarEvent::AddFolders(files.paths().to_vec()));
                 cx.stop_propagation();
             }))
         })

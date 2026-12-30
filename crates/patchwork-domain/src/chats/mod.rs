@@ -22,7 +22,7 @@ pub use messages::{
 #[doc(inline)]
 pub use parts::Parts;
 #[doc(inline)]
-pub use standing::{Ask, AskKind, ChatStatus, Standing, asks};
+pub use standing::{Ask, AskKind, ChatStatus, Standing};
 #[doc(inline)]
 pub use tool_card::{
     APP_VIEW, CARD_KEY, CARD_TOOLS, CardAction, CardKind, CardRow, MESSAGE_TOOL, is_message_call,

@@ -186,21 +186,26 @@ impl Form {
             return;
         }
         if let Some(existing) = self.draft.models.iter_mut().find(|m| m.id == id) {
-            if model.efforts.is_some() {
-                existing.efforts = model.efforts;
-            }
-            if model.context_window.is_some() {
-                existing.context_window = model.context_window;
-            }
-            if existing.name.is_none() {
-                existing.name = model.name;
-            }
+            merge_model_metadata(existing, &model);
         } else {
             self.draft.models.push(ApiModel {
                 id: id.to_string(),
                 ..model
             });
         }
+    }
+}
+
+/// Fills in what `existing` does not have yet from `incoming`.
+fn merge_model_metadata(existing: &mut ApiModel, incoming: &ApiModel) {
+    if incoming.efforts.is_some() {
+        existing.efforts.clone_from(&incoming.efforts);
+    }
+    if incoming.context_window.is_some() {
+        existing.context_window = incoming.context_window;
+    }
+    if existing.name.is_none() {
+        existing.name.clone_from(&incoming.name);
     }
 }
 
@@ -375,15 +380,7 @@ impl SettingsDialog {
                         Ok(list) => {
                             for saved in &mut f.draft.models {
                                 if let Some(remote) = list.iter().find(|r| r.id == saved.id) {
-                                    if remote.efforts.is_some() {
-                                        saved.efforts.clone_from(&remote.efforts);
-                                    }
-                                    if remote.context_window.is_some() {
-                                        saved.context_window = remote.context_window;
-                                    }
-                                    if saved.name.is_none() {
-                                        saved.name.clone_from(&remote.name);
-                                    }
+                                    merge_model_metadata(saved, remote);
                                 }
                             }
                             f.remote = Some(list);

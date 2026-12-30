@@ -3,16 +3,32 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, KeyDownEvent, canvas, div, point, prelude::*};
+use gpui::{AnyElement, KeyDownEvent, Window, canvas, div, point, prelude::*};
 use patchwork_client::AppState;
 
 use crate::sidebar::{Row, Sidebar};
 
 impl Sidebar {
     /// Moves the cursor, folds, or opens a row for a key pressed in the task tree.
-    pub(crate) fn tree_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(crate) fn tree_key(
+        &mut self,
+        e: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let m = &e.keystroke.modifiers;
         if self.renaming.is_some() || m.control || m.alt || m.platform || m.shift {
+            return;
+        }
+        let key = e.keystroke.key.as_str();
+        if key == "/" {
+            self.open_filter(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" && (self.filter_open || !self.filter_query.is_empty()) {
+            self.close_filter(window, cx);
+            cx.stop_propagation();
             return;
         }
         let last = self.picking.tree.len().saturating_sub(1);
@@ -25,7 +41,6 @@ impl Sidebar {
             .as_ref()
             .and_then(|c| self.picking.tree.iter().position(|r| r == c));
         let row = at.and_then(|i| self.picking.tree.get(i).cloned());
-        let key = e.keystroke.key.as_str();
         if let Some(ix) = moved(key, at, last) {
             self.move_cursor(ix, cx);
             cx.stop_propagation();

@@ -4,6 +4,7 @@ use quilt::ScrollableElement as _;
 use quilt::button::ButtonVariants as _;
 use quilt::Sizable as _;
 use quilt::overlay::Modal;
+use quilt_base::StyledExt as _;
 use gpui::{
     AnyElement, App, Entity, FontWeight, MouseButton, MouseDownEvent, NavigationDirection, Role,
     SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
@@ -289,7 +290,10 @@ impl Render for SettingsDialog {
             // The dialog draws over the rest and its backdrop takes every press, so the side
             // buttons are caught on the popup and on the backdrop, not around the dialog.
             .backdrop(side_buttons(
-                div().size_full().bg(patchwork_ui::theme(cx).shadow),
+                div()
+                    .size_full()
+                    .corner_radii(quilt::window::window_corner_radii(window))
+                    .bg(patchwork_ui::theme(cx).shadow),
                 cx,
             ))
             .on_cancel(move |_, _, cx| {

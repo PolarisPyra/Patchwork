@@ -172,7 +172,7 @@ struct Inner {
     outside: Arc<Outside>,
     /// Ends when the engine's processes have.
     ended: Mutex<Receiver<()>>,
-    closed: AtomicBool,
+    closed: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for Display {
@@ -215,6 +215,8 @@ impl Display {
         let (end, ended) = mpsc::channel();
         let (tell, told) = mpsc::channel();
         let (dir, told_outside) = (dir.to_path_buf(), Arc::clone(&outside));
+        let closed = Arc::new(AtomicBool::new(false));
+        let closed_for_start = Arc::clone(&closed);
         on_main(move || {
             Engine::start(
                 &dir,
@@ -222,7 +224,9 @@ impl Display {
                 end,
                 Box::new(move |engine| {
                     let _ = tell.send(engine.map(|engine| {
-                        ENGINES.with_borrow_mut(|engines| engines.insert(id, engine));
+                        if !closed_for_start.load(Ordering::Acquire) {
+                            ENGINES.with_borrow_mut(|engines| engines.insert(id, engine));
+                        }
                     }));
                 }),
             );
@@ -232,7 +236,7 @@ impl Display {
             id,
             outside,
             ended: Mutex::new(ended),
-            closed: AtomicBool::new(false),
+            closed,
         }));
         wait(&told, "start")
             .and_then(|started| started)

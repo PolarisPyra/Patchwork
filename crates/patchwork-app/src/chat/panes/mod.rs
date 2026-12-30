@@ -12,6 +12,7 @@ pub mod presets;
 pub mod saved;
 pub mod tree;
 
+use crate::chat::window::ChatUi;
 use crate::window::Workspace;
 use patchwork_client::AppState;
 use std::collections::HashSet;
@@ -144,16 +145,16 @@ impl PaneChat {
 
 impl Workspace {
     pub(crate) fn layout_mut(&mut self) -> &mut Layout {
-        if !self.layouts.contains_key(&None) {
-            let id = self.next_pane();
-            return self.layouts.entry(None).or_insert_with(|| Layout::new(id));
+        let ChatUi {
+            layouts, pane_seq, ..
+        } = &mut self.ui;
+        match layouts.entry(None) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                *pane_seq += 1;
+                entry.insert(Layout::new(*pane_seq))
+            }
         }
-        let id = self.pane_seq + 1;
-        self.layouts.entry(None).or_insert_with(|| Layout::new(id))
-    }
-
-    pub(crate) fn shown_layout(&mut self, _cx: &gpui::App) -> &mut Layout {
-        self.layout_mut()
     }
 
     /// A pane number not used before.
@@ -211,7 +212,7 @@ impl Workspace {
 
     /// Gives pane `id` of the shown layout the focus, opening its chat.
     pub(crate) fn focus_pane(&mut self, id: PaneId, cx: &mut Context<Self>) {
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         if layout.focused == id {
             return;
         }
@@ -232,24 +233,36 @@ impl Workspace {
 
     /// Reads each pane's chat out of focus from the store again, as the open chat is on a reload.
     /// Returns whether one changed.
-    pub(crate) fn reload_pane_chats(&mut self) -> bool {
+    pub(crate) fn reload_pane_chats(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
+        let mut to_load = Vec::new();
         let core = std::sync::Arc::clone(&self.core);
         for layout in self.layouts.values_mut() {
             for pane in &mut layout.panes {
-                let Some(view) = pane.view.as_mut() else {
+                let Some(id) = pane
+                    .view
+                    .as_ref()
+                    .and_then(PaneChat::chat_id)
+                    .map(str::to_owned)
+                else {
                     continue;
                 };
-                let Some(id) = view.chat_id().map(str::to_owned) else {
-                    continue;
-                };
-                match core.chat(&id) {
-                    Ok(chat) => changed |= crate::chat::session::put(&mut view.chat, chat),
-                    Err(e) => {
-                        log::warn!(chat:% = id, error:% = e; "reloading chat {{chat}}: {{error}}");
+                match core.chat_as_held(&id) {
+                    Some((chat, true)) => {
+                        if let Some(view) = pane.view.as_mut() {
+                            changed |= crate::chat::session::put(&mut view.chat, chat);
+                        }
+                    }
+                    Some((_chat, false)) => to_load.push(id),
+                    None => {
+                        pane.view = None;
+                        changed = true;
                     }
                 }
             }
+        }
+        for id in to_load {
+            self.read_outputs(&id, cx);
         }
         changed
     }
@@ -275,7 +288,7 @@ impl Workspace {
 
     /// Gives each pane of the shown layout out of focus its chat to draw, read from the store
     /// when it has none or holds one whose tab it no longer has, or that left the task list.
-    pub(crate) fn load_pane_views(&mut self, cx: &mut App) {
+    pub(crate) fn load_pane_views(&mut self, cx: &mut Context<Self>) {
         let core = std::sync::Arc::clone(&self.core);
         // Only a chat still in the task list is read, so a deleted one is not asked for each frame.
         let listed = |id: &str, cx: &App| {
@@ -284,7 +297,8 @@ impl Workspace {
                 .iter()
                 .any(|c| c.id == id && c.archived_at.is_none())
         };
-        let layout = self.shown_layout(cx);
+        let mut to_load = Vec::new();
+        let layout = self.layout_mut();
         let focused = layout.focused;
         for pane in layout.panes.iter_mut().filter(|p| p.id != focused) {
             if pane
@@ -301,17 +315,20 @@ impl Workspace {
             if pane.view.as_ref().and_then(PaneChat::chat_id) == Some(shown.as_str()) {
                 continue;
             }
-            pane.view = match core.chat(&shown) {
-                Ok(chat) => {
-                    let mut view = PaneChat::new(Some(chat), cx);
-                    view.folder = core.chat_worktree(&shown).map(|w| w.root);
-                    Some(view)
+            pane.view = if let Some((chat, whole)) = core.chat_as_held(&shown) {
+                if !whole {
+                    to_load.push(shown.clone());
                 }
-                Err(e) => {
-                    log::warn!(chat:% = shown, error:% = e; "could not read chat {{chat}}: {{error}}");
-                    None
-                }
+                let mut view = PaneChat::new(Some(chat), cx);
+                view.folder = core.chat_worktree(&shown).map(|w| w.root);
+                Some(view)
+            } else {
+                log::warn!(chat:% = shown; "could not read chat {{chat}}: no such chat");
+                None
             };
+        }
+        for id in to_load {
+            self.read_outputs(&id, cx);
         }
     }
 

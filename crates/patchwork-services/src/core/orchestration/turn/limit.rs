@@ -33,7 +33,7 @@ fn used_up_until(usage: &ProviderUsage) -> Option<u64> {
     usage
         .windows
         .iter()
-        .filter(|w| w.used_percent >= USED_UP)
+        .filter(|w| !w.disabled && w.used_percent >= USED_UP)
         .filter_map(|w| w.resets_at)
         .filter(|at| *at > now)
         .max()
@@ -183,6 +183,18 @@ fn key(chat_id: &str) -> String {
 }
 
 impl Core {
+    /// Keep the reset timer from firing while the provider and its wait change.
+    pub(crate) fn replace_limit_wait(
+        &self,
+        id: &str,
+        change: impl FnOnce(String) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut waits = self.runner.limit_waits.locked();
+        change(key(id))?;
+        waits.remove(id);
+        Ok(())
+    }
+
     /// When the usage limit that ended the chat's last reply resets, in Unix epoch
     /// milliseconds. None unless that reply failed while one of its agent's usage windows was
     /// used up and is still to reset. Reads only what is already known, so it is cheap to call

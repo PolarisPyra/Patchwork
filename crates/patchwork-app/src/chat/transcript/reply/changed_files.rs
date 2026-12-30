@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::nav::View;
 use crate::window::Workspace;
 use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
 use quilt::Sizable as _;
@@ -239,7 +240,17 @@ impl Workspace {
             .map(|m| Message::clone(m));
         let diff = message.as_ref().is_some_and(|m| m.turn.is_some())
             || GitModel::read(cx).changes.iter().any(|c| c.path == path);
-        self.open_file(path, message, diff, window, cx);
+        self.open_canvas(
+            path,
+            message,
+            if diff {
+                crate::canvas::CanvasTab::Diff
+            } else {
+                crate::canvas::CanvasTab::Code
+            },
+            window,
+            cx,
+        );
     }
 
     /// "Show changes": the reply's files lead the Changes view.
@@ -248,7 +259,7 @@ impl Workspace {
             let focus = Some((chat.id.clone(), message_id.to_string()));
             GitModel::update(cx, |git, _| git.change_focus = focus);
         }
-        self.show_changes_view();
+        self.view = Some(View::Changes);
         cx.notify();
     }
 }
@@ -358,6 +369,7 @@ fn produced_file(
             },
         ))
         .size_6()
+        .aspect_square()
         .rounded(px(radius_sm()))
         .bg(t.bg_hover)
         .object_fit(ObjectFit::Cover)
@@ -475,7 +487,7 @@ fn produced_file(
                     .text_color(t.text_muted)
                     .on_click(move |_, _, cx| {
                         match patchwork_client::local::core::projects::resolve_inside(&root, &rel) {
-                            Ok(file) => cx.open_with_system(&file),
+                            Ok(file) => patchwork_ui::open_with_system(&file, cx),
                             Err(e) => {
                                 log::warn!(rel:%, error:% = e; "could not open {{rel}}: {{error}}");
                             }

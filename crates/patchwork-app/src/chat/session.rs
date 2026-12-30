@@ -53,7 +53,7 @@ impl Workspace {
     /// Shows chat `id`, and whether it could be opened.
     pub(crate) fn show_chat(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         // The chat comes from memory; a long one's tool outputs are read in off the UI thread.
-        let opened = if let Some((mut chat, whole)) = self.core.chat_as_held(id) {
+        let opened = if let Some((chat, whole)) = self.core.chat_as_held(id) {
             // A chat opened from the orchestrator page is shown in place of the page.
             self.page = Page::Chats;
             self.peeking = false;
@@ -69,17 +69,7 @@ impl Workspace {
             if self.core.in_cli(id) {
                 self.in_cli.insert(id.to_owned());
             }
-            let unread = chat.unread || AppState::get(cx).chat(id).is_some_and(|c| c.unread);
-            chat.unread = false;
             self.chat = Some(chat);
-            if unread {
-                let seen = id.to_owned();
-                self.change(
-                    "mark the chat read",
-                    move |core| core.chats().set_unread(&seen, false),
-                    cx,
-                );
-            }
             self.mark_visible_chats_read(cx);
             let (core, last) = (Arc::clone(&self.core), id.to_string());
             cx.background_spawn(async move {
@@ -114,24 +104,34 @@ impl Workspace {
         opened
     }
 
-    /// Reads the tool outputs of the open chat `id` in the background, then shows them.
+    /// Reads the tool outputs of chat `id` in the background, then applies the whole chat to
+    /// whichever pane currently holds it.
     pub(crate) fn read_outputs(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.outputs_loading = Some(id.to_owned());
+        if !self.outputs_loading.insert(id.to_owned()) {
+            return;
+        }
         let (core, id) = (Arc::clone(&self.core), id.to_owned());
         let read = cx.background_spawn({
             let (core, id) = (Arc::clone(&core), id.clone());
             async move { core.read_chat_outputs(&id) }
         });
         cx.spawn(async move |this, cx| {
-            let _loaded = read.await;
+            let loaded = read.await;
             this.update(cx, |this, cx| {
-                if this.outputs_loading.as_deref() == Some(id.as_str()) {
-                    this.outputs_loading = None;
+                let removed = this.outputs_loading.remove(&id);
+                let freshest = core
+                    .chat_as_held(&id)
+                    .filter(|(_, whole)| *whole)
+                    .map(|(chat, _)| chat)
+                    .or(loaded);
+                if let Some(chat) = freshest {
+                    if this.chat.as_ref().is_some_and(|t| t.id == id) {
+                        this.chat = Some(chat);
+                    } else if let Some(slot) = this.pane_chat_mut(&id) {
+                        *slot = chat;
+                    }
                 }
-                if this.chat.as_ref().is_some_and(|t| t.id == id)
-                    && let Some((chat, _)) = core.chat_as_held(&id)
-                {
-                    this.chat = Some(chat);
+                if removed {
                     cx.notify();
                 }
             })
@@ -166,23 +166,37 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens `id` and sends it `text`, as the pull request's feedback does.
-    pub(crate) fn send_to(&mut self, id: &str, text: String, cx: &mut Context<Self>) {
-        self.reveal_chat(id, cx);
+    /// Sends `text` to chat `id` off the UI thread, then shows what the store holds.
+    fn send_message(
+        &mut self,
+        id: String,
+        text: String,
+        queue: bool,
+        what: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
         let core = Arc::clone(&self.core);
-        let id = id.to_string();
         let task =
-            cx.background_spawn(async move { core.chats().send(&id, text, Vec::new(), true) });
+            cx.background_spawn(async move { core.chats().send(&id, text, Vec::new(), queue) });
         cx.spawn(async move |this, cx| {
             let sent = task.await;
             this.update(cx, |this, cx| {
                 if let Err(e) = sent {
+                    if let Some(what) = what {
+                        log::warn!(what, error:% = e; "could not {{what}}: {{error}}");
+                    }
                     AppState::set_error(cx, Some(e.to_string()));
                 }
                 this.reload(cx);
             })
         })
         .detach();
+    }
+
+    /// Opens `id` and sends it `text`, as the pull request's feedback does.
+    pub(crate) fn send_to(&mut self, id: &str, text: String, cx: &mut Context<Self>) {
+        self.reveal_chat(id, cx);
+        self.send_message(id.to_string(), text, true, None, cx);
     }
 
     /// Starts a task in the open project with `text` its first message, named `title`.
@@ -217,20 +231,7 @@ impl Workspace {
         }
         self.reload(cx);
         self.reveal_chat(&chat.id, cx);
-        let core = Arc::clone(&self.core);
-        let id = chat.id;
-        let task =
-            cx.background_spawn(async move { core.chats().send(&id, text, Vec::new(), false) });
-        cx.spawn(async move |this, cx| {
-            let sent = task.await;
-            this.update(cx, |this, cx| {
-                if let Err(e) = sent {
-                    AppState::set_error(cx, Some(e.to_string()));
-                }
-                this.reload(cx);
-            })
-        })
-        .detach();
+        self.send_message(chat.id, text, false, None, cx);
     }
 
     /// Applies what the core sent: an event about a chat, or a command for the window.
@@ -272,7 +273,7 @@ impl Workspace {
                 self.reload(cx);
             }
             // The core checked that nothing is lost by it.
-            WindowCommand::RestartToUpdate => self.restart_to_update(cx),
+            WindowCommand::RestartToUpdate => crate::updates::restart(cx),
             WindowCommand::OpenChat { chat_id } => {
                 self.reload(cx);
                 self.reveal_chat(&chat_id, cx);
@@ -336,8 +337,13 @@ impl Workspace {
                 if self.chat.as_ref().is_some_and(|t| t.id == envelope.chat_id) {
                     self.read_git(false, cx);
                 }
-                if !visible && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
-                    self.mark_unread(&envelope.chat_id, cx);
+                if visible && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
+                    let id = envelope.chat_id.clone();
+                    self.change(
+                        "mark the chat read",
+                        move |core| core.chats().set_unread(&id, false),
+                        cx,
+                    );
                 }
                 self.refresh_costs(cx);
             }
@@ -424,7 +430,7 @@ impl Workspace {
 
     /// Draws the chats on screen again, and nothing beside them.
     pub(crate) fn redraw_chats(&self, cx: &mut Context<Self>) {
-        self.chat_view().update(cx, |_, cx| cx.notify());
+        self.chat_view.update(cx, |_, cx| cx.notify());
     }
 
     /// Clears `unread` on every chat currently visible in the Chats view (focused and split panes).
@@ -432,9 +438,12 @@ impl Workspace {
         if self.page != Page::Chats {
             return;
         }
+        let core = Arc::clone(&self.core);
         let mut to_clear = Vec::new();
         if let Some(chat) = self.chat.as_mut()
-            && (chat.unread || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread))
+            && (chat.unread
+                || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread)
+                || core.chat_as_held(&chat.id).is_some_and(|(c, _)| c.unread))
         {
             chat.unread = false;
             to_clear.push(chat.id.clone());
@@ -442,7 +451,9 @@ impl Workspace {
         for layout in self.layouts.values_mut() {
             for pane in &mut layout.panes {
                 if let Some(chat) = pane.view.as_mut().and_then(|v| v.chat_mut())
-                    && (chat.unread || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread))
+                    && (chat.unread
+                        || AppState::get(cx).chat(&chat.id).is_some_and(|c| c.unread)
+                        || core.chat_as_held(&chat.id).is_some_and(|(c, _)| c.unread))
                 {
                     chat.unread = false;
                     to_clear.push(chat.id.clone());
@@ -459,38 +470,6 @@ impl Workspace {
                     Ok(())
                 },
                 cx,
-            );
-        }
-    }
-
-    /// Marks a chat a person started as having a reply not yet seen.
-    pub(crate) fn mark_unread(&mut self, id: &str, cx: &mut Context<Self>) {
-        let started = AppState::get(cx)
-            .chats
-            .iter()
-            .any(|t| t.id == id && t.parent.is_none() && !t.unread);
-        if started {
-            let id = id.to_owned();
-            let check_id = id.clone();
-            let core = Arc::clone(&self.core);
-            patchwork_ui::tasks::off_thread(
-                cx,
-                move || core.chats().set_unread(&id, true),
-                move |this, done, cx| {
-                    if let Err(e) = done {
-                        log::warn!(error:% = e; "could not mark the chat unread: {{error}}");
-                    }
-                    if this.is_chat_visible(&check_id) {
-                        this.change(
-                            "mark the chat read",
-                            move |core| core.chats().set_unread(&check_id, false),
-                            cx,
-                        );
-                    } else {
-                        AppState::update(cx, AppState::reload_settings);
-                        this.reload(cx);
-                    }
-                },
             );
         }
     }
@@ -526,26 +505,14 @@ impl Workspace {
         let mut changed = false;
         if let Some(id) = self.chat.as_ref().map(|t| t.id.clone()) {
             let old_project = self.chat.as_ref().and_then(|chat| chat.project_id.clone());
-            // While the chat's tool outputs are read in, it is taken as it is held, so the
-            // read stays off the UI thread.
-            if self.outputs_loading.as_deref() == Some(id.as_str()) {
-                if let Some((chat, _)) = self.core.chat_as_held(&id) {
-                    changed = put(&mut self.chat, chat);
-                } else {
+            // Never read the database on the UI thread: apply a whole chat directly, and keep
+            // what is on screen while an evicted chat's full history loads in the background.
+            match self.core.chat_as_held(&id) {
+                Some((chat, true)) => changed = put(&mut self.chat, chat),
+                Some((_chat, false)) => self.read_outputs(&id, cx),
+                None => {
                     self.close_chat(cx);
                     changed = true;
-                }
-            } else {
-                match self.core.chat(&id) {
-                    Ok(chat) => changed = put(&mut self.chat, chat),
-                    // A failed read keeps the chat on screen; a deleted chat is gone from the list.
-                    Err(e) if AppState::get(cx).chats.iter().any(|t| t.id == id) => {
-                        log::warn!(chat:% = id, error:% = e; "reloading chat {{chat}}: {{error}}");
-                    }
-                    Err(_) => {
-                        self.close_chat(cx);
-                        changed = true;
-                    }
                 }
             }
             if self.chat.as_ref().and_then(|chat| chat.project_id.clone()) != old_project
@@ -557,7 +524,7 @@ impl Workspace {
                 self.sync_panel(cx);
             }
         }
-        changed |= self.reload_pane_chats();
+        changed |= self.reload_pane_chats(cx);
         self.load_worktree_marks(cx);
         changed
     }
@@ -567,7 +534,15 @@ impl Workspace {
         self.core.turn_live(id)
             || self
                 .chat_by_id(id, cx)
-                .is_some_and(crate::chat::window::is_working)
+                .is_some_and(patchwork_domain::chats::Chat::is_replying)
+    }
+
+    /// Whether any chat in project `id` has a reply starting or running.
+    pub(crate) fn is_project_working(&self, id: &str, cx: &gpui::App) -> bool {
+        AppState::get(cx)
+            .chats
+            .iter()
+            .any(|c| c.project_id.as_deref() == Some(id) && self.is_chat_working(&c.id, cx))
     }
 
     pub(crate) fn archive(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -672,21 +647,7 @@ impl Workspace {
         let Some(id) = self.chat.as_ref().map(|t| t.id.clone()) else {
             return;
         };
-        let core = Arc::clone(&self.core);
-        let command = command.to_string();
-        let task =
-            cx.background_spawn(async move { core.chats().send(&id, command, Vec::new(), false) });
-        cx.spawn(async move |this, cx| {
-            let sent = task.await;
-            this.update(cx, |this, cx| {
-                if let Err(e) = sent {
-                    log::warn!(error:% = e; "could not send the command: {{error}}");
-                    AppState::set_error(cx, Some(e.to_string()));
-                }
-                this.reload(cx);
-            })
-        })
-        .detach();
+        self.send_message(id, command.to_string(), false, Some("send the command"), cx);
     }
 
     /// Starts a chat from the open one's history up to `message_id`, and opens it. A task's fork

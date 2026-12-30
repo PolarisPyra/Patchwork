@@ -14,7 +14,6 @@ struct TableAcc {
     headers: Vec<RichText>,
     rows: Vec<Vec<RichText>>,
     current_row: Vec<RichText>,
-    in_head: bool,
     cell: Option<OpenPara>,
 }
 
@@ -186,17 +185,10 @@ impl Builder {
                     headers: Vec::new(),
                     rows: Vec::new(),
                     current_row: Vec::new(),
-                    in_head: false,
                     cell: None,
                 });
             }
-            Tag::TableHead => {
-                if let Some(table) = &mut self.table {
-                    table.in_head = true;
-                    table.current_row.clear();
-                }
-            }
-            Tag::TableRow => {
+            Tag::TableHead | Tag::TableRow => {
                 if let Some(table) = &mut self.table {
                     table.current_row.clear();
                 }
@@ -277,7 +269,6 @@ impl Builder {
             TagEnd::TableHead => {
                 if let Some(table) = &mut self.table {
                     table.headers = mem::take(&mut table.current_row);
-                    table.in_head = false;
                 }
             }
             TagEnd::TableRow => {

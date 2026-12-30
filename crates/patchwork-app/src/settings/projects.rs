@@ -11,7 +11,7 @@ use quilt::button::ButtonVariants as _;
 use quilt::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::{Anchor, AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::import::{ImportScan, ImportSource};
-use patchwork_ui::logos::{agent_label, agent_logo};
+use patchwork_ui::logos::{agent_logo, source_label};
 use patchwork_ui::switch;
 
 use crate::settings::controls::{Section, alert, empty, token_row};
@@ -37,14 +37,6 @@ pub struct ProjectsState {
     busy: Option<ImportSource>,
     import_error: Option<String>,
     knowledge: HashMap<String, Vec<String>>,
-}
-
-/// The name a source shows (`SOURCE_LABELS`): its agent's, but OpenCode's files are plain "OpenCode".
-pub fn source_label(source: ImportSource) -> &'static str {
-    match source {
-        ImportSource::OpenCode => "OpenCode",
-        _ => source.agent().map_or("", agent_label),
-    }
 }
 
 impl SettingsDialog {

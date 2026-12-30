@@ -5,11 +5,9 @@ use std::sync::atomic::Ordering;
 
 use crate::core::chats::transcript::transcript;
 use crate::core::chats::{GoalStatus, title};
-use crate::core::orchestration::goal::claude_review::{Outcome, precheck};
+use crate::core::orchestration::goal::claude_review::{Outcome, REVIEW_SCHEMA, precheck, reviewed};
 use crate::core::orchestration::turn::start::Turn;
 use crate::core::provider::{AgentKind, ProviderKind};
-
-const REVIEW_SCHEMA: &str = r#"{"type":"object","properties":{"verdict":{"type":"string","enum":["done","continue","blocked","paused"]},"reason":{"type":"string","minLength":1}},"required":["verdict","reason"],"additionalProperties":false}"#;
 
 fn reviews(agent: AgentKind) -> bool {
     agent != AgentKind::Claude && !agent.capabilities().native_goals
@@ -21,13 +19,7 @@ fn verdict(answer: &serde_json::Value) -> Option<(GoalStatus, Option<String>)> {
         None => answer.to_string(),
     };
     let value = crate::providers::core::parse_goal_review(&candidate)?;
-    let status = match value["verdict"].as_str() {
-        Some("done") => GoalStatus::Complete,
-        Some("continue") => GoalStatus::Active,
-        Some("blocked") => GoalStatus::Blocked,
-        _ => GoalStatus::Paused,
-    };
-    Some((status, value["reason"].as_str().map(String::from)))
+    Some(reviewed(&value))
 }
 
 /// The review of the goal the turn worked on, for agents whose own session cannot be forked.

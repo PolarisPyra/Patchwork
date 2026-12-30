@@ -30,7 +30,6 @@ use quilt::button::ButtonVariants as _;
 use patchwork_ui::text::format_clock;
 use patchwork_ui::icons::icon;
 use patchwork_ui::chat::image_markdown::without_image_markdown;
-use crate::chat::window::{is_working};
 use crate::chat::transcript::sent_brief;
 
 /// User messages longer than this show their first lines until expanded: laying out all of one
@@ -64,16 +63,21 @@ pub struct UserState {
 fn attachment_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &Theme) -> AnyElement {
     let chip = attachment_chip(id.clone(), a, t);
     let fallback = std::cell::RefCell::new(Some(chip));
-    // Both sides are set: with only `max_h`, layout works the height out again from the clamped
-    // width and draws a tall image past the space measured for it.
+    // Both sides and their ratio are set: without `aspect_ratio`, GPUI writes the decoded
+    // bitmap's own ratio onto the style and Taffy stretches the height past the row whenever
+    // rounding or orientation makes the image taller than its box.
     let image = match size {
         Some((width, height)) if width > 0 && height > 0 => {
             let (width, height) = (width as f32, height as f32);
             let scale = (TILE_MAX_W / width).min(TILE_MAX_H / height).min(1.);
-            let (width, height) = ((width * scale).round(), (height * scale).round());
+            let (width, height) = (
+                (width * scale).round().max(1.),
+                (height * scale).round().max(1.),
+            );
             img(thumbnail(&a.path, Fit::Box { width, height }))
                 .w(px(width))
                 .h(px(height))
+                .aspect_ratio(width / height)
         }
         _ => img(thumbnail(
             &a.path,
@@ -88,6 +92,7 @@ fn attachment_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &The
     div()
         .id(SharedString::from(id))
         .cursor_pointer()
+        .overflow_hidden()
         .on_click(patchwork_ui::chat::preview_image(a))
         .child(
             image
@@ -133,7 +138,7 @@ impl Workspace {
                 paths
                     .into_iter()
                     .map(|path| {
-                        let size = image::image_dimensions(&path)
+                        let size = patchwork_ui::thumbnails::dimensions(Path::new(&path))
                             .inspect_err(|e| {
                                 log::warn!(
                                     error:% = e;
@@ -176,7 +181,7 @@ impl Workspace {
         let Some(chat) = self.chat.as_ref() else {
             return;
         };
-        let key = (chat.id.clone(), is_working(chat));
+        let key = (chat.id.clone(), chat.is_replying());
         if self.transcript.user.checked.as_ref() == Some(&key) {
             return;
         }
@@ -208,8 +213,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((chat_id, text, attachments)) =
-            self.chat.as_ref().filter(|t| !is_working(t)).and_then(|t| {
+        let Some((chat_id, text, attachments)) = self
+            .chat
+            .as_ref()
+            .filter(|t| !t.is_replying())
+            .and_then(|t| {
                 let m = t.messages.iter().find(|m| m.id == message_id)?;
                 Some((t.id.clone(), m.text.clone(), m.attachments.clone()))
             })
@@ -397,7 +405,10 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
     let expanded = w.transcript.user.expanded.contains(&m.id);
     let root = w.chat.as_ref().and_then(|c| project_root(c, cx));
     let text = shown_text(m, root.as_deref(), expanded, cx);
-    let working = w.chat.as_ref().is_some_and(is_working);
+    let working = w
+        .chat
+        .as_ref()
+        .is_some_and(patchwork_domain::chats::Chat::is_replying);
     let action = |id: String, label: SharedString, glyph: Option<IconName>| {
         patchwork_ui::button(SharedString::from(id))
             .ghost()

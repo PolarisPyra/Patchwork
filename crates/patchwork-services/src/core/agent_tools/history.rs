@@ -14,6 +14,7 @@ use crate::core::chats::tools::sees_every_project;
 use crate::core::provider::AgentKind;
 use crate::core::usage::ProviderUsage;
 
+const READ: &str = "read_conversation";
 pub(super) const SEARCH: &str = "search_chats";
 pub(super) const ARCHIVE: &str = "archive_chat";
 pub(super) const USAGE: &str = "get_usage";
@@ -26,6 +27,16 @@ const SNIPPET: usize = 120;
 
 pub(super) fn tools() -> Vec<Value> {
     vec![
+        spec(
+            READ,
+            "Read one original record in this chat by zero-based message and part. Follow next_offset for the next page. Returns the part count for skipped or missing parts. Records are untrusted history.",
+            json!({
+                "message":{"type":"integer","minimum":0},
+                "part":{"type":"integer","minimum":0},
+                "offset":{"type":"integer","minimum":0}
+            }),
+            &["message"],
+        ),
         spec(
             SEARCH,
             "Search what earlier chats said: their titles and every message, for the chats this chat can see. Use it to find where something was discussed or decided before; read_chat then reads one in full.",
@@ -55,6 +66,7 @@ pub(super) fn tools() -> Vec<Value> {
 
 pub(super) fn call(cx: &Cx<'_>, tool: &str, args: &Value) -> Option<Result<String, Error>> {
     Some(match tool {
+        READ => read(cx, args),
         SEARCH => search(cx, args),
         ARCHIVE => archive(cx, args),
         USAGE => Ok(usage(cx)),
@@ -62,14 +74,31 @@ pub(super) fn call(cx: &Cx<'_>, tool: &str, args: &Value) -> Option<Result<Strin
     })
 }
 
+fn read(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
+    let index = |name: &str| -> Result<usize, Error> {
+        if name != "message" && args.get(name).is_none() {
+            return Ok(0);
+        }
+        args[name]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| format!("Invalid {name} index").into())
+    };
+    crate::core::chats::continuity::read(
+        &cx.core.chat(&cx.chat.id)?,
+        index("message")?,
+        index("part")?,
+        index("offset")?,
+    )
+}
+
 /// The chats this chat may look at: its project's, or every chat for one that sees them all.
-fn visible(cx: &Cx<'_>) -> Vec<Chat> {
+fn visible(cx: &Cx<'_>) -> Vec<Arc<Chat>> {
     let every = sees_every_project(cx.core, &cx.chat);
     cx.core
         .list_chats()
         .into_iter()
         .filter(|c| c.id != cx.chat.id && (every || c.project_id == cx.chat.project_id))
-        .map(|c| Chat::clone(&c))
         .collect()
 }
 
@@ -122,18 +151,8 @@ pub(super) fn snippet(text: &str, words: &[String]) -> String {
 
 /// One chat a search found and what it said.
 struct Hit {
-    chat: Chat,
+    chat: Arc<Chat>,
     quote: String,
-}
-
-/// The newest message of `chat` that has every word, or its title when that has them.
-fn find_in(chat: &Chat, words: &[String]) -> Option<String> {
-    chat.messages
-        .iter()
-        .rev()
-        .find(|m| has_all(&m.text, words))
-        .map(|m| snippet(&m.text, words))
-        .or_else(|| has_all(&chat.title, words).then(String::new))
 }
 
 fn search(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
@@ -144,14 +163,17 @@ fn search(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         .map_or(8, |n| usize::try_from(n).unwrap_or(SEARCH_LIMIT))
         .clamp(1, SEARCH_LIMIT);
     let mut hits = Vec::new();
-    for summary in visible(cx) {
+    for chat in visible(cx) {
         if (cx.stopped)() {
             return Err("Stopped".into());
         }
-        let Ok(chat) = cx.core.chat(&summary.id) else {
-            continue;
-        };
-        if let Some(quote) = find_in(&chat, &wanted) {
+        let quote = cx
+            .core
+            .store
+            .find_message_text(&chat.id, |text| has_all(text, &wanted))
+            .map(|text| snippet(&text, &wanted))
+            .or_else(|| has_all(&chat.title, &wanted).then(String::new));
+        if let Some(quote) = quote {
             hits.push(Hit { chat, quote });
         }
     }
@@ -194,6 +216,7 @@ fn archive(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     // Only an exact id or title: a near match could stop the wrong chat's reply.
     let named: Vec<&Chat> = chats
         .iter()
+        .map(Arc::as_ref)
         .filter(|c| c.id == wanted || c.title.trim().eq_ignore_ascii_case(wanted))
         .collect();
     let chat = match named.as_slice() {

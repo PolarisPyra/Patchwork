@@ -45,9 +45,7 @@ pub(super) fn parse_session_update(
                     })
                 })
                 .collect();
-            if !commands.is_empty() {
-                out.push(Parsed::SlashCommands(commands));
-            }
+            out.push(Parsed::SlashCommands(commands));
         }
         Some("agent_message_chunk") => {
             if update["content"]["type"].as_str() == Some("text")
@@ -138,13 +136,19 @@ pub(super) fn parse_session_update(
                     || update["rawOutput"]["exitCode"]
                         .as_i64()
                         .is_some_and(|c| c != 0);
-                if !failed && update["kind"].as_str() == Some("edit") {
+                if !failed && matches!(update["kind"].as_str(), Some("edit" | "delete" | "move")) {
                     for path in tool_paths(update, args) {
                         out.push(file_touched(message_id, relative(spec.root, &path)));
                     }
                 }
                 let output = tool_output(update);
                 out.push(tool_finished(message_id, id, failed, &output));
+                if !failed
+                    && is_manage_subagents_call(update, name)
+                    && let Some(killed) = killed_subagents(args)
+                {
+                    out.push(killed);
+                }
             }
         }
         // agy 1.5 compacts without saying so; a later one may report it.
@@ -226,10 +230,14 @@ pub(super) fn steps_plan(name: &str, args: &Value, message_id: &str) -> Option<P
     })
 }
 
-/// Whether the call starts one of agy's sub agents. agy may name it only in its title, which an
-/// MCP tool of the same name shares but marks as MCP.
+fn is_subagent_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "invoke_subagent" | "start_subagent" | "agent" | "agentswarm" | "subagent" | "sub-agent"
+    )
+}
+
 fn is_subagent_call(update: &Value, name: &str) -> bool {
-    const NAMES: [&str; 2] = ["invoke_subagent", "start_subagent"];
     let titled = update["title"]
         .as_str()
         .and_then(|t| {
@@ -237,6 +245,37 @@ fn is_subagent_call(update: &Value, name: &str) -> bool {
                 .or_else(|| t.strip_prefix("Run "))
         })
         .map(|t| t.trim_end_matches('?'))
-        .is_some_and(|t| NAMES.contains(&t));
-    (NAMES.contains(&name) || titled) && update["_meta"]["is_mcp_tool_call"] != true
+        .is_some_and(is_subagent_name);
+    (is_subagent_name(name) || titled) && update["_meta"]["is_mcp_tool_call"] != true
+}
+
+fn is_manage_subagents_call(update: &Value, name: &str) -> bool {
+    let titled = update["title"]
+        .as_str()
+        .and_then(|t| {
+            t.strip_prefix("Running ")
+                .or_else(|| t.strip_prefix("Run "))
+        })
+        .map(|t| t.trim_end_matches('?'))
+        == Some("manage_subagents");
+    (name == "manage_subagents" || titled) && update["_meta"]["is_mcp_tool_call"] != true
+}
+
+fn killed_subagents(args: &Value) -> Option<Parsed> {
+    match args["Action"].as_str().or_else(|| args["action"].as_str()) {
+        Some("kill_all") => Some(Parsed::SubagentsKilled(None)),
+        Some("kill") => {
+            let ids: Vec<String> = args["ConversationIds"]
+                .as_array()
+                .or_else(|| args["conversationIds"].as_array())
+                .or_else(|| args["conversation_ids"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect();
+            (!ids.is_empty()).then_some(Parsed::SubagentsKilled(Some(ids)))
+        }
+        _ => None,
+    }
 }

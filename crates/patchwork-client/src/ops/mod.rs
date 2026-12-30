@@ -9,7 +9,7 @@ mod chats;
 mod desktop_update;
 mod devices;
 mod drafts;
-pub(crate) use drafts::DraftSync;
+pub(crate) use drafts::{DraftSync, PendingSend};
 mod handoffs;
 mod messages;
 pub use messages::{AttachmentLoadError, LoadedAttachment};

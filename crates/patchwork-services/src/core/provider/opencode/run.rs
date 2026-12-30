@@ -16,6 +16,7 @@ use crate::core::provider::thinking;
 use crate::core::provider::tool_finished;
 use crate::core::provider::say_at_start;
 use crate::core::provider::tool_started;
+use super::server_events::subagent_of;
 use super::{parse_serve, uses_serve};
 
 pub fn turn_args(spec: &TurnSpec) -> Vec<String> {
@@ -120,10 +121,20 @@ pub(super) fn tool(part: &Value, root: &str, message_id: &str) -> Vec<Parsed> {
         Some(path) => relative(root, path),
         None => summarize(input, root),
     };
-    let mut started = tool_started(
-        message_id,
-        ToolStart::new(id, tool_name(name), one_line(&summary)),
-    );
+    let start = match subagent_of(name, input) {
+        Some(sub) => {
+            let summary = one_line(&sub.description);
+            ToolStart {
+                id,
+                name: "Agent",
+                summary,
+                subagent: Some(sub),
+                parent: None,
+            }
+        }
+        None => ToolStart::new(id, tool_name(name), one_line(&summary)),
+    };
+    let mut started = tool_started(message_id, start);
     // Reported only once done, the call keeps when it really started.
     if let (Parsed::Event(ChatEvent::ToolStarted { tool, .. }), Some(start)) =
         (&mut started, state["time"]["start"].as_u64())
@@ -197,22 +208,27 @@ pub(super) fn tool_name(name: &str) -> &str {
 /// The token counts of one model request, from its `step_finish` part.
 fn step_usage(part: &Value) -> Option<Parsed> {
     let tokens = part.get("tokens")?;
+    Some(request_usage(part["id"].as_str()?, tokens, &part["cost"]))
+}
+
+/// The usage of one model request, from its id, `tokens` and `cost`.
+pub(super) fn request_usage(request_id: &str, tokens: &Value, cost: &Value) -> Parsed {
     let count = |v: &Value| v.as_u64().unwrap_or(0);
     let input = count(&tokens["input"]);
     let cache_read = count(&tokens["cache"]["read"]);
     let cache_write = count(&tokens["cache"]["write"]);
-    Some(Parsed::RequestUsage {
-        request_id: part["id"].as_str()?.into(),
+    Parsed::RequestUsage {
+        request_id: request_id.into(),
         usage: TokenUsage {
             input,
             cache_read,
             cache_write,
             output: count(&tokens["output"]) + count(&tokens["reasoning"]),
             context: input + cache_read + cache_write,
-            cost_micros: crate::core::costs::reported(&part["cost"]),
+            cost_micros: crate::core::costs::reported(cost),
             ..Default::default()
         },
         top_level: true,
         model: None,
-    })
+    }
 }

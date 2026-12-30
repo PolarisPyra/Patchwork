@@ -74,11 +74,6 @@ impl Shown {
         })
     }
 
-    /// Takes the page off the window.
-    pub(super) fn remove(self, _: &Window) {
-        drop(self);
-    }
-
     /// Lets the page paste `text`, copied elsewhere.
     #[cfg(target_os = "linux")]
     pub(super) fn offer_copied(&self, text: String) {

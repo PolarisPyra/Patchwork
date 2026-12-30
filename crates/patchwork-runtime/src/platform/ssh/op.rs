@@ -210,6 +210,9 @@ pub struct Watch {
     failed: Option<Instant>,
     /// What the host said last.
     known: Option<BTreeMap<String, String>>,
+    /// Whether the first [`Self::changes`] call reports every path in the initial snapshot
+    /// instead of absorbing them silently into `known`.
+    report_initial: bool,
 }
 
 impl std::fmt::Debug for Watch {
@@ -218,6 +221,7 @@ impl std::fmt::Debug for Watch {
             .field("host", &self.host)
             .field("dir", &self.dir)
             .field("session", &self.session.is_some())
+            .field("report_initial", &self.report_initial)
             .finish_non_exhaustive()
     }
 }
@@ -225,32 +229,54 @@ impl std::fmt::Debug for Watch {
 impl Watch {
     #[must_use]
     pub fn new(host: &str, dir: &str) -> Self {
+        Self::with_options(host, dir, false)
+    }
+
+    /// Like [`Self::new`], except that the first [`Self::changes`] call after construction (or
+    /// after [`Self::reset_known`]) reports every path in the initial snapshot rather than
+    /// returning none, so edits made while connecting are not absorbed silently into `known`.
+    #[must_use]
+    pub fn new_reporting_initial(host: &str, dir: &str) -> Self {
+        Self::with_options(host, dir, true)
+    }
+
+    fn with_options(host: &str, dir: &str, report_initial: bool) -> Self {
         Self {
             host: host.to_string(),
             dir: dir.to_string(),
             session: None,
             failed: None,
             known: None,
+            report_initial,
         }
     }
 
+    /// Forgets the last snapshot while keeping any open SSH session warm, so the next
+    /// [`Self::changes`] call queries the host immediately instead of waiting on stale state.
+    pub fn reset_known(&mut self) {
+        self.known = None;
+    }
+
     /// The files, relative to the folder, that changed since the last call, once some did or
-    /// after about half a minute. The first call only learns how things stand, and returns
-    /// none.
+    /// after about half a minute. With [`Self::new`], the first call only learns how things stand
+    /// and returns none; with [`Self::new_reporting_initial`], the first call also reports every
+    /// path in that initial snapshot.
     ///
     /// # Errors
     ///
     /// Returns an error when the host cannot be reached.
     pub fn changes(&mut self) -> Result<Vec<String>, Error> {
         let now = self.next()?;
-        let changed = self.known.as_ref().map_or_else(Vec::new, |before| {
-            before
+        let changed = match self.known.as_ref() {
+            Some(before) => before
                 .iter()
                 .filter(|(path, state)| now.get(*path) != Some(*state))
                 .chain(now.iter().filter(|(path, _)| !before.contains_key(*path)))
                 .map(|(path, _)| path.clone())
-                .collect()
-        });
+                .collect(),
+            None if self.report_initial => now.keys().cloned().collect(),
+            None => Vec::new(),
+        };
         self.known = Some(now);
         Ok(changed)
     }

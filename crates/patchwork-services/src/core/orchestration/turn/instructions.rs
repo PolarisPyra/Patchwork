@@ -57,7 +57,8 @@ fn checklist_instructions(agent: AgentKind) -> Option<String> {
     let mut guidance = format!(
         "For any task with more than one step, keep a checklist with your {tools}: add every step \
          before you start, mark each one in progress before you work on it, and mark it done as \
-         soon as it is finished."
+         soon as it is finished. Before your final reply, check the plan against the results and \
+         send any missing status updates with {tools}. Leave blocked or unverified work open."
     );
     if agent == AgentKind::Claude {
         guidance.push_str(

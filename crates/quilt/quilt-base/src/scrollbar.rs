@@ -4,16 +4,15 @@ use std::time::Duration;
 use web_time::Instant;
 
 use crate::{
-    AxisExt,
+    AxisExt, Theme,
     animation::{ease_in_cubic, ease_out_cubic},
-    theme::ActiveTheme as _,
 };
 use gpui::{
-    Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
-    ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IsZero,
-    LayoutId, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, Position, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent, TouchPhase,
-    UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative, size,
+    Anchor, App, Axis, Background, Bounds, ContentMask, CursorStyle, Element, ElementId, EntityId,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IsZero, LayoutId, ListState,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Position,
+    ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent, TouchPhase, UniformListScrollHandle,
+    Window, fill, point, prelude::FluentBuilder, px, relative, size,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1014,14 +1013,19 @@ impl Scrollbar {
 
     /// The width of a track this theme gives scrollbars without styles of their own.
     pub(crate) fn themed_track_width(cx: &App) -> Pixels {
-        cx.theme().scrollbar.styles().track.width.unwrap_or(WIDTH)
+        Theme::global(cx)
+            .scrollbar
+            .styles()
+            .track
+            .width
+            .unwrap_or(WIDTH)
     }
 
     fn track_width(&self, cx: &App) -> Pixels {
         self.styles
             .track
             .width
-            .or(cx.theme().scrollbar.styles().track.width)
+            .or(Theme::global(cx).scrollbar.styles().track.width)
             .unwrap_or(WIDTH)
     }
 
@@ -1039,7 +1043,7 @@ impl Scrollbar {
         global_state: &ScrollbarTrackStyle,
         default_border: Hsla,
     ) -> (Hsla, Hsla) {
-        let theme = cx.theme();
+        let theme = Theme::global(cx);
         let global = theme.scrollbar.styles();
         (
             state
@@ -1064,7 +1068,7 @@ impl Scrollbar {
         global_state: &ScrollbarThumbStyle,
         defaults: ScrollbarThumbStyle,
     ) -> (Background, Pixels, Pixels, Pixels, Pixels) {
-        let theme = cx.theme();
+        let theme = Theme::global(cx);
         let global = theme.scrollbar.styles();
         (
             state
@@ -1117,7 +1121,12 @@ impl Scrollbar {
     /// explicit `ScrollbarStyles` still wins: this is the bottom of the
     /// cascade, not a new top of it.
     fn thumb_default_background(cx: &App, alpha: f32) -> Background {
-        cx.theme().tokens.colors.foreground.alpha(alpha).into()
+        Theme::global(cx)
+            .tokens
+            .colors
+            .foreground
+            .alpha(alpha)
+            .into()
     }
 
     fn thumb_defaults(
@@ -1139,7 +1148,7 @@ impl Scrollbar {
         &self,
         cx: &App,
     ) -> (Background, Hsla, Hsla, Pixels, Pixels, Pixels, Pixels) {
-        let theme = cx.theme();
+        let theme = Theme::global(cx);
         let global = theme.scrollbar.styles();
         let (track, border) = self.resolve_track(
             cx,
@@ -1165,7 +1174,7 @@ impl Scrollbar {
         &self,
         cx: &App,
     ) -> (Background, Hsla, Hsla, Pixels, Pixels, Pixels, Pixels) {
-        let theme = cx.theme();
+        let theme = Theme::global(cx);
         let global = theme.scrollbar.styles();
         let (track, border) = self.resolve_track(
             cx,
@@ -1191,7 +1200,7 @@ impl Scrollbar {
         &self,
         cx: &App,
     ) -> (Background, Hsla, Hsla, Pixels, Pixels, Pixels, Pixels) {
-        let theme = cx.theme();
+        let theme = Theme::global(cx);
         let global = theme.scrollbar.styles();
         let (track, border) = self.resolve_track(
             cx,
@@ -1217,7 +1226,7 @@ impl Scrollbar {
         &self,
         cx: &App,
     ) -> (Background, Hsla, Hsla, Pixels, Pixels, Pixels, Pixels) {
-        let theme = cx.theme();
+        let theme = Theme::global(cx);
         let global = theme.scrollbar.styles();
 
         let (track, border) = self.resolve_track(
@@ -1255,7 +1264,6 @@ pub struct AxisPrepaintState {
     bounds: Bounds<Pixels>,
     radius: Pixels,
     bg: Hsla,
-    border: Hsla,
     thumb_bounds: Bounds<Pixels>,
     // Bounds of thumb to be rendered.
     thumb_fill_bounds: Bounds<Pixels>,
@@ -1380,7 +1388,7 @@ impl Element for Scrollbar {
             .clone();
 
         let now = Instant::now();
-        let base_theme = cx.theme();
+        let base_theme = Theme::global(cx);
         let mode = self.mode.unwrap_or(base_theme.scrollbar.mode());
         let motion = base_theme.scrollbar.motion();
         // Always-visible scrollbars skip visibility motion but still animate
@@ -1529,23 +1537,13 @@ impl Element for Scrollbar {
                 },
             };
 
-            let is_always_to_show = mode.is_always();
-            let is_hover_to_show = mode.is_hover();
             let is_hovered_on_bar = state.get().hovered_axis == Some(axis);
             let is_hovered_on_thumb = state.get().hovered_on_thumb == Some(axis);
 
-            let (thumb_bg, bar_bg, bar_border, mut thumb_width, inset, radius, min_length) =
+            let (thumb_bg, bar_bg, _, mut thumb_width, inset, radius, min_length) =
                 if state.get().dragged_axis == Some(axis) {
                     self.style_for_active(cx)
-                } else if (is_hover_to_show || mode == ScrollbarMode::Scrolling)
-                    && (is_hovered_on_bar || is_hovered_on_thumb)
-                {
-                    if is_hovered_on_thumb {
-                        self.style_for_hovered_thumb(cx)
-                    } else {
-                        self.style_for_hovered_bar(cx)
-                    }
-                } else if is_always_to_show && (is_hovered_on_bar || is_hovered_on_thumb) {
+                } else if is_hovered_on_bar || is_hovered_on_thumb {
                     if is_hovered_on_thumb {
                         self.style_for_hovered_thumb(cx)
                     } else {
@@ -1648,7 +1646,6 @@ impl Element for Scrollbar {
                 bounds,
                 radius,
                 bg: bar_bg,
-                border: bar_border,
                 thumb_bounds,
                 thumb_fill_bounds,
                 thumb_bg,
@@ -1679,7 +1676,7 @@ impl Element for Scrollbar {
         cx: &mut App,
     ) {
         let scrollbar_state = &prepaint.scrollbar_state;
-        let theme = cx.theme();
+        let theme = Theme::global(cx);
         let mode = self.mode.unwrap_or(theme.scrollbar.mode());
         let view_id = window.current_view();
         let hitbox_bounds = prepaint.hitbox.bounds;
@@ -1700,7 +1697,6 @@ impl Element for Scrollbar {
                     let thumb_bounds = state.thumb_bounds;
                     let geometry = state.geometry;
                     let active_geometry = state.active_geometry;
-                    let is_vertical = axis.is_vertical();
                     let visibility_opacity = state.visibility_opacity;
                     let is_visible = state.visibility_requested || visibility_opacity > 0.0;
                     let translation = visibility_translation(
@@ -1712,37 +1708,12 @@ impl Element for Scrollbar {
                     let painted_bounds = state.bounds + translation;
                     let painted_thumb_bounds = state.thumb_fill_bounds + translation;
                     let painted_track_bg = state.bg.opacity(visibility_opacity);
-                    let painted_border = state.border.opacity(visibility_opacity);
                     let painted_thumb_bg = state.thumb_bg.clone().opacity(visibility_opacity);
 
                     window.set_cursor_style(CursorStyle::default(), &state.bar_hitbox);
 
                     let paint = |cx: &mut Window| {
                         cx.paint_quad(fill(painted_bounds, painted_track_bg));
-
-                        cx.paint_quad(PaintQuad {
-                            bounds: painted_bounds,
-                            corner_radii: (0.).into(),
-                            background: gpui::transparent_black().into(),
-                            border_widths: if is_vertical {
-                                Edges {
-                                    top: px(0.),
-                                    right: px(0.),
-                                    bottom: px(0.),
-                                    left: px(0.),
-                                }
-                            } else {
-                                Edges {
-                                    top: px(0.),
-                                    right: px(0.),
-                                    bottom: px(0.),
-                                    left: px(0.),
-                                }
-                            },
-                            border_color: painted_border,
-                            border_style: BorderStyle::default(),
-                        });
-
                         cx.paint_quad(
                             fill(painted_thumb_bounds, painted_thumb_bg).corner_radii(radius),
                         );

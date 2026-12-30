@@ -198,12 +198,15 @@ impl Composer {
             let Some(brief) = self.handoff_text(&id, cx) else {
                 continue;
             };
-            let made = core
-                .chat(&id)
-                .and_then(|chat| core.attach_upload(&context_name(&chat), brief.as_bytes()));
+            let made = match core.chat_as_held(&id) {
+                Some((chat, _)) => core
+                    .attach_upload(&context_name(&chat), brief.as_bytes())
+                    .map_err(|e| e.to_string()),
+                None => Err("Chat not found".to_string()),
+            };
             match made {
                 Ok(attachment) => attached.push(attachment),
-                Err(e) => AppState::set_error(cx, Some(e.to_string())),
+                Err(e) => AppState::set_error(cx, Some(e)),
             }
         }
         attached

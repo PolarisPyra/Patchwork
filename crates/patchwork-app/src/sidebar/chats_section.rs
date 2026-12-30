@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
-use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
-use gpui::{AnyElement, FontWeight, Role, div, prelude::*, px};
+use gpui::{AnyElement, div, prelude::*, px};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::theme;
 use patchwork_ui::chat::chat_drag::ChatDrag;
 use patchwork_domain::chats::Chat;
 
-use crate::sidebar::chat_row::{TREE_SECTION_H, chat_row};
-use crate::sidebar::frame::empty_row;
+use crate::sidebar::chat_row::chat_row;
+use crate::sidebar::frame::{empty_row, section_heading};
 use crate::sidebar::{Row, Sidebar};
 
 pub(crate) const CHATS_SECTION: &str = "section:chats";
@@ -37,64 +36,18 @@ pub(crate) fn chats_section(
             this.new_chat_in(None, None, cx);
         }))
         .into_any_element();
-    let heading = div()
-        .id("chats-section-heading")
-        .role(Role::TreeItem)
-        .aria_level(1)
-        .aria_label("Unassigned chats")
-        .aria_expanded(open)
-        .flex_none()
-        .mr(px(-patchwork_ui::roomy(4.)))
-        .flex()
-        .items_center()
-        .justify_between()
-        .mt(px(if first { 4. } else { 10. }))
-        .h(px(patchwork_ui::roomy(TREE_SECTION_H)))
-        .mb_0p5()
-        .pl_0p5()
-        .pr_2()
-        .text_size(px(patchwork_ui::fs_sm()))
-        .font_weight(FontWeight::BOLD)
-        .text_color(t.text_subtle)
-        .cursor_pointer()
-        .hover(move |s| s.text_color(t.text))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_collapsed(CHATS_SECTION, cx);
-        }))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap_1()
-                .child(
-                    patchwork_ui::button("toggle-chats-section")
-                        .ghost()
-                        .small()
-                        .w_4()
-                        .h_5()
-                        .p_0()
-                        .flex_none()
-                        .icon(if open {
-                            IconName::CaretDown
-                        } else {
-                            IconName::CaretRight
-                        })
-                        .accessibility_label(if open {
-                            "Collapse unassigned chats"
-                        } else {
-                            "Expand unassigned chats"
-                        })
-                        .aria_expanded(open)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.toggle_collapsed(CHATS_SECTION, cx);
-                        })),
-                )
-                .child(div().min_w_0().truncate().child("UNASSIGNED CHATS")),
-        )
-        .child(new_chat);
+    let heading = section_heading(
+        "chats-section-heading",
+        "toggle-chats-section",
+        CHATS_SECTION,
+        "unassigned chats",
+        "UNASSIGNED CHATS",
+        open,
+        first,
+        new_chat,
+        &t,
+        cx,
+    );
     let heading = heading
         .drag_over::<ChatDrag>(move |s, _, _, _| s.bg(t.bg_hover))
         .on_drop(cx.listener(|this, drag: &ChatDrag, _, cx| {

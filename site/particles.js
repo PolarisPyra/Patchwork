@@ -237,8 +237,6 @@
       const width = Math.min(520, Math.round(canvas.clientWidth * devicePixelRatio));
       if (!width) return;
       canvas.width = canvas.height = width;
-      ctx.setTransform(width / 100, 0, 0, width / 100, 0, 0);
-      ctx.lineCap = ctx.lineJoin = "round";
       schedule();
     }).observe(canvas);
     new IntersectionObserver(([entry]) => {

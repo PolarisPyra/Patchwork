@@ -226,7 +226,7 @@ pub(super) fn setup(platform: Platform, cx: &mut gpui::Context<SettingsDialog>) 
                         .group_hover(group, gpui::Styled::underline)
                         .child(label),
                 )
-                .on_click(move |_, _, cx| cx.open_url(url))
+                .on_click(move |_, _, cx| patchwork_ui::open_url(url, cx))
         });
         div()
             .id(SharedString::from(format!("gw-{id}-step-{number}")))

@@ -52,7 +52,7 @@ impl Core {
         let (base, summary) = source_control::branch_summary(&root)?;
         let text = self
             .write(chat_id, PR_PROMPT, PR_SCHEMA, &summary)
-            .and_then(|answer| pull_request_text(&answer));
+            .and_then(|answer| split_answer(&answer, "title"));
         let text = text.as_ref().map(|(t, b)| (t.as_str(), b.as_str()));
         source_control::create_pull_request(&root, &base, text)
     }
@@ -75,19 +75,19 @@ impl Core {
             local_only: tokens.titles_local_only,
             account,
         };
-        let chat = chat_id.and_then(|id| self.store.chat(id));
+        let (agent, model) = chat_id
+            .and_then(|id| {
+                self.store
+                    .with_chat_as_held(id, |t| (t.agent, t.model.clone()))
+            })
+            .map_or((None, None), |(agent, model)| (Some(agent), model));
         let request = Request {
             prompt,
             schema,
             label: "Changes",
             input,
         };
-        title::ask(
-            &request,
-            chat.as_ref().map(|t| t.agent),
-            chat.as_ref().and_then(|t| t.model.as_deref()),
-            &writer,
-        )
+        title::ask(&request, agent, model.as_deref(), &writer)
     }
 }
 
@@ -143,8 +143,4 @@ fn commit_message(answer: &Value) -> Option<String> {
     } else {
         format!("{subject}\n\n{body}")
     })
-}
-
-fn pull_request_text(answer: &Value) -> Option<(String, String)> {
-    split_answer(answer, "title")
 }

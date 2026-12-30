@@ -24,32 +24,6 @@ pub enum GroupBoxVariant {
     Outline,
 }
 
-impl GroupBoxVariant {
-    /// The variant named \`s\`, in any case; [\`Normal\`](Self::Normal) for any other name.
-    #[must_use]
-    #[expect(
-        clippy::should_implement_trait,
-        reason = "kept from the kit: an infallible lookup the callers already use"
-    )]
-    pub fn from_str(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
-            "fill" => Self::Fill,
-            "outline" => Self::Outline,
-            _ => Self::Normal,
-        }
-    }
-
-    /// The variant's name, in lower case.
-    #[must_use]
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Normal => "normal",
-            Self::Fill => "fill",
-            Self::Outline => "outline",
-        }
-    }
-}
-
 /// Picks a [\``GroupBoxVariant`\`].
 pub trait GroupBoxVariants: Sized {
     /// Draws the surface as \`variant\`.

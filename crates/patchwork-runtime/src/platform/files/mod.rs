@@ -6,4 +6,5 @@
 pub mod browse;
 pub mod dirs;
 pub mod editor;
+pub mod open;
 pub mod paths;

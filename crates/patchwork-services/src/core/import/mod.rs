@@ -9,9 +9,6 @@ mod scan;
 mod types;
 
 #[doc(inline)]
-pub use handoff::{CliHandoff, hands_off};
-
-#[doc(inline)]
 pub use types::{ImportScan, ImportSource};
 
 mod agy;
@@ -25,5 +22,5 @@ mod sessions;
 
 pub(crate) use sessions::ilog;
 #[doc(inline)]
-pub use sessions::{Session, SessionMessage, is_chat_folder, sessions, to_chat, transcript};
+pub use sessions::{Session, SessionMessage, is_chat_folder, sessions, to_chat};
 use sessions::push_merged;

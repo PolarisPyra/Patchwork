@@ -3,7 +3,7 @@
 //! Only what the clients need to follow and drive a chat is here; every other method answers
 //! that this version does not have it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use base64::prelude::BASE64_STANDARD;
 use patchwork_protocol::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate,
     DesktopUpdateState, ModelInfo, ProjectFolderInfo, ProjectInfo, ProjectParams, ServerInfo,
-    Settings,
+    Settings, UpdateProjectParams, UpdateSettingsParams,
 };
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
@@ -21,8 +21,8 @@ use patchwork_protocol::messages::{AttachmentData, AttachmentParams};
 use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetHandoff, GetKeptHandoff,
     GetServerInfo, GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals,
-    ListChats, ListMessages, ListModels, ListProjects, ListProviders, RemoveProject, SendTurn,
-    SetDefaultEffort, SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    ListChats, ListMessages, ListModels, ListProjects, RemoveProject, SendTurn, SetDefaultEffort,
+    SetDefaultModel, SetSettings, SteerTurn, StopTurn, UnqueueTurn, UpdateChat, UpdateProject,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -67,21 +67,29 @@ impl Core {
                     .collect())
             }),
             ListMessages::NAME => answer::<ListMessages>(params, |ChatParams { chat_id }| {
-                let chat = core.chat(&chat_id)?;
-                Ok(client_messages(&chat.id, &chat.messages))
+                let messages = core
+                    .store()
+                    .with_chat(&chat_id, |chat| chat.messages.clone())
+                    .ok_or(crate::core::chats::NOT_FOUND)?;
+                Ok(client_messages(&chat_id, &messages))
             }),
             GetAttachment::NAME => answer::<GetAttachment>(params, |p: AttachmentParams| {
                 const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
-                let chat = core.chat(&p.chat_id)?;
-                let message = chat
-                    .messages
-                    .iter()
-                    .find(|m| m.id == p.message_id)
-                    .ok_or("No such message")?;
-                let attachment = message
-                    .attachments
-                    .get(p.index)
-                    .ok_or("No such attachment")?;
+                let attachment = core
+                    .store()
+                    .with_chat(&p.chat_id, |chat| {
+                        let message = chat
+                            .messages
+                            .iter()
+                            .find(|m| m.id == p.message_id)
+                            .ok_or("No such message")?;
+                        message
+                            .attachments
+                            .get(p.index)
+                            .cloned()
+                            .ok_or("No such attachment")
+                    })
+                    .ok_or(crate::core::chats::NOT_FOUND)??;
                 if attachment.kind != patchwork_domain::chats::AttachmentKind::Image {
                     return Err("Attachment is not an image".into());
                 }
@@ -99,7 +107,19 @@ impl Core {
                 let dims = image::ImageReader::new(std::io::Cursor::new(&bytes))
                     .with_guessed_format()
                     .ok()
-                    .and_then(|r| r.into_dimensions().ok());
+                    .and_then(|r| r.into_decoder().ok())
+                    .map(|mut decoder| {
+                        let (w, h) = image::ImageDecoder::dimensions(&decoder);
+                        match image::ImageDecoder::orientation(&mut decoder) {
+                            Ok(
+                                image::metadata::Orientation::Rotate90
+                                | image::metadata::Orientation::Rotate270
+                                | image::metadata::Orientation::Rotate90FlipH
+                                | image::metadata::Orientation::Rotate270FlipH,
+                            ) => (h, w),
+                            _ => (w, h),
+                        }
+                    });
                 Ok(AttachmentData {
                     name: attachment.name.clone(),
                     media_type: media_type.to_string(),
@@ -153,6 +173,16 @@ impl Core {
                     Ok(())
                 })
             }
+            UpdateProject::NAME => answer::<UpdateProject>(params, |p: UpdateProjectParams| {
+                if let Some(pinned) = p.pinned {
+                    core.set_project_pinned(&p.project_id, pinned)?;
+                }
+                if let Some(archived) = p.archived {
+                    core.archive_project(&p.project_id, archived)?;
+                }
+                core.reload_window_settings();
+                Ok(())
+            }),
             SendTurn::NAME => answer::<SendTurn>(params, |p: SendParams| {
                 let SendParams {
                     chat_id,
@@ -191,78 +221,78 @@ impl Core {
                 let answers: HashMap<String, Vec<String>> =
                     p.answers.unwrap_or_default().into_iter().collect();
                 let allow = p.allow.unwrap_or(false);
-                if let Some(chat) = core.store().chat(&p.chat_id)
-                    && let Some(approval) = chat
-                        .messages
-                        .iter()
-                        .flat_map(|m| &m.approvals)
-                        .find(|a| a.id == p.approval_id)
+                if let Some(err) = core
+                    .store()
+                    .with_chat_as_held(&p.chat_id, |chat| {
+                        let approval = chat
+                            .messages
+                            .iter()
+                            .flat_map(|m| &m.approvals)
+                            .find(|a| a.id == p.approval_id)?;
+                        if approval.secret.is_some() {
+                            return Some("Secrets can only be entered on your computer");
+                        }
+                        if allow
+                            && !approval.questions.is_empty()
+                            && approval.questions.iter().any(|q| {
+                                answers
+                                    .get(&q.id)
+                                    .is_none_or(|v| v.iter().all(|s| s.trim().is_empty()))
+                            })
+                        {
+                            return Some("Choose an answer before submitting");
+                        }
+                        None
+                    })
+                    .flatten()
                 {
-                    if approval.secret.is_some() {
-                        return Err("Secrets can only be entered on your computer".into());
-                    }
-                    if allow
-                        && !approval.questions.is_empty()
-                        && approval.questions.iter().any(|q| {
-                            answers
-                                .get(&q.id)
-                                .is_none_or(|v| v.iter().all(|s| s.trim().is_empty()))
-                        })
-                    {
-                        return Err("Choose an answer before submitting".into());
-                    }
+                    return Err(err.into());
                 }
                 core.chats()
                     .answer(&p.chat_id, &p.approval_id, allow, answers, None)
             }),
             ListApprovals::NAME => answer::<ListApprovals>(params, |_| {
                 let version = core.approvals_version();
-                let mut items = Vec::new();
-                for chat in core.store().chats() {
-                    if chat.archived_at.is_some() {
-                        continue;
-                    }
-                    let running = core.turn_running(&chat.id);
-                    let parent_chat_id = chat.parent.as_ref().map(|p| p.chat_id.clone());
-                    for message in &chat.messages {
-                        for approval in &message.approvals {
-                            if approval.status != ApprovalStatus::Pending
-                                || approval.auto
-                                || (!running && !approval.by_message)
-                            {
-                                continue;
+                let running: HashSet<String> = core.runner.running().into_iter().collect();
+                let items = core.store().with_chats(|chats| {
+                    let mut items = Vec::new();
+                    for chat in chats {
+                        if chat.archived_at.is_some() {
+                            continue;
+                        }
+                        let is_running = running.contains(&chat.id);
+                        for message in &chat.messages {
+                            for approval in &message.approvals {
+                                if approval.status != ApprovalStatus::Pending
+                                    || approval.auto
+                                    || (!is_running && !approval.by_message)
+                                {
+                                    continue;
+                                }
+                                items.push(PendingApprovalItem {
+                                    chat_id: chat.id.clone(),
+                                    message_id: message.id.clone(),
+                                    id: approval.id.clone(),
+                                    title: approval.title.clone(),
+                                    detail: approval.detail.clone(),
+                                    questions: approval.questions.clone(),
+                                    secret: approval.secret.is_some(),
+                                    parent_chat_id: chat.parent.as_ref().map(|p| p.chat_id.clone()),
+                                });
                             }
-                            items.push(PendingApprovalItem {
-                                chat_id: chat.id.clone(),
-                                message_id: message.id.clone(),
-                                id: approval.id.clone(),
-                                title: approval.title.clone(),
-                                detail: approval.detail.clone(),
-                                questions: approval.questions.clone(),
-                                secret: approval.secret.is_some(),
-                                parent_chat_id: parent_chat_id.clone(),
-                            });
                         }
                     }
-                }
+                    items
+                });
                 Ok(PendingApprovals { version, items })
             }),
-            GetSettings::NAME => answer::<GetSettings>(params, |_| {
-                Ok(Settings {
-                    default_agent: agent_id(core.store().settings().default_agent()),
-                    default_access_mode: AccessMode::default(),
-                    show_thoughts: core.store().settings().show_thoughts,
-                    terminal_shell: None,
-                    terminal_font_size: 12,
-                    default_models: core
-                        .store()
-                        .settings()
-                        .tokens
-                        .default_models
-                        .iter()
-                        .map(|(kind, model)| (agent_id(*kind), model.clone()))
-                        .collect(),
-                })
+            GetSettings::NAME => answer::<GetSettings>(params, |_| Ok(client_settings(core))),
+            SetSettings::NAME => answer::<SetSettings>(params, |p: UpdateSettingsParams| {
+                if let Some(project_sort) = p.project_sort {
+                    core.update_settings(|s| s.project_sort = project_sort)?;
+                    core.reload_window_settings();
+                }
+                Ok(())
             }),
             ListAgents::NAME => answer::<ListAgents>(params, |_| {
                 Ok(core
@@ -324,7 +354,6 @@ impl Core {
                 core.reload_window_settings();
                 Ok(())
             }),
-            ListProviders::NAME => answer::<ListProviders>(params, |_| Ok(Vec::new())),
             GetUsage::NAME => answer::<GetUsage>(params, |p: UsageParams| Ok(usage(core, &p))),
             GetUpdate::NAME => answer::<GetUpdate>(params, |_| {
                 let status = core.update_status();
@@ -339,6 +368,24 @@ impl Core {
             }),
             _ => Err(format!("{method} is not available in this version of Patchwork").into()),
         }
+    }
+}
+
+pub(super) fn client_settings(core: &Core) -> Settings {
+    let settings = core.store().settings();
+    Settings {
+        default_agent: agent_id(settings.default_agent()),
+        default_access_mode: AccessMode::default(),
+        show_thoughts: settings.show_thoughts,
+        terminal_shell: None,
+        terminal_font_size: 12,
+        default_models: settings
+            .tokens
+            .default_models
+            .iter()
+            .map(|(kind, model)| (agent_id(*kind), model.clone()))
+            .collect(),
+        project_sort: settings.project_sort,
     }
 }
 
@@ -410,6 +457,8 @@ fn projects(core: &Core) -> Vec<ProjectInfo> {
                 position,
                 created_at: 0,
                 exists: p.host().is_some() || Path::new(&p.path).is_dir(),
+                pinned: p.pinned,
+                archived_at: p.archived_at,
                 folders: project_folders,
             }
         })
@@ -493,12 +542,14 @@ fn agent_kind(id: &str) -> Result<AgentKind, Error> {
         .map_err(|_unknown| format!("Patchwork has no agent {id}").into())
 }
 
-/// Every agent the Usage popup shows, in the same order as desktop.
-const USAGE_AGENTS: [AgentKind; 4] = [
+const USAGE_AGENTS: [AgentKind; 7] = [
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Antigravity,
     AgentKind::OpenCode,
+    AgentKind::Kimi,
+    AgentKind::Qwen,
+    AgentKind::Auggie,
 ];
 
 /// `usage.list`: reads subscription usage limits for the connected agents (or one requested agent).
@@ -565,6 +616,7 @@ fn probe_agent_usage(core: &Core, kind: AgentKind, refresh: bool) -> AgentUsage 
                     group: w.group,
                     used_percent: w.used_percent,
                     resets_at: w.resets_at,
+                    disabled: w.disabled,
                 })
                 .collect(),
             u.error,

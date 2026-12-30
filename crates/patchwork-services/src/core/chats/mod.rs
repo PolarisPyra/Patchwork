@@ -10,6 +10,7 @@ mod list;
 mod options;
 pub(crate) mod title;
 pub(crate) mod transcript;
+pub(crate) mod continuity;
 pub(crate) mod handoff;
 mod types;
 
@@ -26,9 +27,10 @@ pub(crate) use messages::{ApprovalExt, AttachmentExt, MessageExt};
 pub use granular::{AgentPick, Granular, Reserves};
 pub(crate) use granular::{project_key, sub_agent_of};
 #[doc(inline)]
+pub(crate) use lifecycle::resume_point_key;
 pub use lifecycle::{ForkLineage, NewChat};
 #[doc(inline)]
-pub use patchwork_domain::chats::{Ask, AskKind, Standing, asks};
+pub use patchwork_domain::chats::{Ask, AskKind, Standing};
 #[doc(inline)]
 pub use attachments::is_long_paste;
 pub use title::{title_from, without_leading_attachments};

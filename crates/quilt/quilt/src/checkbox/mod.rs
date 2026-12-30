@@ -6,7 +6,6 @@
 
 // Rust guideline compliant 2026-10-09
 
-mod a11y;
 mod spring;
 
 use std::rc::Rc;
@@ -19,7 +18,6 @@ use gpui::{
 };
 use quilt_swatch::{border_focus, radius, theme};
 
-pub(crate) use a11y::A11yDisabled;
 pub(crate) use spring::{Spring, spring};
 
 use crate::{
@@ -227,7 +225,7 @@ impl RenderOnce for Checkbox {
             .text_color(t.text)
             .map(|this| match self.size {
                 Size::Size(_) => this,
-                size => text_size(this, size),
+                size => crate::input::text_size_for(this, size),
             })
             .rounded(px(radius()) * 0.5);
         if focus_visible && self.focus_ring_enabled {
@@ -286,17 +284,7 @@ impl RenderOnce for Checkbox {
             })
             // A press does not move focus, even on a disabled checkbox.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
-        A11yDisabled::new(root, disabled)
-    }
-}
-
-/// Sets `el`'s text to the size a field at `size` draws its text in.
-fn text_size<E: Styled>(el: E, size: Size) -> E {
-    match size {
-        Size::XSmall => el.text_xs(),
-        Size::Small | Size::Medium => el.text_sm(),
-        Size::Large => el.text_base(),
-        Size::Size(size) => el.text_size(size * 0.875),
+        quilt_base::A11yDisabledExt::a11y_disabled(root, disabled)
     }
 }
 

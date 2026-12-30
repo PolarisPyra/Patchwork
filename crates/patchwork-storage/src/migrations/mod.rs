@@ -312,8 +312,13 @@ const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         id: 56,
+        name: "project_organization",
+        sql: include_str!("0056_project_organization.sql"),
+    },
+    Migration {
+        id: 57,
         name: "messages_covering_indexes",
-        sql: include_str!("0056_messages_covering_indexes.sql"),
+        sql: include_str!("0057_messages_covering_indexes.sql"),
     },
 ];
 

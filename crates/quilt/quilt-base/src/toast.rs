@@ -1,4 +1,3 @@
-use crate::TestSupportExt as _;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, time::Duration};
@@ -281,7 +280,7 @@ impl<I: Clone + Eq, T> ToastManager<I, T> {
 #[derive(IntoElement)]
 pub struct ToastStack {
     id: ElementId,
-    base: crate::ObservedElement<Stateful<Div>>,
+    base: Stateful<Div>,
     style: StyleRefinement,
     state: ToastStackState,
     motion: ToastMotion,
@@ -295,7 +294,7 @@ impl ToastStack {
     pub fn new(id: impl Into<ElementId>, state: ToastStackState) -> Self {
         let id = id.into();
         Self {
-            base: div().id(id.clone()).test_support(),
+            base: div().id(id.clone()),
             id,
             style: StyleRefinement::default(),
             state,
@@ -526,9 +525,6 @@ impl RenderOnce for ToastStack {
                 div()
                     .id(item_id)
                     .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
                     .top(offset)
                     .left(inset)
                     .right(inset)
@@ -596,7 +592,7 @@ pub enum ToastTransitionStatus {
 /// An unstyled semantic toast root. Applications own all presentation and motion.
 #[derive(IntoElement)]
 pub struct Toast {
-    base: crate::ObservedElement<Stateful<Div>>,
+    base: Stateful<Div>,
     style: StyleRefinement,
     transition_status: ToastTransitionStatus,
     children: Vec<AnyElement>,
@@ -606,7 +602,7 @@ impl Toast {
     /// Create an unstyled semantic toast in the starting transition phase.
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
-            base: div().id(id).test_support(),
+            base: div().id(id),
             style: StyleRefinement::default(),
             transition_status: ToastTransitionStatus::Starting,
             children: Vec::new(),

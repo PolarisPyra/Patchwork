@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
+use patchwork_domain::projects::ProjectSort;
 use serde::{Deserialize, Serialize};
 
-use crate::capability::{Capabilities, CapabilityVersion, Features};
+use crate::capability::{Capabilities, Features};
 use crate::chats::{AccessMode, wire_access_mode};
 
 /// The answer to `server.info`.
@@ -25,12 +26,6 @@ pub struct ServerInfo {
 }
 
 impl ServerInfo {
-    /// Whether this Patchwork speaks at least `capability`.
-    #[must_use]
-    pub const fn supports(&self, capability: CapabilityVersion) -> bool {
-        self.capabilities.supports(capability)
-    }
-
     /// Whether this Patchwork advertises every feature bit in `feature`.
     #[must_use]
     pub const fn has_feature(&self, feature: Features) -> bool {
@@ -63,6 +58,12 @@ pub struct ProjectInfo {
     /// Whether its folder is there, or it is on another machine.
     #[serde(default)]
     pub exists: bool,
+    /// Whether the project is pinned at the top of the project list.
+    #[serde(default)]
+    pub pinned: bool,
+    /// When the project was archived, in Unix milliseconds; none while active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<ProjectFolderInfo>,
 }
@@ -72,6 +73,17 @@ pub struct ProjectInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectParams {
     pub project_id: String,
+}
+
+/// Params for `projects.update`: pins or archives a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProjectParams {
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
 }
 
 /// The settings `settings.get` gives a client.
@@ -91,6 +103,15 @@ pub struct Settings {
     pub terminal_font_size: u32,
     #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
     pub default_models: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub project_sort: ProjectSort,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettingsParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_sort: Option<ProjectSort>,
 }
 
 /// An agent, as `agents.list` lists it.

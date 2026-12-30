@@ -132,7 +132,7 @@ impl Core {
     pub fn start_update_checks(self: &Arc<Self>) {
         let core = Arc::clone(self);
         self.updates
-            .start_background_checks(move || core.store.settings().updates.check_every_minutes);
+            .start_background_checks(move || core.store.update_check_every_minutes());
     }
 
     /// The version whose update card the user closed, so each version's card shows once.

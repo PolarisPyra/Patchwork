@@ -163,8 +163,16 @@ impl sum_tree::Summary for DiagnosticSummary {
     }
 
     fn add_summary(&mut self, other: &Self, _: Self::Context<'_>) {
-        self.start = other.start;
-        self.end = other.end;
+        if other.count == 0 {
+            return;
+        }
+        if self.count == 0 {
+            self.start = other.start;
+            self.end = other.end;
+        } else {
+            self.start = self.start.min(other.start);
+            self.end = self.end.max(other.end);
+        }
         self.count += other.count;
     }
 }
@@ -253,10 +261,5 @@ impl DiagnosticSet {
 
     pub fn for_offset(&self, offset: usize) -> Option<&DiagnosticEntry> {
         self.range(offset..offset + 1).next()
-    }
-
-    #[allow(unused)]
-    pub fn iter(&self) -> impl Iterator<Item = &DiagnosticEntry> {
-        self.diagnostics.iter()
     }
 }

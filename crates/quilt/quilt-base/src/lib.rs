@@ -20,7 +20,6 @@ mod layout_direction;
 mod macos_accessibility;
 pub mod motion;
 mod number_input;
-mod observe;
 mod overscroll;
 pub mod plot;
 mod reveal_tab_focus;
@@ -42,8 +41,7 @@ mod virtual_list;
 
 pub use auto_scroll::AutoScroll;
 pub use button::{Button, ButtonStyles};
-pub use component_traits::FocusableExt;
-pub use component_traits::{Disableable, Selectable};
+pub use component_traits::Selectable;
 pub use element_ext::ElementExt;
 // Shared with `gpui-component`'s rows (menu items, command palette); not a
 // public API.
@@ -72,9 +70,10 @@ pub use number_input::{
     Decrement, Increment, NumberInput, NumberInputEvent, NumberInputText, NumberStep, StepAction,
     step_value,
 };
-pub use observe::{ObservedElement, ObservedTextElement, TestSupportExt, TestTextExt};
 pub use plot::PlotMotion;
 pub use root::{Root, RootPlugin};
+#[doc(hidden)]
+pub use root::advance_within;
 pub use scroll_bounce::{ScrollBounce, ScrollBounceMotion};
 pub use scrollable_mask::{
     HorizontalScrollClaim, RoundedFrameCover, ScrollableMask, last_horizontal_scroll_claim,

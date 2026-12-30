@@ -41,7 +41,7 @@ const PLAN_SHOWN: &str = "The plan is shown to the user. Call update_plan again 
 
 impl Agent {
     /// Runs one tool call and returns its result for the model.
-    pub(super) fn call(&mut self, call: &Call) -> String {
+    pub(super) fn call(&mut self, call: &Call, event_id: &str) -> String {
         let args: Value = match serde_json::from_str(if call.arguments.trim().is_empty() {
             "{}"
         } else {
@@ -56,20 +56,20 @@ impl Agent {
                 } else {
                     format!("The arguments were not valid JSON ({e}); call the tool again")
                 };
-                started(call, "", &Value::Null);
+                started(event_id, call, "", &Value::Null);
                 emit(
-                    &json!({"type": "api.tool_done", "id": call.id, "error": true, "output": message}),
+                    &json!({"type": "api.tool_done", "id": event_id, "error": true, "output": message}),
                 );
                 return message;
             }
         };
         let summary = crate::harness::tools::summary(&call.name, &args, &self.root);
-        started(call, &summary, &args);
-        // A call to a tool this turn does not offer, such as one copied from earlier history, is
-        // refused before it can run.
+        started(event_id, call, &summary, &args);
         if !self.offers(&call.name) {
             let reason = format!("{} is not available in this turn", call.name);
-            emit(&json!({"type": "api.tool_done", "id": call.id, "error": true, "output": reason}));
+            emit(
+                &json!({"type": "api.tool_done", "id": event_id, "error": true, "output": reason}),
+            );
             return reason;
         }
         let loop_nudge = match self.check_loop(&call.name, &args) {
@@ -77,20 +77,22 @@ impl Agent {
             LoopAction::Nudge(nudge) => Some(nudge),
             LoopAction::Skip(reason) => {
                 emit(
-                    &json!({"type": "api.tool_done", "id": call.id, "error": true, "output": reason}),
+                    &json!({"type": "api.tool_done", "id": event_id, "error": true, "output": reason}),
                 );
                 return reason;
             }
             LoopAction::Stop { tool_error, notice } => {
                 self.loop_stopped = Some(notice);
                 emit(
-                    &json!({"type": "api.tool_done", "id": call.id, "error": true, "output": tool_error}),
+                    &json!({"type": "api.tool_done", "id": event_id, "error": true, "output": tool_error}),
                 );
                 return tool_error;
             }
         };
         if let Some(reason) = self.run_hooks(&call.name, &args) {
-            emit(&json!({"type": "api.tool_done", "id": call.id, "error": true, "output": reason}));
+            emit(
+                &json!({"type": "api.tool_done", "id": event_id, "error": true, "output": reason}),
+            );
             return reason;
         }
         let mcp = self
@@ -101,16 +103,14 @@ impl Agent {
         let result = if call.name == SEARCH_MCP_TOOL && self.external_mcp_deferred {
             Ok(self.search_mcp_tools(&args))
         } else if call.name == CALL_MCP_TOOL && self.external_mcp_deferred {
-            self.call_deferred_mcp(&call.id, &args)
+            self.call_deferred_mcp(event_id, &args)
         } else if let Some(index) = mcp {
             let tool = &self.request.mcp_tools[index];
-            // Patchwork's own tools, such as a sub agent, are what the user set the chat to
-            // have, so they run without asking.
             if tool.server == crate::harness::mcp_proxy::OWN_SERVER {
                 let name = tool.tool.clone();
-                self.call_own(&call.id, &name, &args, NO_RESULT)
+                self.call_own(event_id, &name, &args, NO_RESULT)
             } else {
-                self.call_mcp(index, &call.id, &args)
+                self.call_mcp(index, event_id, &args)
             }
         } else {
             match call.name.as_str() {
@@ -118,21 +118,24 @@ impl Agent {
                     emit(&json!({"type": "api.todos", "steps": args["steps"]}));
                     Ok(PLAN_SHOWN.to_string())
                 }
-                "ask_user" => self.ask(&call.id, &args),
-                crate::harness::own_tools::secret::TOOL => self.request_secret(&call.id, &args),
-                // The commands Patchwork holds for this agent, which reading or stopping asks no one.
+                "ask_user" => self.ask(event_id, &args),
+                crate::harness::own_tools::secret::TOOL => self.call_own(
+                    event_id,
+                    crate::harness::own_tools::secret::TOOL,
+                    &args,
+                    "The turn ended before the user answered",
+                ),
                 "job_output" | "job_kill" | "job_list" => {
-                    self.call_own(&call.id, &call.name, &args, NO_RESULT)
+                    self.call_own(event_id, &call.name, &args, NO_RESULT)
                 }
                 name => {
-                    // A write that would be refused anyway is not put to the user first.
                     let stale = self.stale(name, &args);
                     let approval =
                         crate::harness::tools::approval(name, &args, self.request.mode, &self.root)
                             .filter(|_| stale.is_none() && !self.reads_saved_output(name, &args));
                     let outcome = match approval {
                         Some((title, detail, target, asks)) => {
-                            self.approve_outcome(&call.id, &title, &detail, target, asks)
+                            self.approve_outcome(event_id, &title, &detail, target, asks)
                         }
                         None => ApprovalOutcome::Allowed,
                     };
@@ -146,11 +149,11 @@ impl Agent {
                     {
                         image
                     } else if matches!(outcome, ApprovalOutcome::Allowed) && name == "bash" {
-                        self.call_own(&call.id, name, &args, NO_RESULT)
+                        self.call_own(event_id, name, &args, NO_RESULT)
                     } else if matches!(outcome, ApprovalOutcome::Allowed) {
                         let result = self
                             .prefetched
-                            .remove(&call.id)
+                            .remove(event_id)
                             .unwrap_or_else(|| crate::harness::tools::run(name, &args, &self.root));
                         if result.is_ok() {
                             self.saw(name, &args);
@@ -168,12 +171,12 @@ impl Agent {
             Ok(text) => text,
             Err(e) => e.to_string(),
         };
-        let mut text = self.fit(&call.id, whole);
+        let mut text = self.fit(event_id, whole);
         if let Some(nudge) = loop_nudge {
             let _ = write!(text, "\n\n{nudge}");
         }
         let mut done =
-            json!({"type": "api.tool_done", "id": call.id, "error": error, "output": text});
+            json!({"type": "api.tool_done", "id": event_id, "error": error, "output": text});
         if !error
             && crate::harness::tools::writes(&call.name)
             && let Some(path) = args["path"].as_str()
@@ -187,19 +190,17 @@ impl Agent {
         text
     }
 
-    /// Runs the hooks before a tool call that match the tool, with the call as Claude Code gives
-    /// it to its hooks, and returns the first one's reason for refusing it.
     pub(super) fn run_hooks(&self, tool: &str, args: &Value) -> Option<String> {
-        let hooks = self
-            .request
-            .hooks
-            .iter()
-            .filter(|hook| hook.event == HookEvent::PreToolUse && hook.matches(tool));
+        let (hook_name, hook_input) = hook_tool(tool, args);
+        let hooks = self.request.hooks.iter().filter(|hook| {
+            hook.event == HookEvent::PreToolUse
+                && (hook.matches(hook_name) || (hook_name != tool && hook.matches(tool)))
+        });
         let mut input = json!({
             "session_id": self.session_id,
             "cwd": self.request.root,
-            "tool_name": tool,
-            "tool_input": args,
+            "tool_name": hook_name,
+            "tool_input": hook_input,
         });
         hooks.into_iter().find_map(|hook| {
             input["hook_event_name"] = Value::from(hook.event.cli_name());
@@ -207,15 +208,13 @@ impl Agent {
         })
     }
 
-    /// Runs the reads that start at `calls` all at once, since they change nothing, so a model
-    /// that reads several files waits for the slowest rather than for each in turn. Only reads
-    /// that run without asking anyone are run early; the rest wait for their turn in `call`.
-    pub(super) fn prefetch(&mut self, calls: &[Call]) {
-        let reads: Vec<(&Call, Value)> = calls
+    pub(super) fn prefetch(&mut self, calls: &[(&Call, &str)]) {
+        let reads: Vec<(&Call, &str, Value)> = calls
             .iter()
-            .map_while(|call| {
+            .map_while(|&(call, event_id)| {
                 let args: Value = serde_json::from_str(&call.arguments).ok()?;
-                self.reads_alone(&call.name, &args).then_some((call, args))
+                self.reads_alone(&call.name, &args)
+                    .then_some((call, event_id, args))
             })
             .collect();
         if reads.len() < 2 {
@@ -225,26 +224,33 @@ impl Agent {
         let results: Vec<(String, Result<String, Error>)> = std::thread::scope(|s| {
             let running: Vec<_> = reads
                 .iter()
-                .map(|(call, args)| {
+                .map(|(call, _, args)| {
                     s.spawn(move || crate::harness::tools::run(&call.name, args, root))
                 })
                 .collect();
             running
                 .into_iter()
                 .zip(&reads)
-                .filter_map(|(run, (call, _))| Some((call.id.clone(), run.join().ok()?)))
+                .filter_map(|(run, (_, event_id, _))| {
+                    Some(((*event_id).to_string(), run.join().ok()?))
+                })
                 .collect()
         });
         self.prefetched.extend(results);
     }
 
-    /// Whether a call only reads the project or the web, with no hook, approval, or permission rule to ask.
     fn reads_alone(&self, name: &str, args: &Value) -> bool {
-        matches!(
-            name,
-            "read_file" | "list_dir" | "glob" | "grep" | "fetch_url"
-        ) && !self.request.mcp_tools.iter().any(|t| t.name == name)
-            && !self.request.hooks.iter().any(|h| h.matches(name))
+        let hook_name = hook_tool_name(name);
+        self.offers(name)
+            && matches!(
+                name,
+                "read_file" | "list_dir" | "glob" | "grep" | "fetch_url"
+            )
+            && !self.request.mcp_tools.iter().any(|t| t.name == name)
+            && !self.request.hooks.iter().any(|h| {
+                h.event == HookEvent::PreToolUse
+                    && (h.matches(hook_name) || (hook_name != name && h.matches(name)))
+            })
             && crate::harness::tools::approval(name, args, self.request.mode, &self.root).is_none()
             && !(name == "read_file"
                 && args["path"]
@@ -405,7 +411,7 @@ impl Agent {
                 self.request
                     .mcp_tools
                     .iter()
-                    .position(|t| t.server == server && t.tool == tool)
+                    .position(|t| t.server != own_server && t.server == server && t.tool == tool)
             })
             .or_else(|| {
                 let mut bare = self
@@ -471,7 +477,12 @@ impl Agent {
         patchwork_domain::chats::image_media_type(path)?;
         let image = crate::harness::images::attachment(path)
             .and_then(|a| crate::harness::images::load_images(&[a]))
-            .map(|mut images| images.remove(0));
+            .and_then(|images| {
+                images
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| format!("{path} is not an image file").into())
+            });
         Some(image.map(|image| {
             self.read_images.push(ImageIn {
                 media_type: image.media_type.into(),
@@ -518,28 +529,12 @@ impl Agent {
                 return Err(DENIED.into());
             }
         }
-        emit(
-            &json!({"type": "api.mcp_call", "id": id, "server": server, "tool": name, "arguments": args}),
-        );
-        let reply = self
-            .wait(id)
-            .ok_or("The turn ended before the tool finished")?;
-        let output = reply["output"].as_str().unwrap_or_default().to_string();
-        if reply["error"] == true {
-            Err(output.into())
-        } else {
-            Ok(output)
-        }
-    }
-
-    /// Has Patchwork ask the user for a secret, which is theirs to answer, so it is not approved
-    /// first, and waits for where it was saved.
-    fn request_secret(&mut self, id: &str, args: &Value) -> Result<String, Error> {
-        self.call_own(
+        self.call_tool(
             id,
-            crate::harness::own_tools::secret::TOOL,
+            &server,
+            &name,
             args,
-            "The turn ended before the user answered",
+            "The turn ended before the tool finished",
         )
     }
 
@@ -552,8 +547,21 @@ impl Agent {
         args: &Value,
         ended: &str,
     ) -> Result<String, Error> {
+        self.call_tool(id, crate::harness::mcp_proxy::OWN_SERVER, tool, args, ended)
+    }
+
+    /// Announces the tool call `id` on `server` and waits for its result; `ended` is the error
+    /// when the turn ends first.
+    fn call_tool(
+        &mut self,
+        id: &str,
+        server: &str,
+        tool: &str,
+        args: &Value,
+        ended: &str,
+    ) -> Result<String, Error> {
         emit(&json!({
-            "type": "api.mcp_call", "id": id, "server": crate::harness::mcp_proxy::OWN_SERVER,
+            "type": "api.mcp_call", "id": id, "server": server,
             "tool": tool, "arguments": args,
         }));
         let reply = self.wait(id).ok_or(ended)?;
@@ -699,9 +707,41 @@ fn version(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
 
 /// Tells Patchwork a call started. A message to the person carries its words, so they show as
 /// the reply's text from the start; other calls send no input, which can be long.
-fn started(call: &Call, summary: &str, args: &Value) {
+fn hook_tool_name(tool: &str) -> &str {
+    match tool {
+        "bash" => "Bash",
+        "edit_file" => "Edit",
+        "write_file" => "Write",
+        "read_file" => "Read",
+        "fetch_url" => "WebFetch",
+        "glob" => "Glob",
+        "grep" => "Grep",
+        "list_dir" => "LS",
+        _ => tool,
+    }
+}
+
+fn hook_tool<'a>(tool: &'a str, args: &Value) -> (&'a str, Value) {
+    let name = hook_tool_name(tool);
+    let input = match tool {
+        "edit_file" | "write_file" | "read_file" => {
+            let mut input = args.clone();
+            if let Some(map) = input.as_object_mut()
+                && !map.contains_key("file_path")
+                && let Some(path) = map.get("path").cloned()
+            {
+                map.insert("file_path".into(), path);
+            }
+            input
+        }
+        _ => args.clone(),
+    };
+    (name, input)
+}
+
+fn started(event_id: &str, call: &Call, summary: &str, args: &Value) {
     let mut event =
-        json!({"type": "api.tool", "id": call.id, "name": call.name, "summary": summary});
+        json!({"type": "api.tool", "id": event_id, "name": call.name, "summary": summary});
     if call.name.ends_with(patchwork_domain::chats::MESSAGE_TOOL) {
         event["input"] = json!({"message": args["message"]});
     }

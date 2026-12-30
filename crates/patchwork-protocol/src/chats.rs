@@ -91,13 +91,6 @@ pub struct Chat {
     pub archived_at: Option<u64>,
     #[serde(default)]
     pub pinned: bool,
-    /// Always null: the app does not run chats in worktrees of their own.
-    #[serde(default)]
-    pub worktree_path: Option<String>,
-    #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
-    pub checkpoint_ref: Option<String>,
     /// Whether a `/goal` is being pursued, which the composer's moving border shows.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_running: bool,

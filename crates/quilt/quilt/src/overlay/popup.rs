@@ -114,6 +114,30 @@ pub(crate) fn hang(
     )
 }
 
+/// Lays `content` over the window with its `anchor` corner `offset` away from `trigger`, kept
+/// inside the window, in a deferred layer at `priority`.
+pub(crate) fn hang_over(
+    content: AnyElement,
+    anchor: Anchor,
+    trigger: Bounds<Pixels>,
+    offset: Pixels,
+    priority: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let mut layer = deferred(
+        anchored()
+            .position(dropdown_origin(anchor, trigger, offset))
+            .anchor(anchor)
+            .snap_to_window_with_margin(WINDOW_MARGIN)
+            .child(content),
+    )
+    .with_priority(priority)
+    .into_any_element();
+    layer.prepaint_as_root(trigger.origin, AvailableSpace::min_size(), window, cx);
+    layer
+}
+
 /// Lays `content` over the window with its `anchor` corner against `trigger`.
 fn place(
     content: AnyElement,
@@ -123,15 +147,13 @@ fn place(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let mut layer = deferred(
-        anchored()
-            .position(dropdown_origin(anchor, trigger, offset))
-            .anchor(anchor)
-            .snap_to_window_with_margin(WINDOW_MARGIN)
-            .child(div().occlude().child(content)),
+    hang_over(
+        div().occlude().child(content).into_any_element(),
+        anchor,
+        trigger,
+        offset,
+        POPUP_PRIORITY,
+        window,
+        cx,
     )
-    .with_priority(POPUP_PRIORITY)
-    .into_any_element();
-    layer.prepaint_as_root(trigger.origin, AvailableSpace::min_size(), window, cx);
-    layer
 }

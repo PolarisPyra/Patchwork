@@ -113,18 +113,9 @@ pub fn bindings() -> Vec<KeyBinding> {
 #[derive(Debug)]
 pub struct Submitted;
 
-/// Shift+Enter in a one-line field, which has no lines to break: its owner steps back.
-#[derive(Debug)]
-pub struct SubmittedBack;
-
 /// The text changed, by typing or by a button.
 #[derive(Debug)]
 pub struct Changed;
-
-/// Backspace in an empty field, which has nothing to delete: its owner may take back what came
-/// before it.
-#[derive(Debug)]
-pub struct BackspaceEmpty;
 
 /// Up (-1) or Down (1) in a one-line field, which has no lines to move between: its owner moves a
 /// list's highlight instead.
@@ -222,9 +213,7 @@ pub struct TextArea {
 const DOT: char = '•';
 
 impl EventEmitter<Submitted> for TextArea {}
-impl EventEmitter<SubmittedBack> for TextArea {}
 impl EventEmitter<Changed> for TextArea {}
-impl EventEmitter<BackspaceEmpty> for TextArea {}
 impl EventEmitter<Arrow> for TextArea {}
 impl EventEmitter<Tabbed> for TextArea {}
 impl EventEmitter<Edge> for TextArea {}
@@ -335,7 +324,7 @@ impl TextArea {
         let (mut content, mut drawn) = (0, 0);
         for &(pos, len) in self.places().iter() {
             let start = drawn + (pos - content);
-            if shown <= start {
+            if shown < start || (shown == start && len > 0) {
                 break;
             }
             // Inside a file's icon: before or after its `@`, whichever is nearer.

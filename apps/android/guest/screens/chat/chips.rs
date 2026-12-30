@@ -7,7 +7,7 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_ui::text::display_title;
-use patchwork_ui::text::markdown::chip_spans;
+use patchwork_ui::text::markdown::{chip_spans, word_spans};
 use patchwork_ui::{radius_sm, theme};
 use patchwork_protocol::messages::Message;
 
@@ -22,18 +22,9 @@ const CHIP: u8 = 32;
 fn chat_spans(line: &str, chats: &[String]) -> Vec<(Range<usize>, char)> {
     let mut spans: Vec<(Range<usize>, char)> = Vec::new();
     for name in chats.iter().filter(|n| !n.is_empty()) {
-        for (start, _) in line.match_indices(name.as_str()) {
-            let end = start + name.len();
-            let before = line[..start]
-                .chars()
-                .next_back()
-                .is_none_or(char::is_whitespace);
-            let after = line[end..]
-                .chars()
-                .next()
-                .is_none_or(|c| c.is_whitespace() || ".,!?;:)".contains(c));
-            if before && after && free(&spans, &(start..end)) {
-                spans.push((start..end, '#'));
+        for range in word_spans(line, name) {
+            if free(&spans, &range) {
+                spans.push((range, '#'));
             }
         }
     }

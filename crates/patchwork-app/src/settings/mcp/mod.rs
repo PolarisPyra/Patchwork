@@ -9,7 +9,7 @@ mod rows;
 mod servers;
 
 pub use form::Draft;
-use servers::{Card, Client, Own, Use, dot, target};
+use servers::{Card, Client, Use, dot, target};
 pub use servers::McpState;
 pub use layout::render;
 use layout::pairs_text;

@@ -24,6 +24,7 @@ pub struct TurnSpec<'a> {
     /// The model that reads images, when `model` cannot. Only Patchwork's own agent uses it.
     pub vision_model: Option<&'a crate::core::settings::VisionModel>,
     pub text: &'a str,
+    pub(crate) history: Option<&'a crate::core::chats::continuity::History>,
     pub native_goal_objective: Option<&'a str>,
     pub native_goal_paused: Option<bool>,
     pub native_goal_question_resume: Option<&'a str>,
@@ -61,7 +62,11 @@ pub struct TurnSpec<'a> {
 /// so the agent can open files and folders with its own tools.
 #[must_use]
 pub fn prompt(spec: &TurnSpec) -> String {
-    prompt_text(spec.text, spec.attachments)
+    let text = prompt_text(spec.text, spec.attachments);
+    match (spec.agent, spec.history) {
+        (AgentKind::Api | AgentKind::Codex, _) | (_, None) => text,
+        (_, Some(history)) => history.prepend(&text),
+    }
 }
 
 /// `text` without the attachment list that `prompt_text` appends.

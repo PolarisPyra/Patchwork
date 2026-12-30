@@ -27,9 +27,16 @@ impl Sidebar {
         onto: &str,
         after: Option<bool>,
         window: &mut Window,
+        cx: &gpui::App,
     ) {
+        let projects = &AppState::get(cx).settings.projects;
+        let same_pin = projects
+            .iter()
+            .find(|p| p.id == drag)
+            .zip(projects.iter().find(|p| p.id == onto))
+            .is_some_and(|(a, b)| a.pinned == b.pinned);
         let next = after
-            .filter(|_| drag != onto)
+            .filter(|_| drag != onto && same_pin)
             .map(|after| (onto.to_owned(), after));
         let here = self.project_drop.as_ref().is_some_and(|(id, _)| id == onto);
         if next.is_some() && self.project_drop != next {

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::providers::core::ModelOption;
+use crate::harness::error_text;
 use crate::platform::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,29 +11,6 @@ use serde_json::{Value, json};
 use patchwork_domain::provider::api::{ApiModel, ApiProvider, Header, blank};
 use super::secrets::{key, with_headers};
 use super::store::{check_url, provider, providers};
-
-/// An error an API provider answered with, as one readable line.
-#[must_use]
-pub fn error_text(status: u16, body: &Value, raw: &str) -> String {
-    let error = &body["error"];
-    let message = error["message"]
-        .as_str()
-        .or_else(|| error.as_str())
-        .or_else(|| body["message"].as_str())
-        .or_else(|| body["detail"].as_str())
-        .map_or_else(|| raw.trim().chars().take(300).collect(), String::from);
-    let hint = match status {
-        401 | 403 => " Check the API key in Settings → API Providers.",
-        402 => " The account may be out of credit.",
-        404 => " Check the base URL and the model id.",
-        _ => "",
-    };
-    match status {
-        0 => message,
-        _ if message.is_empty() => format!("The provider answered {status}.{hint}"),
-        _ => format!("{message} ({status}).{hint}"),
-    }
-}
 
 /// Models of every enabled provider, as `provider/model` ids.
 #[must_use]
@@ -146,6 +124,17 @@ pub fn fetch_models(query: ModelsQuery) -> Result<Vec<ApiModel>, Error> {
     };
     let mut models: Vec<ApiModel> = list
         .iter()
+        .filter(|m| {
+            match m
+                .pointer("/architecture/output_modalities")
+                .and_then(Value::as_array)
+            {
+                Some(modalities) if !modalities.is_empty() => {
+                    modalities.iter().any(|v| v == "text")
+                }
+                _ => true,
+            }
+        })
         .filter_map(|m| {
             let id = m["id"].as_str().or_else(|| m["name"].as_str())?.to_string();
             let name = m["name"]
@@ -221,6 +210,8 @@ fn parse_api_context_window(model: &Value) -> Option<u64> {
         model.get("n_ctx"),
         model.get("max_context_length"),
         model.pointer("/limit/context"),
+        model.pointer("/meta/n_ctx"),
+        model.pointer("/meta/context"),
         model.pointer("/top_provider/context_length"),
     ]
     .into_iter()

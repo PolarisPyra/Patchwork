@@ -444,13 +444,7 @@ impl Composer {
             .flex()
             .items_center()
             .justify_center()
-            .child(icon(IconName::ArrowUp, 16.));
-        let glyph_el = div()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(glyph_el)
+            .child(icon(IconName::ArrowUp, 16.))
             .with_animation(
                 "composer-send-glyph-send",
                 Animation::new(CONTROL_ENTER).with_easing(ease_out_quint()),
@@ -583,22 +577,11 @@ impl Composer {
     }
 }
 
-pub(super) fn model_trigger(
-    agent: patchwork_domain::provider::AgentKind,
-    model: Option<&str>,
-    label: &str,
-    effort: Option<&str>,
-    t: &Theme,
-    cx: &gpui::App,
-) -> quilt::button::Button {
-    model_trigger_sized(agent, model, label, effort, false, true, t, cx)
-}
-
 #[expect(
     clippy::too_many_arguments,
     reason = "each argument is a separate piece of the model chip and its narrow-pane density"
 )]
-fn model_trigger_sized(
+pub(super) fn model_trigger_sized(
     agent: patchwork_domain::provider::AgentKind,
     model: Option<&str>,
     label: &str,

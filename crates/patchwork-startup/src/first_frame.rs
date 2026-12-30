@@ -3,7 +3,6 @@
 // Rust guideline compliant 2026-10-09
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 /// Names the saved format, so a later one is never misread.
 const LOOK_VERSION: &str = "look1";
 
@@ -110,17 +109,4 @@ pub struct FirstFrame {
     pub status_bar: u32,
     pub activity_bar: u32,
     pub sidebar: u32,
-}
-
-static SYSTEM_DARK: AtomicBool = AtomicBool::new(false);
-
-/// Keeps whether the desktop was dark last time, until the desktop says what it is now.
-pub fn assume_system_dark(dark: bool) {
-    SYSTEM_DARK.store(dark, Ordering::Relaxed);
-}
-
-/// Whether the desktop was dark last time.
-#[must_use]
-pub fn system_was_dark() -> bool {
-    SYSTEM_DARK.load(Ordering::Relaxed)
 }

@@ -1,6 +1,5 @@
 //! The cards of Settings → Themes: a color scheme or a backdrop as a picture over its name.
 
-use quilt::button::Button;
 use quilt::button::ButtonVariants as _;
 use quilt::Sizable as _;
 use std::rc::Rc;
@@ -300,10 +299,6 @@ pub(super) fn card(
         Some(menu) => RadioItem::from(card).wrap(|card| card.context_menu(menu).into_any_element()),
         None => card.into(),
     }
-}
-
-pub(super) fn add_card(id: &'static str, label: &'static str, t: &Colors) -> Button {
-    crate::background_picker::add_tile(id, label, t)
 }
 
 /// A grid of cards, of which one is picked.

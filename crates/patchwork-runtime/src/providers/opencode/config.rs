@@ -136,18 +136,7 @@ fn api_catalog(bin: &Path) -> Option<(Option<String>, Vec<ModelOption>)> {
 fn serve_catalog(bin: &Path) -> Option<(Option<String>, Vec<ModelOption>)> {
     let server = Server::start_with(&bin.to_string_lossy(), None, Duration::from_secs(5)).ok()?;
     let api = Api::new(&server.url, &server.password);
-    let started = Instant::now();
-    let models = loop {
-        let models = api
-            .get("/api/model")
-            .ok()
-            .map(|body| parse_api_models(&body))
-            .unwrap_or_default();
-        if !models.is_empty() || started.elapsed() >= Duration::from_secs(4) {
-            break models;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let models = wait_for_models(&api, Duration::from_secs(4));
     if models.is_empty() {
         return None;
     }
@@ -156,6 +145,22 @@ fn serve_catalog(bin: &Path) -> Option<(Option<String>, Vec<ModelOption>)> {
         .ok()
         .and_then(|v| parse_api_default(&v));
     Some((default, models))
+}
+
+/// Polls `/api/model` until it lists models, or `timeout` passes.
+pub(crate) fn wait_for_models(api: &Api, timeout: Duration) -> Vec<ModelOption> {
+    let started = Instant::now();
+    loop {
+        let models = api
+            .get("/api/model")
+            .ok()
+            .map(|body| parse_api_models(&body))
+            .unwrap_or_default();
+        if !models.is_empty() || started.elapsed() >= timeout {
+            return models;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 pub(super) fn parse_api_models(body: &Value) -> Vec<ModelOption> {

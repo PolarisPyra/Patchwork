@@ -73,7 +73,7 @@ impl SettingsDialog {
     }
 
     /// Opens `dir` in the file manager, making it first.
-    pub(super) fn open_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+    pub(in crate::settings) fn open_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         self.extensions.error = None;
         self.run(
             move || {
@@ -82,7 +82,7 @@ impl SettingsDialog {
                     .map_err(|e| e.to_string())
             },
             |d, made, cx| match made {
-                Ok(dir) => cx.open_with_system(&dir),
+                Ok(dir) => patchwork_ui::open_with_system(&dir, cx),
                 Err(e) => d.extensions.error = Some(e),
             },
             cx,

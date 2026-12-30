@@ -203,8 +203,7 @@ impl PopupMenu {
         let is_left_check = style.check_side == Side::Left && item.is_checked();
         let right_check =
             (style.check_side == Side::Right && item.is_checked()).then(|| glyph(&glyphs.check));
-        let toggled =
-            (item.is_checked() || self.checkable.contains(&ix)).then(|| item.is_checked());
+        let toggled = item.is_checked().then_some(true);
         let left_icon = |icon: Option<Icon>, checked: bool| {
             style
                 .has_left_icon

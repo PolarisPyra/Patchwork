@@ -922,7 +922,11 @@ fn greeting(cx: &App) -> Element {
                 .prop("text_align", "center"),
         );
     if let Some(where_) = projects::label(cx) {
-        let has_projects = !Session::get(cx).projects.list.is_empty();
+        let has_projects = Session::get(cx)
+            .projects
+            .list
+            .iter()
+            .any(|p| p.archived_at.is_none());
         if has_projects {
             let picker = row()
                 .with_key("draft-project-picker")
@@ -970,6 +974,7 @@ fn connection_banner(cx: &App) -> Option<Element> {
     let online = session.connection.is_online();
     let t = theme(cx);
     let (message, tint) = match session.connection.error.as_deref() {
+        Some(err) if err == "Reconnecting" => (err.to_string(), t.text_muted),
         Some(err) if !err.trim().is_empty() => (err.to_string(), t.danger),
         _ if !online => ("Reconnecting".to_string(), t.text_muted),
         _ => return None,

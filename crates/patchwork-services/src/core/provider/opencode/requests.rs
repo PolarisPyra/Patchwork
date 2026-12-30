@@ -41,7 +41,7 @@ pub fn bridge_request(spec: &TurnSpec) -> String {
 /// A message that is only `/name` and its arguments, as `{name, text}`. The bridge runs it as
 /// one of OpenCode's commands when the session has one by that name, else sends it as a prompt.
 pub(super) fn command_of(spec: &TurnSpec) -> Option<Value> {
-    if !spec.attachments.is_empty() {
+    if spec.history.is_some() || !spec.attachments.is_empty() {
         return None;
     }
     let rest = spec.text.trim().strip_prefix('/')?;
@@ -167,47 +167,51 @@ pub fn approval_reply(
     answers: &HashMap<String, Vec<String>>,
 ) -> String {
     let request = &reply["requestID"];
-    if reply["kind"] == "form" {
-        if !allow {
-            return json!({"type": "form_cancel", "requestID": request}).to_string();
+    let mut line = if reply["kind"] == "form" {
+        if allow {
+            let mut answer = serde_json::Map::new();
+            for field in reply["fields"].as_array().into_iter().flatten() {
+                let Some(key) = field["key"].as_str() else {
+                    continue;
+                };
+                let Some(picks) = answers.get(key).filter(|p| !p.is_empty()) else {
+                    continue;
+                };
+                let value = if field["type"] == "multiselect" {
+                    json!(picks)
+                } else {
+                    json!(picks.join(", "))
+                };
+                answer.insert(key.into(), value);
+            }
+            json!({"type": "form", "requestID": request, "answer": answer})
+        } else {
+            json!({"type": "form_cancel", "requestID": request})
         }
-        // A multiselect field takes a list; any other takes its answer as text.
-        let mut answer = serde_json::Map::new();
-        for field in reply["fields"].as_array().into_iter().flatten() {
-            let Some(key) = field["key"].as_str() else {
-                continue;
-            };
-            let Some(picks) = answers.get(key).filter(|p| !p.is_empty()) else {
-                continue;
-            };
-            let value = if field["type"] == "multiselect" {
-                json!(picks)
-            } else {
-                json!(picks.join(", "))
-            };
-            answer.insert(key.into(), value);
+    } else if reply["kind"] == "question" {
+        if allow {
+            let ordered: Vec<Vec<String>> = reply["questions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|id| id.as_str())
+                .map(|id| answers.get(id).cloned().unwrap_or_default())
+                .collect();
+            json!({"type": "question", "requestID": request, "answers": ordered})
+        } else {
+            json!({"type": "question_reject", "requestID": request})
         }
-        return json!({"type": "form", "requestID": request, "answer": answer}).to_string();
-    }
-    if reply["kind"] == "question" {
-        if !allow {
-            return json!({"type": "question_reject", "requestID": request}).to_string();
+    } else {
+        let decision = if allow { "once" } else { "reject" };
+        let mut line = json!({"type": "permission", "requestID": request, "decision": decision});
+        // Why a hook refused the call, which OpenCode hands to the model with the refusal.
+        if let Some(message) = reply["message"].as_str() {
+            line["message"] = message.into();
         }
-        // Answers go back in the order of the questions.
-        let ordered: Vec<Vec<String>> = reply["questions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|id| id.as_str())
-            .map(|id| answers.get(id).cloned().unwrap_or_default())
-            .collect();
-        return json!({"type": "question", "requestID": request, "answers": ordered}).to_string();
-    }
-    let decision = if allow { "once" } else { "reject" };
-    let mut line = json!({"type": "permission", "requestID": request, "decision": decision});
-    // Why a hook refused the call, which OpenCode hands to the model with the refusal.
-    if let Some(message) = reply["message"].as_str() {
-        line["message"] = message.into();
+        line
+    };
+    if let Some(session_id) = reply["sessionID"].as_str() {
+        line["sessionID"] = json!(session_id);
     }
     line.to_string()
 }

@@ -17,7 +17,7 @@ mod tree;
 mod view;
 
 #[doc(inline)]
-pub use chips::{chip_spans, plain_with_chips, with_chips};
+pub use chips::{chip_spans, plain_with_chips, with_chips, word_spans};
 #[doc(inline)]
 pub use find::{Found, find_in};
 #[doc(inline)]

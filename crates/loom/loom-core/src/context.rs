@@ -4,22 +4,18 @@ use std::fmt;
 
 use crate::element::ElementId;
 
-/// State that outlives a render: named slots, per-element slots, focus and a dirty flag.
+/// State that outlives a render: named slots and focus.
 #[derive(Default)]
 pub struct Context {
     slots: HashMap<String, Box<dyn Any>>,
-    element_slots: HashMap<(ElementId, String), Box<dyn Any>>,
     focused: Option<ElementId>,
-    dirty: bool,
 }
 
 impl fmt::Debug for Context {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Context")
             .field("slots", &self.slots.len())
-            .field("element_slots", &self.element_slots.len())
             .field("focused", &self.focused)
-            .field("dirty", &self.dirty)
             .finish()
     }
 }
@@ -37,7 +33,6 @@ impl Context {
 
     pub fn set<T: 'static>(&mut self, key: &str, value: T) {
         self.slots.insert(key.to_owned(), Box::new(value));
-        self.dirty = true;
     }
 
     /// Changes a slot in place, starting it from `init` when it is empty, and asks for a render.
@@ -54,7 +49,6 @@ impl Context {
 
     /// Drops the state of every element `alive` turns down, as after it unmounts.
     pub fn prune(&mut self, alive: impl Fn(ElementId) -> bool) {
-        self.element_slots.retain(|(id, _), _| alive(*id));
         if self.focused.is_some_and(|id| !alive(id)) {
             self.focused = None;
         }
@@ -63,7 +57,6 @@ impl Context {
     pub fn focus(&mut self, id: Option<ElementId>) {
         if self.focused != id {
             self.focused = id;
-            self.dirty = true;
         }
     }
 

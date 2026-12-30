@@ -114,13 +114,13 @@ jobs:
           persist-credentials: false
 
       - name: Install the Linux packages
-        uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        uses: awalsh128/cache-apt-pkgs-action@e2386ded6683564b40299d8b8e2ecd74275cd899 # v2.1.0
         with:
           packages: >-
             clang libasound2-dev libdbus-1-dev libfontconfig-dev
             libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: mold@3.0.0
 
@@ -262,7 +262,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: zizmor@1.33.1
 
@@ -288,7 +288,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-deny@0.22.3
 
@@ -313,38 +313,6 @@ jobs:
   prune-caches:
     needs: [clippy, clippy-macos, clippy-windows, clippy-android, android-host]
     if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
     permissions:
       actions: write
-    steps:
-      - name: Prune superseded caches
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          caches=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s '.')
-          ids=$(jq -r '
-            (now - 86400) as $cutoff |
-            [
-              (
-                [.[] | select(.ref == "refs/heads/main")]
-                | group_by(
-                    if (.key | startswith("v0-rust-")) then (.key | sub("-[0-9a-f]{8}-[0-9a-f]{8}$"; ""))
-                    elif (.key | startswith("setup-java-")) then (.key | sub("-[0-9a-f]{32,}$"; ""))
-                    elif (.key | startswith("gradle-home-")) then (.key | split("|")[0])
-                    elif (.key | startswith("setup-gradle-")) then (.key | split("|")[0])
-                    else .key
-                    end
-                  )
-                | .[]
-                | sort_by(.created_at) | reverse | .[1:] | .[].id
-              ),
-              (
-                [.[] | select(.ref != "refs/heads/main" and ((.last_accessed_at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) < $cutoff))]
-                | .[].id
-              )
-            ] | unique[]
-          ' <<< "$caches")
-          for id in $ids; do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
-          done
+    uses: ./.github/workflows/prune-caches.yml # zizmor: ignore[self-repository]

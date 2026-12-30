@@ -6,13 +6,15 @@
 //! imported as transcripts, which the first turn of the chat sends to the agent as context.
 //! The database is only ever opened read-only.
 
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::Value;
 
 use super::{Session, SessionMessage, ilog, push_merged};
-use std::path::Path;
-use crate::core::provider::{AgentKind, opencode};
 use crate::core::chats::Role;
+use crate::core::provider::{AgentKind, opencode};
 
 pub fn sessions(agent: AgentKind) -> Vec<Session> {
     let Some(dir) = opencode::data_dir() else {
@@ -45,9 +47,18 @@ fn sessions_in(path: &Path, agent: AgentKind) -> Vec<Session> {
         })
 }
 
+struct SessionRow {
+    id: String,
+    title: Option<String>,
+    cwd: String,
+    created: i64,
+    subagent: bool,
+}
+
 fn read(conn: &Connection, agent: AgentKind) -> rusqlite::Result<Vec<Session>> {
-    let legacy = has_table(conn, "session")?;
-    let v2 = has_table(conn, "session_v2")?;
+    let tables = existing_tables(conn)?;
+    let legacy = tables.contains("session");
+    let v2 = tables.contains("session_v2");
     // OpenCode 2.x keeps sessions in `session_v2`, and only some of them also in `session`.
     let query = match (legacy, v2) {
         (true, true) => {
@@ -70,77 +81,125 @@ fn read(conn: &Connection, agent: AgentKind) -> rusqlite::Result<Vec<Session>> {
             return Ok(vec![]);
         }
     };
-    let v2_messages = has_table(conn, "session_message")?;
-    let legacy_messages = has_table(conn, "message")? && has_table(conn, "part")?;
+    let v2_messages = tables.contains("session_message");
+    let legacy_messages = tables.contains("message") && tables.contains("part");
     ilog!(
         "OpenCode: tables: session {legacy}, session_v2 {v2}, message/part {legacy_messages}, session_message {v2_messages}"
     );
     let mut sessions = conn.prepare(query)?;
-    let rows = sessions.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, Option<String>>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, i64>(3)?,
-            r.get::<_, bool>(4)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (id, title, cwd, created, subagent) = row?;
-        let mut messages = if v2_messages {
-            v2_session_messages(conn, &id)?
-        } else {
-            Vec::new()
-        };
-        let mut from = "session_message";
-        if messages.is_empty() && legacy_messages {
-            messages = session_messages(conn, &id)?;
-            from = "message/part";
-        }
-        ilog!(
-            "OpenCode: {id} ({cwd}): {} messages from {from}",
-            messages.len()
-        );
-        Ok(Session {
-            agent,
-            session_id: id,
-            imported: true,
-            cwd,
-            title,
-            model: None,
-            created_at: created as u64,
-            messages,
-            subagent,
+    let session_rows: Vec<SessionRow> = sessions
+        .query_map([], |r| {
+            Ok(SessionRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                cwd: r.get(2)?,
+                created: r.get(3)?,
+                subagent: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if session_rows.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let mut v2_by_session = if v2_messages {
+        v2_session_messages(conn, session_rows.iter().map(|s| s.id.as_str()))?
+    } else {
+        HashMap::new()
+    };
+
+    // Per-session fallback: only query 1.x tables for sessions with no visible 2.x messages.
+    let legacy_ids: Vec<&str> = session_rows
+        .iter()
+        .filter(|s| v2_by_session.get(&s.id).is_none_or(Vec::is_empty))
+        .map(|s| s.id.as_str())
+        .collect();
+    let mut legacy_by_session = if legacy_messages && !legacy_ids.is_empty() {
+        legacy_session_messages(conn, legacy_ids)?
+    } else {
+        HashMap::new()
+    };
+
+    Ok(session_rows
+        .into_iter()
+        .map(|s| {
+            let mut messages = v2_by_session.remove(&s.id).unwrap_or_default();
+            let mut from = "session_message";
+            if messages.is_empty() && legacy_messages {
+                messages = legacy_by_session.remove(&s.id).unwrap_or_default();
+                from = "message/part";
+            }
+            ilog!(
+                "OpenCode: {} ({}): {} messages from {from}",
+                s.id,
+                s.cwd,
+                messages.len()
+            );
+            Session {
+                agent,
+                session_id: s.id,
+                imported: true,
+                cwd: s.cwd,
+                title: s.title,
+                model: None,
+                created_at: s.created as u64,
+                messages,
+                subagent: s.subagent,
+            }
         })
-    })
-    .collect()
+        .collect())
 }
 
-fn has_table(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-        params![name],
-        |r| r.get(0),
-    )
-}
-
-/// A 2.x session's visible text, in order: user prompts and the text the assistant wrote.
-/// Tool calls, reasoning, compaction summaries and harness-added messages are left out.
-fn v2_session_messages(conn: &Connection, session: &str) -> rusqlite::Result<Vec<SessionMessage>> {
-    let mut messages = conn.prepare(
-        "SELECT type, data, time_created FROM session_message
-         WHERE session_id = ?1 AND type IN ('user', 'assistant') ORDER BY seq",
+fn existing_tables(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT name FROM sqlite_master
+         WHERE type = 'table'
+           AND name IN ('session', 'session_v2', 'session_message', 'message', 'part')",
     )?;
-    let mut out = Vec::new();
-    let rows = messages.query_map(params![session], |r| {
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    rows.collect()
+}
+
+fn json_id_list<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
+    let ids: Vec<&str> = ids.into_iter().collect();
+    serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())
+}
+
+/// 2.x sessions' visible text, in order: user prompts and the text the assistant wrote.
+/// Tool calls, reasoning, compaction summaries and harness-added messages are left out.
+fn v2_session_messages<'a>(
+    conn: &Connection,
+    session_ids: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<HashMap<String, Vec<SessionMessage>>> {
+    let ids_json = json_id_list(session_ids);
+    let mut stmt = conn.prepare(
+        "SELECT session_id, type, data, time_created
+         FROM session_message
+         WHERE session_id IN (SELECT value FROM json_each(?1))
+           AND type IN ('user', 'assistant')
+         ORDER BY session_id, seq",
+    )?;
+    let rows = stmt.query_map(params![ids_json], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
         ))
     })?;
+    let mut out: HashMap<String, Vec<SessionMessage>> = HashMap::new();
+    let mut cur_session: Option<String> = None;
+    let mut cur_msgs: Vec<SessionMessage> = Vec::new();
     for row in rows {
-        let (kind, data, at) = row?;
+        let (session_id, kind, data, at) = row?;
+        if cur_session.as_deref() != Some(session_id.as_str()) {
+            if let Some(prev) = cur_session.take()
+                && !cur_msgs.is_empty()
+            {
+                out.insert(prev, std::mem::take(&mut cur_msgs));
+            }
+            cur_session = Some(session_id);
+        }
         let Ok(info) = serde_json::from_str::<Value>(&data) else {
             continue;
         };
@@ -159,48 +218,105 @@ fn v2_session_messages(conn: &Connection, session: &str) -> rusqlite::Result<Vec
                 .collect();
             (Role::Assistant, texts.join("\n\n"))
         };
-        push_merged(&mut out, role, &text, at as u64);
+        push_merged(&mut cur_msgs, role, &text, at as u64);
+    }
+    if let Some(prev) = cur_session
+        && !cur_msgs.is_empty()
+    {
+        out.insert(prev, cur_msgs);
     }
     Ok(out)
 }
 
-/// A 1.x session's visible text, in order. Tool calls, reasoning and the instructions a harness
-/// adds (marked synthetic) are left out.
-fn session_messages(conn: &Connection, session: &str) -> rusqlite::Result<Vec<SessionMessage>> {
-    let mut messages = conn.prepare(
-        "SELECT id, data, time_created FROM message WHERE session_id = ?1 ORDER BY time_created",
+/// 1.x sessions' visible text, in order. Tool calls, reasoning and the instructions a harness
+/// adds (marked synthetic) are left out in SQL before sorting so large tool outputs are never
+/// buffered in memory.
+fn legacy_session_messages<'a>(
+    conn: &Connection,
+    session_ids: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<HashMap<String, Vec<SessionMessage>>> {
+    let ids_json = json_id_list(session_ids);
+    let mut stmt = conn.prepare(
+        "SELECT m.session_id, m.id,
+                CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.role') END,
+                m.time_created,
+                p.data
+         FROM message m
+         JOIN part p ON p.message_id = m.id
+         WHERE m.session_id IN (SELECT value FROM json_each(?1))
+           AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.role') END IN ('user', 'assistant')
+           AND CASE WHEN json_valid(p.data) THEN
+                 CASE WHEN json_extract(p.data, '$.type') = 'text' THEN
+                   json_type(p.data, '$.synthetic') IS NOT 'true'
+                   AND json_type(p.data, '$.ignored') IS NOT 'true'
+                   AND json_type(p.data, '$.text') = 'text'
+                 END
+               END = 1
+         ORDER BY m.session_id, m.time_created, m.id, p.time_created, p.id",
     )?;
-    let mut parts =
-        conn.prepare("SELECT data FROM part WHERE message_id = ?1 ORDER BY time_created, id")?;
-    let mut out = Vec::new();
-    let rows = messages.query_map(params![session], |r| {
+    let rows = stmt.query_map(params![ids_json], |r| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
-            r.get::<_, i64>(2)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, String>(4)?,
         ))
     })?;
+    let mut out: HashMap<String, Vec<SessionMessage>> = HashMap::new();
+    let mut cur_session: Option<String> = None;
+    let mut cur_msgs: Vec<SessionMessage> = Vec::new();
+    let mut active_msg: Option<(String, Role, u64, Vec<String>)> = None;
+
+    let flush_msg = |msgs: &mut Vec<SessionMessage>,
+                     active: &mut Option<(String, Role, u64, Vec<String>)>| {
+        if let Some((_, role, at, texts)) = active.take() {
+            push_merged(msgs, role, &texts.join("\n\n"), at);
+        }
+    };
+
     for row in rows {
-        let (id, data, at) = row?;
-        let Ok(info) = serde_json::from_str::<Value>(&data) else {
-            continue;
-        };
-        let role = match info["role"].as_str() {
-            Some("user") => Role::User,
-            Some("assistant") => Role::Assistant,
+        let (session_id, msg_id, role_str, at, part_data) = row?;
+        let role = match role_str.as_str() {
+            "user" => Role::User,
+            "assistant" => Role::Assistant,
             _ => continue,
         };
-        let mut texts = Vec::new();
-        for part in parts.query_map(params![id], |r| r.get::<_, String>(0))? {
-            let part = part?;
-            let Ok(p) = serde_json::from_str::<Value>(&part) else {
-                continue;
-            };
-            if p["type"] == "text" && p["synthetic"] != true && p["ignored"] != true {
-                texts.extend(p["text"].as_str().map(String::from));
+        let Ok(p) = serde_json::from_str::<Value>(&part_data) else {
+            continue;
+        };
+        if p["type"] != "text" || p["synthetic"] == true || p["ignored"] == true {
+            continue;
+        }
+        let Some(text) = p["text"].as_str() else {
+            continue;
+        };
+
+        if cur_session.as_deref() != Some(session_id.as_str()) {
+            flush_msg(&mut cur_msgs, &mut active_msg);
+            if let Some(prev) = cur_session.take()
+                && !cur_msgs.is_empty()
+            {
+                out.insert(prev, std::mem::take(&mut cur_msgs));
+            }
+            cur_session = Some(session_id);
+        }
+
+        match &mut active_msg {
+            Some((active_id, _, _, texts)) if *active_id == msg_id => {
+                texts.push(text.to_string());
+            }
+            _ => {
+                flush_msg(&mut cur_msgs, &mut active_msg);
+                active_msg = Some((msg_id, role, at as u64, vec![text.to_string()]));
             }
         }
-        push_merged(&mut out, role, &texts.join("\n\n"), at as u64);
+    }
+    flush_msg(&mut cur_msgs, &mut active_msg);
+    if let Some(prev) = cur_session
+        && !cur_msgs.is_empty()
+    {
+        out.insert(prev, cur_msgs);
     }
     Ok(out)
 }
