@@ -517,7 +517,7 @@ impl ChangesView {
         let force_pr = fetch && std::mem::take(&mut self.force_pr_refresh);
         let task = cx.background_spawn(async move {
             if fetch {
-                patchwork_client::local::core::source_control::fetch_remote(&root);
+                let _ = patchwork_client::local::core::source_control::fetch_remote(&root);
             }
             let state = patchwork_client::local::core::source_control::git_sync_state_with(
                 &root, fetch, force_pr,
@@ -536,30 +536,80 @@ impl ChangesView {
                 {
                     state.pull_request.clone_from(&prev.pull_request);
                 }
-                let branch = state.branch.clone();
-                // A merge or a revert leaves its message ready; it is offered once.
-                let prepared = state.prepared_message.clone();
-                if prepared != this.prefilled {
-                    if let Some(text) = prepared.as_deref()
-                        && this.message_text(cx).trim().is_empty()
-                    {
-                        this.message_next = Some(text.to_owned());
-                    }
-                    this.prefilled = prepared;
-                }
-                this.sync = Some(state);
-                this.message_hint = match branch {
-                    Some(b) => format!("Message (Ctrl+Enter to commit on \"{b}\")"),
-                    None => "Message (Ctrl+Enter to commit)".into(),
-                }
-                .into();
+                let has_remote = state.has_remote;
+                let needs_pr = state.has_upstream
+                    && state.branch.is_some()
+                    && state.default_branch.as_deref() != state.branch.as_deref()
+                    && !state.merged;
+                this.apply_sync_state(state, cx);
                 if !fetch {
-                    this.read_sync(true, cx);
+                    if has_remote {
+                        this.follow_up_sync(needs_pr, cx);
+                    } else {
+                        this.force_pr_refresh = false;
+                    }
                 }
                 cx.notify();
             })
         })
         .detach();
+    }
+
+    /// Follow-up remote fetch after an initial local `read_sync(false)`. Skips the redundant
+    /// second `git_sync_state_with` pass when the fetch was throttled/skipped and no PR lookup is
+    /// needed.
+    fn follow_up_sync(&mut self, needs_pr: bool, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let force_pr = std::mem::take(&mut self.force_pr_refresh);
+        let task = cx.background_spawn(async move {
+            let did_fetch = patchwork_client::local::core::source_control::fetch_remote(&root);
+            let state = (did_fetch || needs_pr).then(|| {
+                patchwork_client::local::core::source_control::git_sync_state_with(
+                    &root, true, force_pr,
+                )
+            });
+            (root, state)
+        });
+        cx.spawn(async move |this, cx| {
+            let (root, state) = task.await;
+            let Some(state) = state else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if Some(&root) != this.root.as_ref() {
+                    return;
+                }
+                this.apply_sync_state(state, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn apply_sync_state(
+        &mut self,
+        state: patchwork_client::local::core::source_control::GitSyncState,
+        cx: &mut Context<Self>,
+    ) {
+        let branch = state.branch.clone();
+        // A merge or a revert leaves its message ready; it is offered once.
+        let prepared = state.prepared_message.clone();
+        if prepared != self.prefilled {
+            if let Some(text) = prepared.as_deref()
+                && self.message_text(cx).trim().is_empty()
+            {
+                self.message_next = Some(text.to_owned());
+            }
+            self.prefilled = prepared;
+        }
+        self.sync = Some(state);
+        self.message_hint = match branch {
+            Some(b) => format!("Message (Ctrl+Enter to commit on \"{b}\")"),
+            None => "Message (Ctrl+Enter to commit)".into(),
+        }
+        .into();
     }
 
     pub(super) fn load_log(&mut self, cx: &mut Context<Self>) {

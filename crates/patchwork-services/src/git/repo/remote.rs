@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::git::model::{GitSyncState, PullRequest};
 
 use super::commits::truncated;
-use super::operation::{operation, prepared_message};
+use super::operation::{operation_and_prepared_paths, read_prepared_message};
 use super::run::{NETWORK_LIMIT, git, git_branch, git_raw, git_succeeds, has_head, output_within};
 use super::sync::push_remotes;
 
@@ -109,22 +109,19 @@ pub fn fetch_base_ref(root: &str) -> Option<String> {
     base_ref_of(root, remote.as_deref())
 }
 
-/// [`base_ref`] with `remote`, the one pushed to, already known.
-fn base_ref_of(root: &str, remote: Option<&str>) -> Option<String> {
-    let (base, has_remote_ref) = probe_default_branch(root, remote)?;
+/// Formats the default branch ref from [`probe_default_branch`] without a second git probe.
+fn format_base_ref(remote: Option<&str>, base: String, has_remote_ref: bool) -> String {
     if has_remote_ref && let Some(r) = remote {
-        Some(format!("{r}/{base}"))
+        format!("{r}/{base}")
     } else {
-        Some(base)
+        base
     }
 }
 
-/// [`base_ref`] with both `remote` and its `base` branch name already known.
-fn resolve_base_ref(root: &str, remote: Option<&str>, base: &str) -> String {
-    remote
-        .map(|r| format!("{r}/{base}"))
-        .filter(|r| git_succeeds(root, &["rev-parse", "--verify", "-q", r]))
-        .unwrap_or_else(|| base.to_owned())
+/// [`base_ref`] with `remote`, the one pushed to, already known.
+fn base_ref_of(root: &str, remote: Option<&str>) -> Option<String> {
+    let (base, has_remote_ref) = probe_default_branch(root, remote)?;
+    Some(format_base_ref(remote, base, has_remote_ref))
 }
 
 /// How long after a fetch of a repository's remote the next one is due.
@@ -159,20 +156,19 @@ pub fn unattended_ssh(root: &str) -> Vec<&'static str> {
 ///
 /// A repository is fetched at most every 15 seconds, however many worktrees ask, and a failed
 /// fetch waits longer each time before the next try. Callers that arrive while a fetch runs read
-/// the refs as they are.
-pub fn fetch_remote(root: &str) {
-    if let Some(remote) = push_remote(root) {
-        fetch_from(root, &remote);
-    }
+/// the refs as they are. Returns whether a fetch actually ran and succeeded.
+#[must_use]
+pub fn fetch_remote(root: &str) -> bool {
+    push_remote(root).is_some_and(|remote| fetch_from(root, &remote))
 }
 
-/// [`fetch_remote`] from `remote`.
-fn fetch_from(root: &str, remote: &str) {
+/// [`fetch_remote`] from `remote`. Returns whether the fetch ran and succeeded.
+fn fetch_from(root: &str, remote: &str) -> bool {
     let Ok(common) = git(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     ) else {
-        return;
+        return false;
     };
     let key = format!("{}\n{remote}", common.trim());
     let now = Instant::now();
@@ -182,7 +178,7 @@ fn fetch_from(root: &str, remote: &str) {
         let held = now + FETCH_RETRY_MAX;
         if let Some(entry) = fetches.iter_mut().find(|(k, ..)| *k == key) {
             if now < entry.1 {
-                return;
+                return false;
             }
             entry.1 = held;
             entry.2
@@ -205,6 +201,7 @@ fn fetch_from(root: &str, remote: &str) {
         remote,
     ]);
     let result = git(root, &args);
+    let succeeded = result.is_ok();
     let (wait, failures) = match result {
         Ok(_) => {
             remember_default_branch(root, remote);
@@ -223,6 +220,7 @@ fn fetch_from(root: &str, remote: &str) {
         entry.1 = Instant::now() + wait;
         entry.2 = failures;
     }
+    succeeded
 }
 
 /// Asks `remote` which branch is its default, once, when the clone doesn't know: a repository
@@ -601,7 +599,7 @@ pub fn git_sync_state(root: &str) -> GitSyncState {
 /// (`query_pr`) and whether to bypass the short PR cache (`force_pr`, e.g. on explicit Refresh).
 #[must_use]
 pub fn git_sync_state_with(root: &str, query_pr: bool, force_pr: bool) -> GitSyncState {
-    let operation = operation(root);
+    let (operation, prepared_paths) = operation_and_prepared_paths(root);
     let remotes = push_remotes(root);
     let Some(branch) = git_branch(root).filter(|b| b != "HEAD") else {
         // A rebase runs with no branch checked out.
@@ -613,34 +611,40 @@ pub fn git_sync_state_with(root: &str, query_pr: bool, force_pr: bool) -> GitSyn
         };
     };
     let remote = remotes.first().cloned();
-    let default_branch = default_branch(root, remote.as_deref());
+    let default_probe = probe_default_branch(root, remote.as_deref());
+    let default_branch = default_probe.as_ref().map(|(base, _)| base.clone());
+    let default_base_ref = default_probe
+        .map(|(base, has_remote_ref)| format_base_ref(remote.as_deref(), base, has_remote_ref));
     let upstream_oid = git(root, &["rev-parse", "--verify", "-q", "@{u}"])
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let has_upstream = upstream_oid.is_some();
     let mut head_checked = None;
-    let mut has_head_once = || *head_checked.get_or_insert_with(|| has_head(root));
     let (behind, ahead) = if has_upstream {
-        let counts = git(
+        let counts = match git(
             root,
             &["rev-list", "--left-right", "--count", "@{u}...HEAD"],
-        )
-        .unwrap_or_default();
+        ) {
+            Ok(counts) => {
+                head_checked = Some(true);
+                counts
+            }
+            Err(_) => String::new(),
+        };
         let mut counts = counts.split_whitespace().map(|n| n.parse().unwrap_or(0));
         (counts.next().unwrap_or(0), counts.next().unwrap_or(0))
-    } else if has_head_once() {
+    } else if *head_checked.get_or_insert_with(|| has_head(root)) {
         (0, rev_count(root, &["HEAD", "--not", "--remotes"]))
     } else {
         (0, 0)
     };
     let on_default = default_branch.as_deref() == Some(branch.as_str());
     let merged = !on_default
-        && has_head_once()
-        && default_branch
+        && *head_checked.get_or_insert_with(|| has_head(root))
+        && default_base_ref
             .as_deref()
-            .map(|base| resolve_base_ref(root, remote.as_deref(), base))
-            .is_some_and(|base| landed(root, &base, "HEAD"));
+            .is_some_and(|base| landed(root, base, "HEAD"));
     let pull_request = match (query_pr, upstream_oid.as_deref()) {
         (true, Some(oid)) if !on_default && !merged => {
             open_pull_request_cached(root, &branch, oid, force_pr)
@@ -658,7 +662,7 @@ pub fn git_sync_state_with(root: &str, query_pr: bool, force_pr: bool) -> GitSyn
         branch: Some(branch),
         operation,
         remotes,
-        prepared_message: prepared_message(root),
+        prepared_message: read_prepared_message(&prepared_paths),
     }
 }
 
@@ -812,15 +816,16 @@ fn open_pull_request(root: &str) -> Option<PullRequest> {
 pub fn branch_summary(root: &str) -> Result<(String, String), Error> {
     let branch = git_branch(root).unwrap_or_default();
     let remote = push_remote(root);
-    let base = default_branch(root, remote.as_deref()).ok_or_else(|| {
-        Error::Message("Can't tell which branch the pull request goes into".into())
-    })?;
+    let (base, has_remote_ref) =
+        probe_default_branch(root, remote.as_deref()).ok_or_else(|| {
+            Error::Message("Can't tell which branch the pull request goes into".into())
+        })?;
     if base == branch {
         return Err(Error::Message(format!(
             "{branch} is the default branch: open a pull request from another branch"
         )));
     }
-    let base_ref = resolve_base_ref(root, remote.as_deref(), &base);
+    let base_ref = format_base_ref(remote.as_deref(), base.clone(), has_remote_ref);
     let range = format!("{base_ref}...HEAD");
     let commits = git(
         root,
