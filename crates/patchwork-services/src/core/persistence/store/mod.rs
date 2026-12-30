@@ -29,7 +29,7 @@ use crate::core::chats::{Chat, Message, ToolCall};
 use crate::core::system::Locked;
 
 pub(super) use codec::{dec, decode_list, enc, err, from_json, json};
-use state::DraftCache;
+use state::{DraftCache, GatewayCache};
 pub(super) use state::{forget_state, write_state};
 pub(crate) use open::DB_FILE;
 
@@ -58,6 +58,12 @@ pub(super) struct Inner {
     state: BTreeMap<String, String>,
     /// Parsed composer draft maps cached from `state`, invalidated on raw state writes.
     drafts: DraftCache,
+    /// Parsed gateway lists cached from `state`, invalidated on raw state writes.
+    gateway: GatewayCache,
+    /// Monotonic version bumped on every folder list mutation.
+    pub(super) folders_version: u64,
+    /// Monotonic version bumped on persisted gateway binding or dispatcher changes.
+    pub(super) chat_apps_state_version: u64,
     /// Messages changed in memory and not yet written, by chat and message id, with when each
     /// was first left unwritten.
     unwritten: HashMap<(String, String), Instant>,

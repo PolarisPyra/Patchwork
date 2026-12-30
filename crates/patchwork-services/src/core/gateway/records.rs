@@ -154,22 +154,25 @@ impl Core {
 
     /// The chat `chat` on `platform` talks to.
     pub fn bound_chat(&self, platform: Platform, conversation: &str) -> Option<String> {
-        self.read_list::<Binding>(BINDINGS)
-            .into_iter()
+        self.store
+            .gateway_bindings()
+            .iter()
             .find(|b| b.platform == platform && b.conversation == conversation)
-            .map(|b| b.chat_id)
+            .map(|b| b.chat_id.clone())
     }
 
     /// Every conversation bound to a chat.
     pub fn bindings(&self) -> Vec<Binding> {
-        self.read_list(BINDINGS)
+        self.store.gateway_bindings().to_vec()
     }
 
     /// The chats that talk to `chat_id`.
     pub fn bound_conversations(&self, chat_id: &str) -> Vec<Binding> {
-        self.read_list::<Binding>(BINDINGS)
-            .into_iter()
+        self.store
+            .gateway_bindings()
+            .iter()
             .filter(|b| b.chat_id == chat_id)
+            .cloned()
             .collect()
     }
 
@@ -233,7 +236,8 @@ impl Core {
     /// Whether `chat_id` is a dispatcher: a chat app's chat whose agent has Patchwork's tools
     /// and nothing of the computer.
     pub fn is_dispatcher(&self, chat_id: &str) -> bool {
-        self.read_list::<String>(DISPATCHERS)
+        self.store
+            .gateway_dispatchers()
             .iter()
             .any(|id| id == chat_id)
     }
@@ -241,15 +245,15 @@ impl Core {
     /// The ids of every dispatcher.
     #[must_use]
     pub fn dispatchers(&self) -> Vec<String> {
-        self.read_list::<String>(DISPATCHERS)
+        self.store.gateway_dispatchers().to_vec()
     }
 
     pub(crate) fn in_background(&self, chat_id: &str) -> bool {
-        self.background_chats().iter().any(|id| id == chat_id)
+        self.store.gateway_hidden().iter().any(|id| id == chat_id)
     }
 
     pub(crate) fn background_chats(&self) -> Vec<String> {
-        self.read_list::<String>(HIDDEN)
+        self.store.gateway_hidden().to_vec()
     }
 
     pub(crate) fn chat_app_chat(&self, platform: Platform) -> Option<String> {

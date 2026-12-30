@@ -3,7 +3,7 @@
 
 use crate::platform::Locked;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
@@ -36,6 +36,10 @@ pub struct Hub {
     /// Feeds the thread that sends bound chats' events to their chats, once the gateway has
     /// started.
     events: Mutex<Option<Sender<Out>>>,
+    /// Lock-free mirror of `events.is_some()` so idle event delivery avoids cloning and locking.
+    forwarding: AtomicBool,
+    /// Monotonic counter bumped whenever connection status, visiting, or usage changes.
+    version: AtomicU64,
     /// Held while the connections are stopped and opened, so two restarts cannot overlap.
     pub(super) restarting: Mutex<()>,
 }
@@ -259,6 +263,7 @@ impl Hub {
         let mut state = self.lock();
         if !stop.load(Ordering::Relaxed) {
             state.statuses.insert(platform, status);
+            self.bump_version();
         }
     }
 
@@ -268,21 +273,35 @@ impl Hub {
         for (_, link) in state.links.drain() {
             link.stop.store(true, Ordering::Relaxed);
         }
-        state.statuses.clear();
+        if !state.statuses.is_empty() {
+            state.statuses.clear();
+            self.bump_version();
+        }
+    }
+
+    /// Monotonic counter of hub state changes affecting [`Core::chat_chat_apps`] or
+    /// [`Core::gateway_status`].
+    pub(crate) fn version(&self) -> u64 {
+        self.version.load(Ordering::Acquire)
+    }
+
+    pub(super) fn bump_version(&self) {
+        self.version.fetch_add(1, Ordering::Release);
     }
 
     /// Whether the thread that sends events out was started.
     pub(super) fn forwarding(&self) -> bool {
-        self.events.locked().is_some()
+        self.forwarding.load(Ordering::Acquire)
     }
 
     pub(super) fn set_forwarder(&self, sender: Sender<Out>) {
         *self.events.locked() = Some(sender);
+        self.forwarding.store(true, Ordering::Release);
     }
 
     /// Passes on an event a chat app may need to hear about.
     pub(crate) fn observe(&self, event: &ChatEventEnvelope) {
-        if !event.event.reaches_chat_apps() {
+        if !self.forwarding() || !event.event.reaches_chat_apps() {
             return;
         }
         self.send(Out::Event(event.clone()));
@@ -329,6 +348,7 @@ pub(super) fn spawn(core: &Arc<Core>, platform: Platform, connector: Arc<dyn Con
     }
     let mut state = HUB.lock();
     state.statuses.insert(platform, Status::Connecting);
+    HUB.bump_version();
     state.links.insert(
         platform,
         Link {

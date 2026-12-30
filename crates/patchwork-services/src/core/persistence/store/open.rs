@@ -12,7 +12,7 @@ use crate::core::vault::VaultTimeout;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
 use super::db::{Database, Reader, Writer};
-use super::{DraftCache, Held, Inner, Store, enc, err, stop_streaming};
+use super::{DraftCache, GatewayCache, Held, Inner, Store, enc, err, stop_streaming};
 use crate::core::system::Locked;
 
 impl Store {
@@ -89,6 +89,9 @@ impl Store {
                 scheduled_tasks,
                 state,
                 drafts: DraftCache::default(),
+                gateway: GatewayCache::default(),
+                folders_version: 0,
+                chat_apps_state_version: 0,
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,
                 rewrites: HashMap::new(),

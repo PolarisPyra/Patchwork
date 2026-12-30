@@ -30,7 +30,9 @@ impl Store {
                 ],
             )
             .map_err(err)?;
-        self.lock().folders.push(folder);
+        let mut inner = self.lock();
+        inner.folders.push(folder);
+        inner.folders_version = inner.folders_version.wrapping_add(1);
         Ok(())
     }
 
@@ -46,8 +48,10 @@ impl Store {
             params![name, id],
         )
         .map_err(err)?;
-        if let Some(folder) = self.lock().folders.iter_mut().find(|f| f.id == id) {
+        let mut inner = self.lock();
+        if let Some(folder) = inner.folders.iter_mut().find(|f| f.id == id) {
             folder.name = name.into();
+            inner.folders_version = inner.folders_version.wrapping_add(1);
         }
         Ok(())
     }
@@ -66,7 +70,11 @@ impl Store {
             .map_err(err)?;
         tx.commit().map_err(err)?;
         let mut inner = self.lock();
+        let before = inner.folders.len();
         inner.folders.retain(|f| f.id != id);
+        if inner.folders.len() != before {
+            inner.folders_version = inner.folders_version.wrapping_add(1);
+        }
         let mut moved = Vec::new();
         for t in &mut inner.chats {
             if t.folder_id.as_deref() == Some(id) {

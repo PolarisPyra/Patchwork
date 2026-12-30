@@ -17,8 +17,22 @@ impl AppState {
     pub fn reload_chats(cx: &mut App) {
         let state = Self::get(cx);
         let chats = state.core.list_chats();
-        let projects = ProjectsStore::read(&state.core);
-        let chat_apps = ChatAppsStore::read(&state.core);
+        let folders_version = state.core.folders_version();
+        let (projects, projects_same) = if folders_version == state.folders_version {
+            (state.projects.clone(), true)
+        } else {
+            let next = ProjectsStore::read(&state.core);
+            let same = next == state.projects;
+            (next, same)
+        };
+        let chat_apps_version = state.core.chat_apps_version();
+        let (chat_apps, chat_apps_same) = if chat_apps_version == state.chat_apps_version {
+            (state.chat_apps.clone(), true)
+        } else {
+            let next = ChatAppsStore::read(&state.core);
+            let same = next == state.chat_apps;
+            (next, same)
+        };
         let every = |same: fn(&Arc<Chat>, &Arc<Chat>) -> bool| {
             chats.len() == state.chats.len()
                 && chats
@@ -26,16 +40,21 @@ impl AppState {
                     .zip(state.chats.iter())
                     .all(|(a, b)| same(a, b))
         };
-        let looks_same = projects == state.projects
-            && chat_apps == state.chat_apps
-            && every(|a, b| Arc::ptr_eq(a, b) || a.lists_as(b));
-        if looks_same && every(Arc::ptr_eq) {
+        let looks_same =
+            projects_same && chat_apps_same && every(|a, b| Arc::ptr_eq(a, b) || a.lists_as(b));
+        if looks_same
+            && folders_version == state.folders_version
+            && chat_apps_version == state.chat_apps_version
+            && every(Arc::ptr_eq)
+        {
             return;
         }
         cx.update_global::<Self, _>(|state, _| {
             state.chats = Arc::new(chats);
             state.projects = projects;
             state.chat_apps = chat_apps;
+            state.folders_version = folders_version;
+            state.chat_apps_version = chat_apps_version;
             if !looks_same {
                 state.revision += 1;
             }
