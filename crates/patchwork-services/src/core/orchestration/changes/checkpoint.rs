@@ -42,10 +42,12 @@ pub(super) fn run(
     input: Option<&[u8]>,
 ) -> Result<Output, Error> {
     let trace = crate::git::CommandLog::start(root, args, 1);
-    trace.context(&format!(
-        "index={index:?} stdin_bytes={}",
-        input.map_or(0, <[u8]>::len)
-    ));
+    trace.context_with(|| {
+        format!(
+            "index={index:?} stdin_bytes={}",
+            input.map_or(0, <[u8]>::len)
+        )
+    });
     let result: Result<_, Error> = (|| {
         let mut cmd = crate::git::git_command(root);
         cmd.args(args).env("GIT_LITERAL_PATHSPECS", "1");

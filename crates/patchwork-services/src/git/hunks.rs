@@ -77,7 +77,7 @@ fn apply(top: &str, args: &[&str], patch: &str) -> Result<(), Error> {
     let mut logged_args = vec!["apply"];
     logged_args.extend_from_slice(args);
     let trace = crate::git::CommandLog::start(top, &logged_args, 1);
-    trace.context(&format!("stdin_bytes={}", patch.len()));
+    trace.context_with(|| format!("stdin_bytes={}", patch.len()));
     let result: Result<_, Error> = (|| {
         let mut cmd = git_command(top);
         cmd.arg("apply").args(args);
