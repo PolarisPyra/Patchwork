@@ -1,6 +1,8 @@
 //! The text field itself: its text, its selection, and where each offset is drawn.
 
+use std::borrow::Cow;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
     Bounds, EventEmitter, FocusHandle, Hsla, KeyBinding, Pixels, Point, ScrollHandle, SharedString,
@@ -8,13 +10,25 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::element::ShapeCache;
 use super::history::History;
 use super::markdown;
 use super::mouse::Grain;
 use crate::text::{selection::Owner, selection::claim, selection::owner, selection::to_primary};
 
-/// The text last styled, its styles, and its places: each hidden byte and its drawn length.
-pub(crate) type Styled = (String, std::rc::Rc<[u8]>, std::rc::Rc<[(usize, usize)]>);
+/// Cached Markdown and chip styling for [`TextArea::content`], plus the drawn-text styles and
+/// hidden-byte places derived from it.
+#[derive(Debug, Default)]
+pub(crate) struct Styled {
+    pub(crate) text: String,
+    pub(crate) markdown: bool,
+    pub(crate) chips: bool,
+    pub(crate) valid: bool,
+    pub(crate) rev: u64,
+    pub(crate) styles: Rc<[u8]>,
+    pub(crate) places: Rc<[(usize, usize)]>,
+    pub(crate) shown_styles: Rc<[u8]>,
+}
 
 actions!(
     text_area,
@@ -131,12 +145,13 @@ pub struct Edge(pub isize);
 #[derive(Debug)]
 pub struct Tabbed;
 
-/// One `\n`-separated line as last drawn: where it starts in the text, its wrapped layout, and its
-/// top relative to the field.
+/// One `\n`-separated line as last drawn: where it starts in the text, its byte length, its
+/// wrapped layout, and its top relative to the field.
 #[derive(Debug)]
 pub(crate) struct DrawnLine {
     pub(crate) start: usize,
-    pub(crate) layout: WrappedLine,
+    pub(crate) len: usize,
+    pub(crate) layout: Rc<WrappedLine>,
     pub(crate) top: Pixels,
 }
 
@@ -153,7 +168,7 @@ pub struct TextArea {
     pub(crate) selected: Range<usize>,
     pub(crate) reversed: bool,
     pub(crate) marked: Option<Range<usize>>,
-    pub(crate) lines: Vec<DrawnLine>,
+    pub(crate) lines: Rc<Vec<DrawnLine>>,
     pub(crate) bounds: Option<Bounds<Pixels>>,
     pub(crate) line_height: Pixels,
     pub(crate) selecting: bool,
@@ -202,9 +217,11 @@ pub struct TextArea {
     /// Whether the caret shows, and the timer that blinks it.
     pub(crate) blink: crate::editor::blink::Blink,
     /// The text last styled as Markdown, its styles and its places (see `TextArea::places`), so a
-    /// frame that changes nothing parses
-    /// nothing.
+    /// frame that changes nothing parses nothing.
     pub(crate) styled: std::cell::RefCell<Styled>,
+    /// Cached shaped lines reused between layout measurement, prepaint, idle repaints, and
+    /// unchanged lines across edits.
+    pub(crate) shape_cache: std::cell::RefCell<ShapeCache>,
     /// The chats named in the text, each as `# Title`, drawn as chips.
     pub(crate) mentions: Vec<String>,
     /// Incremented on every non-blink state change so observers can ignore pure caret-blink ticks.
@@ -246,7 +263,7 @@ impl TextArea {
             selected: 0..0,
             reversed: false,
             marked: None,
-            lines: Vec::new(),
+            lines: Rc::new(Vec::new()),
             bounds: None,
             line_height: px(20.),
             selecting: false,
@@ -272,11 +289,8 @@ impl TextArea {
             scroll_x: px(0.),
             history: History::default(),
             blink: crate::editor::blink::Blink::default(),
-            styled: std::cell::RefCell::new((
-                String::new(),
-                std::rc::Rc::from([]),
-                std::rc::Rc::from([]),
-            )),
+            styled: std::cell::RefCell::new(Styled::default()),
+            shape_cache: std::cell::RefCell::new(ShapeCache::default()),
             mentions: Vec::new(),
             state_rev: 0,
             content_rev: 0,
@@ -305,14 +319,15 @@ impl TextArea {
         cx.notify();
     }
 
-    /// The text as drawn: the content, or a dot for each of its characters.
-    pub(crate) fn shown(&self) -> String {
+    /// The text as drawn: the content borrowed directly when no masking or hidden-byte expansion
+    /// is active, or an owned string otherwise.
+    pub(crate) fn shown_cow(&self) -> Cow<'_, str> {
         if self.masked {
-            return self.content.chars().map(|_| DOT).collect();
+            return Cow::Owned(self.content.chars().map(|_| DOT).collect());
         }
         let places = self.places();
         if places.is_empty() {
-            return self.content.clone();
+            return Cow::Borrowed(&self.content);
         }
         let mut shown = String::with_capacity(self.content.len() + places.len() * 4);
         let mut at = 0;
@@ -324,7 +339,7 @@ impl TextArea {
             at = pos + 1;
         }
         shown.push_str(&self.content[at..]);
-        shown
+        Cow::Owned(shown)
     }
 
     /// Where content offset `offset` falls in the drawn text.
@@ -659,7 +674,8 @@ impl TextArea {
         self.drop_at = None;
         self.scrolling = None;
         self.pointer = None;
-        self.lines.clear();
+        self.lines = Rc::new(Vec::new());
+        self.shape_cache.borrow_mut().clear();
         self.bump_content();
         self.notify(cx);
         previous
