@@ -188,14 +188,16 @@ impl Core {
         if self.busy(chat_id) || self.agent_up(chat_id) {
             return Ok(None);
         }
-        let repo = self.project_top(chat_id)?;
+        let (repo, common) = self.project_top_and_common(chat_id)?;
         let from = Path::new(&stored.top);
         let to = if stored.parked {
             // Its folder is gone; the task's next turn makes it again at the new place.
             let name = from.file_name().ok_or("the worktree has no folder name")?;
             home(&repo).join(name)
         } else {
-            if repaired_condition(stored, &repo) != Condition::Present || locked(&stored.top) {
+            if repaired_condition(stored, &repo, Some(&common)) != Condition::Present
+                || locked(&stored.top)
+            {
                 return Ok(None);
             }
             move_worktree(&repo, from)?

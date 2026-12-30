@@ -12,7 +12,7 @@ use crate::core::{Core, Error};
 use super::git::{checked_out_at, git, in_progress, in_worktree, merge_lock, off_branch};
 use super::landed::landed_branch;
 use super::state::Worktree;
-use super::condition::{Condition, condition};
+use super::condition::{Condition, condition_with_common};
 
 impl Core {
     /// Moves the branch of every task worktree whose work has landed to the default branch, once
@@ -50,7 +50,7 @@ impl Core {
     /// Moves `worktree`'s branch, which `owner` made, to the default branch when it has landed
     /// there and nothing works in it. Returns the default branch it moved to, if it did.
     fn settle(&self, owner: &str, worktree: &Worktree) -> Result<Option<String>, Error> {
-        let repo = self.project_top(owner)?;
+        let (repo, common) = self.project_top_and_common(owner)?;
         if ssh::is_remote(&repo) {
             return Ok(None);
         }
@@ -89,7 +89,7 @@ impl Core {
             git(&repo, &["update-ref", &branch, target, tip])?;
             return Ok(Some(base));
         }
-        if condition(worktree, &repo) != Condition::Present
+        if condition_with_common(worktree, &repo, Some(&common)) != Condition::Present
             || in_progress(&worktree.top)
             || off_branch(worktree).is_some()
             || self.agent_up(owner)

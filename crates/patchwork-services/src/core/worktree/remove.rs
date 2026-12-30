@@ -171,7 +171,7 @@ impl Core {
         }
         // Told apart before `prune`, after which a deleted folder looks like a worktree git
         // removed. Tasks of one project share its top, so git is asked once for each.
-        let mut project_tops: HashMap<String, Option<String>> = HashMap::new();
+        let mut project_tops: HashMap<String, Option<(String, String)>> = HashMap::new();
         let records: Vec<(String, Worktree, Option<Condition>)> = raw_records
             .into_iter()
             .map(|(record, stored)| {
@@ -187,10 +187,10 @@ impl Core {
                         let project = project.unwrap_or_default();
                         project_tops
                             .entry(project)
-                            .or_insert_with(|| self.project_top(chat_id).ok())
+                            .or_insert_with(|| self.project_top_and_common(chat_id).ok())
                             .clone()
                     })
-                    .map(|repo| repaired_condition(&stored, &repo));
+                    .map(|(repo, common)| repaired_condition(&stored, &repo, Some(&common)));
                 (record, stored, found)
             })
             .collect();
