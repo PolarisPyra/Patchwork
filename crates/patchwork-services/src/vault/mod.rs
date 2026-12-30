@@ -31,6 +31,6 @@ mod timeout;
 pub use known::set_known_sink;
 pub use password::{confirm_password, lock, needs_password, remove_password, set_password, unlock_with};
 pub use recovery::{new_recovery_key, recover, save_recovery_key};
-pub use secrets::{Saved, get, names, put, remove};
+pub use secrets::{Saved, get, names, put, remove, try_get};
 pub use state::{Method, Status, open, status};
 pub use timeout::{VaultSettings, VaultTimeout, keep_open};
