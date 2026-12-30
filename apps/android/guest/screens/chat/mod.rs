@@ -300,12 +300,12 @@ impl State {
     pub(crate) fn reset_for_attach(&mut self, cx: &mut App) {
         self.talk = None;
         self.live = talk::Live::default();
-        self.dictating = false;
-        self.voice_base = None;
+        self.dictation = None;
+        self.pending_dictations.clear();
         self.focused = false;
         if cx.has_global::<Device>() {
             cx.update_global::<Device, _>(|device, _| {
-                device.listening = false;
+                device.listening = None;
                 device.hearing = None;
             });
         }
