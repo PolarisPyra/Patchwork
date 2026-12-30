@@ -65,6 +65,22 @@ rollback() {
 fetch() {
     curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 900 "$@"
 }
+fetch_manifest() {
+    attempt=1
+    while [ "$attempt" -lt 4 ]; do
+        if fetch "$1/latest.json" -o "$tmp/json" 2>/dev/null \
+            && fetch "$1/latest.json.minisig" -o "$tmp/sig" 2>/dev/null \
+            && minisign -Vq -P "$key" -m "$tmp/json" -x "$tmp/sig" >/dev/null 2>&1
+        then
+            return 0
+        fi
+        sleep "$attempt"
+        attempt=$((attempt + 1))
+    done
+    fetch "$1/latest.json" -o "$tmp/json"
+    fetch "$1/latest.json.minisig" -o "$tmp/sig"
+    minisign -Vq -P "$key" -m "$tmp/json" -x "$tmp/sig"
+}
 update() {
     for tool in curl jq minisign xz tar sha256sum; do
         command -v "$tool" >/dev/null || die "Install $tool first"
@@ -74,9 +90,7 @@ update() {
         preview|nightly) url=$repo/download/$channel ;;
         *) die "Unknown channel" ;;
     esac
-    fetch "$url/latest.json" -o "$tmp/json"
-    fetch "$url/latest.json.minisig" -o "$tmp/sig"
-    minisign -Vq -P "$key" -m "$tmp/json" -x "$tmp/sig"
+    fetch_manifest "$url"
     next=$(jq -er --arg c "$channel" 'select((.channel // "stable")==$c) | .tag_name | ltrimstr("v")' "$tmp/json")
     valid "$next" || die "Invalid version"
     [ "$(channel_of "$next")" = "$channel" ] || die "Unexpected update channel"

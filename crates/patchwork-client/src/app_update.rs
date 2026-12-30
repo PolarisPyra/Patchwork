@@ -21,6 +21,7 @@ const MAX_MANIFEST: u64 = 1 << 20;
 
 /// How long reading a channel's latest.json may take.
 const FEED_TIMEOUT: Duration = Duration::from_secs(20);
+const MANIFEST_ATTEMPTS: u32 = 4;
 
 /// A release of the Android app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,20 +90,48 @@ struct ManifestAsset {
 /// # Errors
 ///
 /// Returns why the latest.json could not be downloaded or read.
+fn is_manifest_retryable(err: &ureq::Error) -> bool {
+    match err {
+        ureq::Error::StatusCode(code) => *code == 404 || *code == 429 || (500..=599).contains(code),
+        _ => true,
+    }
+}
+
 pub fn channel_build(channel: UpdateChannel) -> Result<Option<ChannelBuild>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(FEED_TIMEOUT))
         .build()
         .into();
-    let body = agent
-        .get(channel.manifest_url())
-        .call()
-        .map_err(|e| format!("Couldn't reach the {channel} channel: {e}"))?
-        .body_mut()
-        .with_config()
-        .limit(MAX_MANIFEST)
-        .read_to_vec()
-        .map_err(|e| format!("Couldn't read the {channel} channel: {e}"))?;
+    let mut attempt = 0;
+    let body = loop {
+        attempt += 1;
+        let result = agent.get(channel.manifest_url()).call().map_err(|e| {
+            (
+                is_manifest_retryable(&e),
+                format!("Couldn't reach the {channel} channel: {e}"),
+            )
+        });
+        let result = result.and_then(|mut response| {
+            response
+                .body_mut()
+                .with_config()
+                .limit(MAX_MANIFEST)
+                .read_to_vec()
+                .map_err(|e| {
+                    (
+                        is_manifest_retryable(&e),
+                        format!("Couldn't read the {channel} channel: {e}"),
+                    )
+                })
+        });
+        match result {
+            Ok(body) => break body,
+            Err((true, _)) if attempt < MANIFEST_ATTEMPTS => {
+                std::thread::sleep(Duration::from_secs(u64::from(attempt)));
+            }
+            Err((_, message)) => return Err(message),
+        }
+    };
     let manifest: Manifest = serde_json::from_slice(&body)
         .map_err(|e| format!("The {channel} channel sent an unreadable release: {e}"))?;
     let version = manifest.tag_name.trim_start_matches('v').to_string();
