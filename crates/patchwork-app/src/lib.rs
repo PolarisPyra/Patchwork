@@ -548,6 +548,29 @@ fn mount_workspace(
     theme::apply(core.applied_theme(), window.appearance(), cx);
     mark(Event::Theme);
     let workspace = cx.new(|cx| Workspace::new(core, window, cx));
+    let drafts_ws = workspace.downgrade();
+    cx.on_app_quit(move |cx| {
+        let flush = drafts_ws
+            .update(cx, |ws, cx| ws.take_quit_draft_flush(cx))
+            .ok()
+            .filter(|flush| !flush.is_empty());
+        let executor = cx.background_executor().clone();
+        async move {
+            let Some(flush) = flush else {
+                return;
+            };
+            let (done_tx, done_rx) = oneshot::channel::<()>();
+            let _ = std::thread::Builder::new()
+                .name("app-quit-draft-flush".into())
+                .spawn(move || {
+                    flush.run();
+                    let _ = done_tx.send(());
+                });
+            let _ =
+                futures::future::select(done_rx, executor.timer(Duration::from_millis(1500))).await;
+        }
+    })
+    .detach();
     mark(Event::Workspace);
     workspace
 }
