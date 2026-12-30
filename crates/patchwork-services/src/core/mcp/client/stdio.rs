@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{announce, Answer, Notices, STDERR_TAIL, Waiters};
 
 pub(super) struct StdioServer {
-    child: Mutex<Child>,
+    child: Mutex<Option<Child>>,
     /// Feeds the thread that writes to the server's stdin, so a server that has stopped reading
     /// holds up neither a caller nor the thread reading its answers.
     stdin: mpsc::Sender<String>,
@@ -112,7 +112,7 @@ impl StdioServer {
             })
         };
         Ok(StdioServer {
-            child: Mutex::new(child),
+            child: Mutex::new(Some(child)),
             stdin,
             waiters,
             closed,
@@ -121,7 +121,22 @@ impl StdioServer {
     }
 
     pub(super) fn alive(&self) -> bool {
-        !self.closed.load(Ordering::SeqCst) && matches!(self.child.locked().try_wait(), Ok(None))
+        !self.closed.load(Ordering::SeqCst)
+            && self
+                .child
+                .locked()
+                .as_mut()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
+
+    /// Actively terminates the stdio child process group and wakes all pending waiters, even
+    /// while another caller still holds an `Arc` to the server.
+    pub(super) fn stop(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.waiters.locked().clear();
+        if let Some(mut child) = self.child.locked().take() {
+            crate::providers::core::stop(&mut child);
+        }
     }
 
     pub(super) fn send(&self, message: &Value) -> Result<(), Error> {
@@ -150,6 +165,13 @@ impl StdioServer {
 
 impl Drop for StdioServer {
     fn drop(&mut self) {
-        crate::providers::core::stop(self.child.get_mut().unwrap_or_else(PoisonError::into_inner));
+        if let Some(mut child) = self
+            .child
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            crate::providers::core::stop(&mut child);
+        }
     }
 }

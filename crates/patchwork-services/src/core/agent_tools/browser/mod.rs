@@ -15,6 +15,7 @@ mod wire;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 
 use super::{Cx, number, open, required, row, spec, text};
 use crate::core::Error;
-use cdp::{Browser, Tab};
+use cdp::{Browser, KillHandle, Tab};
 use wire::Address;
 
 pub(super) const NAVIGATE: &str = "browser_navigate";
@@ -265,7 +266,14 @@ impl Session {
     }
 }
 
-type Sessions = Mutex<HashMap<String, Arc<Mutex<Session>>>>;
+struct SessionEntry {
+    session: Arc<Mutex<Session>>,
+    kill: KillHandle,
+}
+
+type Sessions = Mutex<HashMap<String, SessionEntry>>;
+
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 fn sessions() -> &'static Sessions {
     static SESSIONS: OnceLock<Sessions> = OnceLock::new();
@@ -281,7 +289,12 @@ fn sessions() -> &'static Sessions {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .iter()
-                        .filter(|(_, s)| s.try_lock().is_ok_and(|s| s.used.elapsed() > IDLE_LIMIT))
+                        .filter(|(_, entry)| {
+                            entry
+                                .session
+                                .try_lock()
+                                .is_ok_and(|s| s.used.elapsed() > IDLE_LIMIT)
+                        })
                         .map(|(id, _)| id.clone())
                         .collect();
                     let mut all = sessions().lock().unwrap_or_else(PoisonError::into_inner);
@@ -327,20 +340,38 @@ pub(crate) fn with_session<T>(
 ///
 /// Returns an error when no browser can start.
 pub(crate) fn session_for(chat_id: &str) -> Result<Arc<Mutex<Session>>, Error> {
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return Err("Patchwork is shutting down".into());
+    }
     let mut all = sessions().lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(s) = all.get(chat_id) {
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return Err("Patchwork is shutting down".into());
+    }
+    if let Some(entry) = all.get(chat_id) {
         // A browser that crashed or was ended from outside is replaced. One that is busy runs.
-        let ended = match s.try_lock() {
+        let ended = match entry.session.try_lock() {
             Ok(mut held) => !held.browser.alive(),
             Err(TryLockError::Poisoned(poisoned)) => !poisoned.into_inner().browser.alive(),
             Err(TryLockError::WouldBlock) => false,
         };
         if !ended {
-            return Ok(Arc::clone(s));
+            return Ok(Arc::clone(&entry.session));
         }
     }
-    let session = Arc::new(Mutex::new(Session::launch()?));
-    all.insert(chat_id.to_string(), Arc::clone(&session));
+    let mut launched = Session::launch()?;
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        launched.browser.stop();
+        return Err("Patchwork is shutting down".into());
+    }
+    let kill = launched.browser.kill_handle();
+    let session = Arc::new(Mutex::new(launched));
+    all.insert(
+        chat_id.to_string(),
+        SessionEntry {
+            session: Arc::clone(&session),
+            kill,
+        },
+    );
     Ok(session)
 }
 
@@ -350,7 +381,7 @@ pub(crate) fn open_session(chat_id: &str) -> Option<Arc<Mutex<Session>>> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(chat_id)
-        .cloned()
+        .map(|entry| Arc::clone(&entry.session))
 }
 
 /// Closes the chat's browser.
@@ -365,18 +396,20 @@ pub(crate) fn end_session(chat_id: &str) -> bool {
 /// Closes every chat's browser, for quitting the app.
 ///
 /// The sessions live in a static, which is never dropped, so without this each browser would
-/// outlive Patchwork. A browser busy with a tool call gets two seconds to finish it.
+/// outlive Patchwork. A browser busy with a tool call gets two seconds to finish it, after which
+/// its process group is force-terminated so it cannot outlive the app.
 pub(crate) fn end_all_sessions() {
-    let all: Vec<Arc<Mutex<Session>>> = sessions()
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    let all: Vec<SessionEntry> = sessions()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .drain()
-        .map(|(_, session)| session)
+        .map(|(_, entry)| entry)
         .collect();
-    for session in all {
+    for entry in all {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            match session.try_lock() {
+            match entry.session.try_lock() {
                 Ok(mut held) => break held.browser.stop(),
                 Err(TryLockError::Poisoned(poisoned)) => {
                     break poisoned.into_inner().browser.stop();
@@ -385,7 +418,8 @@ pub(crate) fn end_all_sessions() {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 Err(TryLockError::WouldBlock) => {
-                    log::warn!("a browser busy with a tool call was left running at quit");
+                    log::warn!("forcing shutdown of a browser still busy with a tool call at quit");
+                    entry.kill.force_stop();
                     break;
                 }
             }
