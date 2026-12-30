@@ -219,6 +219,7 @@ class PatchworkActivity : Activity() {
             "speak_chunk" -> speakChunk(arg)
             "speak_done" -> speakDone()
             "speak_stop" -> speakStop()
+            "speak_warm" -> warmVoice()
             "mic_picker" -> showMicPicker(arg?.getOrNull(0) == '1', arg?.getOrNull(1) != '0')
             "voice_chime" -> {
                 if (arg == "start") {
@@ -1284,6 +1285,16 @@ class PatchworkActivity : Activity() {
         Loom.voiceLevel(0f)
         abandonVoiceAudioFocusIfIdle()
         speech(SPEECH_SPOKEN, null, 0f)
+    }
+
+    /** Pre-warms TextToSpeech when a live call starts so the first spoken reply has no init lag. */
+    fun warmVoice() {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || voice != null) {
+                return@runOnUiThread
+            }
+            voice = TextToSpeech(this) { status -> runOnUiThread { voiceStarted(status) } }
+        }
     }
 
     private fun ensureVoiceAndDrain() {

@@ -1,7 +1,10 @@
 use std::fs;
 use std::io::{Read, Seek, Write};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, ensure};
 use patchwork_client::local::core::settings::{ReplyVoice, VoiceEngine, VoiceGender};
@@ -617,6 +620,7 @@ impl Pack {
     }
 
     pub(crate) fn remove(self) -> Result<()> {
+        evict_pack(self);
         for archive in self.archives() {
             let path = archive.path()?;
             if path.is_dir() {
@@ -649,6 +653,7 @@ impl Pack {
         } else if matches!(self, Self::Whisper) {
             download_silero_vad(stop, events)?;
         }
+        evict_pack(self);
         Ok(())
     }
 }
@@ -737,80 +742,392 @@ pub(crate) fn remove_legacy_pack(pack: LegacyPack) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn recognizer(
-    pause_ms: u16,
-    events: &std::sync::mpsc::Sender<Event>,
-) -> Result<OnlineRecognizer> {
-    let input = KROKO_ARCHIVE.installed_path("Speech recognition")?;
-    events.send(Event::Status(Phase::Starting))?;
-    let mut asr = OnlineRecognizerConfig {
-        enable_endpoint: true,
-        rule1_min_trailing_silence: 60.,
-        rule2_min_trailing_silence: f32::from(pause_ms.clamp(200, 3000)) / 1000.,
-        rule3_min_utterance_length: 120.,
-        decoding_method: Some("greedy_search".into()),
-        ..Default::default()
+/// Shared RMS-normalized reference audio clip `(samples, sample_rate)` for Pocket TTS.
+pub(super) type PocketReference = Arc<(Vec<f32>, i32)>;
+
+/// How long idle voice models stay warm in memory before being unloaded to reclaim RSS.
+const MODEL_CACHE_TTL: Duration = Duration::from_secs(180);
+
+struct CacheEntry<K, T> {
+    key: K,
+    value: T,
+    last_used: Instant,
+}
+
+#[derive(Default)]
+struct ModelCache {
+    generation: u64,
+    reaper_running: bool,
+    online_asr: Option<CacheEntry<u16, OnlineRecognizer>>,
+    whisper: Option<CacheEntry<String, OfflineRecognizer>>,
+    vad: Option<CacheEntry<u16, VoiceActivityDetector>>,
+    tts: Option<CacheEntry<VoiceEngine, OfflineTts>>,
+    pocket_ref: Option<CacheEntry<ReplyVoice, PocketReference>>,
+}
+
+impl ModelCache {
+    fn next_expiry(&self) -> Option<Instant> {
+        let mut earliest: Option<Instant> = None;
+        let mut consider = |last_used: Instant| {
+            let exp = last_used + MODEL_CACHE_TTL;
+            earliest = Some(earliest.map_or(exp, |cur| cur.min(exp)));
+        };
+        if let Some(e) = &self.online_asr {
+            consider(e.last_used);
+        }
+        if let Some(e) = &self.whisper {
+            consider(e.last_used);
+        }
+        if let Some(e) = &self.vad {
+            consider(e.last_used);
+        }
+        if let Some(e) = &self.tts {
+            consider(e.last_used);
+        }
+        if let Some(e) = &self.pocket_ref {
+            consider(e.last_used);
+        }
+        earliest
+    }
+}
+
+struct EvictedModels {
+    online_asr: Option<OnlineRecognizer>,
+    whisper: Option<OfflineRecognizer>,
+    vad: Option<VoiceActivityDetector>,
+    tts: Option<OfflineTts>,
+    pocket_ref: Option<PocketReference>,
+}
+
+impl EvictedModels {
+    fn is_empty(&self) -> bool {
+        self.online_asr.is_none()
+            && self.whisper.is_none()
+            && self.vad.is_none()
+            && self.tts.is_none()
+            && self.pocket_ref.is_none()
+    }
+}
+
+static MODEL_CACHE: OnceLock<(Mutex<ModelCache>, Condvar)> = OnceLock::new();
+
+fn model_cache() -> &'static (Mutex<ModelCache>, Condvar) {
+    MODEL_CACHE.get_or_init(|| (Mutex::new(ModelCache::default()), Condvar::new()))
+}
+
+/// Exclusive lease on a loaded voice model that returns it to the idle-evicting cache on drop.
+pub(super) struct CachedModel<K: 'static, T: 'static> {
+    key: Option<K>,
+    value: Option<T>,
+    generation: u64,
+    checkin: fn(&mut ModelCache, CacheEntry<K, T>) -> Option<T>,
+}
+
+impl<K: 'static, T: 'static> Deref for CachedModel<K, T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.value.as_ref().expect("cached model held until drop")
+    }
+}
+
+impl<K: 'static, T: 'static> Drop for CachedModel<K, T> {
+    fn drop(&mut self) {
+        let (Some(key), Some(value)) = (self.key.take(), self.value.take()) else {
+            return;
+        };
+        let entry = CacheEntry {
+            key,
+            value,
+            last_used: Instant::now(),
+        };
+        let (lock, cvar) = model_cache();
+        let displaced = {
+            let mut cache = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.generation == self.generation {
+                let prev = (self.checkin)(&mut cache, entry);
+                ensure_reaper_locked(&mut cache);
+                cvar.notify_all();
+                prev
+            } else {
+                Some(entry.value)
+            }
+        };
+        drop(displaced);
+    }
+}
+
+fn ensure_reaper_locked(cache: &mut ModelCache) {
+    if cache.reaper_running {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("voice-model-reaper".into())
+        .spawn(run_model_reaper)
+        .is_ok()
+    {
+        cache.reaper_running = true;
+    }
+}
+
+fn run_model_reaper() {
+    let (lock, cvar) = model_cache();
+    let mut cache = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        let now = Instant::now();
+        let evicted = EvictedModels {
+            online_asr: cache
+                .online_asr
+                .take_if(|e| now.saturating_duration_since(e.last_used) >= MODEL_CACHE_TTL)
+                .map(|e| e.value),
+            whisper: cache
+                .whisper
+                .take_if(|e| now.saturating_duration_since(e.last_used) >= MODEL_CACHE_TTL)
+                .map(|e| e.value),
+            vad: cache
+                .vad
+                .take_if(|e| now.saturating_duration_since(e.last_used) >= MODEL_CACHE_TTL)
+                .map(|e| e.value),
+            tts: cache
+                .tts
+                .take_if(|e| now.saturating_duration_since(e.last_used) >= MODEL_CACHE_TTL)
+                .map(|e| e.value),
+            pocket_ref: cache
+                .pocket_ref
+                .take_if(|e| now.saturating_duration_since(e.last_used) >= MODEL_CACHE_TTL)
+                .map(|e| e.value),
+        };
+        let next = cache.next_expiry();
+        if next.is_none() {
+            cache.reaper_running = false;
+            drop(cache);
+            drop(evicted);
+            return;
+        }
+        if !evicted.is_empty() {
+            drop(cache);
+            drop(evicted);
+            cache = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            continue;
+        }
+        let wait = next
+            .expect("checked non-empty above")
+            .saturating_duration_since(now)
+            .max(Duration::from_millis(50));
+        cache = cvar
+            .wait_timeout(cache, wait)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+    }
+}
+
+fn evict_pack(pack: Pack) {
+    let Some((lock, cvar)) = MODEL_CACHE.get() else {
+        return;
     };
-    let file = |name: &str| Some(input.join(name).display().to_string());
-    asr.model_config.transducer.encoder = file("encoder.onnx");
-    asr.model_config.transducer.decoder = file("decoder.onnx");
-    asr.model_config.transducer.joiner = file("joiner.onnx");
-    asr.model_config.tokens = file("tokens.txt");
-    asr.model_config.num_threads = 2;
-    let recognizer = OnlineRecognizer::create(&asr).context("Could not load speech recognition")?;
-    Ok(recognizer)
+    let evicted = {
+        let mut cache = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.generation = cache.generation.wrapping_add(1);
+        let evicted = match pack {
+            Pack::Recognition => EvictedModels {
+                online_asr: cache.online_asr.take().map(|e| e.value),
+                whisper: None,
+                vad: None,
+                tts: None,
+                pocket_ref: None,
+            },
+            Pack::Whisper => EvictedModels {
+                online_asr: None,
+                whisper: cache.whisper.take().map(|e| e.value),
+                vad: cache.vad.take().map(|e| e.value),
+                tts: None,
+                pocket_ref: None,
+            },
+            Pack::Pocket => EvictedModels {
+                online_asr: None,
+                whisper: None,
+                vad: None,
+                tts: cache
+                    .tts
+                    .take_if(|e| e.key == VoiceEngine::Pocket)
+                    .map(|e| e.value),
+                pocket_ref: cache.pocket_ref.take().map(|e| e.value),
+            },
+            Pack::Kokoro => EvictedModels {
+                online_asr: None,
+                whisper: None,
+                vad: None,
+                tts: cache
+                    .tts
+                    .take_if(|e| e.key == VoiceEngine::Kokoro)
+                    .map(|e| e.value),
+                pocket_ref: None,
+            },
+        };
+        cvar.notify_all();
+        evicted
+    };
+    drop(evicted);
+}
+
+fn checkin_online_asr(
+    cache: &mut ModelCache,
+    entry: CacheEntry<u16, OnlineRecognizer>,
+) -> Option<OnlineRecognizer> {
+    cache.online_asr.replace(entry).map(|e| e.value)
+}
+
+fn checkin_whisper(
+    cache: &mut ModelCache,
+    entry: CacheEntry<String, OfflineRecognizer>,
+) -> Option<OfflineRecognizer> {
+    cache.whisper.replace(entry).map(|e| e.value)
+}
+
+fn checkin_vad(
+    cache: &mut ModelCache,
+    entry: CacheEntry<u16, VoiceActivityDetector>,
+) -> Option<VoiceActivityDetector> {
+    cache.vad.replace(entry).map(|e| e.value)
+}
+
+fn checkin_tts(
+    cache: &mut ModelCache,
+    entry: CacheEntry<VoiceEngine, OfflineTts>,
+) -> Option<OfflineTts> {
+    cache.tts.replace(entry).map(|e| e.value)
+}
+
+pub(super) fn recognizer(pause_ms: u16) -> Result<CachedModel<u16, OnlineRecognizer>> {
+    let pause_ms = pause_ms.clamp(200, 3000);
+    let input = KROKO_ARCHIVE.installed_path("Speech recognition")?;
+    let (generation, cached) = {
+        let (lock, _) = model_cache();
+        let mut cache = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hit = cache
+            .online_asr
+            .take_if(|e| e.key == pause_ms)
+            .map(|e| e.value);
+        (cache.generation, hit)
+    };
+    let model = if let Some(model) = cached {
+        model
+    } else {
+        let mut asr = OnlineRecognizerConfig {
+            enable_endpoint: true,
+            rule1_min_trailing_silence: 60.,
+            rule2_min_trailing_silence: f32::from(pause_ms) / 1000.,
+            rule3_min_utterance_length: 120.,
+            decoding_method: Some("greedy_search".into()),
+            ..Default::default()
+        };
+        let file = |name: &str| Some(input.join(name).display().to_string());
+        asr.model_config.transducer.encoder = file("encoder.onnx");
+        asr.model_config.transducer.decoder = file("decoder.onnx");
+        asr.model_config.transducer.joiner = file("joiner.onnx");
+        asr.model_config.tokens = file("tokens.txt");
+        asr.model_config.num_threads = 2;
+        OnlineRecognizer::create(&asr).context("Could not load speech recognition")?
+    };
+    Ok(CachedModel {
+        key: Some(pause_ms),
+        value: Some(model),
+        generation,
+        checkin: checkin_online_asr,
+    })
 }
 
 /// Loads Whisper to dictate in `language`, a Whisper code, or any language when it is `auto`.
-pub(super) fn whisper(
-    language: &str,
-    events: &std::sync::mpsc::Sender<Event>,
-) -> Result<OfflineRecognizer> {
+pub(super) fn whisper(language: &str) -> Result<CachedModel<String, OfflineRecognizer>> {
     let input = WHISPER_ARCHIVE.installed_path("Dictation languages")?;
-    events.send(Event::Status(Phase::Starting))?;
-    let mut asr = OfflineRecognizerConfig {
-        decoding_method: Some("greedy_search".into()),
-        ..Default::default()
-    };
-    let file = |name: &str| Some(input.join(name).display().to_string());
-    asr.model_config.whisper.encoder = file("base-encoder.int8.onnx");
-    asr.model_config.whisper.decoder = file("base-decoder.int8.onnx");
     // A regional code such as `pt-BR` uses its base language; Whisper has no regional variants.
-    let base = language.split('-').next().unwrap_or(language);
-    asr.model_config.whisper.language = (base != "auto").then(|| base.to_owned());
-    asr.model_config.whisper.task = Some("transcribe".into());
-    asr.model_config.whisper.tail_paddings = -1;
-    asr.model_config.tokens = file("base-tokens.txt");
-    asr.model_config.num_threads = 2;
-    OfflineRecognizer::create(&asr).context("Could not load dictation in that language")
+    let base = language.split('-').next().unwrap_or(language).to_owned();
+    let (generation, cached) = {
+        let (lock, _) = model_cache();
+        let mut cache = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hit = cache.whisper.take_if(|e| e.key == base).map(|e| e.value);
+        (cache.generation, hit)
+    };
+    let model = if let Some(model) = cached {
+        model
+    } else {
+        let mut asr = OfflineRecognizerConfig {
+            decoding_method: Some("greedy_search".into()),
+            ..Default::default()
+        };
+        let file = |name: &str| Some(input.join(name).display().to_string());
+        asr.model_config.whisper.encoder = file("base-encoder.int8.onnx");
+        asr.model_config.whisper.decoder = file("base-decoder.int8.onnx");
+        asr.model_config.whisper.language = (base != "auto").then(|| base.clone());
+        asr.model_config.whisper.task = Some("transcribe".into());
+        asr.model_config.whisper.tail_paddings = -1;
+        asr.model_config.tokens = file("base-tokens.txt");
+        asr.model_config.num_threads = 2;
+        OfflineRecognizer::create(&asr).context("Could not load dictation in that language")?
+    };
+    Ok(CachedModel {
+        key: Some(base),
+        value: Some(model),
+        generation,
+        checkin: checkin_whisper,
+    })
 }
 
 /// Loads Silero VAD to segment non-English and auto-language dictation without relying on the
 /// English streaming recognizer.
-pub(super) fn silero_vad(
-    pause_ms: u16,
-    events: &std::sync::mpsc::Sender<Event>,
-) -> Result<VoiceActivityDetector> {
+pub(super) fn silero_vad(pause_ms: u16) -> Result<CachedModel<u16, VoiceActivityDetector>> {
+    let pause_ms = pause_ms.clamp(200, 3000);
     let path = silero_vad_path()?;
     ensure!(
         path.is_file(),
         "Dictation languages is not downloaded yet. Download it in Settings > Voice."
     );
-    events.send(Event::Status(Phase::Starting))?;
-    let mut config = VadModelConfig {
-        sample_rate: VAD_RATE.cast_signed(),
-        num_threads: 1,
-        ..Default::default()
+    let (generation, cached) = {
+        let (lock, _) = model_cache();
+        let mut cache = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hit = cache.vad.take_if(|e| e.key == pause_ms).map(|e| e.value);
+        (cache.generation, hit)
     };
-    config.silero_vad = SileroVadModelConfig {
-        model: Some(path.display().to_string()),
-        threshold: 0.5,
-        min_silence_duration: f32::from(pause_ms.clamp(200, 3000)) / 1000.,
-        min_speech_duration: 0.25,
-        window_size: i32::try_from(VAD_WINDOW_SAMPLES).unwrap_or(512),
-        max_speech_duration: VAD_MAX_SPEECH_SECS,
+    let model = if let Some(model) = cached {
+        model.reset();
+        model
+    } else {
+        let mut config = VadModelConfig {
+            sample_rate: VAD_RATE.cast_signed(),
+            num_threads: 1,
+            ..Default::default()
+        };
+        config.silero_vad = SileroVadModelConfig {
+            model: Some(path.display().to_string()),
+            threshold: 0.5,
+            min_silence_duration: f32::from(pause_ms) / 1000.,
+            min_speech_duration: 0.25,
+            window_size: i32::try_from(VAD_WINDOW_SAMPLES).unwrap_or(512),
+            max_speech_duration: VAD_MAX_SPEECH_SECS,
+        };
+        VoiceActivityDetector::create(&config, 60.0)
+            .context("Could not load voice activity detection")?
     };
-    VoiceActivityDetector::create(&config, 60.0).context("Could not load voice activity detection")
+    Ok(CachedModel {
+        key: Some(pause_ms),
+        value: Some(model),
+        generation,
+        checkin: checkin_vad,
+    })
 }
 
 fn download_silero_vad(stop: &AtomicBool, events: &std::sync::mpsc::Sender<Event>) -> Result<()> {
@@ -855,68 +1172,140 @@ fn download_silero_vad(stop: &AtomicBool, events: &std::sync::mpsc::Sender<Event
     Ok(())
 }
 
-/// Loads Kokoro v1.0 (`kokoro-int8-multi-lang-v1_0`).
-pub(super) fn kokoro(events: &std::sync::mpsc::Sender<Event>) -> Result<OfflineTts> {
+/// Loads Kokoro v1.0 (`kokoro-multi-lang-v1_0`), reusing the warm cached session when available.
+pub(super) fn kokoro() -> Result<CachedModel<VoiceEngine, OfflineTts>> {
     let output = KOKORO_ARCHIVE.installed_path("Kokoro v1.0")?;
-    events.send(Event::Status(Phase::Synthesizing))?;
-    let mut tts = OfflineTtsConfig {
-        max_num_sentences: 1,
-        silence_scale: 1.0,
-        ..Default::default()
+    let (generation, cached) = {
+        let (lock, _) = model_cache();
+        let mut cache = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hit = cache
+            .tts
+            .take_if(|e| e.key == VoiceEngine::Kokoro)
+            .map(|e| e.value);
+        (cache.generation, hit)
     };
-    tts.model.num_threads = 2;
-    tts.model.kokoro.model = Some(output.join("model.onnx").display().to_string());
-    tts.model.kokoro.voices = Some(output.join("voices.bin").display().to_string());
-    tts.model.kokoro.tokens = Some(output.join("tokens.txt").display().to_string());
-    let espeak = output.join("espeak-ng-data");
-    if espeak.join("phondata").is_file() {
-        tts.model.kokoro.data_dir = Some(espeak.display().to_string());
-    }
-    let lexicons: Vec<String> = ["lexicon-us-en.txt", "lexicon-zh.txt"]
-        .into_iter()
-        .map(|name| output.join(name))
-        .filter(|path| path.is_file())
-        .map(|path| path.display().to_string())
-        .collect();
-    if !lexicons.is_empty() {
-        tts.model.kokoro.lexicon = Some(lexicons.join(","));
-    }
-    let dict = output.join("dict");
-    if dict.is_dir() {
-        tts.model.kokoro.dict_dir = Some(dict.display().to_string());
-    }
-    OfflineTts::create(&tts).context("Could not load Kokoro v1.0")
+    let model = if let Some(model) = cached {
+        model
+    } else {
+        let mut tts = OfflineTtsConfig {
+            max_num_sentences: 1,
+            silence_scale: 1.0,
+            ..Default::default()
+        };
+        tts.model.num_threads = 2;
+        tts.model.kokoro.model = Some(output.join("model.onnx").display().to_string());
+        tts.model.kokoro.voices = Some(output.join("voices.bin").display().to_string());
+        tts.model.kokoro.tokens = Some(output.join("tokens.txt").display().to_string());
+        let espeak = output.join("espeak-ng-data");
+        if espeak.join("phondata").is_file() {
+            tts.model.kokoro.data_dir = Some(espeak.display().to_string());
+        }
+        let lexicons: Vec<String> = ["lexicon-us-en.txt", "lexicon-zh.txt"]
+            .into_iter()
+            .map(|name| output.join(name))
+            .filter(|path| path.is_file())
+            .map(|path| path.display().to_string())
+            .collect();
+        if !lexicons.is_empty() {
+            tts.model.kokoro.lexicon = Some(lexicons.join(","));
+        }
+        let dict = output.join("dict");
+        if dict.is_dir() {
+            tts.model.kokoro.dict_dir = Some(dict.display().to_string());
+        }
+        OfflineTts::create(&tts).context("Could not load Kokoro v1.0")?
+    };
+    Ok(CachedModel {
+        key: Some(VoiceEngine::Kokoro),
+        value: Some(model),
+        generation,
+        checkin: checkin_tts,
+    })
 }
 
 /// Loads full-precision Pocket TTS (`sherpa-onnx-pocket-tts-2026-01-26`) and the RMS-normalized
-/// reference audio clip for `voice`.
+/// reference audio clip for `voice`, reusing warm cached instances when available.
 pub(super) fn pocket(
     voice: &ReplyVoice,
-    events: &std::sync::mpsc::Sender<Event>,
-) -> Result<(OfflineTts, Vec<f32>, i32)> {
+) -> Result<(CachedModel<VoiceEngine, OfflineTts>, PocketReference)> {
     let output = POCKET_ARCHIVE.installed_path("Pocket TTS")?;
     let wav_path = pocket_reference_path(&output, voice);
-    events.send(Event::Status(Phase::Synthesizing))?;
-    let mut tts = OfflineTtsConfig {
-        max_num_sentences: 1,
-        silence_scale: 1.0,
-        ..Default::default()
+    let (generation, cached_tts, cached_ref) = {
+        let (lock, _) = model_cache();
+        let mut cache = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hit_tts = cache
+            .tts
+            .take_if(|e| e.key == VoiceEngine::Pocket)
+            .map(|e| e.value);
+        let hit_ref = cache.pocket_ref.as_mut().and_then(|entry| {
+            (&entry.key == voice).then(|| {
+                entry.last_used = Instant::now();
+                Arc::clone(&entry.value)
+            })
+        });
+        (cache.generation, hit_tts, hit_ref)
     };
-    tts.model.num_threads = 2;
-    let file = |name: &str| Some(output.join(name).display().to_string());
-    tts.model.pocket.lm_flow = file("lm_flow.onnx");
-    tts.model.pocket.lm_main = file("lm_main.onnx");
-    tts.model.pocket.encoder = file("encoder.onnx");
-    tts.model.pocket.decoder = file("decoder.onnx");
-    tts.model.pocket.text_conditioner = file("text_conditioner.onnx");
-    tts.model.pocket.vocab_json = file("vocab.json");
-    tts.model.pocket.token_scores_json = file("token_scores.json");
-    tts.model.pocket.voice_embedding_cache_capacity = 50;
-    let engine = OfflineTts::create(&tts).context("Could not load Pocket TTS")?;
-    let wave = Wave::read(&wav_path.display().to_string())
-        .with_context(|| format!("Could not read voice sample {}", wav_path.display()))?;
-    let samples = normalize_reference(wave.samples());
-    Ok((engine, samples, wave.sample_rate()))
+    let engine = if let Some(engine) = cached_tts {
+        engine
+    } else {
+        let mut tts = OfflineTtsConfig {
+            max_num_sentences: 1,
+            silence_scale: 1.0,
+            ..Default::default()
+        };
+        tts.model.num_threads = 2;
+        let file = |name: &str| Some(output.join(name).display().to_string());
+        tts.model.pocket.lm_flow = file("lm_flow.onnx");
+        tts.model.pocket.lm_main = file("lm_main.onnx");
+        tts.model.pocket.encoder = file("encoder.onnx");
+        tts.model.pocket.decoder = file("decoder.onnx");
+        tts.model.pocket.text_conditioner = file("text_conditioner.onnx");
+        tts.model.pocket.vocab_json = file("vocab.json");
+        tts.model.pocket.token_scores_json = file("token_scores.json");
+        tts.model.pocket.voice_embedding_cache_capacity = 50;
+        OfflineTts::create(&tts).context("Could not load Pocket TTS")?
+    };
+    let reference = if let Some(reference) = cached_ref {
+        reference
+    } else {
+        let wave = Wave::read(&wav_path.display().to_string())
+            .with_context(|| format!("Could not read voice sample {}", wav_path.display()))?;
+        let samples = normalize_reference(wave.samples());
+        let loaded = Arc::new((samples, wave.sample_rate()));
+        let (lock, cvar) = model_cache();
+        let displaced = {
+            let mut cache = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.generation == generation {
+                let prev = cache.pocket_ref.replace(CacheEntry {
+                    key: voice.clone(),
+                    value: Arc::clone(&loaded),
+                    last_used: Instant::now(),
+                });
+                ensure_reaper_locked(&mut cache);
+                cvar.notify_all();
+                prev
+            } else {
+                None
+            }
+        };
+        drop(displaced);
+        loaded
+    };
+    Ok((
+        CachedModel {
+            key: Some(VoiceEngine::Pocket),
+            value: Some(engine),
+            generation,
+            checkin: checkin_tts,
+        },
+        reference,
+    ))
 }
 
 /// Normalizes Pocket TTS reference clips to a consistent loudness (`rms ~0.10`, peak `<= 0.85`)
