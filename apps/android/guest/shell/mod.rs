@@ -79,6 +79,12 @@ struct HapticState {
     seen_approvals: HashSet<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnectionPhase {
+    Disconnected,
+    Connected,
+}
+
 /// The app's root: the screens, what is over them, and the surface Java's views mirror.
 pub struct Shell {
     surface: Surface,
@@ -90,6 +96,7 @@ pub struct Shell {
     toasts: u64,
     resuming: bool,
     paired: bool,
+    connection_phase: ConnectionPhase,
     haptics: Option<HapticState>,
     announced: Option<String>,
     dirty: bool,
@@ -138,6 +145,7 @@ impl Shell {
             toasts: 0,
             resuming: matches!(Session::get(cx).connection.pairing, Pairing::Connecting),
             paired: false,
+            connection_phase: ConnectionPhase::Disconnected,
             haptics: None,
             announced: None,
             dirty: true,
@@ -158,10 +166,19 @@ impl Shell {
 
     fn session_changed(&mut self, cx: &mut Cx<'_>) {
         let pairing = &Session::get(cx).connection.pairing;
+        let connected = matches!(pairing, Pairing::Connected(_));
+        let next_phase = if connected {
+            ConnectionPhase::Connected
+        } else {
+            ConnectionPhase::Disconnected
+        };
+        let reconnected = next_phase == ConnectionPhase::Connected
+            && self.connection_phase != ConnectionPhase::Connected;
+        self.connection_phase = next_phase;
         if matches!(pairing, Pairing::Unpaired | Pairing::Connected(_)) {
             self.resuming = false;
         }
-        let paired = matches!(pairing, Pairing::Connected(_)) || self.resuming;
+        let paired = connected || self.resuming;
         if paired != self.paired {
             self.paired = paired;
             if paired {
@@ -176,10 +193,17 @@ impl Shell {
             self.update_haptics(cx);
             self.announce_update(cx);
             let session = Session::get(cx);
-            if matches!(session.connection.pairing, Pairing::Connected(_))
-                && !session.usage.loaded
+            let needs_usage = (!session.usage.loaded && session.usage.error.is_none())
+                || (reconnected
+                    && (session.usage.error.is_some()
+                        || session
+                            .usage
+                            .loaded_at
+                            .is_none_or(|at| at.elapsed().as_secs() >= 60)));
+            if self.nav.shown == Screen::Usage
+                && connected
+                && needs_usage
                 && !session.usage.loading
-                && session.usage.error.is_none()
                 && session.server.is_some()
                 && crate::shared::compat::check("check usage limits", Features::USAGE, cx).is_none()
             {
