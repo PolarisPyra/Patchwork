@@ -30,7 +30,12 @@ const KEPT_BYTES: usize = 192 << 10;
 /// One text's state, with what find last searched and marked in it.
 struct Slot {
     state: Entity<TextViewState>,
-    /// The length of the source the state holds.
+    /// The raw source last passed to [`state_for`], to skip link marking and `set_text` on
+    /// unchanged frames.
+    source: SharedString,
+    /// Whether `source` was prepared in `chips` mode (which skips [`file_links::marked`]).
+    chips: bool,
+    /// The length of the marked source the state holds.
     bytes: usize,
     has_content: bool,
     /// The needle last searched for, the text it was searched in, and where it was found.
@@ -84,13 +89,32 @@ fn resolve_found(want: &Found, needle: &str, rendered: &str) -> Found {
     Found { ranges, current }
 }
 
+fn same_source(a: &SharedString, b: &SharedString) -> bool {
+    (a.as_ptr() == b.as_ptr() && a.len() == b.len()) || a.as_ref() == b.as_ref()
+}
+
 /// The state of the text `key`, holding `source`, made the first time it is asked for.
 pub(super) fn state_for(
     key: &SharedString,
-    raw: &str,
+    source: &SharedString,
     chips: bool,
     cx: &mut App,
 ) -> Entity<TextViewState> {
+    let cached = {
+        let texts = cx.default_global::<Texts>();
+        let all_selected = texts.all_selected.is_some();
+        texts.slots.get_mut(key).and_then(|slot| {
+            (slot.chips == chips && same_source(&slot.source, source))
+                .then(|| (slot.state.clone(), all_selected || slot.all.is_some()))
+        })
+    };
+    if let Some((state, needs_mark_all)) = cached {
+        if needs_mark_all {
+            mark_all(key, cx);
+        }
+        return state;
+    }
+    let raw = source.as_ref();
     let marked = if chips {
         std::borrow::Cow::Borrowed(raw)
     } else {
@@ -100,6 +124,8 @@ pub(super) fn state_for(
     let texts = cx.default_global::<Texts>();
     let mut grown = 0;
     let existing = texts.slots.get_mut(key).map(|slot| {
+        slot.source = source.clone();
+        slot.chips = chips;
         slot.has_content = !raw.trim().is_empty();
         grown = raw.len().saturating_sub(slot.bytes);
         slot.bytes = slot.bytes.max(raw.len());
@@ -120,6 +146,8 @@ pub(super) fn state_for(
             key.clone(),
             Slot {
                 state: state.clone(),
+                source: source.clone(),
+                chips,
                 bytes: raw.len(),
                 has_content: !raw.trim().is_empty(),
                 searched: None,

@@ -124,7 +124,7 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = state_for(&self.key, self.source.as_ref(), self.chips, cx);
+        let state = state_for(&self.key, &self.source, self.chips, cx);
         let t = *theme(cx);
         let style = style_of(&t, window.text_style().color);
         let extensions = extensions(self.chips, cx);
