@@ -279,6 +279,17 @@ impl Canvas {
         let (root, turn, side) = (self.root.clone(), self.turn(cx), self.side);
         let revision = self.revision.clone();
         let since = self.since.clone();
+        let renamed_from = {
+            let git = patchwork_client::GitModel::read(cx);
+            (git.git_root.as_deref() == Some(root.as_str()))
+                .then(|| {
+                    git.changes
+                        .iter()
+                        .find(|c| c.path == path)
+                        .and_then(|c| c.renamed_from.clone())
+                })
+                .flatten()
+        };
         let task = cx.background_spawn(async move {
             use patchwork_client::local::core::orchestration::changes::turn_files::turn_file_diff;
             use patchwork_client::local::core::source_control as ws;
@@ -288,7 +299,7 @@ impl Canvas {
             let part = match (&turn, side) {
                 _ if revision.is_some() || since.is_some() => None,
                 (Some(_), _) | (None, ws::DiffSide::All) => None,
-                (None, side) => ws::git_file_diff(&root, &path, side)
+                (None, side) => ws::git_file_diff(&root, &path, side, renamed_from.as_deref())
                     .ok()
                     .filter(|diff| !diff.trim().is_empty()),
             };
@@ -305,7 +316,9 @@ impl Canvas {
                 (None, Some(since), _, _) => ws::diff_since(&root, &path, since),
                 (None, None, _, Some(part)) => Ok(part),
                 (None, None, Some(turn), None) => turn_file_diff(&root, turn, &path),
-                (None, None, None, None) => ws::git_file_diff(&root, &path, ws::DiffSide::All),
+                (None, None, None, None) => {
+                    ws::git_file_diff(&root, &path, ws::DiffSide::All, renamed_from.as_deref())
+                }
             }
             .map_err(|e| e.to_string());
             let media = patchwork_client::local::core::projects::file_media(

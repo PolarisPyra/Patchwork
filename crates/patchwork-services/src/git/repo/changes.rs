@@ -144,65 +144,7 @@ pub fn git_changes(root: &str) -> Result<Vec<FileChange>, Error> {
         out.trim_end_matches(['\r', '\n']).to_string()
     };
 
-    let mut counts: HashMap<String, (u32, u32)> = HashMap::new();
-    let tracked_changed = status
-        .split('\0')
-        .any(|entry| entry.len() >= 4 && !entry.starts_with("??"));
-    if tracked_changed {
-        // Staged and unstaged changes in one diff against the last commit, as the diff view shows
-        // them: a renamed file by what changed in it. A repository with no commits yet has no
-        // HEAD, so its two parts are added up.
-        let numstats = match numstat(root, &["HEAD"]) {
-            Ok(out) => vec![out],
-            Err(_) => vec![numstat(root, &[])?, numstat(root, &["--cached"])?],
-        };
-        for (path, added, deleted) in numstats.iter().flat_map(|out| parse_numstat(out)) {
-            let entry = counts.entry(path).or_default();
-            entry.0 += added;
-            entry.1 += deleted;
-        }
-    }
-    // A file staged and changed again since is shown twice, each part with its own lines.
-    let both_parts = status.split('\0').any(|entry| {
-        let code = entry.as_bytes();
-        entry.len() >= 4
-            && !matches!(code[0], b' ' | b'?' | b'U')
-            && !matches!(code[1], b' ' | b'U')
-    });
-    let part = |args: &[&str]| -> Result<HashMap<String, (u32, u32)>, Error> {
-        if !both_parts {
-            return Ok(HashMap::new());
-        }
-        Ok(parse_numstat(&numstat(root, args)?)
-            .into_iter()
-            .map(|(path, added, deleted)| (path, (added, deleted)))
-            .collect())
-    };
-    let (staged_part, unstaged_part) = (part(&["--cached"])?, part(&[])?);
-
-    // On an SSH host the untracked files are counted in one command rather than read here.
-    let remote_counts = match crate::platform::ssh::split(root) {
-        Some(at) => {
-            let untracked: Vec<String> = status
-                .split('\0')
-                .filter_map(|e| e.strip_prefix("?? "))
-                .map(|p| p.strip_prefix(prefix.as_str()).unwrap_or(p).to_string())
-                .collect();
-            Some(crate::platform::ssh::fs::line_counts(
-                at.host, at.path, &untracked,
-            )?)
-        }
-        None => None,
-    };
-    let name = |code: char| match code {
-        '?' => "untracked",
-        'A' => "added",
-        'D' => "deleted",
-        'R' => "renamed",
-        _ => "modified",
-    };
-    let mut changes = Vec::new();
-    let mut untracked = HashSet::new();
+    let mut parsed = Vec::new();
     let mut entries = status.split('\0');
     while let Some(entry) = entries.next() {
         // Each entry is "XY <path>"; rename/copy entries are followed by the origin path.
@@ -228,6 +170,65 @@ pub fn git_changes(root: &str) -> Result<Vec<FileChange>, Error> {
         if path.ends_with('/') {
             continue;
         }
+        parsed.push((x, y, path, origin));
+    }
+
+    let mut counts: HashMap<String, (u32, u32)> = HashMap::new();
+    let tracked_changed = parsed.iter().any(|(x, y, _, _)| !(*x == '?' && *y == '?'));
+    if tracked_changed {
+        // Staged and unstaged changes in one diff against the last commit, as the diff view shows
+        // them: a renamed file by what changed in it. A repository with no commits yet has no
+        // HEAD, so its two parts are added up.
+        let numstats = match numstat(root, &["HEAD"]) {
+            Ok(out) => vec![out],
+            Err(_) => vec![numstat(root, &[])?, numstat(root, &["--cached"])?],
+        };
+        for (path, added, deleted) in numstats.iter().flat_map(|out| parse_numstat(out)) {
+            let entry = counts.entry(path).or_default();
+            entry.0 += added;
+            entry.1 += deleted;
+        }
+    }
+    // A file staged and changed again since is shown twice, each part with its own lines.
+    let both_parts = parsed.iter().any(|&(x, y, _, _)| {
+        let unmerged = x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D');
+        !unmerged && !matches!(x, ' ' | '?') && y != ' '
+    });
+    let part = |args: &[&str]| -> Result<HashMap<String, (u32, u32)>, Error> {
+        if !both_parts {
+            return Ok(HashMap::new());
+        }
+        Ok(parse_numstat(&numstat(root, args)?)
+            .into_iter()
+            .map(|(path, added, deleted)| (path, (added, deleted)))
+            .collect())
+    };
+    let (staged_part, unstaged_part) = (part(&["--cached"])?, part(&[])?);
+
+    // On an SSH host the untracked files are counted in one command rather than read here.
+    let remote_counts = match crate::platform::ssh::split(root) {
+        Some(at) => {
+            let untracked: Vec<String> = parsed
+                .iter()
+                .filter(|(x, y, _, _)| *x == '?' && *y == '?')
+                .map(|(_, _, path, _)| path.clone())
+                .collect();
+            Some(crate::platform::ssh::fs::line_counts(
+                at.host, at.path, &untracked,
+            )?)
+        }
+        None => None,
+    };
+    let name = |code: char| match code {
+        '?' => "untracked",
+        'A' => "added",
+        'D' => "deleted",
+        'R' => "renamed",
+        _ => "modified",
+    };
+    let mut changes = Vec::new();
+    let mut untracked = HashSet::new();
+    for (x, y, path, origin) in parsed {
         // Both sides changed it in a merge, rebase, or cherry-pick, and git left it to resolve.
         let unmerged = x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D');
         let staged = !unmerged && x != ' ' && x != '?';
@@ -295,14 +296,66 @@ fn conflict_kind(x: char, y: char) -> &'static str {
     }
 }
 
-/// The diff of `rel` against the last commit, or all of it when untracked. `side` narrows it to
-/// the staged part, or to the part not staged. A renamed file is compared with the file it was.
+/// The porcelain v1 status codes for a single path, when it has changes.
+#[derive(Clone, Copy)]
+struct SingleFileStatus {
+    x: char,
+    y: char,
+}
+
+impl SingleFileStatus {
+    fn is_untracked(self) -> bool {
+        self.x == '?' && self.y == '?'
+    }
+
+    /// Under a single-path status, a staged rename shows up as added (`A`) because git cannot pair
+    /// it with the deleted origin path without scanning the rest of the index.
+    fn maybe_staged_rename(self) -> bool {
+        matches!(self.x, 'A' | 'R' | 'C')
+    }
+}
+
+/// Runs `git status --porcelain=v1 -z` for `rel` alone and parses its `(x, y)` codes.
+fn single_file_status(root: &str, rel: &str) -> Result<Option<SingleFileStatus>, Error> {
+    let out = git(
+        root,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--",
+            rel,
+        ],
+    )?;
+    let entry = out.split('\0').next().unwrap_or_default();
+    let bytes = entry.as_bytes();
+    if bytes.len() < 4 {
+        return Ok(None);
+    }
+    Ok(Some(SingleFileStatus {
+        x: bytes[0] as char,
+        y: bytes[1] as char,
+    }))
+}
+
+/// The diff of `rel` against the last commit, or all of it when untracked.
+///
+/// `side` narrows it to the staged part, or to the part not staged. A renamed file is compared with
+/// the file it was; callers that already hold `FileChange::renamed_from` can pass it in
+/// `known_origin` to avoid a full-index rename scan.
 ///
 /// # Errors
 ///
 /// Returns an error when `git` fails to run or to diff the file.
-pub fn git_file_diff(root: &str, rel: &str, side: DiffSide) -> Result<String, Error> {
-    if is_untracked(root, rel)? {
+pub fn git_file_diff(
+    root: &str,
+    rel: &str,
+    side: DiffSide,
+    known_origin: Option<&str>,
+) -> Result<String, Error> {
+    let status = single_file_status(root, rel)?;
+    if status.is_some_and(SingleFileStatus::is_untracked) {
         let out = git_raw(root, &["diff", "--no-index", "--", "/dev/null", rel])?;
         // `diff --no-index` exits 1 whenever the files differ, which is the normal case here.
         if !matches!(out.status.code(), Some(0 | 1)) {
@@ -312,7 +365,19 @@ pub fn git_file_diff(root: &str, rel: &str, side: DiffSide) -> Result<String, Er
         }
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
-    let origin = renamed_from(root, rel)?;
+    let mut head: Option<bool> = None;
+    let mut repo_has_head = || *head.get_or_insert_with(|| has_head(root));
+    let origin = if side == DiffSide::Unstaged
+        || !status.is_some_and(SingleFileStatus::maybe_staged_rename)
+    {
+        None
+    } else if let Some(from) = known_origin {
+        Some(from.to_string())
+    } else if repo_has_head() {
+        renamed_from_in_head(root, rel)?
+    } else {
+        None
+    };
     let diff = |how: &[&str]| {
         let mut args = vec!["diff", "-M"];
         args.extend_from_slice(how);
@@ -324,7 +389,7 @@ pub fn git_file_diff(root: &str, rel: &str, side: DiffSide) -> Result<String, Er
     match side {
         DiffSide::Staged => diff(&["--cached"]),
         DiffSide::Unstaged => diff(&[]),
-        DiffSide::All if has_head(root) => diff(&["HEAD"]),
+        DiffSide::All if repo_has_head() => diff(&["HEAD"]),
         // No commits yet, so there is no HEAD to diff against: show staged and unstaged parts.
         DiffSide::All => Ok(diff(&["--cached"])? + &diff(&[])?),
     }
@@ -340,7 +405,7 @@ pub fn unstage_file(root: &str, rel: &str) -> Result<(), Error> {
     if !has_head(root) {
         return git(root, &["rm", "--cached", "-q", "--", rel]).map(|_| ());
     }
-    let origin = renamed_from(root, rel)?;
+    let origin = renamed_from_in_head(root, rel)?;
     restore(root, &["--staged"], rel)?;
     match origin {
         Some(origin) => restore(root, &["--staged"], &origin),
@@ -463,6 +528,11 @@ fn renamed_from(root: &str, rel: &str) -> Result<Option<String>, Error> {
     if !has_head(root) {
         return Ok(None);
     }
+    renamed_from_in_head(root, rel)
+}
+
+/// Like [`renamed_from`], when the caller has already verified that `HEAD` exists.
+fn renamed_from_in_head(root: &str, rel: &str) -> Result<Option<String>, Error> {
     let out = git(
         root,
         &[
