@@ -85,6 +85,40 @@ pub struct Message {
     pub background: Vec<BackgroundTask>,
 }
 
+/// Parameters for `messages.page`: fetches a bounded chronological page of messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagePageParams {
+    pub chat_id: String,
+    /// Return messages strictly older than this message id; when omitted, returns the newest page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_id: Option<String>,
+    /// Maximum number of messages to return in this page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// Approximate byte budget for the page payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<usize>,
+}
+
+/// Response for `messages.page`: one chronological slice plus older-history continuation cursor.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessagePage {
+    /// Messages in this page, oldest first.
+    #[serde(default)]
+    pub messages: Vec<Message>,
+    /// True when older messages remain before the first message in `messages`.
+    #[serde(default)]
+    pub has_more: bool,
+    /// Cursor to pass as `beforeId` to fetch the next older page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_before_id: Option<String>,
+    /// True when this response is a partial slice rather than the full chat history.
+    #[serde(default)]
+    pub partial: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentParams {

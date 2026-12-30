@@ -289,10 +289,14 @@ pub(crate) fn dispatch(
         },
         _ => {
             let mut result = Arc::clone(backend).rpc_call(method, params)?;
-            if method == "messages.list"
-                && peer.is_some_and(|caps| !caps.has_feature(Features::APPROVAL_SYNC))
-            {
-                downgrade_expired_messages(&mut result);
+            if peer.is_some_and(|caps| !caps.has_feature(Features::APPROVAL_SYNC)) {
+                if method == "messages.list" {
+                    downgrade_expired_messages(&mut result);
+                } else if method == "messages.page"
+                    && let Some(messages) = result.get_mut("messages")
+                {
+                    downgrade_expired_messages(messages);
+                }
             }
             Ok(result)
         }

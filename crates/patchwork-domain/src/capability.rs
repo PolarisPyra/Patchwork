@@ -96,6 +96,8 @@ impl Features {
     /// Bounded inline image thumbnails (`messages.attachment` with `maxDimension`) and authenticated
     /// binary original transfers (`GET /attachment`).
     pub const ATTACHMENT_THUMBS: Self = Self(1 << 14);
+    /// Paginated chat history (`messages.page`) with row and byte budgets plus older-history cursor.
+    pub const PAGED_MESSAGES: Self = Self(1 << 15);
 
     /// Every named feature known to this build, in bit order, for diagnostics and settings UI.
     pub const ALL_NAMED: &'static [(Self, &'static str)] = &[
@@ -114,6 +116,7 @@ impl Features {
         (Self::DRAFTS, "Composer drafts"),
         (Self::HANDOFFS, "Handoff briefs"),
         (Self::ATTACHMENT_THUMBS, "Image thumbnails & streaming"),
+        (Self::PAGED_MESSAGES, "Paged chat history"),
     ];
 
     /// Features present in the initial `BASELINE` capability version before explicit feature
@@ -138,7 +141,8 @@ impl Features {
             | Self::EFFORT.0
             | Self::DRAFTS.0
             | Self::HANDOFFS.0
-            | Self::ATTACHMENT_THUMBS.0,
+            | Self::ATTACHMENT_THUMBS.0
+            | Self::PAGED_MESSAGES.0,
     );
 
     /// Creates a bitmask from raw `u64` bits, preserving unknown future bits.
