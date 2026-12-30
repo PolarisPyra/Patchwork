@@ -124,10 +124,10 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = state_for(&self.key, &self.source, self.chips, cx);
+        let extensions = extensions(self.chips, cx);
+        let state = state_for(&self.key, &self.source, self.chips, &extensions, cx);
         let t = *theme(cx);
         let style = style_of(&t, window.text_style().color);
-        let extensions = extensions(self.chips, cx);
         let mut root = div().w_full().min_w_0().when(self.after_cut, Styled::pt_2);
         root.style().refine(&self.style);
         root
@@ -164,7 +164,7 @@ impl RenderOnce for Markdown {
                         let allow_system = self.chips;
                         move |link, _| kept_link(link, allow_system)
                     })
-                    .markdown_extensions(extensions),
+                    .shared_markdown_extensions(extensions),
             )
     }
 }
@@ -265,19 +265,19 @@ pub fn code_label(lang: Option<&str>) -> SharedString {
 /// the marker after a prose link to a file as its download icon, and in a user message each chip as a [`Chip`]. Made once, so a text is not parsed again every
 /// frame.
 struct Extensions {
-    plain: MarkdownExtensions,
-    chips: MarkdownExtensions,
+    plain: Arc<MarkdownExtensions>,
+    chips: Arc<MarkdownExtensions>,
 }
 
 impl Global for Extensions {}
 
-fn extensions(chips: bool, cx: &mut App) -> MarkdownExtensions {
+fn extensions(chips: bool, cx: &mut App) -> Arc<MarkdownExtensions> {
     if let Some(extensions) = cx.try_global::<Extensions>() {
-        return if chips {
-            extensions.chips.clone()
+        return Arc::clone(if chips {
+            &extensions.chips
         } else {
-            extensions.plain.clone()
-        };
+            &extensions.plain
+        });
     }
     let plain = MarkdownExtensions::default()
         .block_parser(parse_block)
@@ -288,16 +288,13 @@ fn extensions(chips: bool, cx: &mut App) -> MarkdownExtensions {
         })
         .block_renderer("choices", |_, _, _| gpui::Empty)
         .plugin(FileLinks);
-    let extensions = Extensions {
-        chips: plain.clone().plugin(Chips),
-        plain,
-    };
-    let chosen = if chips {
-        extensions.chips.clone()
-    } else {
-        extensions.plain.clone()
-    };
-    cx.set_global(extensions);
+    let chips_ext = Arc::new(plain.clone().plugin(Chips));
+    let plain_ext = Arc::new(plain);
+    let chosen = Arc::clone(if chips { &chips_ext } else { &plain_ext });
+    cx.set_global(Extensions {
+        plain: plain_ext,
+        chips: chips_ext,
+    });
     chosen
 }
 
