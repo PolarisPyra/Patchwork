@@ -20,10 +20,73 @@ use crate::core::provider::turn::prompt_text;
 use crate::core::provider::{AgentKind, Parsed, Prompt, TurnSpec, text_delta};
 use crate::core::settings::Settings;
 
+use super::input::HISTORY_REQUEST;
+use super::{
+    BARE_CHAT_REQUEST, CHAT_REQUEST, GOAL_CLEAR_REQUEST, GOAL_PRE_CLEAR_REQUEST,
+    GOAL_PRE_GET_REQUEST, GOAL_PRE_PAUSE_REQUEST, GOAL_START_REQUEST, TURN_REQUEST,
+};
+
 /// Coalescing window for streamed Codex `item/agentMessage/delta` chunks.
 const DELTA_FLUSH: Duration = Duration::from_millis(50);
 
+/// Maximum wait for Codex to acknowledge setup, resume, or turn-start requests.
+const ACK_DEADLINE: Duration = Duration::from_secs(120);
+
 type ItemKey = (String, String, String);
+
+/// Request stage currently waiting for a Codex JSON-RPC acknowledgement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AckKind {
+    /// Initial handshake, goal pre-check, thread start/resume, or history injection.
+    Setup,
+    /// `turn/start`, `thread/compact/start`, or `thread/goal/set` activation.
+    TurnStart,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PendingAck {
+    kind: AckKind,
+    started: Instant,
+    /// Set while `SendInOrder` waits on a setup request before sending `turn/start`.
+    then_turn_start: bool,
+}
+
+impl PendingAck {
+    fn new(kind: AckKind) -> Self {
+        Self {
+            kind,
+            started: Instant::now(),
+            then_turn_start: false,
+        }
+    }
+}
+
+fn ack_kind_for_request_id(id: u64) -> Option<AckKind> {
+    match id {
+        1
+        | CHAT_REQUEST
+        | BARE_CHAT_REQUEST
+        | HISTORY_REQUEST
+        | GOAL_CLEAR_REQUEST
+        | GOAL_PRE_CLEAR_REQUEST
+        | GOAL_PRE_GET_REQUEST
+        | GOAL_PRE_PAUSE_REQUEST => Some(AckKind::Setup),
+        TURN_REQUEST | GOAL_START_REQUEST => Some(AckKind::TurnStart),
+        _ => None,
+    }
+}
+
+fn outgoing_ack_kind(line: &str) -> Option<AckKind> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    ack_kind_for_request_id(value["id"].as_u64()?)
+}
+
+fn parsed_ack_kind(item: &Parsed) -> Option<AckKind> {
+    match item {
+        Parsed::Send(line) | Parsed::SendAfterCommands(line) => outgoing_ack_kind(line),
+        _ => None,
+    }
+}
 
 /// Codex, run as `codex app-server` over JSON-RPC.
 #[derive(Debug)]
@@ -157,7 +220,7 @@ impl AgentProvider for Codex {
     }
 
     fn reader(&self) -> Box<dyn LineReader> {
-        Box::new(CodexReader::default())
+        Box::new(CodexReader::new())
     }
 
     fn steer_input(
@@ -220,9 +283,101 @@ struct CodexReader {
     need_paragraph_break: bool,
     last_was_non_text: bool,
     last_emitted_item: Option<ItemKey>,
+    pending_ack: Option<PendingAck>,
 }
 
 impl CodexReader {
+    fn new() -> Self {
+        Self {
+            pending_ack: Some(PendingAck::new(AckKind::Setup)),
+            ..Self::default()
+        }
+    }
+
+    fn update_ack(&mut self, value: &Value, parsed: &[Parsed]) {
+        if parsed
+            .iter()
+            .any(|p| matches!(p, Parsed::Finished | Parsed::Error(_) | Parsed::SessionLost))
+        {
+            self.pending_ack = None;
+            return;
+        }
+        if parsed.iter().any(|p| matches!(p, Parsed::Retrying { .. })) {
+            if let Some(ack) = &mut self.pending_ack {
+                ack.started = Instant::now();
+            }
+            return;
+        }
+
+        let mut queued_turn_start = self.pending_ack.is_some_and(|ack| ack.then_turn_start);
+        let has_id = value.get("id").is_some_and(|id| !id.is_null());
+        let method = value["method"].as_str();
+        match (has_id, method) {
+            (true, None) => {
+                if let Some(id) = value["id"].as_u64() {
+                    if id == 1 {
+                        if let Some(ack) = &mut self.pending_ack
+                            && ack.kind == AckKind::Setup
+                        {
+                            ack.started = Instant::now();
+                        }
+                    } else if matches!(id, TURN_REQUEST | GOAL_START_REQUEST) {
+                        self.pending_ack = None;
+                        queued_turn_start = false;
+                    } else if ack_kind_for_request_id(id) == Some(AckKind::Setup) {
+                        self.pending_ack = None;
+                    }
+                }
+            }
+            (true, Some(_)) => {
+                // Server-initiated request (approval/question): the turn is live.
+                self.pending_ack = None;
+                queued_turn_start = false;
+            }
+            (false, Some(method)) => {
+                if matches!(
+                    method,
+                    "turn/started"
+                        | "item/started"
+                        | "item/completed"
+                        | "item/agentMessage/delta"
+                        | "item/reasoning/summaryTextDelta"
+                        | "item/reasoning/textDelta"
+                        | "turn/plan/updated"
+                        | "turn/completed"
+                ) {
+                    self.pending_ack = None;
+                    queued_turn_start = false;
+                }
+            }
+            (false, None) => {}
+        }
+
+        if parsed.iter().any(|p| matches!(p, Parsed::SendNext)) && queued_turn_start {
+            self.pending_ack = Some(PendingAck::new(AckKind::TurnStart));
+        }
+
+        for item in parsed {
+            match item {
+                Parsed::Send(line) | Parsed::SendAfterCommands(line) => {
+                    if let Some(kind) = outgoing_ack_kind(line) {
+                        self.pending_ack = Some(PendingAck::new(kind));
+                    }
+                }
+                Parsed::SendInOrder(lines) => {
+                    if let Some(first) = lines.first().and_then(parsed_ack_kind) {
+                        let mut ack = PendingAck::new(first);
+                        ack.then_turn_start = lines
+                            .iter()
+                            .skip(1)
+                            .any(|item| parsed_ack_kind(item) == Some(AckKind::TurnStart));
+                        self.pending_ack = Some(ack);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     fn item_key(params: &Value, item_id: &str) -> Option<ItemKey> {
         if item_id.is_empty() {
             return None;
@@ -461,19 +616,45 @@ impl LineReader for CodexReader {
         super::subagent_events(value, spec, message_id)
     }
 
+    fn on_woken(&mut self) {
+        self.pending_ack = Some(PendingAck::new(AckKind::TurnStart));
+    }
+
     fn poll_every(&self) -> Option<Duration> {
-        let oldest = self
+        let delta_wait = self
             .order
             .iter()
             .filter_map(|k| self.items.get(k)?.pending_since)
-            .min()?;
-        Some(DELTA_FLUSH.saturating_sub(oldest.elapsed()))
+            .min()
+            .map(|oldest| DELTA_FLUSH.saturating_sub(oldest.elapsed()));
+        let ack_wait = self
+            .pending_ack
+            .map(|ack| ACK_DEADLINE.saturating_sub(ack.started.elapsed()));
+        match (delta_wait, ack_wait) {
+            (Some(delta), Some(ack)) => Some(delta.min(ack)),
+            (delta, ack) => delta.or(ack),
+        }
     }
 
     fn tick(&mut self, _session_id: &str, message_id: &str) -> Vec<Parsed> {
         self.sync_message_id(message_id);
         let mut out = Vec::new();
         self.flush_pending(message_id, true, false, &mut out);
+        if let Some(ack) = self.pending_ack
+            && ack.started.elapsed() >= ACK_DEADLINE
+        {
+            self.pending_ack = None;
+            let message = match ack.kind {
+                AckKind::Setup => {
+                    "Codex did not answer its session setup request within 2 minutes, so the hung session was closed. Send your message again to start a fresh session."
+                }
+                AckKind::TurnStart => {
+                    "Codex did not acknowledge starting this turn within 2 minutes. It is unknown whether Codex received the prompt, so the session was closed instead of resending automatically. Check your last message and resend if needed."
+                }
+            };
+            out.push(Parsed::Error(message.into()));
+            out.push(Parsed::Retire);
+        }
         out
     }
 
@@ -488,6 +669,7 @@ impl LineReader for CodexReader {
             return;
         }
         self.sync_message_id(message_id);
+        self.update_ack(value, parsed);
         let params = &value["params"];
         if value.get("id").is_none_or(Value::is_null) {
             match value["method"].as_str() {
@@ -569,6 +751,7 @@ impl LineReader for CodexReader {
         self.flush_pending(message_id, false, true, &mut out);
         self.items.clear();
         self.order.clear();
+        self.pending_ack = None;
         out
     }
 }

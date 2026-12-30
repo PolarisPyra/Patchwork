@@ -328,7 +328,10 @@ impl Reading {
             Next::Line(line) => Some(line),
             // The idle agent was sent a message, and its reply starts here; the agent may say
             // nothing for a while, as Antigravity does all through `/compact`.
-            Next::Woken => None,
+            Next::Woken => {
+                self.reader.on_woken();
+                None
+            }
             Next::Tick => {
                 tick = true;
                 None

@@ -54,6 +54,9 @@ pub trait LineReader: Send {
         false
     }
 
+    /// An idle agent was woken with a new turn request.
+    fn on_woken(&mut self) {}
+
     /// How often the reader should look at work the agent does out of its stream.
     fn poll_every(&self) -> Option<Duration> {
         None
