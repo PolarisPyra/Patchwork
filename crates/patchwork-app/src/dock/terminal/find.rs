@@ -62,6 +62,7 @@ fn find_all(screen: &mut vt100::Screen, needle: &[char]) -> Vec<Match> {
     let kept = kept(screen) as i64;
     let (rows, cols) = screen.size();
     let mut found = Vec::new();
+    let mut chars = Vec::with_capacity(usize::from(cols));
     let mut line = 0;
     // A view's worth of lines at a time, scrolled so the first is at the top while it is above
     // the screen.
@@ -71,7 +72,15 @@ fn find_all(screen: &mut vt100::Screen, needle: &[char]) -> Vec<Match> {
         let top = kept - back;
         let first = (line - top) as u16;
         for row in first..rows {
-            find_in_row(screen, row, cols, needle, top + i64::from(row), &mut found);
+            find_in_row(
+                screen,
+                row,
+                cols,
+                needle,
+                top + i64::from(row),
+                &mut chars,
+                &mut found,
+            );
         }
         line = top + i64::from(rows);
     }
@@ -86,10 +95,11 @@ fn find_in_row(
     cols: u16,
     needle: &[char],
     line: i64,
+    chars: &mut Vec<(char, u16, u16)>,
     found: &mut Vec<Match>,
 ) {
     // The row's characters, lowercase, each with the column it starts at and its width.
-    let mut chars: Vec<(char, u16, u16)> = Vec::new();
+    chars.clear();
     for col in 0..cols {
         let Some(cell) = screen.cell(row, col) else {
             break;
@@ -179,6 +189,7 @@ impl Dock {
     /// Closes the field, letting go of its marks, and gives the keys back to the terminal.
     pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find.open = false;
+        self.find.shell = None;
         self.find.stale = false;
         self.find.refresh_timer = None;
         self.find.matches.clear();
@@ -223,7 +234,9 @@ impl Dock {
 
     /// Moves `delta` matches on, wrapping around, and scrolls the new one into view.
     fn step_find(&mut self, delta: isize, cx: &mut Context<Self>) {
-        self.refresh_find(cx);
+        if self.find.stale || self.find.shell != self.active_shell().map(|s| s.id) {
+            self.refresh_find(cx);
+        }
         let count = self.find.matches.len();
         if count == 0 {
             return cx.notify();
@@ -284,7 +297,7 @@ impl Dock {
     pub(crate) fn find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let field = self.find.field.clone().filter(|_| self.find.open)?;
         let t = *theme(cx);
-        let empty = self.find_query(cx).is_empty();
+        let empty = field.read(cx).value().is_empty();
         let count = self.find.matches.len();
         let status = if empty {
             String::new()
