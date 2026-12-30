@@ -45,6 +45,10 @@ pub enum ClientError {
     /// The connection closed, with the close code when the server gave one.
     #[error("connection closed (code: {0:?})")]
     Closed(Option<u16>),
+
+    /// The Patchwork did not answer the call before its deadline.
+    #[error("request timed out ({0})")]
+    Timeout(String),
 }
 
 impl ClientError {
@@ -62,7 +66,8 @@ impl ClientError {
             | Self::HttpStatus { .. }
             | Self::Json(_)
             | Self::Unauthorized(_)
-            | Self::Rpc(_) => false,
+            | Self::Rpc(_)
+            | Self::Timeout(_) => false,
         }
     }
 

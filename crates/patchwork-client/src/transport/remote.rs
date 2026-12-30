@@ -45,14 +45,40 @@ const QUIET: Duration = Duration::from_secs(30);
 const SILENT: Duration = Duration::from_secs(10);
 /// How long a liveness probe may wait for the Patchwork's pong before the socket counts as lost.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Default deadline for an individual RPC awaiting its response frame.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Extended deadline for RPCs that legitimately probe CLIs, check updates, or read large files.
+const SLOW_REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// The method a new device claims a pairing code with, the one a request without a token may
 /// call.
 const CLAIM: &str = "auth.pair.claim";
 
 /// The socket's stream, plain or over TLS.
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// An in-flight RPC waiting for its answer frame.
+struct PendingRequest {
+    method: String,
+    at: u64,
+    deadline: Instant,
+    reply: Sender<Result<Answered, ClientError>>,
+}
+
 /// The calls sent and not yet answered, by the id each was sent with.
-type Waiting = HashMap<u64, (Sender<Result<Answered, ClientError>>, u64)>;
+type Waiting = HashMap<u64, PendingRequest>;
+
+/// Per-method response deadline so a dropped reply never stalls a caller indefinitely.
+fn request_timeout(method: &str) -> Duration {
+    match method {
+        "usage.list"
+        | "models.list"
+        | "update.status"
+        | "update.install"
+        | "messages.attachment"
+        | "messages.list" => SLOW_REQUEST_TIMEOUT,
+        _ => REQUEST_TIMEOUT,
+    }
+}
 
 /// A call waiting to be sent, or a liveness probe, and where its answer goes.
 enum Call {
@@ -375,6 +401,13 @@ impl Taking<'_> {
             Ok(frame) => frame,
             Err(error) => {
                 log::warn!("a frame from the Patchwork did not read: {error}");
+                if let Some(id) = serde_json::from_str::<Value>(text)
+                    .ok()
+                    .and_then(|v| v.get("id").and_then(Value::as_u64))
+                    && let Some(pending) = self.waiting.remove(&id)
+                {
+                    let _ = pending.reply.send(Err(ClientError::Json(error)));
+                }
                 return;
             }
         };
@@ -394,17 +427,48 @@ impl Taking<'_> {
             }
             return;
         }
-        let Some((reply, asked)) = frame.id.and_then(|id| self.waiting.remove(&id)) else {
+        let Some(pending) = frame.id.and_then(|id| self.waiting.remove(&id)) else {
             return;
         };
         let answer = match frame.error {
             Some(error) => Err(ClientError::Rpc(error.message)),
             None => Ok(Answered {
                 result: frame.result.map_or("null", RawValue::get).to_string(),
-                at: asked,
+                at: pending.at,
             }),
         };
-        let _ = reply.send(answer);
+        let _ = pending.reply.send(answer);
+    }
+
+    /// Expires every pending RPC whose deadline has passed. Returns how many expired.
+    fn expire_pending(&mut self, now: Instant) -> usize {
+        let expired: Vec<u64> = self
+            .waiting
+            .iter()
+            .filter_map(|(&id, pending)| (pending.deadline <= now).then_some(id))
+            .collect();
+        let count = expired.len();
+        for id in expired {
+            if let Some(pending) = self.waiting.remove(&id) {
+                log::warn!(
+                    id,
+                    method:% = pending.method;
+                    "Patchwork RPC timed out waiting for response"
+                );
+                let _ = pending
+                    .reply
+                    .send(Err(ClientError::Timeout(pending.method)));
+            }
+        }
+        count
+    }
+
+    /// Shortest remaining duration until any pending RPC expires.
+    fn next_deadline(&self, now: Instant) -> Option<Duration> {
+        self.waiting
+            .values()
+            .map(|pending| pending.deadline.saturating_duration_since(now))
+            .min()
     }
 }
 
@@ -435,9 +499,18 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
                 }) => {
                     let id = next_id;
                     next_id += 1;
+                    let deadline = Instant::now() + request_timeout(&method);
                     match socket.write(Message::text(request(id, &method, &params))) {
                         Ok(()) => {
-                            taking.waiting.insert(id, (reply, taking.at));
+                            taking.waiting.insert(
+                                id,
+                                PendingRequest {
+                                    method,
+                                    at: taking.at,
+                                    deadline,
+                                    reply,
+                                },
+                            );
                             wrote = true;
                         }
                         Err(e) => {
@@ -474,19 +547,37 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
         if wrote && socket.flush().is_err() {
             break Ended::Lost;
         }
+        let now = Instant::now();
+        if taking.expire_pending(now) > 0 && probe.is_none() && !asked {
+            // Verify socket liveness after an RPC deadline expires without killing live sockets.
+            if let Err(error) = socket.send(Message::Ping(Bytes::new())) {
+                log::info!("the Patchwork connection closed: {error}");
+                break Ended::Lost;
+            }
+            asked = true;
+            heard = now;
+        }
         let allowed = if asked { SILENT } else { QUIET };
-        let quiet_left = (heard + allowed).saturating_duration_since(Instant::now());
+        let quiet_left = (heard + allowed).saturating_duration_since(now);
         let probe_left = probe
             .as_ref()
-            .map(|(deadline, _)| deadline.saturating_duration_since(Instant::now()));
-        let left = probe_left.map_or(quiet_left, |probe| quiet_left.min(probe));
+            .map(|(deadline, _)| deadline.saturating_duration_since(now));
+        let request_left = taking.next_deadline(now);
+        let left = [Some(quiet_left), probe_left, request_left]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(quiet_left);
         if left.is_zero() {
-            if probe_left.is_some_and(|left| left.is_zero())
+            if probe_left.is_some_and(|d| d.is_zero())
                 && let Some((_, reply)) = probe.take()
             {
                 log::info!("the Patchwork did not answer a liveness probe");
                 let _ = reply.send(Err(ClientError::Closed(None)));
                 break Ended::Lost;
+            }
+            if request_left.is_some_and(|d| d.is_zero()) {
+                continue;
             }
             if asked {
                 log::info!("the Patchwork stopped answering, so the connection counts as lost");
@@ -542,8 +633,8 @@ fn run(mut socket: Socket, mut waiter: Waiter, calls: &Receiver<Call>, shared: &
             break Ended::Lost;
         }
     };
-    for (_, (reply, _)) in taking.waiting.drain() {
-        let _ = reply.send(Err(ClientError::Closed(None)));
+    for (_, pending) in taking.waiting.drain() {
+        let _ = pending.reply.send(Err(ClientError::Closed(None)));
     }
     if let Some((_, reply)) = probe.take() {
         let _ = reply.send(Err(ClientError::Closed(None)));
