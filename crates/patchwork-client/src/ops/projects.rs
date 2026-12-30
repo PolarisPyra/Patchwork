@@ -10,9 +10,16 @@ use crate::session::{Session, now_ms};
 
 impl Session {
     pub fn load_projects(cx: &mut App) {
-        Self::call::<ListProjects>(NoParams {}, cx, |session, projects| {
+        let target = Self::get(cx)
+            .sync_target
+            .as_ref()
+            .map(|(generation, versions)| (generation.clone(), versions.projects));
+        Self::call::<ListProjects>(NoParams {}, cx, move |session, projects| {
             session.projects.list = projects;
             session.projects.loaded = true;
+            if let Some((generation, version)) = target {
+                session.commit_sync(&generation, |cp| cp.projects = Some(version));
+            }
         });
     }
 

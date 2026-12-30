@@ -44,12 +44,15 @@ impl Core {
         let core = &self;
         match method {
             GetServerInfo::NAME => answer::<GetServerInfo>(params, |_| {
+                let (generation, versions) = super::sync_state();
                 Ok(ServerInfo {
                     version: crate::platform::VERSION.to_string(),
                     platform: platform().to_string(),
                     home_dir: crate::platform::files::paths::home_dir(),
                     data_dir: crate::platform::dirs().data.clone(),
                     capabilities: Capabilities::current(),
+                    generation: Some(generation),
+                    versions: Some(versions),
                 })
             }),
             ListProjects::NAME => answer::<ListProjects>(params, |_| Ok(projects(core))),

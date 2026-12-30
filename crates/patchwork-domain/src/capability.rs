@@ -98,6 +98,8 @@ impl Features {
     pub const ATTACHMENT_THUMBS: Self = Self(1 << 14);
     /// Paginated chat history (`messages.page`) with row and byte budgets plus older-history cursor.
     pub const PAGED_MESSAGES: Self = Self(1 << 15);
+    /// Server generation and monotonic per-resource versions in `server.info` for verified resume.
+    pub const SYNC_VERSIONS: Self = Self(1 << 17);
 
     /// Every named feature known to this build, in bit order, for diagnostics and settings UI.
     pub const ALL_NAMED: &'static [(Self, &'static str)] = &[
@@ -117,6 +119,7 @@ impl Features {
         (Self::HANDOFFS, "Handoff briefs"),
         (Self::ATTACHMENT_THUMBS, "Image thumbnails & streaming"),
         (Self::PAGED_MESSAGES, "Paged chat history"),
+        (Self::SYNC_VERSIONS, "Sync resource versions"),
     ];
 
     /// Features present in the initial `BASELINE` capability version before explicit feature
@@ -142,7 +145,8 @@ impl Features {
             | Self::DRAFTS.0
             | Self::HANDOFFS.0
             | Self::ATTACHMENT_THUMBS.0
-            | Self::PAGED_MESSAGES.0,
+            | Self::PAGED_MESSAGES.0
+            | Self::SYNC_VERSIONS.0,
     );
 
     /// Creates a bitmask from raw `u64` bits, preserving unknown future bits.

@@ -33,8 +33,16 @@ impl Session {
     }
 
     fn ask_desktop_update<M: Method<Params = NoParams, Output = DesktopUpdate>>(cx: &mut App) {
-        let Some(transport) = Self::get(cx).connection.transport.clone() else {
-            return;
+        let (transport, target) = {
+            let session = Self::get(cx);
+            let Some(transport) = session.connection.transport.clone() else {
+                return;
+            };
+            let target = session
+                .sync_target
+                .as_ref()
+                .map(|(generation, versions)| (generation.clone(), versions.updates));
+            (transport, target)
         };
         let source = Arc::downgrade(&transport);
         let task = cx.background_spawn(async move { transport.call::<M>(&NoParams {}) });
@@ -49,6 +57,9 @@ impl Session {
                         Ok(update) => {
                             session.desktop_update_error = None;
                             session.desktop_update = Some(update);
+                            if let Some((generation, version)) = target {
+                                session.commit_sync(&generation, |cp| cp.updates = Some(version));
+                            }
                         }
                         Err(e) if M::NAME == InstallUpdate::NAME => {
                             session.desktop_update_error = Some(e.to_string());

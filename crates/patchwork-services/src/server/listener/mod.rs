@@ -7,9 +7,10 @@ use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
+use patchwork_protocol::app::SyncVersions;
 use patchwork_protocol::pushes::Push;
 use patchwork_socket::Waker;
 use crate::platform::{Error, Locked};
@@ -140,6 +141,14 @@ pub(crate) struct Shared {
     next_socket: AtomicU64,
     /// The sequence number of the last push.
     seq: AtomicU64,
+    /// Opaque identifier generated once per server instance so clients detect restarts.
+    generation: OnceLock<String>,
+    /// Monotonic per-resource change versions that advance even when zero sockets are connected.
+    chats_version: AtomicU64,
+    approvals_version: AtomicU64,
+    projects_version: AtomicU64,
+    settings_version: AtomicU64,
+    updates_version: AtomicU64,
     /// Wrong pairing codes tried lately.
     pub guesses: Guesses,
     /// The answers to recent sends.
@@ -611,6 +620,49 @@ impl Server {
     /// Enqueues a chat change to be pushed to open sockets.
     pub fn touch(&self, touched: Touched) {
         self.shared.touch(touched);
+    }
+
+    /// Returns this server run's generation token and current monotonic resource versions.
+    #[must_use]
+    pub fn sync_state(&self) -> (String, SyncVersions) {
+        let generation = self
+            .shared
+            .generation
+            .get_or_init(|| pairing::new_token(16))
+            .clone();
+        let versions = SyncVersions {
+            chats: self.shared.chats_version.load(Ordering::Acquire),
+            approvals: self.shared.approvals_version.load(Ordering::Acquire),
+            projects: self.shared.projects_version.load(Ordering::Acquire),
+            settings: self.shared.settings_version.load(Ordering::Acquire),
+            updates: self.shared.updates_version.load(Ordering::Acquire),
+        };
+        (generation, versions)
+    }
+
+    /// Records a chat (and optionally approval) mutation regardless of whether any socket is open.
+    pub fn bump_chat(&self, approval_changed: bool) {
+        self.shared.chats_version.fetch_add(1, Ordering::Release);
+        if approval_changed {
+            self.shared
+                .approvals_version
+                .fetch_add(1, Ordering::Release);
+        }
+    }
+
+    /// Records a projects change regardless of whether any socket is open.
+    pub fn bump_projects(&self) {
+        self.shared.projects_version.fetch_add(1, Ordering::Release);
+    }
+
+    /// Records a client-visible settings change regardless of whether any socket is open.
+    pub fn bump_settings(&self) {
+        self.shared.settings_version.fetch_add(1, Ordering::Release);
+    }
+
+    /// Records a desktop update state change regardless of whether any socket is open.
+    pub fn bump_updates(&self) {
+        self.shared.updates_version.fetch_add(1, Ordering::Release);
     }
 }
 

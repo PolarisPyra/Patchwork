@@ -9,19 +9,17 @@ use std::time::{Duration, Instant};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
-use patchwork_protocol::{Capabilities, Method, NoParams};
-use patchwork_protocol::app::{DesktopUpdate, ServerInfo};
+use patchwork_protocol::{Capabilities, Features, Method, NoParams};
+use patchwork_protocol::app::{DesktopUpdate, ServerInfo, SyncVersions};
 use patchwork_protocol::devices::{DeviceAbout, DeviceParams};
-use patchwork_protocol::methods::{
-    DescribeDevice, GetServerInfo, ListDevices, ListProjects, RevokeDevice,
-};
+use patchwork_protocol::methods::{DescribeDevice, GetServerInfo, ListDevices, RevokeDevice};
 use patchwork_protocol::pushes::{Appended, Push};
 use patchwork_protocol::turns::SendParams;
 
 use crate::diagnostics::ConnectionLog;
 use crate::stores::{
-    AgentsStore, ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,
-    RemoteProjectsStore, UsageStore,
+    AgentsStore, AppActivity, ApprovalsStore, ChatsStore, ConnectionState, DevicesStore,
+    MessagesStore, NetworkState, Pairing, RemoteProjectsStore, UsageStore,
 };
 use crate::transport::{Arrival, ClientError, Ended, RemoteTransport};
 
@@ -36,6 +34,18 @@ const RESUME_RECONNECT_AFTER: Duration = Duration::from_secs(3);
 /// What the pairing screen says once the Patchwork unpaired this device from its side.
 const UNPAIRED_THERE: &str =
     "This phone was unpaired on the computer. To use it again, pair with a new code";
+
+/// Last verified server generation and per-resource versions committed after each list loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SyncCheckpoint {
+    pub(crate) generation: String,
+    pub(crate) chats: Option<u64>,
+    pub(crate) open_messages: Option<(String, u64)>,
+    pub(crate) approvals: Option<u64>,
+    pub(crate) projects: Option<u64>,
+    pub(crate) settings: Option<u64>,
+    pub(crate) updates: Option<u64>,
+}
 
 /// A Patchwork as a client sees it, reached through a [`RemoteTransport`]. A GPUI global: screens
 /// observe it with `cx.observe_global::<Session>`.
@@ -77,6 +87,14 @@ pub struct Session {
     pub(crate) unsent: Option<SendParams>,
     /// The composer text on its way to the Patchwork.
     pub(crate) drafts: crate::ops::DraftSync,
+    /// Number of user turn sends currently in flight so backgrounding does not pause reconnects.
+    pub(crate) active_sends: usize,
+    /// Last verified server generation and per-resource versions committed by successful loads.
+    pub(crate) last_sync: Option<SyncCheckpoint>,
+    /// Target `(generation, versions)` returned by the latest `server.info` response.
+    pub(crate) sync_target: Option<(String, SyncVersions)>,
+    /// Set on a sequence gap or malformed known push so the next reload forces a full snapshot.
+    pub(crate) sync_uncertain: bool,
 }
 
 impl Global for Session {}
@@ -231,6 +249,8 @@ impl Session {
             let id = session.connection.connection_id;
             session.connection.transport = Some(transport);
             session.connection.token = token;
+            session.connection.resume_target = None;
+            session.connection.reachability.reconnect_paused = false;
             session
                 .log
                 .note(now_ms(), format!("connected to {address}"));
@@ -302,13 +322,42 @@ impl Session {
     pub fn resume(address: String, token: String, cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
             session.connection.pairing = Pairing::Connecting;
+            session.connection.resume_target = Some((address.clone(), token.clone()));
+            session.connection.reachability.reconnect_paused = false;
         });
         cx.spawn(async move |cx| {
             // The computer may be off or away for now, so this keeps trying for as long as the
             // screen shows its own state, and stops once the person pairs by hand.
             let mut shown = Pairing::Connecting;
             let mut wait = RECONNECT_FIRST;
+            let mut attempt = 0_u32;
             loop {
+                let pause = cx.update(|cx| {
+                    let session = Self::get(cx);
+                    if session.connection.pairing != shown {
+                        return Some(false);
+                    }
+                    if session.should_pause_reconnect() {
+                        cx.update_global::<Self, _>(|session, _| {
+                            session.connection.reachability.reconnect_paused = true;
+                        });
+                        return Some(true);
+                    }
+                    None
+                });
+                if let Some(paused) = pause {
+                    if paused {
+                        cx.update(|cx| {
+                            cx.update_global::<Self, _>(|session, _| {
+                                session.log.note(
+                                    now_ms(),
+                                    "paused initial connect while backgrounded or offline",
+                                );
+                            });
+                        });
+                    }
+                    return;
+                }
                 let task = cx.background_spawn({
                     let address = address.clone();
                     let token = token.clone();
@@ -339,7 +388,9 @@ impl Session {
                                 session.connection.pairing = shown.clone();
                             });
                         });
-                        cx.background_executor().timer(wait).await;
+                        let delay = jittered(wait, attempt, 0);
+                        attempt = attempt.saturating_add(1);
+                        cx.background_executor().timer(delay).await;
                         wait = (wait * 2).min(RECONNECT_MOST);
                         if cx.update(|cx| Self::get(cx).connection.pairing != shown) {
                             return;
@@ -351,9 +402,23 @@ impl Session {
         .detach();
     }
 
-    /// Loads `server.info` first to verify capability compatibility, and when compatible loads the
-    /// projects, chats, and open chat's messages. Checking `server.info` first avoids firing
-    /// parallel RPCs that would fail with noisy errors when a breaking capability bump occurs.
+    /// Commits a freshly loaded resource version to `last_sync` when the server generation still
+    /// matches `generation`.
+    pub(crate) fn commit_sync(
+        &mut self,
+        generation: &str,
+        update: impl FnOnce(&mut SyncCheckpoint),
+    ) {
+        if let Some(checkpoint) = self.last_sync.as_mut()
+            && checkpoint.generation == generation
+        {
+            update(checkpoint);
+        }
+    }
+
+    /// Loads `server.info` first to verify capability compatibility, and when compatible refreshes
+    /// only stale resources (when the server reports monotonic `generation` and `versions`) or
+    /// falls back to a full snapshot on server restart, gap, or older servers.
     pub fn reload(cx: &mut App) {
         let Some(transport) = Self::get(cx).connection.transport.clone() else {
             return;
@@ -372,12 +437,14 @@ impl Session {
                         let compatible = Capabilities::current()
                             .check(info.capabilities)
                             .is_compatible();
-                        cx.update_global::<Self, _>(|session, _| {
+                        let plan = cx.update_global::<Self, _>(|session, _| {
+                            let plan = compatible.then(|| session.plan_reload(&info));
                             session.server = Some(info);
                             session.connection.error = None;
+                            plan
                         });
-                        if compatible {
-                            Self::reload_lists(cx);
+                        if let Some(plan) = plan {
+                            Self::execute_reload(plan, cx);
                         }
                     }
                     Err(e) => {
@@ -394,16 +461,98 @@ impl Session {
         .detach();
     }
 
-    /// Loads the visible chat first, followed by projects, chats, approvals, agents, and update
-    /// status once compatibility has been verified.
+    fn plan_reload(&mut self, info: &ServerInfo) -> ReloadPlan {
+        let (Some(generation), Some(versions)) = (info.generation.as_ref(), info.versions) else {
+            self.last_sync = None;
+            self.sync_target = None;
+            self.sync_uncertain = false;
+            return ReloadPlan::Full;
+        };
+        self.sync_target = Some((generation.clone(), versions));
+        let reset = self.sync_uncertain
+            || self
+                .last_sync
+                .as_ref()
+                .is_none_or(|cp| cp.generation != *generation);
+        if reset {
+            self.sync_uncertain = false;
+            self.messages.forget_kept();
+            self.last_sync = Some(SyncCheckpoint {
+                generation: generation.clone(),
+                ..SyncCheckpoint::default()
+            });
+            return ReloadPlan::Full;
+        }
+        let Some(cp) = self.last_sync.as_ref() else {
+            return ReloadPlan::Full;
+        };
+        let chats = cp.chats != Some(versions.chats);
+        if chats {
+            self.messages.forget_kept();
+        }
+        let open = self.chats.open.clone();
+        let open_messages = open.and_then(|id| {
+            let stale = chats || cp.open_messages.as_ref() != Some(&(id.clone(), versions.chats));
+            stale.then_some(id)
+        });
+        ReloadPlan::Selective {
+            projects: cp.projects != Some(versions.projects) || !self.projects.loaded,
+            chats,
+            approvals: cp.approvals != Some(versions.approvals),
+            open_messages,
+            agents: self.agents.list.is_empty(),
+            settings: cp.settings != Some(versions.settings) || self.agents.default_agent.is_none(),
+            updates: cp.updates != Some(versions.updates)
+                || (info.has_feature(Features::UPDATES) && self.desktop_update.is_none()),
+        }
+    }
+
+    fn execute_reload(plan: ReloadPlan, cx: &mut App) {
+        match plan {
+            ReloadPlan::Full => Self::reload_lists(cx),
+            ReloadPlan::Selective {
+                projects,
+                chats,
+                approvals,
+                open_messages,
+                agents,
+                settings,
+                updates,
+            } => {
+                if projects {
+                    if let Some(open) = Self::get(cx).chats.open.clone() {
+                        Self::load_messages(open, cx);
+                    }
+                    Self::load_projects(cx);
+                }
+                if chats {
+                    Self::reload_chats(cx);
+                }
+                if approvals {
+                    Self::reload_approvals(cx);
+                }
+                if let Some(open) = open_messages {
+                    Self::load_messages(open, cx);
+                }
+                if agents {
+                    Self::load_agent_list(cx);
+                }
+                if settings {
+                    Self::load_settings(cx);
+                }
+                if updates {
+                    Self::load_desktop_update(cx);
+                }
+            }
+        }
+    }
+
+    /// Loads the projects, chats, and open chat's messages once compatibility has been verified.
     fn reload_lists(cx: &mut App) {
         if let Some(open) = Self::get(cx).chats.open.clone() {
             Self::load_messages(open, cx);
         }
-        Self::call::<ListProjects>(NoParams {}, cx, |session, projects| {
-            session.projects.list = projects;
-            session.projects.loaded = true;
-        });
+        Self::load_projects(cx);
         Self::reload_chats(cx);
         Self::reload_approvals(cx);
         Self::load_agents(cx);
@@ -458,21 +607,36 @@ impl Session {
     }
 
     /// Keeps trying to open a socket at `address` with `token` while `id` is the current
-    /// connection. Each failed try waits longer, up to [`RECONNECT_MOST`].
+    /// connection. Each failed try waits longer with jitter, up to [`RECONNECT_MOST`], and pauses
+    /// when backgrounded without active work or when the device is offline.
     fn reconnect_loop(address: String, token: String, id: u64, early: Duration, cx: &mut App) {
         cx.spawn(async move |cx| {
-            let saved = |cx: &mut App| {
-                Self::get(cx)
-                    .connection
-                    .saved_for(id)
-                    .map(|(address, token)| (address.to_string(), token.to_string()))
+            let check = |cx: &mut App| -> ReconnectCheck {
+                let session = Self::get(cx);
+                if session.connection.saved_for(id).is_none() {
+                    return ReconnectCheck::Stop;
+                }
+                if session.should_pause_reconnect() {
+                    cx.update_global::<Self, _>(|session, _| {
+                        session.connection.reachability.reconnect_paused = true;
+                        session
+                            .log
+                            .note(now_ms(), "paused reconnect while backgrounded or offline");
+                    });
+                    return ReconnectCheck::Pause;
+                }
+                ReconnectCheck::Proceed
             };
             if !early.is_zero() {
-                cx.background_executor().timer(early).await;
+                if cx.update(check) != ReconnectCheck::Proceed {
+                    return;
+                }
+                cx.background_executor().timer(jittered(early, 0, id)).await;
             }
             let mut wait = RECONNECT_FIRST;
+            let mut attempt = 0_u32;
             loop {
-                if cx.update(saved).is_none() {
+                if cx.update(check) != ReconnectCheck::Proceed {
                     return;
                 }
                 let task = cx.background_spawn({
@@ -482,7 +646,7 @@ impl Session {
                 });
                 let connected = task.await;
                 // The device may have unpaired, or paired elsewhere, while this tried.
-                if cx.update(saved).is_none() {
+                if cx.update(|cx| Self::get(cx).connection.saved_for(id).is_none()) {
                     return;
                 }
                 match connected {
@@ -505,7 +669,12 @@ impl Session {
                                     .note(now_ms(), format!("reconnecting failed: {e}"));
                             });
                         });
-                        cx.background_executor().timer(wait).await;
+                        if cx.update(check) != ReconnectCheck::Proceed {
+                            return;
+                        }
+                        let delay = jittered(wait, attempt, id);
+                        attempt = attempt.saturating_add(1);
+                        cx.background_executor().timer(delay).await;
                         wait = (wait * 2).min(RECONNECT_MOST);
                     }
                 }
@@ -514,41 +683,140 @@ impl Session {
         .detach();
     }
 
-    /// Called when the app returns to the foreground after `away`. A socket left stale by the
-    /// OS is probed and replaced at once, and the lists and open chat are refreshed so the
-    /// screen catches up with what changed while it was in the background.
-    pub fn on_resume(away: Duration, cx: &mut App) {
-        let (saved, transport) = {
-            let connection = &Self::get(cx).connection;
+    pub(crate) fn has_active_send(&self) -> bool {
+        self.active_sends > 0 || self.drafts.pending_send.is_some()
+    }
+
+    pub(crate) fn should_pause_reconnect(&self) -> bool {
+        self.connection
+            .should_pause_reconnect(self.has_active_send())
+    }
+
+    /// Wakes a paused or waiting reconnect loop immediately when foregrounded or back online.
+    fn wake_reconnect(reason: &'static str, cx: &mut App) {
+        let (paused_allowed, connected, saved, resume_target) = {
+            let session = Self::get(cx);
             (
-                connection
+                session.should_pause_reconnect(),
+                session.connection.transport.is_some(),
+                session
+                    .connection
                     .saved()
                     .map(|(address, token)| (address.to_string(), token.to_string())),
-                connection.transport.clone(),
+                (session.connection.reachability.reconnect_paused
+                    && matches!(
+                        session.connection.pairing,
+                        Pairing::Connecting | Pairing::Failed(_)
+                    ))
+                .then(|| session.connection.resume_target.clone())
+                .flatten(),
             )
         };
-        let Some((address, token)) = saved else {
+        if paused_allowed || connected {
             return;
-        };
-        let Some(transport) = transport else {
-            // Already reconnecting: try now rather than waiting out the reconnect backoff.
+        }
+        if let Some((address, token)) = saved {
             let (id, old) = cx.update_global::<Self, _>(|session, _| {
                 session.connection.connection_id = session.connection.connection_id.wrapping_add(1);
                 let id = session.connection.connection_id;
                 let old = session.connection.transport.take();
+                session.connection.reachability.reconnect_paused = false;
                 session.clear_in_flight_loads();
                 session.connection.error = Some("Reconnecting".into());
-                session.log.note(
-                    now_ms(),
-                    "returned to the foreground; retrying the connection",
-                );
+                session.log.note(now_ms(), reason);
                 (id, old)
             });
             drop(old);
             Self::reconnect_loop(address, token, id, Duration::ZERO, cx);
+        } else if let Some((address, token)) = resume_target {
+            cx.update_global::<Self, _>(|session, _| {
+                session.connection.reachability.reconnect_paused = false;
+                session.log.note(now_ms(), reason);
+            });
+            Self::resume(address, token, cx);
+        }
+    }
+
+    /// Tracks whether the platform host has truly backgrounded the app (e.g. Android `onStop`,
+    /// not transient `onPause` from permission dialogs). When `keep_alive` is false and no send
+    /// is in flight, reconnect loops pause cleanly until foregrounded again.
+    pub fn set_backgrounded(backgrounded: bool, keep_alive: bool, cx: &mut App) {
+        cx.update_global::<Self, _>(|session, _| {
+            session.connection.reachability.activity = if backgrounded {
+                AppActivity::Background { keep_alive }
+            } else {
+                AppActivity::Foreground
+            };
+        });
+        if !backgrounded {
+            Self::wake_reconnect("returned to the foreground; resuming connection", cx);
+        }
+    }
+
+    /// Handles a real OS network availability or transport change from the platform host.
+    pub fn on_network_changed(available: bool, cx: &mut App) {
+        let (transport, backgrounded_idle) = cx.update_global::<Self, _>(|session, _| {
+            session.connection.reachability.network = if available {
+                NetworkState::Online
+            } else {
+                NetworkState::Offline
+            };
+            session.log.note(
+                now_ms(),
+                if available {
+                    "network changed and is available"
+                } else {
+                    "network became unavailable"
+                },
+            );
+            let idle_bg = matches!(
+                session.connection.reachability.activity,
+                AppActivity::Background { keep_alive: false }
+            ) && !session.has_active_send();
+            if available && idle_bg {
+                session.connection.reachability.network_changed_while_paused = true;
+            }
+            (session.connection.transport.clone(), idle_bg)
+        });
+        if !available || backgrounded_idle {
+            return;
+        }
+        let Some(transport) = transport else {
+            Self::wake_reconnect("network changed; retrying connection", cx);
             return;
         };
-        if away < RESUME_RECONNECT_AFTER {
+        let source = Arc::downgrade(&transport);
+        cx.spawn(async move |cx| {
+            let alive = cx
+                .background_spawn(async move { transport.probe().is_ok() })
+                .await;
+            cx.update(|cx| {
+                if !Self::get(cx).connection.is_through(&source) {
+                    return;
+                }
+                if alive {
+                    Self::reload(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Called when the app returns to the foreground after `away`. A socket left stale by the
+    /// OS is probed and replaced at once, and the lists and open chat are refreshed so the
+    /// screen catches up with what changed while it was in the background.
+    pub fn on_resume(away: Duration, cx: &mut App) {
+        let (transport, network_changed) = cx.update_global::<Self, _>(|session, _| {
+            session.connection.reachability.activity = AppActivity::Foreground;
+            let network_changed =
+                std::mem::take(&mut session.connection.reachability.network_changed_while_paused);
+            (session.connection.transport.clone(), network_changed)
+        });
+        let Some(transport) = transport else {
+            Self::wake_reconnect("returned to the foreground; retrying the connection", cx);
+            return;
+        };
+        if away < RESUME_RECONNECT_AFTER && !network_changed {
             Self::reload(cx);
             return;
         }
@@ -579,11 +847,15 @@ impl Session {
 
     /// Starts the session over, unpaired, keeping what this device says about itself.
     pub(crate) fn start_over(&mut self) {
+        let activity = self.connection.reachability.activity;
+        let network = self.connection.reachability.network;
         *self = Self {
             about: std::mem::take(&mut self.about),
             log: std::mem::take(&mut self.log),
             ..Self::default()
         };
+        self.connection.reachability.activity = activity;
+        self.connection.reachability.network = network;
     }
 
     /// Starts the session over, unpaired, because the Patchwork refused this device's token: it
@@ -771,6 +1043,7 @@ impl Session {
             let (at, push) = match arrival {
                 Arrival::Push { at, push } => (at, push),
                 Arrival::Gap => {
+                    self.sync_uncertain = true;
                     behind.everything = true;
                     self.messages.forget_kept();
                     continue;
@@ -789,7 +1062,7 @@ impl Session {
 
     fn handle_behind(behind: Behind, cx: &mut App) {
         if behind.everything {
-            Self::reload_lists(cx);
+            Self::reload(cx);
         } else {
             if behind.projects {
                 Self::load_projects(cx);
@@ -969,4 +1242,41 @@ pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReconnectCheck {
+    Proceed,
+    Pause,
+    Stop,
+}
+
+enum ReloadPlan {
+    Full,
+    Selective {
+        projects: bool,
+        chats: bool,
+        approvals: bool,
+        open_messages: Option<String>,
+        agents: bool,
+        settings: bool,
+        updates: bool,
+    },
+}
+
+/// Applies ±25% jitter to a reconnect backoff duration to avoid synchronized retry loops.
+fn jittered(base: Duration, attempt: u32, id: u64) -> Duration {
+    if base.is_zero() {
+        return base;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::from(d.subsec_nanos()));
+    let mixed = nanos
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(id.wrapping_mul(1_442_695_040_888_963_407))
+        .wrapping_add(u64::from(attempt).wrapping_mul(2_246_822_519));
+    let permille = 750 + (mixed % 501);
+    let ms = u64::try_from(base.as_millis()).unwrap_or(u64::MAX);
+    Duration::from_millis(ms.saturating_mul(permille) / 1000)
 }

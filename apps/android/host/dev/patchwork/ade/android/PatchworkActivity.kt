@@ -20,6 +20,9 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -90,6 +93,10 @@ class PatchworkActivity : Activity() {
     private var hasVoiceFocus = false
     private var noisyReceiverRegistered = false
     private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkCallbackPrimed = false
+    private var lastNetworkId: Long? = null
+    private var lastNetworkTransport = 0
     /** Monotonic deadline until the start chime attack finishes, so ASR does not capture it. */
     private var startChimeUntilMs = 0L
     /** Prevents concurrent APK download/install sessions. */
@@ -126,6 +133,7 @@ class PatchworkActivity : Activity() {
         super.onCreate(state)
         window.setDecorFitsSystemWindows(false)
         registerAudioMonitors()
+        registerNetworkMonitor()
         setContentView(Loom.attach(this))
         Loom.nativeStart(this, filesDir.absolutePath, dark(resources.configuration))
         handleInstallIntent(intent)
@@ -181,6 +189,11 @@ class PatchworkActivity : Activity() {
         Loom.send(0, Loom.APPEARANCE, null, if (dark(config)) 1f else 0f, 0f)
     }
 
+    override fun onStart() {
+        super.onStart()
+        Loom.send(0, Loom.BACKGROUND, null, 0f, 0f)
+    }
+
     override fun onResume() {
         super.onResume()
         activityResumed = true
@@ -195,6 +208,13 @@ class PatchworkActivity : Activity() {
             interruptVoice(clearCommunicationRoute = false)
         }
         Loom.send(0, Loom.PAUSE, null, 0f, 0f)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            Loom.send(0, Loom.BACKGROUND, null, 1f, 0f)
+        }
     }
 
     /** Runs what the guest asked for, on the UI thread. */
@@ -487,6 +507,98 @@ class PatchworkActivity : Activity() {
             }
         audio.registerAudioDeviceCallback(callback, mainHandler)
         audioDeviceCallback = callback
+    }
+
+    private fun networkTransportMask(caps: NetworkCapabilities?): Int {
+        if (caps == null) return 0
+        var mask = 0
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) mask = mask or 1
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) mask = mask or 2
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) mask = mask or 4
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) mask = mask or 8
+        return mask
+    }
+
+    private fun registerNetworkMonitor() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager? ?: return
+        val initial = cm.activeNetwork
+        lastNetworkId = initial?.networkHandle
+        lastNetworkTransport = networkTransportMask(initial?.let { cm.getNetworkCapabilities(it) })
+        networkCallbackPrimed = initial == null
+        val callback =
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    mainHandler.post {
+                        val handle = network.networkHandle
+                        val transport = networkTransportMask(cm.getNetworkCapabilities(network))
+                        val changed =
+                            networkCallbackPrimed &&
+                                (lastNetworkId != handle || lastNetworkTransport != transport)
+                        lastNetworkId = handle
+                        lastNetworkTransport = transport
+                        if (!networkCallbackPrimed) {
+                            networkCallbackPrimed = true
+                        } else if (changed) {
+                            Loom.send(0, Loom.NETWORK_CHANGED, null, 1f, 0f)
+                        }
+                    }
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    caps: NetworkCapabilities,
+                ) {
+                    mainHandler.post {
+                        val handle = network.networkHandle
+                        val transport = networkTransportMask(caps)
+                        val changed =
+                            networkCallbackPrimed &&
+                                (lastNetworkId != handle || lastNetworkTransport != transport)
+                        lastNetworkId = handle
+                        lastNetworkTransport = transport
+                        if (!networkCallbackPrimed) {
+                            networkCallbackPrimed = true
+                        } else if (changed) {
+                            Loom.send(0, Loom.NETWORK_CHANGED, null, 1f, 0f)
+                        }
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    mainHandler.post {
+                        networkCallbackPrimed = true
+                        val active = cm.activeNetwork
+                        if (active == null) {
+                            lastNetworkId = null
+                            lastNetworkTransport = 0
+                            Loom.send(0, Loom.NETWORK_CHANGED, null, 0f, 0f)
+                        } else if (active.networkHandle != lastNetworkId) {
+                            lastNetworkId = active.networkHandle
+                            lastNetworkTransport =
+                                networkTransportMask(cm.getNetworkCapabilities(active))
+                            Loom.send(0, Loom.NETWORK_CHANGED, null, 1f, 0f)
+                        }
+                    }
+                }
+            }
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (failed: RuntimeException) {
+            Log.w("Patchwork", "could not monitor network changes", failed)
+        }
+    }
+
+    private fun unregisterNetworkMonitor() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        networkCallbackPrimed = false
+        try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager?)
+                ?.unregisterNetworkCallback(callback)
+        } catch (_: RuntimeException) {
+            // Already unregistered.
+        }
     }
 
     private fun unregisterAudioMonitors() {
@@ -1700,6 +1812,7 @@ class PatchworkActivity : Activity() {
         voiceReady = false
         voiceLanguage = null
         pieceWords.clear()
+        unregisterNetworkMonitor()
         unregisterAudioMonitors()
         abandonVoiceAudioFocus()
         clearCommunicationDevice()

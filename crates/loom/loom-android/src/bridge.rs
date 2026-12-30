@@ -267,6 +267,12 @@ mod android {
                 });
             }
             17 => return post(HostEvent::LowMemory),
+            18 => return post(HostEvent::NetworkChanged { available: x > 0.5 }),
+            19 => {
+                return post(HostEvent::Background {
+                    backgrounded: x > 0.5,
+                });
+            }
             _ => return,
         };
         post(HostEvent::Ui {

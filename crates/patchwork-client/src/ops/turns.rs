@@ -120,6 +120,7 @@ impl Session {
             return false;
         };
         cx.update_global::<Self, _>(|session, _| {
+            session.active_sends += 1;
             session.drafts.sent(&chat_id);
             session.chats.update(&chat_id, |c| {
                 c.draft = None;
@@ -144,6 +145,9 @@ impl Session {
         cx.spawn(async move |cx| {
             let (answer, params) = task.await;
             cx.update(|cx| {
+                cx.update_global::<Self, _>(|session, _| {
+                    session.active_sends = session.active_sends.saturating_sub(1);
+                });
                 if let Err(message) = Self::sent(answer, params, cx) {
                     if Self::get(cx).connection.is_through(&source) {
                         cx.update_global::<Self, _>(|session, _| {
@@ -214,7 +218,10 @@ impl Session {
             return;
         };
         // Taken now, so a second send while the first is on its way makes no second chat.
-        cx.update_global::<Self, _>(|session, _| session.chats.draft = None);
+        cx.update_global::<Self, _>(|session, _| {
+            session.active_sends += 1;
+            session.chats.draft = None;
+        });
         let params = draft.new_chat_params();
         let source = Arc::downgrade(&transport);
         let create_transport = Arc::clone(&transport);
@@ -225,6 +232,7 @@ impl Session {
             cx.update(|cx| {
                 if !Self::get(cx).connection.is_through(&source) {
                     cx.update_global::<Self, _>(|session, _| {
+                        session.active_sends = session.active_sends.saturating_sub(1);
                         if session.chats.open.is_none() && session.chats.draft.is_none() {
                             session.chats.draft = Some(draft.clone());
                         }
@@ -255,6 +263,9 @@ impl Session {
                         cx.spawn(async move |cx| {
                             let (answer, params) = send_task.await;
                             cx.update(|cx| {
+                                cx.update_global::<Self, _>(|session, _| {
+                                    session.active_sends = session.active_sends.saturating_sub(1);
+                                });
                                 let sent = Self::sent(answer, params, cx);
                                 if !Self::get(cx).connection.is_through(&source) {
                                     cx.update_global::<Self, _>(|session, _| {
@@ -280,6 +291,7 @@ impl Session {
                     Err(e) => {
                         let message = e.to_string();
                         cx.update_global::<Self, _>(|session, _| {
+                            session.active_sends = session.active_sends.saturating_sub(1);
                             session.connection.error = Some(message.clone());
                             if session.chats.open.is_none() {
                                 session.chats.draft.get_or_insert(draft);
