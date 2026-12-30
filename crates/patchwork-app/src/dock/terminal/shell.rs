@@ -1,6 +1,7 @@
 //! A shell this window shows: starting it, feeding its frames, sizing it and closing it.
 
 use quilt::menu::PopupMenuItem;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -34,13 +35,13 @@ enum ShellExit {
 }
 
 struct FrameQueue {
-    output: Vec<u8>,
+    output: VecDeque<u8>,
     exit: Option<ShellExit>,
     wake: Sender<()>,
 }
 
 struct FrameBatch {
-    output: Vec<u8>,
+    output: VecDeque<u8>,
     exit: Option<ShellExit>,
 }
 
@@ -141,7 +142,7 @@ fn weight(name: &str, fallback: FontWeight) -> FontWeight {
 fn frames() -> (FrameSink, FrameInbox) {
     let (wake_tx, wake_rx) = channel::<()>(1);
     let queue = Arc::new(Mutex::new(FrameQueue {
-        output: Vec::new(),
+        output: VecDeque::new(),
         exit: None,
         wake: wake_tx,
     }));
@@ -155,14 +156,13 @@ fn frames() -> (FrameSink, FrameInbox) {
                 let bytes = data.as_bytes();
                 if bytes.len() >= MAX_QUEUED_OUTPUT {
                     q.output.clear();
-                    q.output
-                        .extend_from_slice(&bytes[bytes.len() - MAX_QUEUED_OUTPUT..]);
+                    q.output.extend(&bytes[bytes.len() - MAX_QUEUED_OUTPUT..]);
                 } else {
                     let total = q.output.len() + bytes.len();
                     if total > MAX_QUEUED_OUTPUT {
                         q.output.drain(..total - MAX_QUEUED_OUTPUT);
                     }
-                    q.output.extend_from_slice(bytes);
+                    q.output.extend(bytes);
                 }
             }
             TerminalFrame::Exit { code } => {
@@ -492,7 +492,8 @@ impl Dock {
             return;
         };
         if !batch.output.is_empty() {
-            shell.process(&batch.output);
+            let (first, second) = batch.output.as_slices();
+            shell.process_slices(first, second);
         }
         if let Some(exit) = batch.exit {
             // A shell that failed stays, so its last output can be read; one that ended cleanly
