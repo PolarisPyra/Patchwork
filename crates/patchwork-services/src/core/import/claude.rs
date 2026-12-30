@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader};
 use serde::Deserialize;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
+use super::sessions::{ScanMode, user_marker};
 use super::{
     LenientStringSeed, Session, SessionMessage, ilog, lenient_bool, lenient_string, push_merged,
 };
@@ -14,7 +15,7 @@ use crate::core::provider;
 use crate::core::provider::AgentKind;
 use crate::core::system::time::parse_rfc3339_ms;
 
-pub fn sessions() -> Vec<Session> {
+pub(super) fn sessions(mode: &ScanMode<'_>) -> Vec<Session> {
     let Some(projects) = provider::claude::home().map(|h| h.join("projects")) else {
         ilog!("Claude: no home folder");
         return vec![];
@@ -24,23 +25,26 @@ pub fn sessions() -> Vec<Session> {
         projects.display(),
         projects.is_dir()
     );
+    let include_subagents = !mode.skips_subagents();
     let dirs = std::fs::read_dir(projects).into_iter().flatten().flatten();
     // Conversations are `<project>/<session>.jsonl`; sub-agent runs are
     // `<project>/<session>/subagents/*.jsonl`.
-    let files = dirs.flat_map(|d| {
+    let files = dirs.flat_map(move |d| {
         let entries = std::fs::read_dir(d.path()).into_iter().flatten().flatten();
-        entries.flat_map(|e| {
+        entries.flat_map(move |e| {
             let p = e.path();
-            let subagents = p.join("subagents");
-            let mut paths = vec![p];
-            if subagents.is_dir() {
-                paths.extend(
-                    std::fs::read_dir(subagents)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .map(|f| f.path()),
-                );
+            let mut paths = vec![p.clone()];
+            if include_subagents {
+                let subagents = p.join("subagents");
+                if subagents.is_dir() {
+                    paths.extend(
+                        std::fs::read_dir(subagents)
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .map(|f| f.path()),
+                    );
+                }
             }
             paths
         })
@@ -50,26 +54,35 @@ pub fn sessions() -> Vec<Session> {
         .filter_map(|p| {
             // Every line of a sub-agent run is a sidechain.
             let subagent = p.parent().is_some_and(|d| d.ends_with("subagents"));
+            if subagent && mode.skips_subagents() {
+                return None;
+            }
             let file = File::open(&p)
                 .map_err(|e| ilog!("Claude: couldn't read {}: {e}", p.display()))
                 .ok()?;
-            let session = match parse(BufReader::new(file), subagent) {
-                Ok(Some(mut session)) => {
+            match parse_with_mode(BufReader::new(file), subagent, mode) {
+                Ok(ParseOutcome::Session(mut session)) => {
                     session.subagent = subagent;
-                    session
+                    Some(session)
                 }
-                Ok(None) => {
+                Ok(ParseOutcome::Filtered) => None,
+                Ok(ParseOutcome::Incomplete) => {
                     ilog!("Claude: skipped {}: no session id or folder", p.display());
-                    return None;
+                    None
                 }
                 Err(e) => {
                     ilog!("Claude: couldn't read {}: {e}", p.display());
-                    return None;
+                    None
                 }
-            };
-            Some(session)
+            }
         })
         .collect()
+}
+
+enum ParseOutcome {
+    Session(Session),
+    Filtered,
+    Incomplete,
 }
 
 #[derive(Default)]
@@ -322,29 +335,48 @@ fn assistant_text(content: &ClaudeContent) -> String {
 
 /// Parses one transcript, streaming line by line. Subagent (sidechain) and meta entries are
 /// skipped.
-pub(super) fn parse(mut reader: impl BufRead, sidechain: bool) -> std::io::Result<Option<Session>> {
+pub(super) fn parse(reader: impl BufRead, sidechain: bool) -> std::io::Result<Option<Session>> {
+    match parse_with_mode(reader, sidechain, &ScanMode::Full)? {
+        ParseOutcome::Session(session) => Ok(Some(session)),
+        ParseOutcome::Filtered | ParseOutcome::Incomplete => Ok(None),
+    }
+}
+
+fn parse_with_mode(
+    mut reader: impl BufRead,
+    sidechain: bool,
+    mode: &ScanMode<'_>,
+) -> std::io::Result<ParseOutcome> {
+    let count_only = mode.is_count_only();
     let (mut session_id, mut cwd, mut created_at) = (None, None, None);
     let (mut custom_title, mut ai_title) = (None, None);
     let mut messages: Vec<SessionMessage> = Vec::new();
+    let mut has_user = false;
+    let mut checked_filter = false;
     let mut line = String::new();
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 {
             break;
         }
-        if !line.contains("\"user\"")
-            && !line.contains("\"assistant\"")
-            && !line.contains("\"custom-title\"")
-            && !line.contains("\"ai-title\"")
-        {
+        let wanted = if count_only {
+            line.contains("\"user\"")
+                || ((session_id.is_none() || cwd.is_none()) && line.contains("\"assistant\""))
+        } else {
+            line.contains("\"user\"")
+                || line.contains("\"assistant\"")
+                || line.contains("\"custom-title\"")
+                || line.contains("\"ai-title\"")
+        };
+        if !wanted {
             continue;
         }
         let Ok(entry) = serde_json::from_str::<ClaudeEntry>(&line) else {
             continue;
         };
         match entry.kind.as_deref() {
-            Some("custom-title") => custom_title = entry.custom_title,
-            Some("ai-title") => ai_title = entry.ai_title,
+            Some("custom-title") if !count_only => custom_title = entry.custom_title,
+            Some("ai-title") if !count_only => ai_title = entry.ai_title,
             Some(kind @ ("user" | "assistant")) => {
                 if (entry.is_sidechain && !sidechain) || entry.is_meta {
                     continue;
@@ -357,7 +389,22 @@ pub(super) fn parse(mut reader: impl BufRead, sidechain: bool) -> std::io::Resul
                 session_id = session_id.or(entry.session_id);
                 cwd = cwd.or(entry.cwd);
                 created_at = created_at.or(Some(at));
-                if kind == "user" {
+                if !checked_filter
+                    && let (Some(sid), Some(dir)) = (session_id.as_deref(), cwd.as_deref())
+                {
+                    checked_filter = true;
+                    if mode.skip_session(sidechain, AgentKind::Claude, sid, dir, false) {
+                        return Ok(ParseOutcome::Filtered);
+                    }
+                }
+                if count_only {
+                    if kind == "user" && !has_user && user_text(&entry.message.content).is_some() {
+                        has_user = true;
+                    }
+                    if checked_filter && has_user {
+                        break;
+                    }
+                } else if kind == "user" {
                     if let Some(text) = user_text(&entry.message.content) {
                         push_merged(&mut messages, Role::User, &text, at);
                     }
@@ -374,9 +421,12 @@ pub(super) fn parse(mut reader: impl BufRead, sidechain: bool) -> std::io::Resul
         }
     }
     let (Some(session_id), Some(cwd)) = (session_id, cwd) else {
-        return Ok(None);
+        return Ok(ParseOutcome::Incomplete);
     };
-    Ok(Some(Session {
+    if count_only && has_user {
+        messages = user_marker();
+    }
+    Ok(ParseOutcome::Session(Session {
         agent: AgentKind::Claude,
         session_id,
         imported: false,

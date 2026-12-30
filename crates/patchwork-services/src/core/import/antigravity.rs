@@ -12,20 +12,27 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
+use super::sessions::{ScanMode, user_marker};
 use super::{LenientStringSeed, Session, SessionMessage, agy, ilog, lenient_string, push_merged};
-use crate::core::provider;
-use crate::core::system::time::parse_rfc3339_ms;
-use crate::core::provider::AgentKind;
 use crate::core::chats::Role;
+use crate::core::provider;
+use crate::core::provider::AgentKind;
+use crate::core::system::time::parse_rfc3339_ms;
 
 /// agy's own conversations, then the chats the Gemini CLI saved before it.
-pub fn sessions() -> Vec<Session> {
-    let mut out = agy::sessions();
-    out.extend(gemini_cli_sessions());
+pub(super) fn sessions(mode: &ScanMode<'_>) -> Vec<Session> {
+    let mut out = agy::sessions(mode);
+    out.extend(gemini_cli_sessions(mode));
     out
 }
 
-fn gemini_cli_sessions() -> Vec<Session> {
+enum ParseOutcome {
+    Session(Session),
+    Filtered,
+    Incomplete,
+}
+
+fn gemini_cli_sessions(mode: &ScanMode<'_>) -> Vec<Session> {
     let Some(home) = provider::antigravity::home() else {
         ilog!("Antigravity: no home folder");
         return vec![];
@@ -50,6 +57,9 @@ fn gemini_cli_sessions() -> Vec<Session> {
             ilog!("Antigravity: skipped folder {name}: no project folder recorded for it");
             continue;
         };
+        if mode.is_own_chat(false, &cwd) {
+            continue;
+        }
         let chats = std::fs::read_dir(dir.path().join("chats"))
             .into_iter()
             .flatten()
@@ -63,9 +73,10 @@ fn gemini_cli_sessions() -> Vec<Session> {
                         continue;
                     }
                 };
-                serde_json::from_str(&text)
-                    .ok()
-                    .and_then(|v| parse_document(&v, &cwd))
+                match serde_json::from_str(&text) {
+                    Ok(v) => parse_document(&v, &cwd, mode),
+                    Err(_) => ParseOutcome::Incomplete,
+                }
             } else {
                 let file = match File::open(&chat) {
                     Ok(file) => file,
@@ -74,7 +85,7 @@ fn gemini_cli_sessions() -> Vec<Session> {
                         continue;
                     }
                 };
-                match parse_jsonl(BufReader::new(file), &cwd) {
+                match parse_jsonl(BufReader::new(file), &cwd, mode) {
                     Ok(parsed) => parsed,
                     Err(e) => {
                         ilog!("Antigravity: couldn't read {}: {e}", chat.display());
@@ -82,13 +93,16 @@ fn gemini_cli_sessions() -> Vec<Session> {
                     }
                 }
             };
-            if parsed.is_none() {
-                ilog!(
-                    "Antigravity: skipped {}: unrecognized chat file",
-                    chat.display()
-                );
+            match parsed {
+                ParseOutcome::Session(session) => out.push(session),
+                ParseOutcome::Filtered => {}
+                ParseOutcome::Incomplete => {
+                    ilog!(
+                        "Antigravity: skipped {}: unrecognized chat file",
+                        chat.display()
+                    );
+                }
             }
-            out.extend(parsed);
         }
     }
     out
@@ -298,31 +312,44 @@ struct GeminiRecord {
 
 /// Current format: a metadata line, then one record per line. Update and
 /// rewind operations (`$set`, `$patch`, `$rewindTo`) are not replayed.
-fn parse_jsonl(mut reader: impl BufRead, cwd: &str) -> std::io::Result<Option<Session>> {
+fn parse_jsonl(
+    mut reader: impl BufRead,
+    cwd: &str,
+    mode: &ScanMode<'_>,
+) -> std::io::Result<ParseOutcome> {
     let mut line = String::new();
     let meta = loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 {
-            return Ok(None);
+            return Ok(ParseOutcome::Incomplete);
         }
         if let Ok(v) = serde_json::from_str::<Value>(&line) {
             break v;
         }
     };
     let Some(session_id) = meta["sessionId"].as_str().map(String::from) else {
-        return Ok(None);
+        return Ok(ParseOutcome::Incomplete);
     };
+    if mode.skip_session(false, AgentKind::Antigravity, &session_id, cwd, false) {
+        return Ok(ParseOutcome::Filtered);
+    }
     let start = meta["startTime"]
         .as_str()
         .and_then(parse_rfc3339_ms)
         .unwrap_or(0);
+    let count_only = mode.is_count_only();
     let mut messages = Vec::new();
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 {
             break;
         }
-        if !line.contains("\"user\"") && !line.contains("\"gemini\"") {
+        let wanted = if count_only {
+            line.contains("\"user\"")
+        } else {
+            line.contains("\"user\"") || line.contains("\"gemini\"")
+        };
+        if !wanted {
             continue;
         }
         let Ok(record) = serde_json::from_str::<GeminiRecord>(&line) else {
@@ -330,9 +357,16 @@ fn parse_jsonl(mut reader: impl BufRead, cwd: &str) -> std::io::Result<Option<Se
         };
         let role = match record.kind.as_deref() {
             Some("user") => Role::User,
-            Some("gemini") => Role::Assistant,
+            Some("gemini") if !count_only => Role::Assistant,
             _ => continue,
         };
+        if count_only {
+            if !record.content.0.trim().is_empty() {
+                messages = user_marker();
+                break;
+            }
+            continue;
+        }
         let at = record
             .timestamp
             .as_deref()
@@ -340,7 +374,7 @@ fn parse_jsonl(mut reader: impl BufRead, cwd: &str) -> std::io::Result<Option<Se
             .unwrap_or(start);
         push_merged(&mut messages, role, &record.content.0, at);
     }
-    Ok(Some(Session {
+    Ok(ParseOutcome::Session(Session {
         agent: AgentKind::Antigravity,
         session_id,
         imported: false,
@@ -354,7 +388,13 @@ fn parse_jsonl(mut reader: impl BufRead, cwd: &str) -> std::io::Result<Option<Se
 }
 
 /// Older format: one JSON document with a `messages` array.
-fn parse_document(v: &Value, cwd: &str) -> Option<Session> {
+fn parse_document(v: &Value, cwd: &str, mode: &ScanMode<'_>) -> ParseOutcome {
+    let Some(session_id) = v["sessionId"].as_str() else {
+        return ParseOutcome::Incomplete;
+    };
+    if mode.skip_session(false, AgentKind::Antigravity, session_id, cwd, false) {
+        return ParseOutcome::Filtered;
+    }
     let start = v["startTime"]
         .as_str()
         .and_then(parse_rfc3339_ms)
@@ -365,5 +405,8 @@ fn parse_document(v: &Value, cwd: &str) -> Option<Session> {
         .into_iter()
         .flatten()
         .for_each(|record| push_record(&mut messages, record, start));
-    session(v, cwd, messages)
+    match session(v, cwd, messages) {
+        Some(session) => ParseOutcome::Session(session),
+        None => ParseOutcome::Incomplete,
+    }
 }

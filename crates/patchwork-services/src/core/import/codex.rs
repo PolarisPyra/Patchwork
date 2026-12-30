@@ -10,18 +10,23 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
+use super::sessions::{ScanMode, user_marker};
 use super::{LenientStringSeed, Session, SessionMessage, ilog, lenient_string, push_merged};
 use crate::core::chats::Role;
 use crate::core::provider;
 use crate::core::provider::AgentKind;
 use crate::core::system::time::parse_rfc3339_ms;
 
-pub fn sessions() -> Vec<Session> {
+pub(super) fn sessions(mode: &ScanMode<'_>) -> Vec<Session> {
     let Some(home) = provider::codex::home() else {
         ilog!("Codex: no home folder");
         return vec![];
     };
-    let titles = chat_names(&home.join("session_index.jsonl"));
+    let titles = if mode.is_count_only() {
+        HashMap::new()
+    } else {
+        chat_names(&home.join("session_index.jsonl"))
+    };
     let dir = home.join("sessions");
     let files = provider::codex::rollout_files(&dir);
     ilog!(
@@ -36,17 +41,30 @@ pub fn sessions() -> Vec<Session> {
             let file = File::open(&path)
                 .map_err(|e| ilog!("Codex: couldn't read {}: {e}", path.display()))
                 .ok()?;
-            let Some(mut session) = parse(BufReader::new(file)) else {
-                ilog!(
-                    "Codex: skipped {}: no session_meta with an id and folder",
-                    path.display()
-                );
-                return None;
-            };
-            session.title = titles.get(&session.session_id).cloned();
-            Some(session)
+            match parse_with_mode(BufReader::new(file), mode) {
+                ParseOutcome::Session(mut session) => {
+                    if !mode.is_count_only() {
+                        session.title = titles.get(&session.session_id).cloned();
+                    }
+                    Some(session)
+                }
+                ParseOutcome::Filtered => None,
+                ParseOutcome::Incomplete => {
+                    ilog!(
+                        "Codex: skipped {}: no session_meta with an id and folder",
+                        path.display()
+                    );
+                    None
+                }
+            }
         })
         .collect()
+}
+
+enum ParseOutcome {
+    Session(Session),
+    Filtered,
+    Incomplete,
 }
 
 #[derive(Deserialize)]
@@ -372,16 +390,26 @@ struct CodexEvent {
 }
 
 /// Parses one rollout file, line by line. Subagent sessions (e.g. guardian reviews) are flagged.
-pub(super) fn parse(mut reader: impl BufRead) -> Option<Session> {
+pub(super) fn parse(reader: impl BufRead) -> Option<Session> {
+    match parse_with_mode(reader, &ScanMode::Full) {
+        ParseOutcome::Session(session) => Some(session),
+        ParseOutcome::Filtered | ParseOutcome::Incomplete => None,
+    }
+}
+
+fn parse_with_mode(mut reader: impl BufRead, mode: &ScanMode<'_>) -> ParseOutcome {
     let mut line = String::new();
     let meta = loop {
         line.clear();
         match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => return None,
+            Ok(0) | Err(_) => return ParseOutcome::Incomplete,
             Ok(_) => {}
         }
         if let Ok(v) = serde_json::from_str::<Value>(&line) {
-            break (v["type"] == "session_meta").then_some(v)?;
+            if v["type"] == "session_meta" {
+                break v;
+            }
+            return ParseOutcome::Incomplete;
         }
     };
     let payload = &meta["payload"];
@@ -389,15 +417,24 @@ pub(super) fn parse(mut reader: impl BufRead) -> Option<Session> {
         .as_str()
         .is_none_or(|s| s == "user");
     let subagent = !user_chat || payload["source"].is_object();
-    let session_id = payload["id"].as_str()?.to_string();
-    let cwd = payload["cwd"].as_str()?.to_string();
+    let (Some(session_id), Some(cwd)) = (
+        payload["id"].as_str().map(String::from),
+        payload["cwd"].as_str().map(String::from),
+    ) else {
+        return ParseOutcome::Incomplete;
+    };
+    if mode.skip_session(subagent, AgentKind::Codex, &session_id, &cwd, false) {
+        return ParseOutcome::Filtered;
+    }
     let created_at = payload["timestamp"]
         .as_str()
         .and_then(parse_rfc3339_ms)
         .unwrap_or(0);
 
     // Newer CLIs record whole items; older ones record user_message / agent_message events.
+    let count_only = mode.is_count_only();
     let (mut items, mut legacy) = (Vec::new(), Vec::new());
+    let (mut has_item_user, mut has_item_any, mut has_legacy_user) = (false, false, false);
     loop {
         line.clear();
         match reader.read_line(&mut line) {
@@ -410,7 +447,11 @@ pub(super) fn parse(mut reader: impl BufRead) -> Option<Session> {
         }
         let is_item = line.contains("\"item_completed\"")
             && (line.contains("\"UserMessage\"") || line.contains("\"AgentMessage\""));
-        let is_legacy = line.contains("\"user_message\"") || line.contains("\"agent_message\"");
+        let is_legacy = if count_only {
+            !has_item_any && !has_legacy_user && line.contains("\"user_message\"")
+        } else {
+            line.contains("\"user_message\"") || line.contains("\"agent_message\"")
+        };
         if !is_item && !is_legacy {
             continue;
         }
@@ -418,6 +459,50 @@ pub(super) fn parse(mut reader: impl BufRead) -> Option<Session> {
             continue;
         };
         if event.kind.as_deref() != Some("event_msg") {
+            continue;
+        }
+        if count_only {
+            match event.payload.kind.as_deref() {
+                Some("item_completed") => match event.payload.item.kind.as_deref() {
+                    Some("UserMessage") => {
+                        if event
+                            .payload
+                            .item
+                            .content
+                            .user_parts
+                            .iter()
+                            .any(|t| !t.trim().is_empty())
+                        {
+                            has_item_user = true;
+                            break;
+                        }
+                    }
+                    Some("AgentMessage")
+                        if !has_item_any
+                            && event
+                                .payload
+                                .item
+                                .content
+                                .agent_parts
+                                .iter()
+                                .any(|t| !t.trim().is_empty()) =>
+                    {
+                        has_item_any = true;
+                    }
+                    _ => {}
+                },
+                Some("user_message")
+                    if !has_item_any
+                        && event
+                            .payload
+                            .message
+                            .as_deref()
+                            .is_some_and(|t| !t.trim().is_empty()) =>
+                {
+                    has_legacy_user = true;
+                }
+                _ => {}
+            }
             continue;
         }
         let at = event
@@ -452,8 +537,19 @@ pub(super) fn parse(mut reader: impl BufRead) -> Option<Session> {
             _ => {}
         }
     }
-    let messages: Vec<SessionMessage> = if items.is_empty() { legacy } else { items };
-    Some(Session {
+    let messages: Vec<SessionMessage> = if count_only {
+        let has_user = if has_item_any || has_item_user {
+            has_item_user
+        } else {
+            has_legacy_user
+        };
+        if has_user { user_marker() } else { Vec::new() }
+    } else if items.is_empty() {
+        legacy
+    } else {
+        items
+    };
+    ParseOutcome::Session(Session {
         agent: AgentKind::Codex,
         session_id,
         imported: false,
