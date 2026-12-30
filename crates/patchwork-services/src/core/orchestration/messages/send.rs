@@ -593,7 +593,8 @@ impl Core {
         // from here, since summoning can change the chat's agent.
         let mut switched = None;
         let mut steer_text = || {
-            let skills = skills::enabled(&self.store.settings());
+            let root = self.chat_root(chat_id).ok().map(PathBuf::from);
+            let skills = skills::enabled_in_project(&self.store.settings(), root.as_deref());
             let agent = self
                 .store
                 .with_chats(|chats| chats.iter().find(|t| t.id == chat_id).map(|t| t.agent));
