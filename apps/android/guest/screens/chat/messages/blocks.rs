@@ -37,10 +37,17 @@ pub(super) enum Step<'a> {
 /// A block of the agent's reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Rich<'a> {
-    Text(&'a str),
+    /// Reply words; `live` while this trailing part is still streaming.
+    Text {
+        text: &'a str,
+        live: bool,
+    },
     /// A thought drawn as the reply's words, for an agent that talks in its thoughts. Unlike
     /// [`Rich::Text`] it is not read aloud.
-    Thought(&'a str),
+    Thought {
+        text: &'a str,
+        live: bool,
+    },
     /// Thoughts and tool calls in a row, in the order they came, folded into one.
     Work(Vec<Step<'a>>),
     Approval {
@@ -62,22 +69,23 @@ pub(super) enum Rich<'a> {
 pub(super) fn rich_blocks(parts: &[Part], streaming: bool, thoughts: bool) -> Vec<Rich<'_>> {
     let mut out: Vec<Rich<'_>> = Vec::new();
     for (ix, part) in parts.iter().enumerate() {
+        // Only the last part of a reply being written is still growing.
+        let live = streaming && ix + 1 == parts.len();
         let block = match part {
             Part::Reasoning { text } if text.trim().is_empty() => continue,
-            Part::Reasoning { text } if thoughts => Rich::Thought(text.trim()),
+            Part::Reasoning { text } if thoughts => Rich::Thought {
+                text: text.trim(),
+                live,
+            },
             Part::Reasoning { text } => {
-                // Only the last part of a reply being written can still be thought.
-                let step = Step::Thought {
-                    text,
-                    live: streaming && ix + 1 == parts.len(),
-                };
+                let step = Step::Thought { text, live };
                 if let Some(Rich::Work(steps)) = out.last_mut() {
                     steps.push(step);
                     continue;
                 }
                 Rich::Work(vec![step])
             }
-            Part::Text { text } => Rich::Text(text),
+            Part::Text { text } => Rich::Text { text, live },
             // A message to the person whose words have not arrived yet is a reply on its way,
             // which the activity line says, not a row.
             Part::Tool {
@@ -131,9 +139,16 @@ pub(super) fn rich_blocks(parts: &[Part], streaming: bool, thoughts: bool) -> Ve
     out
 }
 
-pub(super) fn formatted(source: &str, cx: &App) -> Vec<Element> {
+pub(super) fn formatted(source: &str, live: bool, cx: &App) -> Vec<Element> {
     let t = theme(cx);
-    markdown::blocks(&without_image_markdown(source), fs_lg(), t.text, true, cx)
+    markdown::blocks(
+        &without_image_markdown(source),
+        fs_lg(),
+        t.text,
+        true,
+        live,
+        cx,
+    )
 }
 
 /// Toggles key `key` among the opened tool runs and outputs.
@@ -336,6 +351,7 @@ fn thought(
                 fs_sm(),
                 t.text_muted,
                 true,
+                live,
                 cx,
             )),
     )
