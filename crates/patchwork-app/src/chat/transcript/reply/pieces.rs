@@ -16,8 +16,8 @@ use quilt::button::{Button, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::text::markdown;
 use patchwork_ui::chat::{
-    turn_contents::Step, turn_contents::fold_layout_of, turn_contents::is_goal_cleared_reply,
-    turn_contents::StepPlan, turn_contents::shown, turn_contents::steps_of,
+    turn_contents::FoldLayout, turn_contents::Step, turn_contents::StepPlan,
+    turn_contents::is_goal_cleared_reply, turn_contents::steps_of,
 };
 use crate::chat::transcript::message_list::Piece;
 
@@ -87,13 +87,6 @@ pub fn pieces_of(
 ) -> Cut {
     let plan = StepPlan::after(plan, m, notes);
     let streaming = m.is_streaming();
-    // A streaming reply folds none of its steps, and each of its long groups grows a call at a
-    // time, so its steps are not all read again for each.
-    let settled = if streaming {
-        Vec::new()
-    } else {
-        plan.steps(m).unwrap_or_default()
-    };
     let clears =
         |i| plan.group(m, i).is_none() && plan.step(m, i).is_some_and(|step| clears_goal(&[step]));
     if plan.count() > 0 && (0..plan.count()).all(clears) {
@@ -103,19 +96,18 @@ pub fn pieces_of(
             texts,
         };
     }
-    let layout = fold_layout_of(m, &settled, streaming);
+    let layout = plan.fold_layout(m, streaming).unwrap_or(FoldLayout {
+        folds: false,
+        hidden: 0,
+        actions: 0,
+    });
     let open = is_open(w, m, compact);
     let mut pieces = Vec::new();
     if streaming || layout.folds {
         pieces.push(Piece::Head);
     }
     for i in 0..plan.count() {
-        if layout.folds
-            && !open
-            && settled
-                .get(i)
-                .is_none_or(|step| !shown(m, step, i, layout.hidden))
-        {
+        if layout.folds && !open && !plan.step_shown(m, i, layout.hidden) {
             continue;
         }
         if let Some((first, count)) = plan.group(m, i) {
