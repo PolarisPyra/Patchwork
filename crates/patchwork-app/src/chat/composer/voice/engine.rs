@@ -16,7 +16,10 @@ use rodio::{
     source::{UniformSourceIterator, AutomaticGainControlSettings, LimitSettings},
 };
 use patchwork_client::local::core::settings::{VoiceCadence, VoiceEngine, VoiceSettings};
-use sherpa_onnx::{GenerationConfig, LinearResampler, OfflineRecognizer, OfflineTts, OnlineRecognizer};
+use sherpa_onnx::{
+    GenerationConfig, LinearResampler, OfflineRecognizer, OfflineTts, OnlineRecognizer,
+    VoiceActivityDetector,
+};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 const RATE: u32 = 48_000;
@@ -1165,18 +1168,24 @@ fn tidy_streaming_text(raw: &str) -> String {
     }
 }
 
-/// Runs Whisper on a captured 48 kHz non-English utterance.
-fn decode_offline(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
+/// Runs Whisper on a captured non-English speech segment at `sample_rate` Hz.
+fn decode_offline(recognizer: &OfflineRecognizer, samples: &[f32], sample_rate: i32) -> String {
     if samples.is_empty() {
         return String::new();
     }
     let stream = recognizer.create_stream();
-    stream.accept_waveform(RATE as i32, samples);
+    stream.accept_waveform(sample_rate, samples);
     recognizer.decode(&stream);
     stream
         .get_result()
         .map(|result| result.text.trim().to_owned())
         .unwrap_or_default()
+}
+
+enum OfflineDecode {
+    Segment(Vec<f32>),
+    Reset,
+    Finish(Sender<String>),
 }
 
 impl Worker {
@@ -1196,7 +1205,7 @@ impl Worker {
         let recognizer = super::models::recognizer(self.settings.pause_ms, &self.tx)?;
         while !self.stop.load(Ordering::Relaxed) {
             self.skip.store(false, Ordering::Relaxed);
-            match self.listen(&recognizer, self.microphone()?, None, true)? {
+            match self.listen(&recognizer, self.microphone()?)? {
                 Heard::Said(text) => {
                     self.tx.send(Event::Status(Phase::Waiting))?;
                     self.tx.send(Event::Transcript(text))?;
@@ -1216,30 +1225,34 @@ impl Worker {
     /// Listens for one thing said and sends its words.
     ///
     /// English uses live streaming recognition directly (with capitalization and punctuation);
-    /// other languages use streaming pause detection and decode the utterance with Whisper.
+    /// other languages and `"auto"` use Silero VAD segmentation with Whisper offline decoding,
+    /// avoiding English Kroko false-empty resets and 60-second buffer truncation.
     fn transcribe(&self, language: Option<&str>) -> Result<()> {
+        if let Some(language) = language.filter(|language| *language != "en") {
+            let whisper = super::models::whisper(language, &self.tx)?;
+            let vad = super::models::silero_vad(self.settings.pause_ms, &self.tx)?;
+            loop {
+                match self.listen_offline(&vad, &whisper, self.microphone()?)? {
+                    Heard::Said(text) => {
+                        if text.is_empty() {
+                            continue;
+                        }
+                        self.tx.send(Event::Transcript(text))?;
+                        return Ok(());
+                    }
+                    Heard::Reopen | Heard::Typed => {}
+                    Heard::Stopped => return Ok(()),
+                }
+            }
+        }
         let recognizer = super::models::recognizer(self.settings.pause_ms, &self.tx)?;
-        let whisper = language
-            .filter(|language| *language != "en")
-            .map(|language| super::models::whisper(language, &self.tx))
-            .transpose()?;
-        let show_captions = whisper.is_none();
-        let mut said = Vec::new();
         loop {
-            let record = whisper.as_ref().map(|_| &mut said);
-            match self.listen(&recognizer, self.microphone()?, record, show_captions)? {
+            match self.listen(&recognizer, self.microphone()?)? {
                 Heard::Said(streaming) => {
-                    let text = if let Some(whisper) = &whisper {
-                        self.tx.send(Event::Status(Phase::Waiting))?;
-                        decode_offline(whisper, &said)
-                    } else {
-                        streaming
-                    };
-                    if text.is_empty() {
-                        said.clear();
+                    if streaming.is_empty() {
                         continue;
                     }
-                    self.tx.send(Event::Transcript(text))?;
+                    self.tx.send(Event::Transcript(streaming))?;
                     return Ok(());
                 }
                 Heard::Reopen | Heard::Typed => {}
@@ -1288,27 +1301,280 @@ impl Worker {
         }
     }
 
-    /// Listens until something is said, then returns its words.
+    /// Listens for non-English or auto-language dictation using Silero VAD and Whisper.
     ///
-    /// When `record` is provided, the denoised utterance audio (plus a short pre-roll before
-    /// speech starts) is captured for final offline recognition. `show_captions` controls whether
-    /// streaming captions are emitted while speaking.
-    fn listen(
+    /// Each completed VAD segment (whether ended by a natural pause or the 25-second Whisper
+    /// segment cap) is decoded on a background thread while the microphone keeps reading, so
+    /// dictation past 60 seconds preserves every word without dropping audio.
+    fn listen_offline(
         &self,
-        recognizer: &OnlineRecognizer,
+        vad: &VoiceActivityDetector,
+        whisper: &OfflineRecognizer,
         mic: Microphone,
-        mut record: Option<&mut Vec<f32>>,
-        show_captions: bool,
     ) -> Result<Heard> {
-        const PRE_ROLL_SAMPLES: usize = RATE as usize / 2;
-        const MAX_RECORD_SAMPLES: usize = RATE as usize * 60;
-        const SPEECH_TRIGGER_RMS: f32 = 0.025;
+        const VAD_RATE: u32 = super::models::VAD_RATE;
+        const WINDOW: usize = super::models::VAD_WINDOW_SAMPLES;
+        const FORCED_CUT_SAMPLES: usize =
+            ((super::models::VAD_MAX_SPEECH_SECS - 0.5) * VAD_RATE as f32) as usize;
 
-        if let Some(record) = record.as_deref_mut() {
-            record.clear();
+        if self.typed.swap(false, Ordering::Relaxed) {
+            return Ok(Heard::Typed);
         }
-        let mut pre_roll = VecDeque::<f32>::with_capacity(PRE_ROLL_SAMPLES);
-        let mut recording = false;
+        self.mic.changed.store(false, Ordering::Relaxed);
+        vad.reset();
+
+        let mic = UniformSourceIterator::new(
+            mic,
+            NonZeroU16::MIN,
+            NonZeroU32::new(RATE).context("Invalid sample rate")?,
+        );
+        let mut gain = mic
+            .high_pass(80)
+            .automatic_gain_control(AutomaticGainControlSettings {
+                target_level: 0.25,
+                absolute_max_gain: 4.,
+                attack_time: Duration::from_millis(100),
+                release_time: Duration::from_millis(500),
+            });
+        gain.set_floor(Some(0.005));
+        let mut mic = gain.limit(LimitSettings::default());
+        let resampler = LinearResampler::create(RATE.cast_signed(), VAD_RATE.cast_signed())
+            .context("Could not initialize dictation resampler")?;
+        let mut denoiser = nnnoiseless::DenoiseState::new();
+        let mut input = [0.; nnnoiseless::DenoiseState::FRAME_SIZE];
+        let mut samples = [0.; nnnoiseless::DenoiseState::FRAME_SIZE * 5];
+        let mut vad_pending = Vec::<f32>::with_capacity(WINDOW * 4);
+        let pause_duration =
+            Duration::from_millis(u64::from(self.settings.pause_ms.clamp(200, 3000)));
+
+        let mut was_muted = self.muted.load(Ordering::Relaxed);
+        self.tx.send(Event::Status(if was_muted {
+            Phase::Muted
+        } else {
+            Phase::Listening
+        }))?;
+        let mut was_holding = false;
+        let mut has_segments = false;
+        let mut quiet_since: Option<Instant> = None;
+        let mut quiet = 0_u32;
+        let mut warned = false;
+
+        thread::scope(|scope| -> Result<Heard> {
+            let (seg_tx, seg_rx) = mpsc::channel::<OfflineDecode>();
+            scope.spawn(move || {
+                let mut parts = Vec::<String>::new();
+                while let Ok(cmd) = seg_rx.recv() {
+                    match cmd {
+                        OfflineDecode::Segment(pcm) => {
+                            let text = decode_offline(whisper, &pcm, VAD_RATE.cast_signed());
+                            if !text.is_empty() {
+                                parts.push(text);
+                                let _ = self.tx.send(Event::Caption(parts.join(" ")));
+                            }
+                        }
+                        OfflineDecode::Reset => {
+                            parts.clear();
+                            let _ = self.tx.send(Event::Caption(String::new()));
+                        }
+                        OfflineDecode::Finish(reply) => {
+                            let joined = std::mem::take(&mut parts).join(" ");
+                            let _ = reply.send(joined);
+                        }
+                    }
+                }
+            });
+
+            let flush_and_collect = |vad_pending: &mut Vec<f32>,
+                                     flush_vad: bool,
+                                     seg_tx: &Sender<OfflineDecode>|
+             -> Result<String> {
+                if flush_vad {
+                    if !vad_pending.is_empty() {
+                        let rem = vad_pending.len() % WINDOW;
+                        if rem != 0 {
+                            vad_pending.resize(vad_pending.len() + (WINDOW - rem), 0.0);
+                        }
+                        for chunk in vad_pending.as_chunks::<WINDOW>().0 {
+                            vad.accept_waveform(chunk);
+                        }
+                        vad_pending.clear();
+                    }
+                    vad.flush();
+                }
+                while let Some(seg) = vad.front() {
+                    let pcm = seg.samples().to_vec();
+                    vad.pop();
+                    if !pcm.is_empty() {
+                        let _ = seg_tx.send(OfflineDecode::Segment(pcm));
+                    }
+                }
+                let _ = self.tx.send(Event::Status(Phase::Waiting));
+                let (reply_tx, reply_rx) = mpsc::channel();
+                let _ = seg_tx.send(OfflineDecode::Finish(reply_tx));
+                Ok(reply_rx.recv().unwrap_or_default())
+            };
+
+            while !self.stop.load(Ordering::Relaxed) {
+                if self.typed.swap(false, Ordering::Relaxed) {
+                    self.publish_level(0.);
+                    return Ok(Heard::Typed);
+                }
+                let mut loudest = 0_f32;
+                for block in samples.chunks_exact_mut(input.len()) {
+                    for sample in &mut input {
+                        *sample = mic.next().context("Your microphone was disconnected.")? * 32768.;
+                        loudest = loudest.max(sample.abs());
+                    }
+                    if self.settings.noise_suppression {
+                        denoiser.process_frame(block, &input);
+                    } else {
+                        block.copy_from_slice(&input);
+                    }
+                }
+                if self.mic.changed.swap(false, Ordering::Relaxed) {
+                    self.publish_level(0.);
+                    return Ok(Heard::Reopen);
+                }
+                // Letting go of the microphone flushes and sends everything captured so far.
+                let holding = self.holding.load(Ordering::Relaxed);
+                if was_holding && !holding {
+                    let heard = flush_and_collect(&mut vad_pending, true, &seg_tx)?;
+                    if self.stop.load(Ordering::Relaxed) {
+                        self.publish_level(0.);
+                        return Ok(Heard::Stopped);
+                    }
+                    if !heard.is_empty() {
+                        self.publish_level(0.);
+                        return Ok(Heard::Said(heard));
+                    }
+                    has_segments = false;
+                    quiet_since = None;
+                    vad.reset();
+                    self.tx.send(Event::Status(Phase::Listening))?;
+                }
+                was_holding = holding;
+
+                let is_muted = self.muted.load(Ordering::Relaxed);
+                if is_muted {
+                    if !was_muted {
+                        was_muted = true;
+                        has_segments = false;
+                        quiet_since = None;
+                        vad_pending.clear();
+                        vad.reset();
+                        resampler.reset();
+                        let _ = seg_tx.send(OfflineDecode::Reset);
+                        self.publish_level(0.);
+                        self.tx.send(Event::Status(Phase::Muted))?;
+                    }
+                    continue;
+                }
+                if was_muted {
+                    was_muted = false;
+                    quiet = 0;
+                    has_segments = false;
+                    quiet_since = None;
+                    vad_pending.clear();
+                    vad.reset();
+                    resampler.reset();
+                    let _ = seg_tx.send(OfflineDecode::Reset);
+                    self.tx.send(Event::Status(Phase::Listening))?;
+                }
+                if loudest < SILENCE {
+                    quiet += 1;
+                    if quiet == SILENT_FRAMES {
+                        warned = true;
+                        self.tx.send(Event::Silent(true))?;
+                    }
+                } else {
+                    quiet = 0;
+                    if warned {
+                        warned = false;
+                        self.tx.send(Event::Silent(false))?;
+                    }
+                }
+                for sample in &mut samples {
+                    *sample /= 32768.;
+                }
+                let rms = level(&samples);
+                self.publish_level(rms);
+                self.tx.send(Event::Level(rms))?;
+
+                let pcm_16k = resampler.resample(&samples, false);
+                vad_pending.extend_from_slice(&pcm_16k);
+                let mut consumed = 0;
+                while vad_pending.len() - consumed >= WINDOW {
+                    vad.accept_waveform(&vad_pending[consumed..consumed + WINDOW]);
+                    consumed += WINDOW;
+                }
+                if consumed > 0 {
+                    vad_pending.drain(..consumed);
+                }
+
+                let mut last_seg_len = 0usize;
+                let mut popped_any = false;
+                while let Some(seg) = vad.front() {
+                    let pcm = seg.samples().to_vec();
+                    vad.pop();
+                    if !pcm.is_empty() {
+                        last_seg_len = pcm.len();
+                        popped_any = true;
+                        has_segments = true;
+                        let _ = seg_tx.send(OfflineDecode::Segment(pcm));
+                    }
+                }
+
+                if self.skip.swap(false, Ordering::Relaxed) {
+                    let heard = flush_and_collect(&mut vad_pending, true, &seg_tx)?;
+                    if self.stop.load(Ordering::Relaxed) {
+                        self.publish_level(0.);
+                        return Ok(Heard::Stopped);
+                    }
+                    if !heard.is_empty() {
+                        self.publish_level(0.);
+                        return Ok(Heard::Said(heard));
+                    }
+                    has_segments = false;
+                    quiet_since = None;
+                    vad.reset();
+                    self.tx.send(Event::Status(Phase::Listening))?;
+                    continue;
+                }
+
+                if !holding && has_segments {
+                    let speech_active = vad.detected();
+                    let forced_cut = popped_any && last_seg_len >= FORCED_CUT_SAMPLES;
+                    let natural_end = popped_any && !forced_cut && !speech_active;
+                    let silence_after_cut = if speech_active || popped_any {
+                        quiet_since = None;
+                        false
+                    } else {
+                        quiet_since.get_or_insert_with(Instant::now).elapsed() >= pause_duration
+                    };
+                    if natural_end || silence_after_cut {
+                        let heard = flush_and_collect(&mut vad_pending, false, &seg_tx)?;
+                        if self.stop.load(Ordering::Relaxed) {
+                            self.publish_level(0.);
+                            return Ok(Heard::Stopped);
+                        }
+                        if !heard.is_empty() {
+                            self.publish_level(0.);
+                            return Ok(Heard::Said(heard));
+                        }
+                        has_segments = false;
+                        quiet_since = None;
+                        vad.reset();
+                        self.tx.send(Event::Status(Phase::Listening))?;
+                    }
+                }
+            }
+            self.publish_level(0.);
+            Ok(Heard::Stopped)
+        })
+    }
+
+    /// Listens until something is said, then returns its words.
+    fn listen(&self, recognizer: &OnlineRecognizer, mic: Microphone) -> Result<Heard> {
         if self.typed.swap(false, Ordering::Relaxed) {
             return Ok(Heard::Typed);
         }
@@ -1385,11 +1651,6 @@ impl Worker {
                 if !was_muted {
                     was_muted = true;
                     previous.clear();
-                    pre_roll.clear();
-                    recording = false;
-                    if let Some(record) = record.as_deref_mut() {
-                        record.clear();
-                    }
                     stream = recognizer.create_stream();
                     self.publish_level(0.);
                     self.tx.send(Event::Status(Phase::Muted))?;
@@ -1400,12 +1661,7 @@ impl Worker {
                 was_muted = false;
                 quiet = 0;
                 previous.clear();
-                pre_roll.clear();
-                recording = false;
                 stream = recognizer.create_stream();
-                if let Some(record) = record.as_deref_mut() {
-                    record.clear();
-                }
                 self.tx.send(Event::Status(Phase::Listening))?;
             }
             // A microphone that is unplugged or switched off in hardware gives pure silence;
@@ -1430,24 +1686,6 @@ impl Worker {
             self.publish_level(rms);
             self.tx.send(Event::Level(rms))?;
             stream.accept_waveform(RATE as i32, &samples);
-            if let Some(record) = record.as_deref_mut() {
-                if !recording && (rms >= SPEECH_TRIGGER_RMS || !previous.is_empty()) {
-                    recording = true;
-                    record.extend(pre_roll.drain(..));
-                }
-                if recording {
-                    let room = MAX_RECORD_SAMPLES.saturating_sub(record.len());
-                    if room > 0 {
-                        record.extend_from_slice(&samples[..samples.len().min(room)]);
-                    }
-                } else {
-                    pre_roll.extend(samples.iter().copied());
-                    if pre_roll.len() > PRE_ROLL_SAMPLES {
-                        let excess = pre_roll.len() - PRE_ROLL_SAMPLES;
-                        pre_roll.drain(..excess);
-                    }
-                }
-            }
             if !recognizer.is_ready(&stream) {
                 if self.skip.swap(false, Ordering::Relaxed) && !previous.is_empty() {
                     self.publish_level(0.);
@@ -1462,13 +1700,6 @@ impl Worker {
                 .get_result(&stream)
                 .context("Speech recognition failed")?;
             let text = tidy_streaming_text(&result.text);
-            if !recording
-                && !text.is_empty()
-                && let Some(record) = record.as_deref_mut()
-            {
-                recording = true;
-                record.extend(pre_roll.drain(..));
-            }
             if self.skip.swap(false, Ordering::Relaxed) && !text.is_empty() {
                 self.publish_level(0.);
                 return Ok(Heard::Said(text));
@@ -1477,20 +1708,13 @@ impl Worker {
                 if text.is_empty() {
                     stream = recognizer.create_stream();
                     previous.clear();
-                    pre_roll.clear();
-                    recording = false;
-                    if let Some(record) = record.as_deref_mut() {
-                        record.clear();
-                    }
                     continue;
                 }
                 self.publish_level(0.);
                 return Ok(Heard::Said(text));
             }
             if text != previous {
-                if show_captions {
-                    self.tx.send(Event::Caption(text.clone()))?;
-                }
+                self.tx.send(Event::Caption(text.clone()))?;
                 previous = text;
             }
         }

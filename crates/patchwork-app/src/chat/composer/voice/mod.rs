@@ -983,9 +983,7 @@ pub(super) fn missing_packs(job: &Job, engine: VoiceEngine) -> Vec<models::Pack>
     let needed: Vec<models::Pack> = match job {
         Job::Conversation => vec![voice_pack, models::Pack::Recognition],
         Job::Read(_) | Job::Typed => vec![voice_pack],
-        Job::Dictate(language) if language != "en" => {
-            vec![models::Pack::Recognition, models::Pack::Whisper]
-        }
+        Job::Dictate(language) if language != "en" => vec![models::Pack::Whisper],
         Job::Test | Job::Dictate(_) => vec![models::Pack::Recognition],
         Job::Install(_) => Vec::new(),
     };
