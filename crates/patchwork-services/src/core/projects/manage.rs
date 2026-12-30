@@ -563,6 +563,11 @@ impl Core {
         self.store.folders()
     }
 
+    #[must_use]
+    pub fn folders_version(&self) -> u64 {
+        self.store.folders_version()
+    }
+
     pub(crate) fn folder(&self, id: &str) -> Result<Folder, Error> {
         self.store
             .folders()

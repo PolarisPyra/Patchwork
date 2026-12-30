@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Bound;
+use std::sync::Arc;
 
 use patchwork_domain::chats::Attachment;
 use patchwork_domain::handoff::ChatMention;
@@ -8,10 +9,43 @@ use rusqlite::{Connection, params};
 use super::super::chats::chat_state_keys;
 use super::{Inner, Store, err};
 use crate::core::Error;
+use crate::core::gateway::Binding;
 
 const DRAFTS_KEY: &str = "chat_drafts_text";
 const MENTIONS_KEY: &str = "chat_drafts_chats";
 const ATTACHMENTS_KEY: &str = "chat_drafts_attachments";
+const GATEWAY_HIDDEN_KEY: &str = "gateway.hidden";
+const GATEWAY_DISPATCHERS_KEY: &str = "gateway.dispatchers";
+const GATEWAY_BINDINGS_KEY: &str = "gateway.bindings";
+
+/// Lazily parsed gateway lists backed by `app_state`, invalidated on raw state writes.
+#[derive(Debug, Default)]
+pub(super) struct GatewayCache {
+    hidden: Option<Arc<[String]>>,
+    dispatchers: Option<Arc<[String]>>,
+    bindings: Option<Arc<[Binding]>>,
+}
+
+impl GatewayCache {
+    /// Clears any cached list matching `key`. Returns whether `key` affects desktop `ChatAppsStore`.
+    fn invalidate(&mut self, key: &str) -> bool {
+        match key {
+            GATEWAY_HIDDEN_KEY => {
+                self.hidden = None;
+                false
+            }
+            GATEWAY_DISPATCHERS_KEY => {
+                self.dispatchers = None;
+                true
+            }
+            GATEWAY_BINDINGS_KEY => {
+                self.bindings = None;
+                true
+            }
+            _ => false,
+        }
+    }
+}
 
 /// Lazily parsed composer draft maps backed by `app_state`.
 ///
@@ -65,12 +99,18 @@ impl Inner {
     /// Records `key => value` in `state` and invalidates any cached parsed view of `key`.
     pub(super) fn set_state_value(&mut self, key: String, value: String) {
         self.drafts.invalidate(&key);
+        if self.gateway.invalidate(&key) {
+            self.chat_apps_state_version = self.chat_apps_state_version.wrapping_add(1);
+        }
         self.state.insert(key, value);
     }
 
     /// Removes `key` from `state` and invalidates any cached parsed view of `key`.
     pub(super) fn remove_state_value(&mut self, key: &str) {
         self.drafts.invalidate(key);
+        if self.gateway.invalidate(key) {
+            self.chat_apps_state_version = self.chat_apps_state_version.wrapping_add(1);
+        }
         self.state.remove(key);
     }
 
@@ -448,7 +488,55 @@ impl Store {
         inner
             .chats
             .retain(|t| t.project_id.as_deref() != Some(project_id));
+        let before_folders = inner.folders.len();
         inner.folders.retain(|f| f.project_id != project_id);
+        if inner.folders.len() != before_folders {
+            inner.folders_version = inner.folders_version.wrapping_add(1);
+        }
         Ok(())
+    }
+
+    /// Cached `"gateway.hidden"` ids parsed once until mutated.
+    #[must_use]
+    pub fn gateway_hidden(&self) -> Arc<[String]> {
+        let mut inner = self.lock();
+        let Inner { state, gateway, .. } = &mut *inner;
+        Arc::clone(gateway.hidden.get_or_insert_with(|| {
+            Arc::from(parse_json::<Vec<String>>(state.get(GATEWAY_HIDDEN_KEY)))
+        }))
+    }
+
+    /// Cached `"gateway.dispatchers"` ids parsed once until mutated.
+    #[must_use]
+    pub fn gateway_dispatchers(&self) -> Arc<[String]> {
+        let mut inner = self.lock();
+        let Inner { state, gateway, .. } = &mut *inner;
+        Arc::clone(gateway.dispatchers.get_or_insert_with(|| {
+            Arc::from(parse_json::<Vec<String>>(
+                state.get(GATEWAY_DISPATCHERS_KEY),
+            ))
+        }))
+    }
+
+    /// Cached `"gateway.bindings"` list parsed once until mutated.
+    #[must_use]
+    pub fn gateway_bindings(&self) -> Arc<[Binding]> {
+        let mut inner = self.lock();
+        let Inner { state, gateway, .. } = &mut *inner;
+        Arc::clone(gateway.bindings.get_or_insert_with(|| {
+            Arc::from(parse_json::<Vec<Binding>>(state.get(GATEWAY_BINDINGS_KEY)))
+        }))
+    }
+
+    /// Monotonic version of the in-memory folders list.
+    #[must_use]
+    pub fn folders_version(&self) -> u64 {
+        self.lock().folders_version
+    }
+
+    /// Monotonic version of persisted gateway bindings and dispatchers.
+    #[must_use]
+    pub fn chat_apps_state_version(&self) -> u64 {
+        self.lock().chat_apps_state_version
     }
 }

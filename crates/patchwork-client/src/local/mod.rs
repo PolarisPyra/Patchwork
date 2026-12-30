@@ -61,6 +61,10 @@ pub struct AppState {
     pub api_providers: u64,
     /// Counts the changes that a view could show, which is what [`AppState::observe`] follows.
     pub(crate) revision: u64,
+    /// Last observed `core.folders_version()`, so streaming reloads skip unchanged folder reads.
+    pub(crate) folders_version: u64,
+    /// Last observed `core.chat_apps_version()`, so streaming reloads skip unchanged gateway reads.
+    pub(crate) chat_apps_version: (u64, u64),
 }
 
 impl Global for AppState {}
@@ -79,6 +83,8 @@ impl AppState {
     /// Reads everything from `core`.
     #[must_use]
     pub fn new(core: Arc<Core>) -> Self {
+        let folders_version = core.folders_version();
+        let chat_apps_version = core.chat_apps_version();
         Self {
             settings: SettingsStore::read(&core),
             chats: Arc::new(core.list_chats()),
@@ -88,6 +94,8 @@ impl AppState {
             clis: 0,
             api_providers: 0,
             revision: 0,
+            folders_version,
+            chat_apps_version,
             core,
         }
     }

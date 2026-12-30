@@ -110,9 +110,13 @@ impl Core {
         let before = {
             let mut state = HUB.lock();
             state.record_subject(caller.to_string(), target.to_string(), now_ms());
-            state
+            let prev = state
                 .visiting
-                .insert(caller.to_string(), target.to_string())
+                .insert(caller.to_string(), target.to_string());
+            if prev.as_deref() != Some(target) {
+                HUB.bump_version();
+            }
+            prev
         };
         if before.as_deref() == Some(target) {
             return;
@@ -191,12 +195,14 @@ impl Core {
     pub(super) fn chat_app_returns(&self, caller: &str) {
         let before = HUB.lock().visiting.remove(caller);
         if let Some(before) = before {
+            HUB.bump_version();
             self.chat_apps_changed(&[Some(caller), Some(&before)]);
         }
     }
 
     pub(super) fn chat_app_used(&self, chat_id: &str) {
         HUB.lock().record_used(chat_id.to_string(), now_ms());
+        HUB.bump_version();
         self.chat_apps_changed(&[Some(chat_id)]);
     }
 
