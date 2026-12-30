@@ -7,7 +7,7 @@ use crate::core::source_control::{self, FileChange};
 use crate::core::{Core, Error};
 use super::home::is_home;
 use super::create::build_dir;
-use super::git::{NOT_OURS, git};
+use super::git::{NOT_OURS, git, top_and_common};
 use super::landed::unshipped_with_base;
 
 /// A task's worktree, as stored under its `app_state` key.
@@ -351,5 +351,16 @@ impl Core {
         Ok(git(&project, &["rev-parse", "--show-toplevel"])?
             .trim()
             .to_owned())
+    }
+
+    /// The top folder and absolute common git directory of task `chat_id`'s project repository.
+    pub(super) fn project_top_and_common(&self, chat_id: &str) -> Result<(String, String), Error> {
+        let project_id = self
+            .store
+            .with_chat_as_held(chat_id, |c| c.project_id.clone())
+            .flatten()
+            .ok_or(NOT_FOUND)?;
+        let project = self.project_root(&project_id)?;
+        top_and_common(&project)
     }
 }

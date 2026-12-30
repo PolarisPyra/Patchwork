@@ -10,6 +10,7 @@ use super::home::{is_home, make_home};
 use super::include::copy_included;
 use super::git::{
     NOT_OURS, canonical, checked_out_at, git, identity, in_worktree, main_top, off_branch,
+    worktree_top_and_common,
 };
 use super::state::{Worktree, brief_key, failed_key, key};
 
@@ -119,12 +120,12 @@ impl Core {
     /// Patchwork, or git removed it. One whose link to its repository broke, and that `git
     /// worktree repair` can't link again, fails, and so does one Patchwork didn't make.
     fn ready_worktree(&self, owner: &str, record: &Worktree) -> Result<String, Error> {
-        let repo = self.project_top(owner)?;
+        let (repo, common) = self.project_top_and_common(owner)?;
         let made_again = |why: &str| {
             log::warn!(branch:% = record.branch, why:%; "{{why}} the worktree on {{branch}}; making it again from its branch");
             self.unpark_worktree(owner, record).map(|w| w.root)
         };
-        match repaired_condition(record, &repo) {
+        match repaired_condition(record, &repo, Some(&common)) {
             Condition::Present if self.owns(record) => Ok(record.root.clone()),
             Condition::Present => Err(NOT_OURS.into()),
             Condition::Parked => self.unpark_worktree(owner, record).map(|w| w.root),
@@ -406,16 +407,8 @@ impl Core {
         chat_id: &str,
         worktree: &Worktree,
     ) -> Result<String, Error> {
-        let top = self.project_top(chat_id)?;
-        let theirs = git(
-            &top,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?;
-        let ours = in_worktree(
-            worktree,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?;
-        let shown = in_worktree(worktree, &["rev-parse", "--show-toplevel"])?;
+        let (top, theirs) = self.project_top_and_common(chat_id)?;
+        let (shown, ours) = worktree_top_and_common(worktree)?;
         if canonical(&theirs)? != canonical(&ours)?
             || canonical(&shown)? != canonical(&worktree.top)?
         {
