@@ -5,7 +5,7 @@ use crate::core::Error;
 use base64::Engine as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -23,6 +23,7 @@ const COLD_START_WAIT: Duration = Duration::from_millis(2500);
 static POOL: OnceLock<Mutex<HashMap<String, Arc<Entry>>>> = OnceLock::new();
 static NOTICES: OnceLock<Mutex<HashMap<String, Notices>>> = OnceLock::new();
 static LISTENER_IDS: AtomicU64 = AtomicU64::new(1);
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone)]
 pub(crate) struct RpcError {
@@ -53,10 +54,14 @@ pub(crate) fn pool() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Entry
 }
 
 pub fn shutdown() {
+    SHUTTING_DOWN.store(true, Ordering::SeqCst);
     let entries: Vec<Arc<Entry>> = {
         let mut pool = pool();
         pool.drain().map(|(_, entry)| entry).collect()
     };
+    for entry in &entries {
+        entry.stop();
+    }
     drop(entries);
 }
 
@@ -74,6 +79,9 @@ fn new_entry(name: String, config: McpServer) -> Arc<Entry> {
 /// Ensures `name` has a pool entry matching its current config if it is enabled and runs in
 /// Patchwork, returning it so callers (such as the MCP relay) can connect on demand.
 pub(crate) fn ensure_entry(name: &str) -> Option<Arc<Entry>> {
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return None;
+    }
     if let Some(entry) = pool().get(name).cloned() {
         return Some(entry);
     }
@@ -83,6 +91,9 @@ pub(crate) fn ensure_entry(name: &str) -> Option<Arc<Entry>> {
     }
     let config = resolved(name, &server);
     let mut pool = pool();
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return None;
+    }
     let entry = pool
         .entry(name.to_string())
         .or_insert_with(|| new_entry(name.to_string(), config));
@@ -92,6 +103,9 @@ pub(crate) fn ensure_entry(name: &str) -> Option<Arc<Entry>> {
 /// The enabled servers, each started if it is not yet, in parallel. A server that failed
 /// stays failed until it is changed or restarted, so turns do not wait on it again.
 pub(super) fn live_servers() -> Vec<(String, Arc<Conn>)> {
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return Vec::new();
+    }
     let servers: BTreeMap<String, McpServer> = read_config()
         .mcp_servers
         .into_iter()
@@ -103,6 +117,9 @@ pub(super) fn live_servers() -> Vec<(String, Arc<Conn>)> {
         .collect();
     let entries: Vec<(String, Arc<Entry>)> = {
         let mut pool = pool();
+        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
         pool.retain(|name, entry| servers.get(name).is_some_and(|s| *s == entry.config));
         servers
             .into_iter()
@@ -138,6 +155,9 @@ pub fn tool_budget() -> usize {
 /// after launch does not drop their tools. Any server still starting past `COLD_START_WAIT`
 /// finishes in the background for later turns.
 fn ready_servers() -> Vec<(String, McpServer, Arc<Conn>)> {
+    if SHUTTING_DOWN.load(Ordering::SeqCst) {
+        return Vec::new();
+    }
     let configured: Vec<(String, McpServer, McpServer)> = read_config()
         .mcp_servers
         .into_iter()
@@ -152,6 +172,9 @@ fn ready_servers() -> Vec<(String, McpServer, Arc<Conn>)> {
     }
     let entries: Vec<(String, McpServer, Arc<Entry>)> = {
         let mut pool = pool();
+        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
         configured
             .into_iter()
             .map(|(name, server, config)| {
@@ -437,6 +460,9 @@ impl Drop for StartGuard<'_> {
 impl Entry {
     pub(crate) fn connect(&self) -> Result<Arc<Conn>, Error> {
         loop {
+            if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                return Err("Patchwork is shutting down".into());
+            }
             let mut state = self.state.locked();
             match &*state {
                 ConnState::Ready(c) if c.alive() => return Ok(Arc::clone(c)),
@@ -465,6 +491,16 @@ impl Entry {
                     conn.watch_tools(&self.notices);
                     conn
                 });
+            if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                if let Ok(conn) = &started {
+                    conn.stop();
+                }
+                let mut state = self.state.locked();
+                *state = ConnState::Idle;
+                guard.committed = true;
+                self.ready.notify_all();
+                return Err("Patchwork is shutting down".into());
+            }
             let mut state = self.state.locked();
             *state = match &started {
                 Ok(c) => ConnState::Ready(Arc::clone(c)),
@@ -473,6 +509,25 @@ impl Entry {
             guard.committed = true;
             self.ready.notify_all();
             return started;
+        }
+    }
+
+    fn stop(&self) {
+        let conn = {
+            let mut state = self.state.locked();
+            match std::mem::replace(&mut *state, ConnState::Idle) {
+                ConnState::Ready(conn) => {
+                    self.ready.notify_all();
+                    Some(conn)
+                }
+                other => {
+                    *state = other;
+                    None
+                }
+            }
+        };
+        if let Some(conn) = conn {
+            conn.stop();
         }
     }
 
@@ -710,6 +765,9 @@ enum Transport {
 
 impl Conn {
     fn start(config: &McpServer, name: Option<&str>, notices: Notices) -> Result<Conn, Error> {
+        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+            return Err("Patchwork is shutting down".into());
+        }
         let transport = match (&config.command, &config.url) {
             (Some(command), _) => Transport::Stdio(StdioServer::spawn(
                 command,
@@ -729,13 +787,19 @@ impl Conn {
             info: Value::Null,
             refresh_listener: Mutex::new(None),
         };
+        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+            conn.stop();
+            return Err("Patchwork is shutting down".into());
+        }
         let init = json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {},
             "clientInfo": {"name": "Patchwork", "version": crate::core::system::VERSION},
         });
         conn.info = conn
-            .request("initialize", init, START_TIMEOUT, &|| false)
+            .request("initialize", init, START_TIMEOUT, &|| {
+                SHUTTING_DOWN.load(Ordering::SeqCst)
+            })
             .map_err(|e| conn.explain(e))?;
         if let Transport::Http(h) = &conn.transport
             && let Some(version) = conn.info["protocolVersion"]
@@ -766,7 +830,9 @@ impl Conn {
                 None => json!({}),
             };
             let mut page = self
-                .request("tools/list", params, START_TIMEOUT, &|| false)
+                .request("tools/list", params, START_TIMEOUT, &|| {
+                    SHUTTING_DOWN.load(Ordering::SeqCst)
+                })
                 .map_err(|e| self.explain(e))?;
             for t in page["tools"].as_array_mut().into_iter().flatten() {
                 let Some(name) = t["name"].as_str() else {
@@ -843,6 +909,16 @@ impl Conn {
         match &self.transport {
             Transport::Stdio(s) => s.alive(),
             Transport::Http(h) => h.alive.load(Ordering::Relaxed),
+        }
+    }
+
+    pub(super) fn stop(&self) {
+        if let Some((id, notices)) = self.refresh_listener.locked().take() {
+            notices.locked().retain(|(lid, _)| *lid != id);
+        }
+        match &self.transport {
+            Transport::Stdio(s) => s.stop(),
+            Transport::Http(h) => h.alive.store(false, Ordering::Relaxed),
         }
     }
 

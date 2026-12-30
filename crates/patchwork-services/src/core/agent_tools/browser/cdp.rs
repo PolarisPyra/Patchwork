@@ -12,7 +12,7 @@ use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -123,6 +123,9 @@ fn spawn(profile: &Path, display: Option<&OsStr>) -> Result<Program, Error> {
             &format!("--window-size={},{}", DEFAULT_SIZE.0, DEFAULT_SIZE.1),
         ]);
     }
+    // Its own process group so force-stopping at app quit also stops Chromium's child processes.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command
         .arg("about:blank")
         .stdin(Stdio::null())
@@ -224,12 +227,42 @@ fn start(profile: &Path, display: Option<&Display>) -> Result<Runs, Error> {
     }
 }
 
+/// Handle that can force-stop a browser without waiting for the session mutex.
+///
+/// The PID slot is cleared under this small lock before [`Browser::stop`] reaps `Child`, so a
+/// force-stop at quit can never signal a recycled PID.
+#[derive(Clone)]
+pub(crate) struct KillHandle {
+    pid: Arc<Mutex<u32>>,
+    display: Option<Display>,
+}
+
+impl KillHandle {
+    /// Force-terminates the browser process group and closes its display.
+    pub(crate) fn force_stop(&self) {
+        {
+            let mut guard = self.pid.lock().unwrap_or_else(PoisonError::into_inner);
+            let pid = std::mem::take(&mut *guard);
+            if pid != 0 {
+                crate::platform::processes::running::signal_process_group(
+                    pid,
+                    crate::platform::processes::running::SIGKILL,
+                );
+            }
+        }
+        if let Some(display) = &self.display {
+            display.close();
+        }
+    }
+}
+
 /// A browser this process started, stopped when dropped.
 pub(crate) struct Browser {
     runs: Runs,
     profile: Profile,
     /// Where its pages are drawn, or `None` for a headless browser.
     display: Option<Display>,
+    kill: KillHandle,
 }
 
 /// A page the browser has open.
@@ -249,6 +282,11 @@ impl Drop for Browser {
 }
 
 impl Browser {
+    /// Returns a handle that can force-stop this browser even while the session mutex is held.
+    pub(crate) fn kill_handle(&self) -> KillHandle {
+        self.kill.clone()
+    }
+
     /// Stops the browser and removes its profile; dropping it later does nothing more.
     pub(crate) fn stop(&mut self) {
         #[cfg_attr(
@@ -259,7 +297,17 @@ impl Browser {
             )
         )]
         if let Runs::Program(program) = &mut self.runs {
-            let _ = program.child.kill();
+            {
+                let mut guard = self.kill.pid.lock().unwrap_or_else(PoisonError::into_inner);
+                let pid = std::mem::take(&mut *guard);
+                if pid != 0 {
+                    crate::platform::processes::running::signal_process_group(
+                        pid,
+                        crate::platform::processes::running::SIGKILL,
+                    );
+                }
+                let _ = program.child.kill();
+            }
             let _ = program.child.wait();
         }
         // Only a browser that has ended no longer draws.
@@ -288,10 +336,20 @@ impl Browser {
                 return Err(e);
             }
         };
+        let pid = match &runs {
+            Runs::Program(program) => program.child.id(),
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            Runs::System(_) => 0,
+        };
+        let kill = KillHandle {
+            pid: Arc::new(Mutex::new(pid)),
+            display: display.clone(),
+        };
         Ok(Self {
             runs,
             profile,
             display,
+            kill,
         })
     }
 
