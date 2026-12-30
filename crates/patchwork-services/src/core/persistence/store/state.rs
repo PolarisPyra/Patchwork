@@ -95,12 +95,19 @@ pub(in super::super) fn forget_state(conn: &Connection, key: &str) -> rusqlite::
     Ok(())
 }
 
+fn is_board_state_key(key: &str) -> bool {
+    key.starts_with("board:") || key.starts_with("worktree:")
+}
+
 impl Inner {
     /// Records `key => value` in `state` and invalidates any cached parsed view of `key`.
     pub(super) fn set_state_value(&mut self, key: String, value: String) {
         self.drafts.invalidate(&key);
         if self.gateway.invalidate(&key) {
             self.chat_apps_state_version = self.chat_apps_state_version.wrapping_add(1);
+        }
+        if is_board_state_key(&key) {
+            self.board_state_version = self.board_state_version.wrapping_add(1);
         }
         self.state.insert(key, value);
     }
@@ -110,6 +117,9 @@ impl Inner {
         self.drafts.invalidate(key);
         if self.gateway.invalidate(key) {
             self.chat_apps_state_version = self.chat_apps_state_version.wrapping_add(1);
+        }
+        if is_board_state_key(key) {
+            self.board_state_version = self.board_state_version.wrapping_add(1);
         }
         self.state.remove(key);
     }
@@ -538,5 +548,11 @@ impl Store {
     #[must_use]
     pub fn chat_apps_state_version(&self) -> u64 {
         self.lock().chat_apps_state_version
+    }
+
+    /// Monotonic version of persisted task board and worktree state.
+    #[must_use]
+    pub fn board_state_version(&self) -> u64 {
+        self.lock().board_state_version
     }
 }
