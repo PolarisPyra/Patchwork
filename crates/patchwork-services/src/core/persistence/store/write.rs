@@ -430,6 +430,28 @@ impl Store {
         message_id: &str,
         f: impl FnOnce(&mut Chat),
     ) {
+        self.update_message_pending(id, message_id, f, true);
+    }
+
+    /// Changes one message in memory and marks it unwritten without flushing while it is still
+    /// unfinished; an already-finished message is written immediately. Used for metadata like
+    /// `TurnRecorded` that is immediately followed by `TurnCompleted` on active replies.
+    pub(crate) fn update_message_deferred(
+        &self,
+        id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut Chat),
+    ) {
+        self.update_message_pending(id, message_id, f, false);
+    }
+
+    fn update_message_pending(
+        &self,
+        id: &str,
+        message_id: &str,
+        f: impl FnOnce(&mut Chat),
+        flush_on_delay: bool,
+    ) {
         let due = {
             let db = self.writer();
             let (mut inner, index) = match self.whole(id, Some(&db)) {
@@ -447,7 +469,7 @@ impl Store {
                 .find(|m| m.id == message_id)
                 .is_none_or(|m| m.finished_at.is_some());
             let key = (id.to_owned(), message_id.to_owned());
-            let may_rewrite = inner.may_rewrite(&key);
+            let may_rewrite = flush_on_delay && inner.may_rewrite(&key);
             let since = *inner.unwritten.entry(key).or_insert_with(Instant::now);
             finished || (may_rewrite && since.elapsed() >= WRITE_DELAY.max(inner.write_cost * 4))
         };
@@ -525,13 +547,14 @@ impl Store {
         }
     }
 
-    /// Writes every message of the chat `id` that changed in memory only.
-    pub(crate) fn write_chat_now(&self, id: &str) {
+    /// Writes every message of the chat `id` that changed in memory only, except those in `skip`
+    /// (which the caller is about to flush synchronously via `TurnCompleted`).
+    pub(crate) fn write_chat_now_except(&self, id: &str, skip: &[String]) {
         let pending: Vec<String> = self
             .lock()
             .unwritten
             .keys()
-            .filter(|(chat, _)| chat == id)
+            .filter(|(chat, message)| chat == id && !skip.contains(message))
             .map(|(_, message)| message.clone())
             .collect();
         for message_id in pending {

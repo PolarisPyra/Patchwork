@@ -68,9 +68,9 @@ impl Turn {
         if !std::mem::take(&mut unsaved.text) {
             return;
         }
-        let store = &self.core.store;
-        store.update_message_later(&self.chat_id, &self.message_id, |_| {});
-        store.write_message_soon(&self.chat_id, &self.message_id);
+        self.core
+            .store
+            .update_message_later(&self.chat_id, &self.message_id, |_| {});
     }
 
     /// Saves the reasoning block that streamed and marks it ended.
@@ -78,18 +78,18 @@ impl Turn {
         if !std::mem::take(&mut unsaved.thinking) {
             return;
         }
-        let store = &self.core.store;
-        store.update_message_later(&self.chat_id, &self.message_id, |chat| {
-            if let Some(msg) = chat
-                .messages
-                .iter_mut()
-                .find(|m| m.id == self.message_id)
-                .map(Arc::make_mut)
-            {
-                end_thinking(msg);
-            }
-        });
-        store.write_message_soon(&self.chat_id, &self.message_id);
+        self.core
+            .store
+            .update_message_later(&self.chat_id, &self.message_id, |chat| {
+                if let Some(msg) = chat
+                    .messages
+                    .iter_mut()
+                    .find(|m| m.id == self.message_id)
+                    .map(Arc::make_mut)
+                {
+                    end_thinking(msg);
+                }
+            });
     }
 }
 
@@ -185,7 +185,9 @@ pub(in crate::core::orchestration) fn save_event(
         | ChatEvent::OptionsChanged
         | ChatEvent::DraftChanged { .. } => Ok(()),
         // These come many to a reply, so they are written in batches.
-        ChatEvent::ToolStarted { message_id, .. }
+        ChatEvent::TextDelta { message_id, .. }
+        | ChatEvent::Thinking { message_id, .. }
+        | ChatEvent::ToolStarted { message_id, .. }
         | ChatEvent::ToolFinished { message_id, .. }
         | ChatEvent::FileTouched { message_id, .. }
         | ChatEvent::PlanUpdated { message_id, .. }
@@ -197,12 +199,17 @@ pub(in crate::core::orchestration) fn save_event(
                 .update_message_later(chat_id, message_id, |t| apply(t, event));
             Ok(())
         }
+        // Always followed immediately by `TurnCompleted` on active replies, while already-finished
+        // steered segments flush right away.
+        ChatEvent::TurnRecorded { message_id, .. } => {
+            core.store
+                .update_message_deferred(chat_id, message_id, |t| apply(t, event));
+            Ok(())
+        }
         ChatEvent::MessageStarted { message } | ChatEvent::MessageEdited { message } => core
             .store
             .update_message(chat_id, &message.id, |t| apply(t, event)),
-        ChatEvent::TextDelta { message_id, .. }
-        | ChatEvent::Thinking { message_id, .. }
-        | ChatEvent::ApprovalRequested { message_id, .. }
+        ChatEvent::ApprovalRequested { message_id, .. }
         | ChatEvent::ApprovalResolved { message_id, .. }
         | ChatEvent::SecretResolved { message_id, .. }
         | ChatEvent::Compacted { message_id, .. }
@@ -211,7 +218,6 @@ pub(in crate::core::orchestration) fn save_event(
         | ChatEvent::Refused { message_id, .. }
         | ChatEvent::BackgroundTaskStarted { message_id, .. }
         | ChatEvent::BackgroundTaskEnded { message_id, .. }
-        | ChatEvent::TurnRecorded { message_id, .. }
         | ChatEvent::ChecksRecorded { message_id, .. }
         | ChatEvent::TurnCompleted { message_id, .. } => {
             core.store

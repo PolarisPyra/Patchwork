@@ -233,6 +233,9 @@ impl Turn {
     /// message, so the answer follows that message instead of growing the reply above it.
     pub(in crate::core::orchestration) fn next_segment(&mut self, unsaved: &mut Unsaved) {
         self.save_text(unsaved);
+        self.core
+            .store
+            .write_message_soon(&self.chat_id, &self.message_id);
         let message = assistant_message();
         self.message_id.clone_from(&message.id);
         self.active_message.locked().clone_from(&message.id);
