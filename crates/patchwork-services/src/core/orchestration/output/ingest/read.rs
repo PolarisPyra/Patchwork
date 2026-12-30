@@ -207,7 +207,11 @@ pub(super) struct Reading {
 impl Reading {
     fn new(turn: Turn, pid: u32) -> Self {
         let provider = turn.agent.provider();
-        let goal = turn.core.store.chat(&turn.chat_id).and_then(|t| t.goal);
+        let goal = turn
+            .core
+            .store
+            .with_chat_as_held(&turn.chat_id, |t| t.goal.clone())
+            .flatten();
         let mut agy_parent_transcript = antigravity::ParentTranscriptTracker::default();
         if turn.agent == AgentKind::Antigravity
             && crate::core::system::ssh::split(&turn.root).is_none()

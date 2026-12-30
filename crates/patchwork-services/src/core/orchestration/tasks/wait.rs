@@ -37,6 +37,12 @@ impl Runner {
         gone: &dyn Fn() -> bool,
         limit: Duration,
     ) -> Result<Message, Unanswered> {
+        enum ReplyPoll {
+            Found(Arc<Message>),
+            Ready,
+            Waiting,
+        }
+
         let started = Instant::now();
         // A turn that is rerun, as in a new session, is for a moment neither running nor
         // starting, so its end is only taken once it is seen twice.
@@ -53,21 +59,31 @@ impl Runner {
                 ended = false;
                 continue;
             }
-            let reply = core.store.chat(chat_id).and_then(|t| {
-                let from = after
-                    .and_then(|id| t.messages.iter().position(|m| m.id == id))
-                    .map_or(0, |at| at + 1);
-                t.messages
-                    .get(from..)
-                    .and_then(|later| later.iter().rfind(|m| !m.queued))
-                    .filter(|m| m.role == Role::Assistant && !m.is_streaming())
-                    .cloned()
-            });
-            match reply {
-                Some(reply) if ended => return Ok(Arc::unwrap_or_clone(reply)),
-                Some(_) => ended = true,
-                None if started.elapsed() >= START_WAIT => return Err(Unanswered::NotStarted),
-                None => {}
+            let poll = core
+                .store
+                .with_chat(chat_id, |t| {
+                    let from = after
+                        .and_then(|id| t.messages.iter().position(|m| m.id == id))
+                        .map_or(0, |at| at + 1);
+                    let reply = t
+                        .messages
+                        .get(from..)
+                        .and_then(|later| later.iter().rfind(|m| !m.queued))
+                        .filter(|m| m.role == Role::Assistant && !m.is_streaming());
+                    match reply {
+                        Some(reply) if ended => ReplyPoll::Found(Arc::clone(reply)),
+                        Some(_) => ReplyPoll::Ready,
+                        None => ReplyPoll::Waiting,
+                    }
+                })
+                .unwrap_or(ReplyPoll::Waiting);
+            match poll {
+                ReplyPoll::Found(reply) => return Ok(Arc::unwrap_or_clone(reply)),
+                ReplyPoll::Ready => ended = true,
+                ReplyPoll::Waiting if started.elapsed() >= START_WAIT => {
+                    return Err(Unanswered::NotStarted);
+                }
+                ReplyPoll::Waiting => {}
             }
         }
     }
