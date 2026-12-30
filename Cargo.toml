@@ -77,6 +77,7 @@ dirs = { version = "6", default-features = false }
 dispatch2 = { version = "0.3", default-features = false }
 embed-resource = { version = "3", default-features = false }
 futures = { version = "0.3", default-features = false }
+gif = { version = "0.14", default-features = false, features = ["std"] }
 globset = { version = "0.4", default-features = false }
 # Pinned to Zed's `zed-industries/gpui` commit until a crates.io release after 0.3.0 ships the
 # upstream Windows title bar fixes (`gpui_platform_windows` #349, #481, #483, #601, #603, #607

@@ -13,6 +13,7 @@ mod feedback;
 pub mod icons;
 mod inputs;
 pub mod logos;
+pub mod media;
 mod measured_list;
 mod menus;
 mod navigation;

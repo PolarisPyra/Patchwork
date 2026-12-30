@@ -5196,9 +5196,11 @@ dependencies = [
 name = "patchwork-ui"
 version = "26.12.81"
 dependencies = [
+ "async-channel",
  "base64 0.23.1",
  "chrono",
  "dirs",
+ "gif",
  "gpui",
  "image",
  "log",
@@ -5211,6 +5213,7 @@ dependencies = [
  "quilt-base",
  "quilt-seam",
  "quilt-swatch",
+ "rodio",
  "rust-embed",
  "serde_json",
  "syntect",

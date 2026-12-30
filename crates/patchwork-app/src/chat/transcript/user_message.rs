@@ -16,7 +16,13 @@ use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, ObjectFit, PromptLevel, SharedString, Window, div, img,
     prelude::*, px, relative,
 };
-use patchwork_client::local::core::chats::{Attachment, AttachmentKind, Chat, Message};
+use patchwork_client::local::core::chats::{Attachment, Chat, Message};
+use patchwork_ui::media::{
+    MediaKind,
+    gif::animated_gif,
+    is_svg, media_kind,
+    video_view::{VideoPresentation, inline_video},
+};
 
 use patchwork_ui::text::display_title;
 use patchwork_domain::composer::{attachment_mention, mentions};
@@ -77,42 +83,82 @@ impl Default for UserState {
     }
 }
 
-/// A sent image shown large, as a thumbnail; its chip if it cannot be read. With its `size` read,
-/// it shrinks to fit the tile's box and is never enlarged; until then it is the box's height.
-fn attachment_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &Theme) -> AnyElement {
+/// Fits natural `(width, height)` inside `TILE_MAX_W x TILE_MAX_H` without upscaling.
+fn fitted_tile_size(size: Option<(u32, u32)>) -> Option<(f32, f32)> {
+    let (width, height) = size.filter(|&(w, h)| w > 0 && h > 0)?;
+    let (width, height) = (width as f32, height as f32);
+    let scale = (TILE_MAX_W / width).min(TILE_MAX_H / height).min(1.);
+    Some((
+        (width * scale).round().max(1.),
+        (height * scale).round().max(1.),
+    ))
+}
+
+/// A sent static image shown large, as a thumbnail; its chip if it cannot be read. Clicking opens
+/// the expanded media lightbox.
+fn image_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &Theme) -> AnyElement {
     let chip = attachment_chip(id.clone(), a, t);
     let fallback = std::cell::RefCell::new(Some(chip));
+    let source_for = |width: f32, height: f32| -> gpui::ImageSource {
+        if is_svg(&a.path) {
+            PathBuf::from(&a.path).into()
+        } else {
+            thumbnail(&a.path, Fit::Box { width, height })
+        }
+    };
     // Both sides and their ratio are set: without `aspect_ratio`, GPUI writes the decoded
     // bitmap's own ratio onto the style and Taffy stretches the height past the row whenever
     // rounding or orientation makes the image taller than its box.
-    let image = match size {
-        Some((width, height)) if width > 0 && height > 0 => {
-            let (width, height) = (width as f32, height as f32);
-            let scale = (TILE_MAX_W / width).min(TILE_MAX_H / height).min(1.);
-            let (width, height) = (
-                (width * scale).round().max(1.),
-                (height * scale).round().max(1.),
-            );
-            img(thumbnail(&a.path, Fit::Box { width, height }))
-                .w(px(width))
-                .h(px(height))
-                .aspect_ratio(width / height)
-        }
-        _ => img(thumbnail(
-            &a.path,
-            Fit::Box {
-                width: TILE_MAX_W,
-                height: TILE_MAX_H,
-            },
-        ))
-        .h(px(TILE_MAX_H))
-        .max_w(px(TILE_MAX_W)),
+    let image = match fitted_tile_size(size) {
+        Some((width, height)) => img(source_for(width, height))
+            .w(px(width))
+            .h(px(height))
+            .aspect_ratio(width / height),
+        None => img(source_for(TILE_MAX_W, TILE_MAX_H))
+            .h(px(TILE_MAX_H))
+            .max_w(px(TILE_MAX_W)),
     };
     div()
         .id(SharedString::from(id))
         .cursor_pointer()
         .overflow_hidden()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(patchwork_ui::chat::preview_image(a))
+        .child(
+            image
+                .rounded(px(radius()))
+                .border_1()
+                .border_color(t.border)
+                .object_fit(ObjectFit::Cover)
+                .with_fallback(move || {
+                    fallback
+                        .borrow_mut()
+                        .take()
+                        .map_or_else(|| div().into_any_element(), IntoElement::into_any_element)
+                }),
+        )
+        .into_any_element()
+}
+
+/// An animated GIF rendered inline without video controls or a lightbox trigger.
+fn gif_tile(id: String, a: &Attachment, size: Option<(u32, u32)>, t: &Theme) -> AnyElement {
+    let chip = attachment_chip(id.clone(), a, t);
+    let fallback = std::cell::RefCell::new(Some(chip));
+    let image_id = SharedString::from(format!("{id}-gif"));
+    let image = match fitted_tile_size(size) {
+        Some((width, height)) => img(animated_gif(&a.path, width, height))
+            .id(image_id)
+            .w(px(width))
+            .h(px(height))
+            .aspect_ratio(width / height),
+        None => img(animated_gif(&a.path, TILE_MAX_W, TILE_MAX_H))
+            .id(image_id)
+            .h(px(TILE_MAX_H))
+            .max_w(px(TILE_MAX_W)),
+    };
+    div()
+        .id(SharedString::from(id))
+        .overflow_hidden()
         .child(
             image
                 .rounded(px(radius()))
@@ -140,7 +186,8 @@ impl Workspace {
         let mut paths = Vec::new();
         for m in &chat.messages {
             for a in &m.attachments {
-                if a.kind == AttachmentKind::Image
+                if matches!(media_kind(a), MediaKind::Image | MediaKind::Gif)
+                    && !is_svg(&a.path)
                     && !ui.transcript.user.image_sizes.contains(&a.path)
                 {
                     ui.transcript.user.image_sizes.put(a.path.clone(), None);
@@ -407,7 +454,13 @@ pub(crate) fn user_text_key(id: &str) -> SharedString {
     SharedString::from(format!("u-{id}"))
 }
 
-pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Workspace>) -> Div {
+pub fn user_message(
+    w: &Workspace,
+    m: &Message,
+    t: &Theme,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Div {
     let mut header = match m.via {
         Some(platform) => format!(
             "You on {} · {}",
@@ -493,38 +546,68 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
     });
     // A chat brought in shows as its `# Title` chip in the text, which opens it, not as a file,
     // and a file or folder written in the text as its `@name` chip.
+    // Visual media (images, videos, GIFs) always sits strictly above file and folder attachments,
+    // which in turn sit above the speech bubble.
     let chats = &AppState::get(cx).chats;
-    let files: Vec<(usize, &Attachment)> = m
-        .attachments
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| {
-            let known =
-                a.name.ends_with(" chat.md") && chats.iter().any(|c| context_name(c) == a.name);
-            !known && !sent_brief::shown_as_panel(w, a, known) && written(a, &m.text).is_none()
-        })
-        .collect();
+    let mut visuals = Vec::new();
+    let mut non_visuals = Vec::new();
+    for (i, a) in m.attachments.iter().enumerate() {
+        let known = a.name.ends_with(" chat.md") && chats.iter().any(|c| context_name(c) == a.name);
+        if known || sent_brief::shown_as_panel(w, a, known) || written(a, &m.text).is_some() {
+            continue;
+        }
+        let kind = media_kind(a);
+        if kind.is_visual() {
+            visuals.push((i, a, kind));
+        } else {
+            non_visuals.push((i, a));
+        }
+    }
     let briefs = sent_brief::brief_panels(w, m, t, cx);
-    let attachments = (!files.is_empty()).then(|| {
+    let media_row = (!visuals.is_empty()).then(|| {
         div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .justify_end()
+            .items_end()
+            .gap_2()
+            .children(visuals.into_iter().map(|(i, a, kind)| {
+                let id = format!("attachment-{}-{i}", m.id);
+                let size = w
+                    .transcript
+                    .user
+                    .image_sizes
+                    .peek(&a.path)
+                    .copied()
+                    .flatten();
+                match kind {
+                    MediaKind::Image => image_tile(id, a, size, t),
+                    MediaKind::Gif => gif_tile(id, a, size, t),
+                    MediaKind::Video => inline_video(
+                        id,
+                        &a.path,
+                        a.name.clone(),
+                        VideoPresentation::Inline,
+                        window,
+                        cx,
+                    ),
+                    MediaKind::File | MediaKind::Folder => {
+                        attachment_chip(id, a, t).into_any_element()
+                    }
+                }
+            }))
+    });
+    let file_row = (!non_visuals.is_empty()).then(|| {
+        div()
+            .w_full()
             .flex()
             .flex_wrap()
             .justify_end()
             .gap_1p5()
-            .children(files.into_iter().map(|(i, a)| {
+            .children(non_visuals.into_iter().map(|(i, a)| {
                 let id = format!("attachment-{}-{i}", m.id);
-                if a.kind == AttachmentKind::Image {
-                    let size = w
-                        .transcript
-                        .user
-                        .image_sizes
-                        .peek(&a.path)
-                        .copied()
-                        .flatten();
-                    attachment_tile(id, a, size, t)
-                } else {
-                    attachment_chip(id, a, t).into_any_element()
-                }
+                attachment_chip(id, a, t).into_any_element()
             }))
     });
     let toggle = long.then(|| {
@@ -572,7 +655,8 @@ pub fn user_message(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Work
                     .children(via)
                     .child(header),
             )
-            .children(attachments)
+            .children(media_row)
+            .children(file_row)
             .children(briefs)
             .when(full_len > 0, |d| {
                 d.child(bubble(
