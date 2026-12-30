@@ -4,17 +4,19 @@
 //! or Codex chat id, so imported chats resume the original conversation.
 //! The database is only ever opened read-only.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OpenFlags, params};
+use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Session, SessionMessage, ilog, push_merged};
+use super::sessions::{ScanMode, user_marker};
+use super::{Session, SessionMessage, ilog, lenient_string, push_merged};
 use crate::core::chats::Role;
 use crate::core::provider::AgentKind;
 use crate::core::system::time::parse_rfc3339_ms;
 
-pub fn sessions() -> Vec<Session> {
+pub(super) fn sessions(mode: &ScanMode<'_>) -> Vec<Session> {
     let Some(path) = crate::core::system::files::paths::home_dir()
         .map(|h| h.join(".t3/userdata/statev2.sqlite"))
     else {
@@ -31,7 +33,7 @@ pub fn sessions() -> Vec<Session> {
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Connection::open_with_flags(path, flags)
-        .and_then(|conn| read(&conn))
+        .and_then(|conn| read(&conn, mode))
         .unwrap_or_else(|e| {
             log::warn!(error:% = e; "couldn't read T3 Code threads: {{error}}");
             ilog!("T3: couldn't read the database: {e}");
@@ -63,7 +65,7 @@ fn json_id_list<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into())
 }
 
-fn read(conn: &Connection) -> rusqlite::Result<Vec<Session>> {
+fn read(conn: &Connection, mode: &ScanMode<'_>) -> rusqlite::Result<Vec<Session>> {
     let mut chats = conn.prepare(
         "SELECT t.thread_id, t.title, t.default_provider, t.created_at, p.workspace_root,
                 t.payload_json
@@ -93,14 +95,18 @@ fn read(conn: &Connection) -> rusqlite::Result<Vec<Session>> {
         if payload["lineage"]["relationshipToParent"] == "subagent" {
             continue;
         }
+        // A chat run in a T3 worktree resumes from that worktree.
+        let cwd = payload["worktreePath"].as_str().map_or(root, String::from);
+        if mode.is_own_chat(false, &cwd) {
+            continue;
+        }
         threads.push(ThreadRow {
             chat_id,
             title: Some(title).filter(|t| t != "New thread"),
             provider,
             agent,
             created_at: parse_rfc3339_ms(&created).unwrap_or(0),
-            // A chat run in a T3 worktree resumes from that worktree.
-            cwd: payload["worktreePath"].as_str().map_or(root, String::from),
+            cwd,
             model: payload["modelSelection"]["model"]
                 .as_str()
                 .map(String::from),
@@ -119,10 +125,38 @@ fn read(conn: &Connection) -> rusqlite::Result<Vec<Session>> {
             ilog!("T3: skipped {}: no native session id", thread.chat_id);
             continue;
         };
+        if mode.skip_session(false, thread.agent, &session_id, &thread.cwd, false) {
+            continue;
+        }
         ready.push((thread, session_id));
     }
     if ready.is_empty() {
         return Ok(vec![]);
+    }
+
+    if mode.is_count_only() {
+        let has_user = threads_with_user(conn, &ready)?;
+        return Ok(ready
+            .into_iter()
+            .map(|(thread, session_id)| {
+                let messages = if has_user.contains(&thread.chat_id) {
+                    user_marker()
+                } else {
+                    Vec::new()
+                };
+                Session {
+                    agent: thread.agent,
+                    session_id,
+                    imported: false,
+                    cwd: thread.cwd,
+                    title: thread.title,
+                    model: thread.model,
+                    created_at: thread.created_at,
+                    messages,
+                    subagent: false,
+                }
+            })
+            .collect());
     }
 
     let mut msgs_by_thread = thread_messages(conn, &ready)?;
@@ -186,6 +220,43 @@ fn native_session_ids(
         }
     }
     Ok(native_ids)
+}
+
+#[derive(Deserialize)]
+struct T3MessageText {
+    #[serde(default, deserialize_with = "lenient_string")]
+    text: Option<String>,
+}
+
+/// Unsorted `CountOnly` check: reads only non-streaming `user` messages and trims in Rust.
+fn threads_with_user(
+    conn: &Connection,
+    ready: &[(ThreadRow, String)],
+) -> rusqlite::Result<HashSet<String>> {
+    let ids_json = json_id_list(ready.iter().map(|(t, _)| t.chat_id.as_str()));
+    let mut stmt = conn.prepare(
+        "SELECT thread_id, payload_json
+         FROM orchestration_v2_projection_messages
+         WHERE thread_id IN (SELECT value FROM json_each(?1))
+           AND streaming = 0
+           AND role = 'user'",
+    )?;
+    let rows = stmt.query_map(params![ids_json], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut has_user = HashSet::new();
+    for row in rows {
+        let (thread_id, payload) = row?;
+        if has_user.contains(&thread_id) {
+            continue;
+        }
+        if let Ok(msg) = serde_json::from_str::<T3MessageText>(&payload)
+            && msg.text.as_deref().is_some_and(|t| !t.trim().is_empty())
+        {
+            has_user.insert(thread_id);
+        }
+    }
+    Ok(has_user)
 }
 
 fn thread_messages(
