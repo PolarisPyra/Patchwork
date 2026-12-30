@@ -32,6 +32,8 @@ use tree as backend;
 const SETTLE: Duration = Duration::from_millis(250);
 /// Longest a steady stream of events holds back a report.
 const MAX_WAIT: Duration = Duration::from_secs(1);
+/// How often local polling checks a repository after inotify watches are exhausted.
+const LOCAL_POLL_EVERY: Duration = Duration::from_secs(2);
 
 /// Quiet time that ends a burst of changes in a folder `settled` watches: an editor's save is
 /// several.
@@ -436,34 +438,51 @@ fn run(
     let Some(shared) = watcher.upgrade() else {
         return;
     };
-    backend::watch_project(&mut shared.locked(), root);
+    let mut exhausted = backend::watch_project(&mut shared.locked(), root);
     // A linked worktree keeps its HEAD and index in its own folder under the main repository's
     // `.git`, and its branches in that repository's refs: both sit outside `root`.
     let linked = LinkedGit::find(root);
-    if let Some(linked) = &linked {
+    if !exhausted && let Some(linked) = &linked {
         let mut watcher = shared.locked();
-        watch_or_warn(
+        exhausted |= watch_or_warn(
             &mut watcher,
             &linked.own,
             notify::RecursiveMode::NonRecursive,
-        );
+        ) == WatchStatus::Exhausted;
         for refs in ["heads", "remotes", "tags"] {
+            if exhausted {
+                break;
+            }
             let refs = linked.common.join("refs").join(refs);
-            watch_or_warn(&mut watcher, &refs, notify::RecursiveMode::Recursive);
+            exhausted |= watch_or_warn(&mut watcher, &refs, notify::RecursiveMode::Recursive)
+                == WatchStatus::Exhausted;
         }
         // Its `packed-refs`, which a `gc` or `pack-refs` moves branches into.
-        watch_or_warn(
-            &mut watcher,
-            &linked.common,
-            notify::RecursiveMode::NonRecursive,
-        );
+        if !exhausted {
+            exhausted |= watch_or_warn(
+                &mut watcher,
+                &linked.common,
+                notify::RecursiveMode::NonRecursive,
+            ) == WatchStatus::Exhausted;
+        }
+        let info = linked.common.join("info");
+        if !exhausted && info.is_dir() {
+            exhausted |= watch_or_warn(&mut watcher, &info, notify::RecursiveMode::NonRecursive)
+                == WatchStatus::Exhausted;
+        }
         let reftable = linked.common.join("reftable");
-        if reftable.is_dir() {
-            watch_or_warn(&mut watcher, &reftable, notify::RecursiveMode::NonRecursive);
+        if !exhausted && reftable.is_dir() {
+            exhausted |=
+                watch_or_warn(&mut watcher, &reftable, notify::RecursiveMode::NonRecursive)
+                    == WatchStatus::Exhausted;
         }
     }
     drop(shared);
-    let filter = Filter::new(root);
+    if exhausted {
+        poll_local_fallback(root, watcher, rx, &mut on_change);
+        return;
+    }
+    let mut filter = Filter::new(root);
 
     let mut changed: BTreeMap<String, Instant> = BTreeMap::new();
     let mut since: Option<Instant> = None;
@@ -496,16 +515,33 @@ fn run(
                             None => continue,
                         },
                     };
+                    if rel == Path::new(".gitignore") || rel == Path::new(".git/info/exclude") {
+                        filter = Filter::new(root);
+                    }
                     if !filter.keeps(path, rel) {
                         continue;
                     }
                     let created_dir = matches!(event.kind, EventKind::Create(_)) && path.is_dir();
                     if created_dir && let Some(shared) = watcher.upgrade() {
                         // Files written into a new folder before its watch was in place.
-                        for inside in backend::dir_created(&mut shared.locked(), path) {
+                        let (inside_files, dir_exhausted) =
+                            backend::dir_created(&mut shared.locked(), path);
+                        for inside in inside_files {
                             if let Ok(rel) = inside.strip_prefix(root) {
                                 changed.insert(git_path(rel), at);
                             }
+                        }
+                        if dir_exhausted {
+                            changed.insert(git_path(rel), at);
+                            let burst = std::mem::take(&mut changed);
+                            on_change(
+                                burst
+                                    .into_iter()
+                                    .map(|(path, at)| Change { path, at })
+                                    .collect(),
+                            );
+                            poll_local_fallback(root, watcher, rx, &mut on_change);
+                            return;
                         }
                     }
                     changed.insert(git_path(rel), at);
@@ -532,6 +568,92 @@ fn run(
             Err(RecvTimeoutError::Disconnected) => return,
         }
     }
+}
+
+/// Polls a local git repository periodically after inotify watches are exhausted, exiting as soon
+/// as the owning [`ProjectWatcher`] is dropped.
+fn poll_local_fallback(
+    root: &Path,
+    watcher: &Weak<Mutex<RecommendedWatcher>>,
+    rx: &Receiver<Received>,
+    on_change: &mut impl FnMut(Vec<Change>),
+) {
+    let mut prev = local_poll_snapshot(root);
+    let mut next_poll = Instant::now() + LOCAL_POLL_EVERY;
+    loop {
+        if watcher.upgrade().is_none() {
+            return;
+        }
+        let wait = next_poll.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(wait) {
+            Ok(_) => {
+                while rx.try_recv().is_ok() {}
+                if Instant::now() < next_poll {
+                    continue;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if watcher.upgrade().is_none() {
+            return;
+        }
+        let next = local_poll_snapshot(root);
+        let at = Instant::now();
+        let mut diff = BTreeSet::new();
+        for (path, stamp) in &next {
+            if prev.get(path) != Some(stamp) {
+                diff.insert(if path == ".git/HEAD@" {
+                    ".git/HEAD".to_string()
+                } else {
+                    path.clone()
+                });
+            }
+        }
+        for path in prev.keys() {
+            if !next.contains_key(path) {
+                diff.insert(if path == ".git/HEAD@" {
+                    ".git/HEAD".to_string()
+                } else {
+                    path.clone()
+                });
+            }
+        }
+        prev = next;
+        if !diff.is_empty() {
+            on_change(diff.into_iter().map(|path| Change { path, at }).collect());
+        }
+        next_poll = Instant::now() + LOCAL_POLL_EVERY;
+    }
+}
+
+fn local_poll_snapshot(root: &Path) -> BTreeMap<String, String> {
+    let root_str = root.to_string_lossy();
+    let listed = crate::core::source_control::run_git(
+        &root_str,
+        &["ls-files", "-z", "-m", "-o", "--exclude-standard"],
+    )
+    .unwrap_or_default();
+    let mut state = BTreeMap::new();
+    for rel in listed
+        .split('\0')
+        .filter(|r| !r.is_empty())
+        .chain([".git/HEAD", ".git/index"])
+    {
+        let Ok(meta) = std::fs::metadata(root.join(rel)) else {
+            continue;
+        };
+        let (secs, nanos) = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or((0, 0), |d| (d.as_secs(), d.subsec_nanos()));
+        state.insert(rel.to_string(), format!("{secs}.{nanos}.{}", meta.len()));
+    }
+    if let Ok(head) = crate::core::source_control::run_git(&root_str, &["rev-parse", "HEAD"]) {
+        state.insert(".git/HEAD@".to_string(), head.trim().to_string());
+    }
+    state
 }
 
 /// Where a linked worktree's git state lives, outside the worktree itself.
@@ -673,19 +795,44 @@ fn walker(dir: &Path) -> WalkBuilder {
     walk
 }
 
-/// Adds a watch on `path`, logging it when it fails; returns whether it was added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WatchStatus {
+    Added,
+    Failed,
+    Exhausted,
+}
+
+fn is_watch_limit_error(error: &notify::Error) -> bool {
+    matches!(error.kind, notify::ErrorKind::MaxFilesWatch)
+        || matches!(
+            &error.kind,
+            notify::ErrorKind::Io(io)
+                if io.kind() == std::io::ErrorKind::StorageFull || io.raw_os_error() == Some(28)
+        )
+}
+
+/// Adds a watch on `path`, logging it when it fails; reports whether OS watch slots ran out.
 fn watch_or_warn(
     watcher: &mut notify::RecommendedWatcher,
     path: &Path,
     mode: notify::RecursiveMode,
-) -> bool {
+) -> WatchStatus {
     use notify::Watcher;
-    watcher
-        .watch(path, mode)
-        .inspect_err(|e| {
+    match watcher.watch(path, mode) {
+        Ok(()) => WatchStatus::Added,
+        Err(e) if is_watch_limit_error(&e) => {
+            log::warn!(
+                path:% = path.display(),
+                error:% = e;
+                "watch limit reached at {{path}} ({{error}}); falling back to periodic git polling (raise fs.inotify.max_user_watches to restore instant watching)"
+            );
+            WatchStatus::Exhausted
+        }
+        Err(e) => {
             log::warn!(path:% = path.display(), error:% = e; "failed to watch {{path}}: {{error}}");
-        })
-        .is_ok()
+            WatchStatus::Failed
+        }
+    }
 }
 
 /// inotify watches one folder at a time, so each folder git keeps gets its own watch, and
@@ -694,36 +841,59 @@ fn watch_or_warn(
 mod linux {
     use std::path::{Path, PathBuf};
 
-    use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+    use notify::{RecommendedWatcher, RecursiveMode};
 
-    use super::{walker, watch_or_warn};
+    use super::{WatchStatus, walker, watch_or_warn};
 
     /// Watches every folder of the working tree that git keeps, the top level of `.git`, and its
-    /// branches, tags and reftable.
-    pub(super) fn watch_project(watcher: &mut RecommendedWatcher, root: &Path) {
-        watch_tree(watcher, root);
+    /// branches, tags, exclude rules, and reftable. Returns `true` when inotify watches ran out.
+    pub(super) fn watch_project(watcher: &mut RecommendedWatcher, root: &Path) -> bool {
+        if watch_tree(watcher, root).1 {
+            return true;
+        }
         // In a linked worktree `.git` is a file; `run` watches its git folders.
         let git_dir = root.join(".git");
         if git_dir.is_dir() {
-            watch_or_warn(watcher, &git_dir, RecursiveMode::NonRecursive);
+            if watch_or_warn(watcher, &git_dir, RecursiveMode::NonRecursive)
+                == WatchStatus::Exhausted
+            {
+                return true;
+            }
             for refs in ["heads", "remotes", "tags"] {
                 let refs = git_dir.join("refs").join(refs);
-                watch_or_warn(watcher, &refs, RecursiveMode::Recursive);
+                if watch_or_warn(watcher, &refs, RecursiveMode::Recursive) == WatchStatus::Exhausted
+                {
+                    return true;
+                }
+            }
+            let info = git_dir.join("info");
+            if info.is_dir()
+                && watch_or_warn(watcher, &info, RecursiveMode::NonRecursive)
+                    == WatchStatus::Exhausted
+            {
+                return true;
             }
             // A repository in the reftable format keeps every ref there instead.
             let reftable = git_dir.join("reftable");
-            if reftable.is_dir() {
-                watch_or_warn(watcher, &reftable, RecursiveMode::NonRecursive);
+            if reftable.is_dir()
+                && watch_or_warn(watcher, &reftable, RecursiveMode::NonRecursive)
+                    == WatchStatus::Exhausted
+            {
+                return true;
             }
         }
+        false
     }
 
     /// Watches a folder created after the start, unless git ignores it, and returns the files
-    /// already in it, which were written before its watch was in place. Listing its parent applies
-    /// every ignore file above it.
-    pub(super) fn dir_created(watcher: &mut RecommendedWatcher, dir: &Path) -> Vec<PathBuf> {
+    /// already in it (which were written before its watch was in place) plus whether inotify
+    /// watches ran out. Listing its parent applies every ignore file above it.
+    pub(super) fn dir_created(
+        watcher: &mut RecommendedWatcher,
+        dir: &Path,
+    ) -> (Vec<PathBuf>, bool) {
         let Some(parent) = dir.parent() else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         let kept = walker(parent)
             .max_depth(Some(1))
@@ -733,27 +903,26 @@ mod linux {
         if kept {
             watch_tree(watcher, dir)
         } else {
-            Vec::new()
+            (Vec::new(), false)
         }
     }
 
-    /// Adds a watch on `dir` and each folder under it that git keeps; returns the files found.
-    fn watch_tree(watcher: &mut RecommendedWatcher, dir: &Path) -> Vec<PathBuf> {
+    /// Adds a watch on `dir` and each folder under it that git keeps; returns the files found and
+    /// whether inotify watch slots ran out (aborting further watch attempts immediately).
+    fn watch_tree(watcher: &mut RecommendedWatcher, dir: &Path) -> (Vec<PathBuf>, bool) {
         let mut files = Vec::new();
-        // Once inotify runs out of watches every folder fails the same way, so it is told once.
-        let mut warned = false;
         for entry in walker(dir).build().flatten() {
             if entry.file_type().is_some_and(|t| t.is_dir()) {
-                if warned {
-                    let _ = watcher.watch(entry.path(), RecursiveMode::NonRecursive);
-                } else {
-                    warned = !watch_or_warn(watcher, entry.path(), RecursiveMode::NonRecursive);
+                if watch_or_warn(watcher, entry.path(), RecursiveMode::NonRecursive)
+                    == WatchStatus::Exhausted
+                {
+                    return (files, true);
                 }
             } else {
                 files.push(entry.into_path());
             }
         }
-        files
+        (files, false)
     }
 }
 
@@ -765,16 +934,19 @@ mod tree {
 
     use notify::{RecommendedWatcher, RecursiveMode};
 
-    use super::watch_or_warn;
+    use super::{WatchStatus, watch_or_warn};
 
     /// Watches the whole project, `.git` included, in one recursive watch.
-    pub(super) fn watch_project(watcher: &mut RecommendedWatcher, root: &Path) {
-        watch_or_warn(watcher, root, RecursiveMode::Recursive);
+    pub(super) fn watch_project(watcher: &mut RecommendedWatcher, root: &Path) -> bool {
+        watch_or_warn(watcher, root, RecursiveMode::Recursive) == WatchStatus::Exhausted
     }
 
     /// A new folder is inside the recursive watch already, and its files report their own events.
-    pub(super) fn dir_created(_watcher: &mut RecommendedWatcher, _dir: &Path) -> Vec<PathBuf> {
-        Vec::new()
+    pub(super) fn dir_created(
+        _watcher: &mut RecommendedWatcher,
+        _dir: &Path,
+    ) -> (Vec<PathBuf>, bool) {
+        (Vec::new(), false)
     }
 }
 

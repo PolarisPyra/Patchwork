@@ -358,6 +358,7 @@ impl Core {
             return;
         };
         let (from, target) = (Path::new(top).join("target"), PathBuf::from(target));
+        let worktree_top = PathBuf::from(worktree_top);
         if !from.is_dir() || target.exists() {
             return;
         }
@@ -379,8 +380,9 @@ impl Core {
                 .stderr(std::process::Stdio::null())
                 .status()
                 .is_ok_and(|s| s.success());
-            // A build started meanwhile keeps its own folder.
-            if !copied || std::fs::rename(&seeding, &target).is_err() {
+            // A build started meanwhile keeps its own folder, and a worktree removed before
+            // seeding finished must not leave behind an orphaned target directory.
+            if !copied || !worktree_top.is_dir() || std::fs::rename(&seeding, &target).is_err() {
                 let _ = std::fs::remove_dir_all(&seeding);
             }
         });
