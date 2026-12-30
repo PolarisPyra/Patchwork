@@ -389,7 +389,7 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
             let (detail, tone) = desktop_detail(&update.state, update.can_install, error);
             let action = desktop_action(&update.state, update.can_install);
             let detail = match (&update.state, action) {
-                (DesktopUpdateState::Available { version }, Some(_)) => {
+                (DesktopUpdateState::Available { version }, true) => {
                     format!("Update to {version}")
                 }
                 _ => detail,
@@ -397,8 +397,8 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
             (detail, tone, action)
         }
         None => match error {
-            Some(error) => (error.to_string(), Tone::Danger, None),
-            None => ("Checking for updates".to_string(), Tone::Muted, None),
+            Some(error) => (error.to_string(), Tone::Danger, false),
+            None => ("Checking for updates".to_string(), Tone::Muted, false),
         },
     };
     let version = version.unwrap_or_else(|| "\u{2026}".to_string());
@@ -409,12 +409,13 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
         ink(tone, t),
         t,
     );
-    match action {
-        Some(_) => item.press(t.bg_hover).tap(|_, cx| {
+    if action {
+        item.press(t.bg_hover).tap(|_, cx| {
             haptic(Haptic::Confirm, cx);
             Session::install_desktop_update(cx);
-        }),
-        None => item,
+        })
+    } else {
+        item
     }
 }
 

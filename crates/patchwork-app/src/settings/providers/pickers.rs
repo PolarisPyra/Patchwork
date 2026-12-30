@@ -107,14 +107,6 @@ impl SettingsDialog {
             }
             let (own, older): (Vec<&ModelOption>, Vec<&ModelOption>) =
                 listed.into_iter().partition(|m| !m.is_legacy);
-            // Antigravity's orchestrators and other vendors' models each sit in a submenu, as in
-            // the composer's model menu.
-            let (own, rest): (Vec<&ModelOption>, Vec<&ModelOption>) = own
-                .into_iter()
-                .partition(|m| kind != AgentKind::Antigravity || m.label.starts_with("Gemini"));
-            let (orchestrators, other): (Vec<&ModelOption>, Vec<&ModelOption>) = rest
-                .into_iter()
-                .partition(|m| m.label.starts_with("Orchestrator"));
             let rows = |models: Vec<&ModelOption>| -> Vec<PopupMenuItem> {
                 models
                     .into_iter()
@@ -122,18 +114,18 @@ impl SettingsDialog {
                     .collect()
             };
             let mut items = rows(own);
-            for (label, icon, models) in [
-                ("Orchestrator", IconName::Robot, orchestrators),
-                ("Other models", IconName::Brain, other),
-                ("Older models", IconName::Clock, older),
-            ] {
-                let models = rows(models);
-                if let (false, Some(window)) = (models.is_empty(), window.as_deref_mut()) {
-                    if !items.is_empty() {
-                        items.push(PopupMenuItem::separator());
-                    }
-                    items.push(submenu(label, Some(icon), models, window, cx));
+            let older = rows(older);
+            if let (false, Some(window)) = (older.is_empty(), window.as_deref_mut()) {
+                if !items.is_empty() {
+                    items.push(PopupMenuItem::separator());
                 }
+                items.push(submenu(
+                    "Older models",
+                    Some(IconName::Clock),
+                    older,
+                    window,
+                    cx,
+                ));
             }
             if let (false, Some(window)) = (items.is_empty(), window.as_deref_mut()) {
                 groups.push(submenu(agent_label(kind), None, items, window, cx));

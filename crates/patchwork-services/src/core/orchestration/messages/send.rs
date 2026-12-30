@@ -80,12 +80,21 @@ fn answer_questions_and_resume(
 }
 
 impl Core {
-    pub(super) fn activate_queued_goal(&self, chat_id: &str, text: &str) -> Result<(), Error> {
+    pub(super) fn activate_queued_goal(&self, chat_id: &str, text: &str) -> Result<bool, Error> {
         let Some(command @ (provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)) =
             provider::goal_command(text)
         else {
-            return Ok(());
+            return Ok(false);
         };
+        self.activate_goal(chat_id, &command)
+    }
+
+    /// Sets or resumes the chat's goal from `command`, and says whether the agent took it itself.
+    fn activate_goal(
+        &self,
+        chat_id: &str,
+        command: &provider::GoalCommand<'_>,
+    ) -> Result<bool, Error> {
         orchestration::goal::clear_question_pause(&self.store, chat_id)?;
         orchestration::goal::reset_stall(&self.store, chat_id)?;
         let current = self
@@ -99,13 +108,18 @@ impl Core {
                 .ok_or("There is no goal to resume")?
                 .with_status(GoalStatus::Active, crate::core::system::now_ms())
         };
+        // Only an explicit new goal or resume reopens a dismissed goal.
         orchestration::goal::clear_dismissal(&self.store, chat_id)?;
-        if self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective)) == Some(false)
-        {
-            return Err("The agent did not take the goal, so it was not set".into());
-        }
+        let accepted =
+            match self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective)) {
+                Some(false) => {
+                    return Err("The agent did not take the goal, so it was not set".into());
+                }
+                Some(true) => true,
+                None => false,
+            };
         orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
-        Ok(())
+        Ok(accepted)
     }
 
     fn record_goal_message(
@@ -409,8 +423,32 @@ impl Core {
         }
         // In a shared chat, whoever the message addresses answers it.
         self.address_room(chat_id, &text)?;
-        let defer_goal_command =
-            queue && self.runner.is_running(chat_id) && provider::is_goal_command(&text);
+        // A live goal RPC cannot carry the full text of an oversized goal.
+        // Give it its own turn so the complete message precedes activation.
+        let queue = queue
+            || (provider::is_goal_command(&text)
+                && self
+                    .store
+                    .with_chat_as_held(chat_id, |chat| {
+                        chat.agent == provider::AgentKind::Codex
+                            && match provider::goal_command(&text) {
+                                Some(provider::GoalCommand::Set(goal)) => {
+                                    provider::codex::oversized_goal(goal)
+                                }
+                                Some(provider::GoalCommand::Resume) => chat
+                                    .goal
+                                    .as_ref()
+                                    .is_some_and(|g| provider::codex::oversized_goal(&g.objective)),
+                                _ => false,
+                            }
+                    })
+                    .unwrap_or(false));
+        let defer_goal_command = queue
+            && self.runner.is_running(chat_id)
+            && matches!(
+                provider::goal_command(&text),
+                Some(provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)
+            );
         // A chat waiting for its usage limit to reset holds the message for after the reply it
         // is waiting to resume. Sent now it would start a turn of its own, the chat would move
         // past that reply, and the wait would be dropped.
@@ -452,31 +490,12 @@ impl Core {
         }
         // A goal set or resumed while a turn runs is pursued from now: its brief steers the turn,
         // or waits in the queue, and the turn's end carries it on.
-        if !defer_goal_command && let Some(command) = provider::goal_command(&text) {
-            orchestration::goal::clear_question_pause(&self.store, chat_id)?;
-            orchestration::goal::reset_stall(&self.store, chat_id)?;
-            let current = self
-                .store
-                .with_chat_as_held(chat_id, |t| t.goal.clone())
-                .flatten();
-            let goal = if let provider::GoalCommand::Set(objective) = command {
-                orchestration::goal::new_goal(current.as_ref(), objective)
-            } else {
-                let goal = current.ok_or("There is no goal to resume")?;
-                goal.with_status(GoalStatus::Active, crate::core::system::now_ms())
-            };
-            // Only an explicit new goal or resume reopens a dismissed goal.
-            orchestration::goal::clear_dismissal(&self.store, chat_id)?;
-            if let Some(sent) =
-                self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective))
-            {
-                if !sent {
-                    return Err("The agent did not take the goal, so it was not set".into());
-                }
-                orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
-                return self.record_goal_message(chat_id, &text, attachments);
-            }
-            orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
+        if !defer_goal_command
+            && let Some(command @ (provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)) =
+                provider::goal_command(&text)
+            && self.activate_goal(chat_id, &command)?
+        {
+            return self.record_goal_message(chat_id, &text, attachments);
         }
         if !orchestration::is_goal_continuation(&text)
             && self
@@ -530,6 +549,7 @@ impl Core {
                 })
                 .map(|c| c.id.clone())
                 .collect();
+            t.unread = false;
             t.messages.push(Arc::new(m));
             session_id.clone_from(&t.session_id);
         })?;
@@ -840,11 +860,11 @@ impl Core {
     /// with it. The commands Patchwork runs for the chat's agent, which outlive its process as
     /// background jobs, stop with it.
     pub(crate) fn stop_turn(&self, chat_id: &str, interrupt: bool) {
-        let session_id = self
-            .store
-            .with_chat_as_held(chat_id, |t| t.session_id.clone())
-            .flatten();
         if interrupt {
+            let session_id = self
+                .store
+                .with_chat_as_held(chat_id, |t| t.session_id.clone())
+                .flatten();
             self.runner.interrupt(chat_id, session_id.as_deref());
         } else {
             self.runner.cancel(chat_id);

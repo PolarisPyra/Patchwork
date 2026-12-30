@@ -65,11 +65,6 @@ impl PlotHover {
         self.progress
     }
 
-    #[deprecated(since = "0.7.0", note = "use `progress`")]
-    pub fn focus(&self) -> f32 {
-        self.progress()
-    }
-
     /// Whether the cursor is on the datum, as opposed to the state lingering
     /// while its hover fades out.
     pub fn is_hovered(&self) -> bool {

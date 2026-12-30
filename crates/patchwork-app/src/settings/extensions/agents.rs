@@ -291,14 +291,40 @@ pub fn render(
     } else {
         rows
     };
+    let agents_dir = patchwork_services::platform::files::dirs::dirs()
+        .config
+        .join("agents");
+    let open_dir = agents_dir.clone();
+    let folder_row = token_row("Folder", &t)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(fs_xs()))
+                .text_color(t.text_muted)
+                .child(agents_dir.display().to_string()),
+        )
+        .child(
+            patchwork_ui::action_button("agents-open-folder")
+                .label("Open")
+                .on_click(cx.listener(move |d, _, _, cx| d.open_folder(open_dir.clone(), cx))),
+        );
+    let project_row = token_row("In a project", &t).child(
+        div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(fs_xs()))
+            .text_color(t.text_muted)
+            .child(".patchwork/agents"),
+    );
     div()
         .flex()
         .flex_col()
         .child(Section::new("Custom agents").action(tools).children(list))
         .child(
             Section::new("Where they live")
-                .child(token_row("Folder", &t))
-                .child(token_row("In a project", &t)),
+                .child(folder_row)
+                .child(project_row),
         )
         .child(example(AGENTS_EXAMPLE, &t))
         .into_any_element()

@@ -73,13 +73,12 @@ pub(super) fn tool_card(
             t.danger,
         );
     }
+    let scheme = if t.is_dark() { "dark" } else { "light" };
     if (tool.name == "MCP" || tool.name.starts_with("mcp__"))
-        && let Some(page) = patchwork_domain::chats::app_view(output).and_then(verified_app_view)
+        && let Some(url) = patchwork_domain::chats::app_view(output)
+            .and_then(|page| patchwork_client::local::core::mcp::app_view_url(page, scheme))
     {
         let key = format!("{}-card-{i}", m.id);
-        // The view follows Patchwork's scheme, not the browser's.
-        let scheme = if t.is_dark() { "dark" } else { "light" };
-        let url = format!("file://{}?theme={scheme}", page.display());
         let card = app_card(tool, output);
         let said = Some(card.body.clone()).filter(|s| !s.is_empty());
         return web_card(&key, &card, url, said, t, cx);
@@ -179,11 +178,6 @@ fn app_card(tool: &ToolCall, output: &str) -> ToolCard {
     ToolCard::new(CardKind::Preview, name.replace('_', " ")).body(said)
 }
 
-/// Verifies that `page` is an `.html` file strictly inside Patchwork's `mcp-apps` directory.
-fn verified_app_view(page: &str) -> Option<PathBuf> {
-    patchwork_client::local::core::mcp::verified_app_view(page)
-}
-
 /// Whether `url` is a safe HTTP(S) page for the embedded browser canvas.
 fn is_http_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
@@ -221,13 +215,7 @@ fn web_card(
         })
         .cloned()
         .collect();
-    let shown_url = if url.starts_with("data:") {
-        "Page written by the agent".to_string()
-    } else if let Some(said) = said {
-        said
-    } else {
-        url
-    };
+    let shown_url = said.unwrap_or(url);
     let thumb = div()
         .relative()
         .flex_none()
@@ -536,10 +524,10 @@ fn run_action(
 ) {
     match action {
         CardAction::OpenPath { path, .. } => w.open_linked_file(path, window, cx),
-        CardAction::Reveal { path, .. } => cx.reveal_path(Path::new(path)),
+        CardAction::Reveal { path, .. } => patchwork_ui::reveal_path(Path::new(path), cx),
         CardAction::OpenUrl { url, .. } => {
             if patchwork_ui::text::links::is_web(url) {
-                cx.open_url(url);
+                patchwork_ui::open_url(url, cx);
             }
         }
         CardAction::OpenBrowser { url, .. } => {

@@ -33,7 +33,7 @@ impl Workspace {
         if name.is_empty() {
             return;
         }
-        let root = self.shown_layout(cx).root.clone();
+        let root = self.layout_mut().root.clone();
         match self.named_layouts.iter_mut().find(|(n, _)| n == name) {
             Some(entry) => entry.1 = root,
             None => self.named_layouts.push((name.to_owned(), root)),

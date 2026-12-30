@@ -173,20 +173,44 @@ fn summary_request(messages: &[Value]) -> Value {
 
 /// The summary as the conversation's first message, then the kept messages. When the first of them
 /// is the user's, the summary joins it, since some endpoints refuse two user messages in a row.
-fn with_summary(summary: &str, mut tail: Vec<Value>) -> Vec<Value> {
+fn with_summary(summary: Value, mut tail: Vec<Value>) -> Vec<Value> {
     let Some(first) = tail.first_mut().filter(|m| m["role"] == "user") else {
         let mut messages = vec![json!({"role": "user", "content": summary})];
         messages.extend(tail);
         return messages;
     };
-    match &mut first["content"] {
-        Value::Array(parts) => parts.insert(0, json!({"type": "text", "text": summary})),
-        content => {
-            let text = content.as_str().unwrap_or_default();
-            *content = json!(format!("{summary}\n\n{text}"));
-        }
-    }
+    let existing = first["content"].take();
+    first["content"] = combine_user_content(summary, existing);
     tail
+}
+
+fn combine_user_content(first: Value, second: Value) -> Value {
+    match (first, second) {
+        (Value::String(mut a), Value::String(b)) => {
+            if !a.is_empty() && !b.is_empty() {
+                a.push_str("\n\n");
+            }
+            a.push_str(&b);
+            Value::String(a)
+        }
+        (Value::Array(mut a), Value::Array(b)) => {
+            a.extend(b);
+            Value::Array(a)
+        }
+        (Value::Array(mut a), Value::String(b)) => {
+            if !b.is_empty() {
+                a.push(json!({"type": "text", "text": b}));
+            }
+            Value::Array(a)
+        }
+        (Value::String(a), Value::Array(mut b)) => {
+            if !a.is_empty() {
+                b.insert(0, json!({"type": "text", "text": a}));
+            }
+            Value::Array(b)
+        }
+        (Value::Null, other) | (other, _) => other,
+    }
 }
 
 impl Agent {
@@ -257,11 +281,9 @@ impl Agent {
         let latest = resume
             .then(|| self.messages.iter().rev().find(|m| m["role"] == "user"))
             .flatten()
-            .and_then(|m| m["content"].as_str())
-            .map(str::to_string);
+            .map(|m| m["content"].clone());
         let start = self.tail_start();
         let tail = self.messages.split_off(start);
-        // A retry after a context error may follow part of a reply, so the summary does not stream.
         self.quiet = true;
         let reply = match self.summarize_in_place() {
             Ok(reply) => Ok(reply),
@@ -287,18 +309,40 @@ impl Agent {
             "This conversation was compacted. A summary of it so far:\n\n{}",
             reply.content.trim()
         );
-        // A kept user message is the latest one, so it is not repeated.
         let latest = latest.filter(|_| tail.iter().all(|m| m["role"] != "user"));
-        if let Some(latest) = latest {
-            let _ = write!(
-                summary,
-                "\n\nThe user's latest message, which the work above was answering:\n\n{latest}"
-            );
-        }
-        if !tail.is_empty() {
-            summary.push_str("\n\nThe latest messages follow as they were.");
-        }
-        self.messages = with_summary(&summary, tail);
+        let summary_content = match latest {
+            Some(Value::Array(parts)) => {
+                let mut combined = vec![json!({
+                    "type": "text",
+                    "text": format!("{summary}\n\nThe user's latest message, which the work above was answering:")
+                })];
+                combined.extend(parts);
+                if !tail.is_empty() {
+                    combined.push(json!({
+                        "type": "text",
+                        "text": "The latest messages follow as they were."
+                    }));
+                }
+                Value::Array(combined)
+            }
+            Some(Value::String(text)) => {
+                let _ = write!(
+                    summary,
+                    "\n\nThe user's latest message, which the work above was answering:\n\n{text}"
+                );
+                if !tail.is_empty() {
+                    summary.push_str("\n\nThe latest messages follow as they were.");
+                }
+                Value::String(summary)
+            }
+            _ => {
+                if !tail.is_empty() {
+                    summary.push_str("\n\nThe latest messages follow as they were.");
+                }
+                Value::String(summary)
+            }
+        };
+        self.messages = with_summary(summary_content, tail);
         self.on_disk = None;
         self.context = 0;
         Ok(())

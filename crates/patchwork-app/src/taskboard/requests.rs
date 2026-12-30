@@ -81,8 +81,4 @@ impl Orchestrator {
             .clone()
             .filter(|id| settings.projects.iter().any(|p| &p.id == id))
     }
-
-    pub(super) fn open(&self, chat_id: &str, cx: &mut Context<Self>) {
-        cx.emit(OrchestratorEvent::PeekChat(chat_id.to_string()));
-    }
 }

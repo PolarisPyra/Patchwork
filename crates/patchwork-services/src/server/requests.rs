@@ -12,7 +12,7 @@ use base64::prelude::BASE64_STANDARD;
 use patchwork_protocol::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate,
     DesktopUpdateState, ModelInfo, ProjectFolderInfo, ProjectInfo, ProjectParams, ServerInfo,
-    Settings,
+    Settings, UpdateProjectParams, UpdateSettingsParams,
 };
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
@@ -21,8 +21,8 @@ use patchwork_protocol::messages::{AttachmentData, AttachmentParams};
 use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetHandoff, GetKeptHandoff,
     GetServerInfo, GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals,
-    ListChats, ListMessages, ListModels, ListProjects, ListProviders, RemoveProject, SendTurn,
-    SetDefaultEffort, SetDefaultModel, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    ListChats, ListMessages, ListModels, ListProjects, RemoveProject, SendTurn, SetDefaultEffort,
+    SetDefaultModel, SetSettings, SteerTurn, StopTurn, UnqueueTurn, UpdateChat, UpdateProject,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -107,7 +107,19 @@ impl Core {
                 let dims = image::ImageReader::new(std::io::Cursor::new(&bytes))
                     .with_guessed_format()
                     .ok()
-                    .and_then(|r| r.into_dimensions().ok());
+                    .and_then(|r| r.into_decoder().ok())
+                    .map(|mut decoder| {
+                        let (w, h) = image::ImageDecoder::dimensions(&decoder);
+                        match image::ImageDecoder::orientation(&mut decoder) {
+                            Ok(
+                                image::metadata::Orientation::Rotate90
+                                | image::metadata::Orientation::Rotate270
+                                | image::metadata::Orientation::Rotate90FlipH
+                                | image::metadata::Orientation::Rotate270FlipH,
+                            ) => (h, w),
+                            _ => (w, h),
+                        }
+                    });
                 Ok(AttachmentData {
                     name: attachment.name.clone(),
                     media_type: media_type.to_string(),
@@ -161,6 +173,16 @@ impl Core {
                     Ok(())
                 })
             }
+            UpdateProject::NAME => answer::<UpdateProject>(params, |p: UpdateProjectParams| {
+                if let Some(pinned) = p.pinned {
+                    core.set_project_pinned(&p.project_id, pinned)?;
+                }
+                if let Some(archived) = p.archived {
+                    core.archive_project(&p.project_id, archived)?;
+                }
+                core.reload_window_settings();
+                Ok(())
+            }),
             SendTurn::NAME => answer::<SendTurn>(params, |p: SendParams| {
                 let SendParams {
                     chat_id,
@@ -264,22 +286,13 @@ impl Core {
                 });
                 Ok(PendingApprovals { version, items })
             }),
-            GetSettings::NAME => answer::<GetSettings>(params, |_| {
-                Ok(Settings {
-                    default_agent: agent_id(core.store().settings().default_agent()),
-                    default_access_mode: AccessMode::default(),
-                    show_thoughts: core.store().settings().show_thoughts,
-                    terminal_shell: None,
-                    terminal_font_size: 12,
-                    default_models: core
-                        .store()
-                        .settings()
-                        .tokens
-                        .default_models
-                        .iter()
-                        .map(|(kind, model)| (agent_id(*kind), model.clone()))
-                        .collect(),
-                })
+            GetSettings::NAME => answer::<GetSettings>(params, |_| Ok(client_settings(core))),
+            SetSettings::NAME => answer::<SetSettings>(params, |p: UpdateSettingsParams| {
+                if let Some(project_sort) = p.project_sort {
+                    core.update_settings(|s| s.project_sort = project_sort)?;
+                    core.reload_window_settings();
+                }
+                Ok(())
             }),
             ListAgents::NAME => answer::<ListAgents>(params, |_| {
                 Ok(core
@@ -341,7 +354,6 @@ impl Core {
                 core.reload_window_settings();
                 Ok(())
             }),
-            ListProviders::NAME => answer::<ListProviders>(params, |_| Ok(Vec::new())),
             GetUsage::NAME => answer::<GetUsage>(params, |p: UsageParams| Ok(usage(core, &p))),
             GetUpdate::NAME => answer::<GetUpdate>(params, |_| {
                 let status = core.update_status();
@@ -356,6 +368,24 @@ impl Core {
             }),
             _ => Err(format!("{method} is not available in this version of Patchwork").into()),
         }
+    }
+}
+
+pub(super) fn client_settings(core: &Core) -> Settings {
+    let settings = core.store().settings();
+    Settings {
+        default_agent: agent_id(settings.default_agent()),
+        default_access_mode: AccessMode::default(),
+        show_thoughts: settings.show_thoughts,
+        terminal_shell: None,
+        terminal_font_size: 12,
+        default_models: settings
+            .tokens
+            .default_models
+            .iter()
+            .map(|(kind, model)| (agent_id(*kind), model.clone()))
+            .collect(),
+        project_sort: settings.project_sort,
     }
 }
 
@@ -427,6 +457,8 @@ fn projects(core: &Core) -> Vec<ProjectInfo> {
                 position,
                 created_at: 0,
                 exists: p.host().is_some() || Path::new(&p.path).is_dir(),
+                pinned: p.pinned,
+                archived_at: p.archived_at,
                 folders: project_folders,
             }
         })
@@ -510,12 +542,14 @@ fn agent_kind(id: &str) -> Result<AgentKind, Error> {
         .map_err(|_unknown| format!("Patchwork has no agent {id}").into())
 }
 
-/// Every agent the Usage popup shows, in the same order as desktop.
-const USAGE_AGENTS: [AgentKind; 4] = [
+const USAGE_AGENTS: [AgentKind; 7] = [
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Antigravity,
     AgentKind::OpenCode,
+    AgentKind::Kimi,
+    AgentKind::Qwen,
+    AgentKind::Auggie,
 ];
 
 /// `usage.list`: reads subscription usage limits for the connected agents (or one requested agent).
@@ -582,6 +616,7 @@ fn probe_agent_usage(core: &Core, kind: AgentKind, refresh: bool) -> AgentUsage 
                     group: w.group,
                     used_percent: w.used_percent,
                     resets_at: w.resets_at,
+                    disabled: w.disabled,
                 })
                 .collect(),
             u.error,

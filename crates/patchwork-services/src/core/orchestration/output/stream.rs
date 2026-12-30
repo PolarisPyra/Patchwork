@@ -368,9 +368,11 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
         } => {
             if let Some(tool) = msg.tools.iter_mut().find(|t| t.id == *tool_id) {
                 let tool = Arc::make_mut(tool);
-                tool.output.clone_from(output);
-                tool.output_cut = false;
-                tool.ended_at = Some(now_ms());
+                if output.is_some() {
+                    tool.output.clone_from(output);
+                    tool.output_cut = false;
+                }
+                tool.ended_at = tool.ended_at.or_else(|| Some(now_ms()));
                 // A message the agent sent with its tool is kept as words, which the transcript
                 // shows as the reply's text even once the output is dropped from memory.
                 if let Some(said) = output
@@ -379,11 +381,13 @@ pub(in crate::core::orchestration) fn apply(chat: &mut Chat, event: &ChatEvent) 
                 {
                     tool.title = Some(said);
                 }
-                tool.status = if *is_error {
-                    StepStatus::Error
-                } else {
-                    StepStatus::Done
-                };
+                if *is_error || tool.status != StepStatus::Error {
+                    tool.status = if *is_error {
+                        StepStatus::Error
+                    } else {
+                        StepStatus::Done
+                    };
+                }
             }
         }
         ChatEvent::PlanUpdated { steps, .. } => msg.plan.clone_from(steps),

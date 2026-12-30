@@ -175,7 +175,7 @@ impl Drop for Server {
 }
 
 /// Ends `child` and what it started.
-fn kill_group(child: &mut Child) {
+pub(super) fn kill_group(child: &mut Child) {
     #[cfg(unix)]
     {
         if let Ok(pid) = i32::try_from(child.id()) {

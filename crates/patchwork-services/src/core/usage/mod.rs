@@ -10,8 +10,10 @@ mod types;
 pub use types::{ProviderUsage, UsageWindow};
 
 pub mod claude;
-mod codex;
+pub(crate) mod codex;
 mod antigravity;
+mod kimi;
+mod opencode;
 
 mod cache;
 

@@ -6,7 +6,7 @@
 use crate::{Method, NoParams};
 use crate::app::{
     AgentInfo, AgentParams, DefaultEffortParams, DefaultModelParams, DesktopUpdate, ModelInfo,
-    ProjectInfo, ProjectParams, ServerInfo, Settings,
+    ProjectInfo, ProjectParams, ServerInfo, Settings, UpdateProjectParams, UpdateSettingsParams,
 };
 use crate::chats::{ArchiveParams, Chat, ChatParams, Handoff, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
@@ -117,6 +117,13 @@ method!(
     ()
 );
 method!(
+    /// `projects.update`: pins or unpins a project, or archives or restores it.
+    UpdateProject,
+    "projects.update",
+    UpdateProjectParams,
+    ()
+);
+method!(
     /// `turn.send`: a message to a chat, which starts, steers or queues a turn.
     SendTurn,
     "turn.send",
@@ -159,6 +166,7 @@ method!(
     NoParams,
     Settings
 );
+method!(SetSettings, "settings.set", UpdateSettingsParams, ());
 method!(
     /// `agents.list`: the agents the user turned on.
     ListAgents,
@@ -209,13 +217,6 @@ method!(
     "auth.devices.describe",
     DeviceAbout,
     ()
-);
-method!(
-    /// `providers.list`: API providers; the app lists none to clients yet.
-    ListProviders,
-    "providers.list",
-    NoParams,
-    Vec<serde_json::Value>
 );
 method!(
     /// `usage.list`: subscription usage limits for connected agents.

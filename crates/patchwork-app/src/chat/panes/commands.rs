@@ -72,7 +72,7 @@ impl Layout {
 impl Workspace {
     /// Splits the focused pane along `zone`'s edge, as [`Self::split_pane_at`].
     pub(crate) fn split_pane(&mut self, zone: Zone, cx: &mut Context<Self>) {
-        let focused = self.shown_layout(cx).focused;
+        let focused = self.layout_mut().focused;
         self.split_pane_at(focused, zone, cx);
     }
 
@@ -80,7 +80,7 @@ impl Workspace {
     /// open chat moves to the new pane when the focused one has another tab to keep; otherwise
     /// the new pane takes a task with no tab, or stays empty for one to be dragged in.
     pub(crate) fn split_pane_at(&mut self, target: PaneId, zone: Zone, cx: &mut Context<Self>) {
-        let focused = self.shown_layout(cx).focused;
+        let focused = self.layout_mut().focused;
         if target == focused
             && let Some(open) = self.chat.as_ref().map(|c| c.id.clone())
             && self.can_split(&open, cx)
@@ -115,7 +115,7 @@ impl Workspace {
 
     /// Gives the focus to the pane next to the focused one going `dir`.
     pub(crate) fn focus_pane_toward(&mut self, dir: Dir, cx: &mut Context<Self>) {
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         if let Some(next) = layout.neighbour(layout.focused, dir) {
             self.focus_pane(next, cx);
         }
@@ -123,7 +123,7 @@ impl Workspace {
 
     /// Gives the focus to pane number `n`, counting from 1 in reading order.
     pub(crate) fn focus_pane_number(&mut self, n: usize, cx: &mut Context<Self>) {
-        let order = self.shown_layout(cx).order();
+        let order = self.layout_mut().order();
         if let Some(id) = n.checked_sub(1).and_then(|at| order.get(at)) {
             self.focus_pane(*id, cx);
         }
@@ -135,7 +135,7 @@ impl Workspace {
             return;
         };
         let tabs: Vec<String> = {
-            let layout = self.shown_layout(cx);
+            let layout = self.layout_mut();
             let focused = layout.focused;
             layout
                 .pane(focused)
@@ -183,7 +183,7 @@ impl Workspace {
         let Some(open) = self.chat.as_ref().map(|c| c.id.clone()) else {
             return;
         };
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         let focused = layout.focused;
         match layout.neighbour(focused, dir) {
             Some(next) => self.dock_tab(&open, next, Zone::Middle, cx),
@@ -194,7 +194,7 @@ impl Workspace {
     /// Trades the places of the focused pane and the pane next to it going `dir`. The focus
     /// goes with the focused pane, and each place keeps its size.
     pub(crate) fn swap_pane_toward(&mut self, dir: Dir, cx: &mut Context<Self>) {
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         let focused = layout.focused;
         if let Some(next) = layout.neighbour(focused, dir) {
             self.swap_panes(focused, next, cx);
@@ -203,7 +203,7 @@ impl Workspace {
 
     /// Trades the places of panes `a` and `b` of the shown layout.
     pub(crate) fn swap_panes(&mut self, a: PaneId, b: PaneId, cx: &mut Context<Self>) {
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         layout.root.swap_panes(a, b);
         layout.maximized = None;
         cx.notify();
@@ -283,7 +283,7 @@ impl Workspace {
 
     /// Closes pane `id` of the shown layout with its tabs, unless it is the only pane.
     pub(crate) fn close_pane(&mut self, id: PaneId, cx: &mut Context<Self>) {
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         if layout.panes.len() < 2 {
             return;
         }
@@ -326,7 +326,7 @@ impl Workspace {
             return;
         }
         let targets: Vec<String> = self
-            .shown_layout(cx)
+            .layout_mut()
             .panes
             .iter()
             .filter_map(|p| p.shown.clone())
@@ -367,12 +367,12 @@ impl Workspace {
             return;
         };
         self.open_chat(first, cx);
-        let mut last = self.shown_layout(cx).focused;
+        let mut last = self.layout_mut().focused;
         for id in &ids[1..] {
             self.dock_tab(id, last, Zone::Right, cx);
-            last = self.shown_layout(cx).focused;
+            last = self.layout_mut().focused;
         }
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         if let super::Node::Split(split) = &mut layout.root {
             split.equalize();
         }
@@ -381,7 +381,7 @@ impl Workspace {
 
     pub(crate) fn resize_pane(&mut self, direction: Dir, cx: &mut Context<Self>) {
         use super::{Axis, draw::LINE_STEP};
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         if layout.maximized.is_some() {
             return;
         }
@@ -398,7 +398,7 @@ impl Workspace {
 
     /// Shows the focused pane alone, or every pane again when one is shown alone.
     pub(crate) fn toggle_maximized(&mut self, cx: &mut Context<Self>) {
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         layout.maximized =
             (layout.maximized.is_none() && layout.panes.len() > 1).then_some(layout.focused);
         cx.notify();

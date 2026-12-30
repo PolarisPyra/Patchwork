@@ -61,7 +61,8 @@ impl Canvas {
                     .accessibility_label("Next change"),
             ],
             cx.listener(move |this, &index, _, cx| {
-                this.jump_to_change(if index == 0 { -1 } else { 1 }, cx);
+                this.diff_state.jump(index != 0);
+                cx.notify();
             }),
         );
 
@@ -89,14 +90,6 @@ impl Canvas {
                         this.diff_state.context = None;
                         this.diff_state.rebuild();
                     });
-                    let expand = set(|this, _| {
-                        this.diff_state.context = None;
-                        this.diff_state.rebuild();
-                    });
-                    let collapse = set(|this, _| {
-                        this.diff_state.context = Some(CONTEXT_LINES);
-                        this.diff_state.rebuild();
-                    });
                     move |menu: quilt::menu::PopupMenu,
                           _: &mut gpui::Window,
                           _: &mut Context<quilt::menu::PopupMenu>| {
@@ -114,12 +107,12 @@ impl Canvas {
                         .item(
                             PopupMenuItem::new("Expand all")
                                 .disabled(context.is_none())
-                                .on_click(expand.clone()),
+                                .on_click(set_all.clone()),
                         )
                         .item(
                             PopupMenuItem::new("Collapse all")
                                 .disabled(context == Some(CONTEXT_LINES))
-                                .on_click(collapse.clone()),
+                                .on_click(set_three.clone()),
                         )
                     }
                 };

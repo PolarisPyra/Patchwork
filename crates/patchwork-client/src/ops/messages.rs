@@ -50,7 +50,7 @@ impl Session {
             let (messages, at) = match answer {
                 Ok(answer) => answer,
                 Err(e) => {
-                    session.connection.error = Some(e.to_string());
+                    session.connection.error = Some(e.short());
                     return;
                 }
             };
@@ -58,8 +58,10 @@ impl Session {
                 return;
             }
             session.loaded_messages_at(&chat_id, at);
-            for message in &messages {
-                session.approvals.note(message);
+            if !session.is_archived(&chat_id) {
+                for message in &messages {
+                    session.approvals.note(message);
+                }
             }
             if session.chats.is_open(&chat_id) {
                 session.messages.replace_open(messages);

@@ -935,48 +935,29 @@ fn line_number_x(last_layout: &LastLayout, folding: bool, width: Pixels) -> Pixe
     }
 }
 
-/// Return the x of a gutter icon `size` wide, relative to the input bounds.
-///
-/// The rest of the icons' column is the gap toward the line numbers.
-fn gutter_icon_x(last_layout: &LastLayout, folding: bool, size: Pixels) -> Pixels {
-    let (column_x, column_width) = gutter_column(last_layout, folding, GutterColumn::Icons);
+/// Return the x of an item `size` wide in `column`, relative to the input
+/// bounds, aligned toward the line numbers. The rest of the column is the gap
+/// toward them.
+fn gutter_item_x(
+    last_layout: &LastLayout,
+    folding: bool,
+    column: GutterColumn,
+    size: Pixels,
+) -> Pixels {
+    let (column_x, column_width) = gutter_column(last_layout, folding, column);
     let position = |column| {
         last_layout
             .gutter_order
             .iter()
             .position(|&other| other == column)
     };
-    let inset = if position(GutterColumn::LineNumbers) < position(GutterColumn::Icons) {
+    let inset = if position(GutterColumn::LineNumbers) < position(column) {
         column_width - size
     } else {
         px(0.)
     };
     if last_layout.gutter_side.is_left() {
         column_x + column_width - inset - size
-    } else {
-        column_x + inset
-    }
-}
-
-/// Return the x of the gutter decoration strip, `width` wide, relative to the
-/// input bounds.
-///
-/// The rest of its column is the gap toward the line numbers.
-fn gutter_decorations_x(last_layout: &LastLayout, folding: bool, width: Pixels) -> Pixels {
-    let (column_x, column_width) = gutter_column(last_layout, folding, GutterColumn::Decorations);
-    let position = |column| {
-        last_layout
-            .gutter_order
-            .iter()
-            .position(|&other| other == column)
-    };
-    let inset = if position(GutterColumn::LineNumbers) < position(GutterColumn::Decorations) {
-        column_width - width
-    } else {
-        px(0.)
-    };
-    if last_layout.gutter_side.is_left() {
-        column_x + column_width - inset - width
     } else {
         column_x + inset
     }
@@ -2141,9 +2122,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         let font = text_style.font();
 
         let lines: Vec<&str> = completion_text.split('\n').collect();
-        if lines.is_empty() {
-            return (None, vec![]);
-        }
 
         // Shape first line (goes after cursor)
         let first_text: SharedString = lines[0].to_string().into();
@@ -2190,11 +2168,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         (first_line, ghost_lines)
     }
 
-    /// Return (line_number_width, line_number_len)
-    /// Layout fold icon hitboxes during prepaint phase.
-    ///
-    /// This creates hitboxes for the fold icon area, positioned between the line numbers and the text.
-    /// Icons are created and prepainted here to avoid panics.
     /// Bars and boundary pills for gutter decorations, in the strip at `origin_x`
     /// before the line numbers. Rows below `ghost_rows.0` move down by the
     /// inline completion's ghost lines, `ghost_rows.1` tall, as line numbers do.
@@ -2577,7 +2550,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         let line_height = last_layout.line_height;
         let rows: Vec<_> = last_layout.row_extents().collect();
         let icon_size = line_height * GUTTER_ICON_SIZE;
-        let icon_x = origin_x + gutter_icon_x(last_layout, state.mode.is_folding(), icon_size);
+        let icon_x = origin_x
+            + gutter_item_x(
+                last_layout,
+                state.mode.is_folding(),
+                GutterColumn::Icons,
+                icon_size,
+            );
 
         let mut layout = LineDecorationLayout::default();
         for decoration in &decorations {
@@ -2821,6 +2800,29 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .into_any_element()
     }
 
+    /// Replaces the token bounds with `bounds`, or clears them, and dispatches
+    /// the hover events the change produces.
+    fn reconcile_token_bounds(
+        &self,
+        bounds: Option<std::collections::HashMap<usize, Bounds<Pixels>>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mut exit = self.state.update(cx, |state, _| {
+            match bounds {
+                Some(bounds) => state.token_bounds = bounds,
+                None => state.token_bounds.clear(),
+            }
+            state.reconcile_token_hover()
+        });
+        while let Some((listener, event)) = exit {
+            listener(&event, window, cx);
+            exit = self
+                .state
+                .update(cx, |state, _| state.reconcile_token_hover());
+        }
+    }
+
     fn measure_tokens(
         &self,
         width: Pixels,
@@ -2839,32 +2841,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             state.is_single_line() || !state.soft_wrap,
         );
         if !state.tokens_visible() {
-            if state.token_layout_cache.is_none() {
-                let mut exit = self.state.update(cx, |state, _| {
-                    state.token_bounds.clear();
-                    state.reconcile_token_hover()
+            if state.token_layout_cache.is_some() {
+                self.state.update(cx, |state, cx| {
+                    state.display_map.set_inline_metrics(Rc::from([]), cx)
                 });
-                while let Some((listener, event)) = exit {
-                    listener(&event, window, cx);
-                    exit = self
-                        .state
-                        .update(cx, |state, _| state.reconcile_token_hover());
-                }
-                return Default::default();
             }
-            self.state.update(cx, |state, cx| {
-                state.display_map.set_inline_metrics(Rc::from([]), cx)
-            });
-            let mut exit = self.state.update(cx, |state, _| {
-                state.token_bounds.clear();
-                state.reconcile_token_hover()
-            });
-            while let Some((listener, event)) = exit {
-                listener(&event, window, cx);
-                exit = self
-                    .state
-                    .update(cx, |state, _| state.reconcile_token_hover());
-            }
+            self.reconcile_token_bounds(None, window, cx);
             return Default::default();
         }
         let revision = state.document_revision;
@@ -3186,16 +3168,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
     ) -> Vec<AnyElement> {
         let state = self.state.read(cx);
         if !state.tokens_visible() {
-            let mut exit = self.state.update(cx, |state, _| {
-                state.token_bounds.clear();
-                state.reconcile_token_hover()
-            });
-            while let Some((listener, event)) = exit {
-                listener(&event, window, cx);
-                exit = self
-                    .state
-                    .update(cx, |state, _| state.reconcile_token_hover());
-            }
+            self.reconcile_token_bounds(None, window, cx);
             return vec![];
         }
         let width = state
@@ -3246,16 +3219,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             token_bounds.insert(token.range().start, Bounds::new(origin, element_size));
             out.push(element);
         }
-        let mut exit = self.state.update(cx, |state, _| {
-            state.token_bounds = token_bounds;
-            state.reconcile_token_hover()
-        });
-        while let Some((listener, event)) = exit {
-            listener(&event, window, cx);
-            exit = self
-                .state
-                .update(cx, |state, _| state.reconcile_token_hover());
-        }
+        self.reconcile_token_bounds(Some(token_bounds), window, cx);
         out
     }
 
@@ -3650,17 +3614,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     .flatten();
             }
         };
-        let Some(highlighter) = highlighter.as_mut() else {
-            return (!state.masked)
-                .then(|| {
-                    compose_decoration_collections(
-                        Vec::new(),
-                        state.extras.decoration_layers().into_iter(),
-                        visible_byte_range,
-                    )
-                })
-                .flatten();
-        };
+        if state.masked {
+            return None;
+        }
+        let mut highlighter = highlighter.as_mut();
 
         let mut styles = Vec::with_capacity(visible_buffer_lines.len());
         // Byte ranges of the flushed line groups; the composed styles are
@@ -3681,11 +3638,20 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 };
                 let range_styles = if skip {
                     vec![(byte_start..byte_end, HighlightStyle::default())]
-                } else {
-                    highlighter.styles(
+                } else if let Some(highlighter) = highlighter.as_deref_mut() {
+                    let styled = highlighter.styles(
                         &(byte_start..byte_end),
                         state.editor_style.highlight_styles.as_ref(),
-                    )
+                    );
+                    if styled.is_empty() && byte_start < byte_end {
+                        vec![(byte_start..byte_end, HighlightStyle::default())]
+                    } else {
+                        styled
+                    }
+                } else if byte_start < byte_end {
+                    vec![(byte_start..byte_end, HighlightStyle::default())]
+                } else {
+                    Vec::new()
                 };
 
                 group_ranges.push(byte_start..byte_end);
@@ -3764,7 +3730,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         // composed styles back to the groups.
         styles = clip_styles_to_ranges(styles, &group_ranges);
 
-        Some(styles)
+        (!styles.is_empty()).then_some(styles)
     }
 }
 
@@ -3788,8 +3754,6 @@ pub(super) struct PrepaintState {
     scroll_size: Size<Pixels>,
     /// Caret bounds for every selection, active flagged.
     cursor_infos: Vec<CursorRenderInfo>,
-    #[allow(dead_code)]
-    cursor_scroll_offset: Point<Pixels>,
     /// row index (zero based), no wrap, same line as the cursor.
     current_row: Option<usize>,
     active_row: Option<usize>,
@@ -3821,13 +3785,6 @@ pub(super) struct PrepaintState {
     ghost_lines_height: Pixels,
 }
 
-impl PrepaintState {
-    /// Returns all cursor infos (already resolved into screen-space window coordinates).
-    fn cursor_infos_with_scroll(&self) -> Vec<CursorRenderInfo> {
-        self.cursor_infos.clone()
-    }
-}
-
 /// Align a caret to whole device pixels.
 ///
 /// Text positions are fractional, and a one-pixel caret at a fractional x is
@@ -3837,38 +3794,6 @@ fn snap_caret_to_device_pixels(bounds: Bounds<Pixels>, scale_factor: f32) -> Bou
     let x = (bounds.origin.x * scale_factor).round() / scale_factor;
     let width = (bounds.size.width * scale_factor).round().max(px(1.)) / scale_factor;
     Bounds::new(point(x, bounds.origin.y), size(width, bounds.size.height))
-}
-
-/// A debug function to print points as SVG path.
-#[allow(unused)]
-fn print_points_as_svg_path(
-    line_corners: &Vec<gpui::Corners<Pixels>>,
-    points: &Vec<Point<Pixels>>,
-) {
-    for corners in line_corners {
-        println!(
-            "tl: ({}, {}), tr: ({}, {}), bl: ({}, {}), br: ({}, {})",
-            corners.top_left.as_f32() as i32,
-            corners.top_left.as_f32() as i32,
-            corners.top_right.as_f32() as i32,
-            corners.top_right.as_f32() as i32,
-            corners.bottom_left.as_f32() as i32,
-            corners.bottom_left.as_f32() as i32,
-            corners.bottom_right.as_f32() as i32,
-            corners.bottom_right.as_f32() as i32,
-        );
-    }
-
-    if points.len() > 0 {
-        println!(
-            "M{},{}",
-            points[0].x.as_f32() as i32,
-            points[0].y.as_f32() as i32
-        );
-        for p in points.iter().skip(1) {
-            println!("L{},{}", p.x.as_f32() as i32, p.y.as_f32() as i32);
-        }
-    }
 }
 
 fn frame_outline_points(corners: &[Corners<Point<Pixels>>]) -> Vec<Point<Pixels>> {
@@ -4271,8 +4196,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             content_width: bounds.size.width,
         };
 
+        let run_range = if is_empty {
+            0..display_text.len()
+        } else {
+            last_layout.visible_range_offset.clone()
+        };
         let run = TextRun {
-            len: display_text.len(),
+            len: run_range.len(),
             font: style.font(),
             color: text_color,
             background_color: None,
@@ -4316,13 +4246,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             }
             runs
         } else {
-            split_run_for_ime_underline(
-                run,
-                0..display_text.len(),
-                ime_marked_range,
-                marked_run.underline,
-            )
-            .into_vec()
+            split_run_for_ime_underline(run, run_range, ime_marked_range, marked_run.underline)
+                .into_vec()
         };
 
         let document_colors = state
@@ -4727,9 +4652,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         });
         let gutter_decorations_x = {
             let state = self.state.read(cx);
-            gutter_decorations_x(
+            gutter_item_x(
                 &last_layout,
                 state.mode.is_folding(),
+                GutterColumn::Decorations,
                 state.extras.gutter_decorations_width().unwrap_or_default(),
             )
         };
@@ -4840,7 +4766,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             line_numbers,
             line_number_baseline_offset,
             cursor_infos,
-            cursor_scroll_offset,
             current_row,
             active_row,
             selection_paths,
@@ -4946,24 +4871,19 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         }
 
         // Paint active line
-        if let Some(line_numbers) = prepaint.line_numbers.as_ref() {
-            // Each item is the normal lines, painted where its row is laid out.
-            for (((_, rows), &buffer_line), (top, _)) in line_numbers
+        if let Some(bg_color) = active_line_color {
+            for (&buffer_line, (top, height)) in prepaint
+                .last_layout
+                .visible_buffer_lines
                 .iter()
-                .zip(prepaint.last_layout.visible_buffer_lines.iter())
                 .zip(prepaint.last_layout.row_extents())
             {
-                let is_active = prepaint.active_row == Some(buffer_line);
-                let p = point(input_bounds.origin.x, origin.y + top);
-                let height = line_height * *rows as f32;
-                // Paint the current line background
-                if is_active {
-                    if let Some(bg_color) = active_line_color {
-                        window.paint_quad(fill(
-                            Bounds::new(p, size(bounds.size.width, height)),
-                            bg_color,
-                        ));
-                    }
+                if prepaint.active_row == Some(buffer_line) {
+                    let p = point(input_bounds.origin.x, origin.y + top);
+                    window.paint_quad(fill(
+                        Bounds::new(p, size(bounds.size.width, height)),
+                        bg_color,
+                    ));
                 }
             }
         }
@@ -5142,7 +5062,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
 
             // Paint blinking cursors (shared blink state for all carets)
             if focused && show_cursor {
-                for cursor_info in prepaint.cursor_infos_with_scroll() {
+                for cursor_info in &prepaint.cursor_infos {
                     window.paint_quad(fill(
                         snap_caret_to_device_pixels(cursor_info.bounds, window.scale_factor()),
                         editor_style.caret,
@@ -5240,9 +5160,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             if focused {
                 if let Some(first_line) = &prepaint.ghost_first_line {
                     let active_cursor = prepaint
-                        .cursor_infos_with_scroll()
-                        .into_iter()
-                        .find(|info| info.is_active);
+                        .cursor_infos
+                        .iter()
+                        .find(|info| info.is_active)
+                        .cloned();
                     if let (Some(cursor_info), Some(cursor_row_y)) = (active_cursor, cursor_row_y) {
                         let cursor_bounds = cursor_info.bounds;
                         let first_line_x = cursor_bounds.origin.x + cursor_bounds.size.width;

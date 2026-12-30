@@ -483,13 +483,7 @@ class Drawer(context: Context) : FrameLayout(context) {
                 }
                 var target = open
                 if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    var speed = 0f
-                    val tracker = velocity
-                    if (tracker != null) {
-                        tracker.addMovement(event)
-                        tracker.computeCurrentVelocity(1000)
-                        speed = tracker.getXVelocity(pointer) / density
-                    }
+                    val speed = speed(event)
                     target = speed > FLING_DP || (speed >= -FLING_DP && shown > 0.5f)
                 }
                 dragging = false
@@ -520,7 +514,7 @@ class Drawer(context: Context) : FrameLayout(context) {
         if (layer == null) {
             return beginBack(x, opening)
         }
-        if (opening == open || (opening && (scrollsBack(this, downX, downY) || hasSelectedText()))) {
+        if (opening == open || (opening && (scrollsTowardStart(this, downX, downY, false) || hasSelectedText()))) {
             tracking = false
             return false
         }
@@ -536,7 +530,7 @@ class Drawer(context: Context) : FrameLayout(context) {
     }
 
     private fun beginBack(x: Float, opening: Boolean): Boolean {
-        if (!opening || !canSwipeBack() || scrollsBack(this, downX, downY) || hasSelectedText()) {
+        if (!opening || !canSwipeBack() || scrollsTowardStart(this, downX, downY, false) || hasSelectedText()) {
             tracking = false
             return false
         }
@@ -574,27 +568,27 @@ class Drawer(context: Context) : FrameLayout(context) {
         private fun keyboardAnimation(animation: WindowInsetsAnimation): Boolean {
             return (animation.typeMask and WindowInsets.Type.ime()) != 0
         }
+    }
+}
 
-        /** Whether a view under `x`, `y` in `group` can scroll back to its start sideways. */
-        private fun scrollsBack(group: ViewGroup, x: Float, y: Float): Boolean {
-            for (i in group.childCount - 1 downTo 0) {
-                val child = group.getChildAt(i)
-                if (child.visibility != View.VISIBLE) {
-                    continue
-                }
-                val cx = x + group.scrollX - child.left - child.translationX
-                val cy = y + group.scrollY - child.top - child.translationY
-                if (cx < 0 || cy < 0 || cx >= child.width || cy >= child.height) {
-                    continue
-                }
-                if (child.canScrollHorizontally(-1)) {
-                    return true
-                }
-                if (child is ViewGroup && scrollsBack(child, cx, cy)) {
-                    return true
-                }
-            }
-            return false
+/** Whether a view under `x`, `y` in `group` can scroll back to its start along `vertical`. */
+internal fun scrollsTowardStart(group: ViewGroup, x: Float, y: Float, vertical: Boolean): Boolean {
+    for (i in group.childCount - 1 downTo 0) {
+        val child = group.getChildAt(i)
+        if (child.visibility != View.VISIBLE) {
+            continue
+        }
+        val cx = x + group.scrollX - child.left - child.translationX
+        val cy = y + group.scrollY - child.top - child.translationY
+        if (cx < 0 || cy < 0 || cx >= child.width || cy >= child.height) {
+            continue
+        }
+        if (if (vertical) child.canScrollVertically(-1) else child.canScrollHorizontally(-1)) {
+            return true
+        }
+        if (child is ViewGroup && scrollsTowardStart(child, cx, cy, vertical)) {
+            return true
         }
     }
+    return false
 }

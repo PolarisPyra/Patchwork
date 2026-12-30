@@ -54,9 +54,6 @@ pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
         updated_at: crate::core::chats::tools::last_active(chat),
         archived_at: chat.archived_at,
         pinned: chat.pinned,
-        worktree_path: None,
-        branch: None,
-        checkpoint_ref: None,
         goal_running: chat
             .goal
             .as_ref()

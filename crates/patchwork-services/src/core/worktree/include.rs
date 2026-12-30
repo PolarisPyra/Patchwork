@@ -124,25 +124,49 @@ fn folders_of(path: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Copies the file, link or folder at `from` to `to`, which doesn't exist. A link is made again
-/// as a link rather than followed, and what is neither, such as a socket, is left out.
+/// as a link rather than followed on Unix, and copied by target on Windows (skipping broken
+/// links and bounding recursion for directory junctions). Anything else, such as a socket, is
+/// left out.
 fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    copy_entry_bounded(from, to, 32)
+}
+
+fn copy_entry_bounded(from: &Path, to: &Path, depth: u8) -> std::io::Result<()> {
+    if depth == 0 {
+        return Ok(());
+    }
     let kind = from.symlink_metadata()?.file_type();
     if kind.is_symlink() {
         #[cfg(unix)]
         return std::os::unix::fs::symlink(std::fs::read_link(from)?, to);
         #[cfg(not(unix))]
-        return std::fs::copy(from, to).map(drop);
+        {
+            let Ok(target) = std::fs::metadata(from) else {
+                return Ok(());
+            };
+            if target.is_dir() {
+                return copy_dir_bounded(from, to, depth - 1);
+            }
+            if target.is_file() {
+                std::fs::copy(from, to)?;
+            }
+            return Ok(());
+        }
     }
     if kind.is_dir() {
-        std::fs::create_dir_all(to)?;
-        for entry in std::fs::read_dir(from)? {
-            let entry = entry?;
-            copy_entry(&entry.path(), &to.join(entry.file_name()))?;
-        }
-        return Ok(());
+        return copy_dir_bounded(from, to, depth - 1);
     }
     if kind.is_file() {
         std::fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+fn copy_dir_bounded(from: &Path, to: &Path, depth: u8) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        copy_entry_bounded(&entry.path(), &to.join(entry.file_name()), depth)?;
     }
     Ok(())
 }

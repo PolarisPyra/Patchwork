@@ -3,6 +3,83 @@
 All notable changes to Patchwork are documented here, for the people who use it.
 Each release adds its notes at the top.
 
+## [26.12.81] - 2026-12-28
+
+<!-- Release notes generated using configuration in .github/release.yml at aca04ef84b8a3b1b2d2a86a1dd99bdb41e8a7cca -->
+
+## What's Changed
+### Other Changes
+* fix: remove the blur over the Board's background by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/851
+* fix: make copy and paste reliable on Linux by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/852
+* fix: keep the tasks list and changed files when steering a reply by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/853
+* fix: keep each chat's tasks list open or closed on its own by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/854
+* feat: keep the task list open when its tasks are done by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/855
+* feat: show thin scrollbars on the chat and the sidebar while scrolling by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/858
+* fix: make the Source Control count bigger and centered by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/857
+* fix: remove the blank row from the API model menu by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/859
+* fix: call favorites Pin to top and give Make default its own icon by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/860
+* fix: hold messages and steers while the agent compacts by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/861
+* fix(dock): match dock header icons, hover highlight, and spacing to the title bar by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/863
+* fix(sidebar): refine sidebar row height, indentation, and right gutter spacing by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/864
+* fix(windows): make title bar dragging, double-click, snap, and caption buttons work natively by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/862
+* fix(windows): use upstream GPUI title bar handling and remove custom Win32 chrome by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/865
+* feat: add Linux aarch64 builds, harden remote SSH helpers, and polish UI by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/866
+* fix(settings): remove paired device line from network rows by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/867
+* feat(sidebar): tint chats icon green when a chat is ready by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/868
+* feat(settings): replace tool step toggle with selectable step limits by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/869
+* fix: improve OpenCode catalog and effort levels, Windows close/tray behavior, and custom API provider deletion by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/870
+* fix: unify default model inheritance, align popup menus, and harden agent tools by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/871
+* fix: block stopping chats and tasks while compacting context by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/872
+* feat(updates): show release notes for nightly and preview builds by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/873
+* feat(composer): rename granular toggle and dialog to Orchestration by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/874
+* feat(ui): rename remaining granular labels to Orchestration by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/875
+* fix: fold finished task list, block archiving working chats, align composer strip, and stop auto-opening orchestration by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/876
+* perf: avoid cloning text-only conversation history on API requests by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/882
+* perf: defer Source Control git refreshes while the panel is hidden by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/883
+* perf: cache scheduled tasks and batch schedule database writes by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/885
+* perf: scan Claude session transcripts from EOF when reading goal status by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/884
+* perf: reduce allocations and streaming delta noise in agent logs by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/886
+* fix: skip building remote push payloads after all clients disconnect by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/887
+* perf: reuse saved context window and avoid upfront model probes on API turns by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/888
+* perf: use live_messages index to avoid overflow scans during startup by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/892
+* perf: deduplicate project git lookups and skip remote fetches on busy worktree polls by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/889
+* perf: cache Codex and OpenCode model discovery with invalidation by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/893
+* ci: skip nightly release builds when only docs, site, or unrelated workflows change by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/894
+* perf: cache git executable lookup in patchwork-remote by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/891
+* perf: avoid redundant redraws and disk scans in Chat Apps settings by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/890
+* perf: avoid hydrating full chats on metadata-only reads and updates by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/895
+* perf: batch SQLite queries in OpenCode and T3 importers by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/896
+* perf: reduce background CLI model refreshes and skip them while away by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/897
+* perf: skip redundant update polls on prerelease channels and ready updates by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/898
+* perf: cache skill discovery and avoid cloning chats on tool permission checks by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/900
+* perf: reuse decoded tool calls when opening a chat instead of rescanning messages by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/899
+* perf: batch SQLite writes in client cache by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/909
+* perf: fetch only kept messages by primary key when loading chats at startup by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/908
+* perf: pause secondary SSH project polling while no reply runs in the project root by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/910
+* perf: cache parsed chat drafts and batch draft saves into one transaction by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/911
+* perf: skip redundant SQLite WAL commits and chat row writes by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/912
+* perf: borrow settings on hot paths instead of cloning by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/913
+* perf: avoid remaining unnecessary chat hydrations and whole-chat clones by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/914
+* ci: build Nightly releases on a daily schedule instead of every merge to main by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/915
+* perf: hydrate split panes off the UI thread and avoid metadata chat loads by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/916
+* perf: skip redundant settings writes during project import and startup by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/917
+* perf: avoid loading full chat transcripts when updating project granular settings by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/918
+* perf: avoid unnecessary chat hydrations in gateway and agent tools by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/919
+* perf: update only position for shifted messages in SQLite by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/920
+* ci(release): expire staging workflow artifacts after 3 days by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/921
+* feat(providers): add Strata local LLM support by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/922
+* fix: separate API provider menu IDs by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/923
+* fix: keep task history and progress when switching agents by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/924
+* fix: upgrade zbus to clear CI advisory failure by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/925
+* fix: clean up codebase slop and improve phone connection sync by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/926
+* fix(desktop): keep window shadow non-interactive and corners rounded behind modals by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/927
+* fix(canvas): use theme text color in Markdown viewer by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/928
+* fix(windows): fix crashes opening folders, Codex Desktop updates, and filesystem edge cases by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/929
+* fix(updates): keep Nightly, Preview, and Stable channels strictly isolated by @PolarisPyra in https://github.com/PolarisPyra/Patchwork/pull/930
+
+
+**Full Changelog**: https://github.com/PolarisPyra/Patchwork/compare/26.12.79...26.12.81
+
 ## [26.12.79] - 2026-12-24
 
 <!-- Release notes generated using configuration in .github/release.yml at cc63605d362d70031596ff2630e61211ef817fdf -->

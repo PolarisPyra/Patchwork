@@ -11,9 +11,6 @@ use gpui::{
 };
 use quilt_seam::ScrollbarHandle;
 
-/// Where the scrollbar last showed the list: its offset, and how far the list could scroll.
-type Shown = (Point<Pixels>, Pixels);
-
 /// When the window began to draw the present frame.
 struct FrameBegan(Instant);
 
@@ -42,7 +39,7 @@ pub struct MeasuredList {
     state: ListState,
     heights: Rc<RefCell<Heights>>,
     moved: Rc<Cell<bool>>,
-    shown: Rc<Cell<Option<Shown>>>,
+    shown: Rc<Cell<Option<Point<Pixels>>>>,
     held: Rc<Cell<bool>>,
     /// Whether the last frame had no time left to measure rows in.
     waited: Rc<Cell<bool>>,
@@ -206,12 +203,9 @@ impl ScrollbarHandle for MeasuredList {
         let held = !moved && !self.state.is_scrollbar_dragging();
         self.held.set(held);
         if held {
-            return self
-                .shown
-                .get()
-                .map_or_else(Point::default, |(shown, _)| shown);
+            return self.shown.get().unwrap_or_default();
         }
-        self.shown.set(Some((offset, max)));
+        self.shown.set(Some(offset));
         offset
     }
 

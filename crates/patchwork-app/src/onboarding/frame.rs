@@ -84,11 +84,7 @@ impl Render for Onboarding {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(
-                        img(patchwork_ui::asset("logos/logo.svg"))
-                            .size_9()
-                            .flex_none(),
-                    )
+                    .child(img("logos/logo.svg").size_9().flex_none())
                     .child(
                         div()
                             .min_w_0()

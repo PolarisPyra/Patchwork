@@ -1,5 +1,7 @@
 //! Settings → MCP's state: each server as a card, merged from Patchwork's and the CLIs' lists.
 
+use std::collections::VecDeque;
+
 use patchwork_ui::logos::agent_label;
 use gpui::Hsla;
 use patchwork_domain::provider::AgentKind;
@@ -182,6 +184,9 @@ pub struct McpState {
     pub(super) notice: Option<String>,
     /// The form Back closed, kept for Forward to open again.
     pub(super) set_aside: Option<Draft>,
+    pub(super) reload_gen: u64,
+    pub(super) saving: bool,
+    pub(super) pending_saves: VecDeque<(String, McpServer)>,
 }
 
 /// Where a status puts a server in the list: a failure first, to be seen; one that works or is

@@ -160,13 +160,16 @@ impl Core {
     ) -> Result<Project, Error> {
         if let Some(existing) = self.store.with_settings(|s| {
             let existing = s.projects.iter().find(|p| p.path == project.path)?;
-            (!activate || s.window.active_project_id.as_deref() == Some(existing.id.as_str()))
-                .then(|| existing.clone())
+            (existing.archived_at.is_none()
+                && (!activate
+                    || s.window.active_project_id.as_deref() == Some(existing.id.as_str())))
+            .then(|| existing.clone())
         }) {
             return Ok(existing);
         }
         self.update_settings(|s| {
-            let p = if let Some(existing) = s.projects.iter().find(|p| p.path == project.path) {
+            let p = if let Some(existing) = s.projects.iter_mut().find(|p| p.path == project.path) {
+                existing.archived_at = None;
                 existing.clone()
             } else {
                 s.projects.push(project.clone());
@@ -210,6 +213,55 @@ impl Core {
         self.update_settings(|s| {
             let project = s.projects.iter_mut().find(|p| p.id == id);
             project.ok_or_else(|| format!("unknown project {id}"))?.name = name;
+            Ok::<_, Error>(())
+        })?
+    }
+
+    /// Pins or unpins project `id` at the top of the project list.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the project is unknown or the settings cannot be saved.
+    pub fn set_project_pinned(&self, id: &str, pinned: bool) -> Result<(), Error> {
+        self.update_settings(|s| {
+            let project = s.projects.iter_mut().find(|p| p.id == id);
+            project
+                .ok_or_else(|| format!("unknown project {id}"))?
+                .pinned = pinned;
+            Ok::<_, Error>(())
+        })?
+    }
+
+    /// Archives project `id` out of the active sidebar list, or restores it when `archive` is false.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the project is unknown, when archiving while one of its tasks is
+    /// running, or when the settings cannot be saved.
+    pub fn archive_project(&self, id: &str, archive: bool) -> Result<(), Error> {
+        if archive {
+            let running = self.store.with_chats(|chats| {
+                chats
+                    .iter()
+                    .filter(|t| t.project_id.as_deref() == Some(id))
+                    .any(|t| self.runner.is_running(&t.id))
+            });
+            if running {
+                return Err("Stop this project's running tasks before archiving it".into());
+            }
+        }
+        let now = archive.then(crate::platform::now_ms);
+        self.update_settings(|s| {
+            let project = s.projects.iter_mut().find(|p| p.id == id);
+            let project = project.ok_or_else(|| format!("unknown project {id}"))?;
+            project.archived_at = now;
+            if archive && s.window.active_project_id.as_deref() == Some(id) {
+                s.window.active_project_id = s
+                    .projects
+                    .iter()
+                    .find(|p| p.archived_at.is_none())
+                    .map(|p| p.id.clone());
+            }
             Ok::<_, Error>(())
         })?
     }
@@ -453,18 +505,28 @@ impl Core {
         });
         for chat in &chats {
             self.forget_chat(chat);
-            self.keep_reply_costs(chat, 0);
         }
+        self.keep_chats_reply_costs(&chats);
         if let Some(root) = worktree {
             Self::remove_worktree(&root)?;
         }
         // The chats before the project: a failure between the two leaves an empty project, not
         // chats that belong to none.
         self.store.delete_project_chats(id)?;
+        for chat_id in chats {
+            self.emit(crate::core::events::ChatEventEnvelope {
+                chat_id,
+                event: crate::core::events::ChatEvent::ChatDeleted,
+            });
+        }
         self.update_settings(|s| {
             s.projects.retain(|p| p.id != id);
             if s.window.active_project_id.as_deref() == Some(id) {
-                s.window.active_project_id = s.projects.first().map(|p| p.id.clone());
+                s.window.active_project_id = s
+                    .projects
+                    .iter()
+                    .find(|p| p.archived_at.is_none())
+                    .map(|p| p.id.clone());
             }
         })?;
         self.store.clear_state(&crate::core::chats::project_key(id))
@@ -548,6 +610,7 @@ impl Core {
             sorted_by,
         };
         self.store.create_folder(folder.clone())?;
+        Self::push_projects_changed();
         Ok(folder)
     }
 
@@ -560,7 +623,9 @@ impl Core {
     pub fn rename_folder(&self, id: &str, name: &str) -> Result<(), Error> {
         let name = clean_name(name)?;
         self.folder(id)?;
-        self.store.rename_folder(id, &name)
+        self.store.rename_folder(id, &name)?;
+        Self::push_projects_changed();
+        Ok(())
     }
 
     /// Its tasks move to the project's top level.
@@ -570,7 +635,15 @@ impl Core {
     /// Returns an error when the folder is unknown or the database cannot delete it.
     pub fn remove_folder(&self, id: &str) -> Result<(), Error> {
         self.folder(id)?;
-        self.store.delete_folder(id)
+        let moved = self.store.delete_folder(id)?;
+        for chat_id in moved {
+            self.emit(crate::core::events::ChatEventEnvelope {
+                chat_id,
+                event: crate::core::events::ChatEvent::OptionsChanged,
+            });
+        }
+        Self::push_projects_changed();
+        Ok(())
     }
 }
 

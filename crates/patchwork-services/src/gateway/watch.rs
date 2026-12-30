@@ -229,43 +229,27 @@ impl Core {
             .map(|b| (b.platform, b.conversation.clone()));
         if !approval.questions.is_empty() {
             if word == "cancel" {
-                if let Some((platform, conversation)) = &answerer {
-                    HUB.record_answered(approval.id.clone(), *platform, conversation.clone());
-                }
-                if let Err(error) =
-                    self.respond_approval(chat_id, &approval.id, false, HashMap::new(), None)
-                {
-                    if let Some((platform, conversation)) = &answerer {
-                        HUB.clear_answered_if(&approval.id, *platform, conversation);
-                    }
-                    return Err(error);
-                }
+                self.answer_from_watch(
+                    chat_id,
+                    &approval.id,
+                    answerer.as_ref(),
+                    false,
+                    HashMap::new(),
+                )?;
                 return Ok("Dismissed.".into());
             }
             let parsed = answers(&approval.questions, trimmed).map_err(Error::from)?;
-            if let Some((platform, conversation)) = &answerer {
-                HUB.record_answered(approval.id.clone(), *platform, conversation.clone());
-            }
-            if let Err(error) = self.respond_approval(chat_id, &approval.id, true, parsed, None) {
-                if let Some((platform, conversation)) = &answerer {
-                    HUB.clear_answered_if(&approval.id, *platform, conversation);
-                }
-                return Err(error);
-            }
+            self.answer_from_watch(chat_id, &approval.id, answerer.as_ref(), true, parsed)?;
             return Ok("Answered. The chat carries on.".into());
         }
         if DENY.contains(&word.as_str()) {
-            if let Some((platform, conversation)) = &answerer {
-                HUB.record_answered(approval.id.clone(), *platform, conversation.clone());
-            }
-            if let Err(error) =
-                self.respond_approval(chat_id, &approval.id, false, HashMap::new(), None)
-            {
-                if let Some((platform, conversation)) = &answerer {
-                    HUB.clear_answered_if(&approval.id, *platform, conversation);
-                }
-                return Err(error);
-            }
+            self.answer_from_watch(
+                chat_id,
+                &approval.id,
+                answerer.as_ref(),
+                false,
+                HashMap::new(),
+            )?;
             return Ok("Denied.".into());
         }
         if conversations.is_empty() {
@@ -286,5 +270,28 @@ impl Core {
              to answer it, so say nothing more about allowing it."
                 .into(),
         )
+    }
+    /// Answers `approval` from the chat app it is bound to, and returns why Patchwork could not
+    /// take the answer.
+    fn answer_from_watch(
+        self: &Arc<Self>,
+        chat_id: &str,
+        approval: &str,
+        answerer: Option<&(Platform, String)>,
+        allow: bool,
+        answers: HashMap<String, Vec<String>>,
+    ) -> Result<(), Error> {
+        if let Some((platform, conversation)) = answerer {
+            HUB.record_answered(approval.to_string(), *platform, conversation.clone());
+        }
+        match self.respond_approval(chat_id, approval, allow, answers, None) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                if let Some((platform, conversation)) = answerer {
+                    HUB.clear_answered_if(approval, *platform, conversation);
+                }
+                Err(error)
+            }
+        }
     }
 }

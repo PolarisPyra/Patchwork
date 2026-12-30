@@ -65,15 +65,8 @@ fn short_value(value: &Value) -> String {
     match value {
         Value::Array(items) => format!("[{} items]", items.len()),
         Value::Object(map) => format!("{{{} keys}}", map.len()),
-        Value::String(_) => format!("{}…", truncate(&json, MAX_VALUE)),
+        Value::String(_) => crate::providers::core::clip(&json, MAX_VALUE),
         _ => json,
-    }
-}
-
-fn truncate(text: &str, chars: usize) -> &str {
-    match text.char_indices().nth(chars) {
-        Some((end, _)) => &text[..end],
-        None => text,
     }
 }
 

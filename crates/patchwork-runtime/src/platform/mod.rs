@@ -32,6 +32,10 @@ pub use machine::launcher::set_launcher_icon;
 #[doc(inline)]
 pub use files::editor::open_in_editor;
 #[doc(inline)]
+pub use files::open::{
+    open_path, open_path_blocking, open_url, open_url_blocking, reveal_path, reveal_path_blocking,
+};
+#[doc(inline)]
 pub use time::{new_id, now_ms};
 #[doc(inline)]
 pub use processes::environment::{

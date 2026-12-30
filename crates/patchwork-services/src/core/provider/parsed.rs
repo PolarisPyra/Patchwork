@@ -31,7 +31,10 @@ pub enum TaskEvent {
         backgrounded: bool,
     },
     /// The one-line progress the task reported.
-    Progress { task_id: String, summary: String },
+    Progress {
+        task_id: String,
+        summary: String,
+    },
     /// The task ended. The agent may report this twice, once as its status and once as its
     /// notification with the output, in either order, so each part is merged in.
     Ended {
@@ -43,7 +46,15 @@ pub enum TaskEvent {
     /// Every task the agent still has running, by its id. This is the agent's level signal, sent
     /// whenever the set changes rather than once per task: a task missing from it has ended, even
     /// if the report of its end never arrived. Claude sends it; the others report only edges.
-    Level { live: Vec<String> },
+    Level {
+        live: Vec<String>,
+    },
+    Expected {
+        tool_id: String,
+    },
+    AsyncReturned {
+        tool_id: String,
+    },
 }
 
 /// What one JSONL line means for the turn.
@@ -119,7 +130,7 @@ pub enum Parsed {
     SendInOrder(Vec<Parsed>),
     /// The agent answered a line sent in order, so the next one goes.
     SendNext,
-    /// The agent's settings as it now reports them (Antigravity's `configOptions`).
+    ConfigApplied(u64),
     AgentConfig(Value),
     /// The mode Antigravity switched its session to on its own (`current_mode_update`).
     AgentMode(String),
@@ -157,6 +168,7 @@ pub enum Parsed {
     Steered,
     /// The agent refused a steering message, so it waits for the turn to end.
     SteerRejected(String),
+    SubagentsKilled(Option<Vec<String>>),
     /// The turn is over; stdin is closed so the agent exits.
     Finished,
 }

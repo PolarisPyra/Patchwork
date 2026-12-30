@@ -44,7 +44,7 @@ impl Reading {
             }
         }
         let Self {
-            turn,
+            mut turn,
             pid,
             mut children,
             mut requests,
@@ -116,6 +116,9 @@ impl Reading {
             cancelled = true;
             status = turn.core.runner.stopped_status();
             error = None;
+        }
+        if status == MessageStatus::Complete && !session_lost && completed < segments.len() {
+            turn.commit_session();
         }
         // Subagents end with the agent that ran them.
         for (_, child) in children.drain() {

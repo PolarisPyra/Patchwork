@@ -1,16 +1,6 @@
 //! Crash containment and panic recording for Patchwork processes.
 
-use std::io;
 use std::sync::Once;
-
-/// Stops core dumps from writing Patchwork's memory to disk if the process crashes.
-///
-/// # Errors
-///
-/// Returns an error when the platform refuses the memory dump restriction.
-pub fn harden_process() -> io::Result<()> {
-    crate::platform::machine::memory::deny_dumps()
-}
 
 /// Installs Patchwork's panic hook once, logging each panic to `main.log` before forwarding to
 /// the previous panic handler.

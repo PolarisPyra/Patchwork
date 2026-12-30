@@ -116,6 +116,7 @@ fn rpc_over_http(
         return;
     };
     let method = frame["method"].as_str().unwrap_or_default();
+    let request_id = frame.get("id").cloned().unwrap_or(Value::Null);
     let peer = request.capabilities();
     let local_ip = stream.local_addr().ok().map(|addr| addr.ip());
     let resolved_network = live.resolve_request_network(backend, local_ip, request);
@@ -130,7 +131,7 @@ fn rpc_over_http(
     ) {
         Ok(caller) => caller,
         Err(e) => {
-            http::respond_json(stream, 503, &failure(Value::Null, &e.to_string()));
+            http::respond_json(stream, 503, &failure(request_id, &e.to_string()));
             return;
         }
     };
@@ -161,10 +162,16 @@ fn rpc_over_http(
     };
     match answer {
         Ok(result) => {
-            let id = frame.get("id").cloned().unwrap_or(Value::Null);
-            http::respond_json(stream, 200, &Answer { id, result });
+            http::respond_json(
+                stream,
+                200,
+                &Answer {
+                    id: request_id,
+                    result,
+                },
+            );
         }
-        Err(e) => http::respond_json(stream, 200, &failure(Value::Null, &e.to_string())),
+        Err(e) => http::respond_json(stream, 200, &failure(request_id, &e.to_string())),
     }
 }
 /// The form on the pairing page, sent: pairs this browser and, when the web app is served, opens

@@ -118,16 +118,12 @@ pub fn chat_markdown(chat: &Chat) -> String {
     format!("{}\n", out.join("\n\n"))
 }
 
-/// The chat's transcript as the text it reads as, as Ctrl+A in the chat copies it.
+/// The chat's transcript as the text it reads as, as Ctrl+A in the chat copies it: the title, then
+/// each turn under who spoke, its Markdown drawn as text without the marks it is written in.
 pub fn chat_text(chat: &Chat) -> String {
-    transcript_text(&chat.title, agent_label(chat.agent), &chat.messages)
-}
-
-/// The transcript of `messages` in plain text: the title, then each turn under who spoke, its
-/// Markdown drawn as text without the marks it is written in.
-fn transcript_text(title: &str, agent: &str, messages: &[Arc<Message>]) -> String {
-    let mut out = vec![display_title(title)];
-    for (user, body, error) in turns(messages) {
+    let agent = agent_label(chat.agent);
+    let mut out = vec![display_title(&chat.title)];
+    for (user, body, error) in turns(&chat.messages) {
         out.push(if user { "You" } else { agent }.to_owned());
         // A user message is drawn with its chips as code, so it reads as the view shows it.
         let body = plain_text(&if user { with_chips(&body) } else { body });

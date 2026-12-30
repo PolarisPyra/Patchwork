@@ -124,7 +124,7 @@ impl Store {
         self.database.writer()
     }
 
-    /// A connection that only reads, without waiting on the writer.
+    /// A pooled connection that only reads, without waiting on the writer.
     pub(in super::super) fn reader(&self) -> rusqlite::Result<Reader<'_>> {
         self.database.reader()
     }

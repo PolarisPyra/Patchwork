@@ -295,11 +295,6 @@ impl TextViewStyle {
         self.muted_foreground
     }
 
-    fn without_link_hover(mut self) -> Self {
-        self.link_hover = None;
-        self
-    }
-
     /// The link text color.
     pub fn link(&self) -> Hsla {
         self.link
@@ -423,7 +418,6 @@ impl TextViewStyle {
         let mut style = style
             .with_muted_foreground(color.opacity(0.7))
             .with_link(color)
-            .without_link_hover()
             .with_selection(color.opacity(0.25))
             .with_code_background(code_background)
             .with_border(color.opacity(0.2))
@@ -433,6 +427,7 @@ impl TextViewStyle {
             })
             .with_table_head(table_head)
             .with_dark(!self.is_dark);
+        style.link_hover = None;
         style.table_background = Some(gpui::transparent_black());
         style.table_row_hover = self.table_row_hover.map(|_| color.opacity(0.08));
         style

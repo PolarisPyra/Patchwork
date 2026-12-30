@@ -335,7 +335,19 @@ pub fn config_options(result: &Value) -> Value {
     Value::Array(options)
 }
 
-/// Extracts the session's official thought/effort option values from ACP `configOptions`.
+#[must_use]
+pub fn flatten_config_options(options: &Value) -> Vec<&Value> {
+    let mut out = Vec::new();
+    for entry in options.as_array().into_iter().flatten() {
+        if let Some(group) = entry.get("options").and_then(Value::as_array) {
+            out.extend(group.iter());
+        } else {
+            out.push(entry);
+        }
+    }
+    out
+}
+
 #[must_use]
 pub fn config_efforts(config: &Value) -> Option<Vec<String>> {
     let option = config.as_array()?.iter().find(|o| {
@@ -346,7 +358,7 @@ pub fn config_efforts(config: &Value) -> Option<Vec<String>> {
             )
     })?;
     let mut levels = Vec::new();
-    for choice in option["options"].as_array().into_iter().flatten() {
+    for choice in flatten_config_options(&option["options"]) {
         if let Some(value) = choice["value"]
             .as_str()
             .map(str::trim)
@@ -359,7 +371,6 @@ pub fn config_efforts(config: &Value) -> Option<Vec<String>> {
     Some(levels)
 }
 
-/// Remembers the models `config` offers, for the picker until the agent's next session.
 pub fn remember_models(kind: AgentKind, config: &Value) {
     let Some(model) = config
         .as_array()
@@ -370,10 +381,8 @@ pub fn remember_models(kind: AgentKind, config: &Value) {
         return;
     };
     let efforts = config_efforts(config);
-    let models: Vec<ModelOption> = model["options"]
-        .as_array()
+    let models: Vec<ModelOption> = flatten_config_options(&model["options"])
         .into_iter()
-        .flatten()
         .filter_map(|choice| {
             let id = choice["value"].as_str()?.trim();
             (!id.is_empty()).then(|| ModelOption {
@@ -401,7 +410,25 @@ pub fn remember_models(kind: AgentKind, config: &Value) {
     save_offered(&map);
 }
 
-/// The models `kind`'s last session offered.
+pub fn invalidate_models(kind: Option<AgentKind>) {
+    let mut map = offered();
+    match kind {
+        Some(target) => {
+            if let Some(key) = cache_key(target)
+                && map.remove(key).is_some()
+            {
+                save_offered(&map);
+            }
+        }
+        None => {
+            if !map.is_empty() {
+                map.clear();
+                save_offered(&map);
+            }
+        }
+    }
+}
+
 #[must_use]
 pub fn models(kind: AgentKind) -> Vec<ModelOption> {
     let Some(key) = cache_key(kind) else {

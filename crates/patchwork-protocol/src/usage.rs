@@ -13,20 +13,17 @@ pub struct UsageParams {
     pub agent: Option<String>,
 }
 
-/// One rate-limit window, e.g. the 5-hour session limit or weekly cap.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageWindow {
-    /// What the window is called, e.g. `"Session (5h)"` or `"Weekly"`.
     pub label: String,
-    /// Optional model-family group heading (e.g. for providers that split quota by model family).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
-    /// Percentage used, `0.0..=100.0`.
     pub used_percent: f64,
-    /// Unix epoch milliseconds when this window resets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
 }
 
 impl UsageWindow {

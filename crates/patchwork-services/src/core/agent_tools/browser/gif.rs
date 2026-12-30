@@ -50,6 +50,14 @@ pub(super) fn call(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
                     "" => format!("recording-{}", crate::core::system::now_ms()),
                     n => n.trim_end_matches(".gif").to_string(),
                 };
+                if name.is_empty()
+                    || name == "."
+                    || name == ".."
+                    || name.chars().any(|c| matches!(c, '/' | '\\' | '\0'))
+                    || std::path::Path::new(&name).is_absolute()
+                {
+                    return Err("name must be a filename without a path".into());
+                }
                 let path = cx.out_dir("recordings")?.join(format!("{name}.gif"));
                 let delay = u32::try_from(super::number(args, "frame_ms", 700).clamp(100, 5000))
                     .unwrap_or(700);

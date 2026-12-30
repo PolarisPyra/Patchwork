@@ -115,7 +115,7 @@ impl BrowserPane {
             focus: cx.focus_handle(),
             sized: Rc::default(),
             _address_events: address_events,
-            _release: cx.on_release_in(window, |this, window, _| this.hide(window)),
+            _release: cx.on_release_in(window, |this, _, _| this.hide()),
             pump: None,
         };
         this.connect(window, cx);
@@ -168,7 +168,7 @@ impl BrowserPane {
 
     /// Reaches the browser off the main thread, shows its page and follows it.
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.hide(window);
+        self.hide();
         self.error = None;
         self.live = None;
         let chat_id = self.chat_id.clone();
@@ -232,11 +232,9 @@ impl BrowserPane {
         Ok(())
     }
 
-    /// Takes the page off `window`.
-    fn hide(&mut self, window: &Window) {
-        if let Some(shown) = self.shown.take() {
-            shown.remove(window);
-        }
+    /// Takes the page off the window.
+    fn hide(&mut self) {
+        self.shown = None;
         self.sized.set(None);
     }
 
@@ -269,6 +267,8 @@ impl BrowserPane {
 
     /// Takes what the browser has to say: the page and anything that was copied from it.
     fn pull(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        let _ = window;
         let Some(view) = self.live.clone() else {
             return;
         };
@@ -291,7 +291,7 @@ impl BrowserPane {
         }
         self.error = view.error();
         if self.error.is_some() {
-            self.hide(window);
+            self.hide();
             self.live = None;
             self.page.loading = false;
         }
@@ -381,7 +381,7 @@ impl BrowserPane {
                     "Open in your browser",
                     url.starts_with("http"),
                 )
-                .on_click(move |_, _, cx| cx.open_url(&url)),
+                .on_click(move |_, _, cx| patchwork_ui::open_url(&url, cx)),
             )
     }
 

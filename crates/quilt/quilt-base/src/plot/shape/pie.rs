@@ -74,11 +74,7 @@ impl<T> Pie<T> {
 
         for (index, v, value) in values {
             let start_angle = k;
-            let angle_delta = if sum > 0. {
-                (value / sum) * (self.end_angle - self.start_angle)
-            } else {
-                0.
-            };
+            let angle_delta = (value / sum) * (self.end_angle - self.start_angle);
             k += angle_delta;
             let end_angle = k;
 

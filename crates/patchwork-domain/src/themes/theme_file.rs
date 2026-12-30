@@ -83,7 +83,19 @@ impl ThemeFile {
     /// What is hard to read in it: each text whose contrast on the surface is too low.
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
-        notes(self)
+        let colors = self.colors;
+        [
+            ("Text", colors.text, TEXT),
+            ("Faint text", colors.muted, MUTED),
+        ]
+        .into_iter()
+        .filter_map(|(what, color, least)| {
+            let contrast = ratio(color, colors.surface);
+            (contrast < least).then(|| {
+                format!("{what} is hard to read: its contrast is {contrast:.1}, under {least}")
+            })
+        })
+        .collect()
     }
 
     /// The Orchestrator background it names.
@@ -160,7 +172,7 @@ const MUTED: f32 = 3.;
 /// How bright a color looks, from 0 for black to 1 for white, as WCAG 2 measures it.
 fn luminance(color: Color) -> f32 {
     let channel = |shift: u32| {
-        let c = f32::from(u8::try_from((color.0 >> shift) & 0xff).unwrap_or(u8::MAX)) / 255.;
+        let c = ((color.0 >> shift) & 0xff) as f32 / 255.;
         if c <= 0.04045 {
             c / 12.92
         } else {
@@ -174,21 +186,4 @@ fn luminance(color: Color) -> f32 {
 fn ratio(a: Color, b: Color) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-/// What is hard to read in a color scheme: each text whose contrast on the surface is too low.
-pub(crate) fn notes(file: &ThemeFile) -> Vec<String> {
-    let colors = file.colors;
-    [
-        ("Text", colors.text, TEXT),
-        ("Faint text", colors.muted, MUTED),
-    ]
-    .into_iter()
-    .filter_map(|(what, color, least)| {
-        let contrast = ratio(color, colors.surface);
-        (contrast < least).then(|| {
-            format!("{what} is hard to read: its contrast is {contrast:.1}, under {least}")
-        })
-    })
-    .collect()
 }

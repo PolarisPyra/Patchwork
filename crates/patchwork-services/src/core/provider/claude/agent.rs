@@ -58,7 +58,6 @@ impl AgentProvider for Claude {
             checklist_tool: Some("TaskCreate and TaskUpdate tools"),
             skill_call: SkillCall::PluginCommand,
             restores_own_goal: true,
-            relays_permissions: true,
             runs_permission_hook: true,
             ..Capabilities::BASE
         }

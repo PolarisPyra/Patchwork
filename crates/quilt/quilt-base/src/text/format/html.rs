@@ -286,17 +286,15 @@ fn parse_table_row(table: &mut Table, node: &Rc<Node>) {
     let mut count = 0;
     for child in node.children.borrow().iter() {
         match child.data {
-            NodeData::Element {
-                ref name,
-                ref attrs,
-                ..
-            } if name.local == local_name!("td") || name.local == local_name!("th") => {
+            NodeData::Element { ref name, .. }
+                if name.local == local_name!("td") || name.local == local_name!("th") =>
+            {
                 if child.children.borrow().is_empty() {
                     continue;
                 }
 
                 count += 1;
-                parse_table_cell(&mut row, child, attrs);
+                parse_table_cell(&mut row, child);
             }
             _ => {}
         }
@@ -307,41 +305,15 @@ fn parse_table_row(table: &mut Table, node: &Rc<Node>) {
     }
 }
 
-fn parse_table_cell(
-    row: &mut node::TableRow,
-    node: &Rc<Node>,
-    attrs: &RefCell<Vec<html5ever::Attribute>>,
-) {
+fn parse_table_cell(row: &mut node::TableRow, node: &Rc<Node>) {
     let mut paragraph = HtmlParagraph::default();
     for child in node.children.borrow().iter() {
         parse_paragraph(&mut paragraph, child);
     }
-    let width = attr_width_height(attrs).0;
     let table_cell = node::TableCell {
         children: paragraph.take(),
-        width,
     };
     row.children.push(table_cell);
-}
-
-/// Trim text but leave at least one space.
-///
-/// - Before: " \r\n Hello world \t "
-/// - After: " Hello world "
-#[allow(dead_code)]
-fn trim_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-
-    for (i, c) in text.chars().enumerate() {
-        if c.is_whitespace() {
-            if i > 0 && out.ends_with(' ') {
-                continue;
-            }
-        }
-        out.push(c);
-    }
-
-    out
 }
 
 fn parse_paragraph(paragraph: &mut HtmlParagraph, node: &Rc<Node>) {
@@ -819,12 +791,7 @@ fn parse_node(
                 } else {
                     // Others to as Inline
                     parse_paragraph(paragraph, node);
-
-                    if paragraph.content.is_image() {
-                        Some(BlockNode::Paragraph(paragraph.take()))
-                    } else {
-                        None
-                    }
+                    None
                 }
             }
         },

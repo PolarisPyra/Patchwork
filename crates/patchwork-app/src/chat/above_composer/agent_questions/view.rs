@@ -150,11 +150,16 @@ fn choice_panel(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Stateful<Div> {
+    let allow_own = w.composer_shown();
     let form = w.ensure_choice_form(&prompt.key);
     let cursor = form.cursor;
     let selected = form.selected.clone();
     let option_count = prompt.options.len();
-    let rows = option_count + 1;
+    let rows = if allow_own {
+        option_count + 1
+    } else {
+        option_count
+    };
     let multi_select = prompt.multi_select;
     let current_single = (!multi_select).then(|| selected.first().copied()).flatten();
 
@@ -263,42 +268,44 @@ fn choice_panel(
         })
         .collect();
 
-    let own_selected = !multi_select && current_single == Some(option_count);
-    let own_focused = multi_select && cursor == Some(option_count);
-    let own_indicator = div()
-        .size(px(15.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            icon(IconName::PencilSimple, 13.).text_color(if own_selected {
-                t.accent_text
-            } else {
-                t.text_muted
-            }),
+    let own_selected = allow_own && !multi_select && current_single == Some(option_count);
+    let own_focused = allow_own && multi_select && cursor == Some(option_count);
+    if allow_own {
+        let own_indicator = div()
+            .size(px(15.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                icon(IconName::PencilSimple, 13.).text_color(if own_selected {
+                    t.accent_text
+                } else {
+                    t.text_muted
+                }),
+            );
+        let own_body = div()
+            .w_full()
+            .min_w_0()
+            .text_size(px(fs_md()))
+            .line_height(px(20.))
+            .text_color(if own_selected { t.text } else { t.text_muted })
+            .child(OWN_LABEL);
+        choice_rows.push(
+            choice_row(
+                "choices-row-own".into(),
+                own_indicator,
+                own_body,
+                row_shortcut(rows.to_string(), own_selected, t),
+                own_selected,
+                own_focused,
+                t,
+            )
+            .mt_1()
+            .on_click(cx.listener(|w, _, window, cx| w.write_own(window, cx)))
+            .into_any_element(),
         );
-    let own_body = div()
-        .w_full()
-        .min_w_0()
-        .text_size(px(fs_md()))
-        .line_height(px(20.))
-        .text_color(if own_selected { t.text } else { t.text_muted })
-        .child(OWN_LABEL);
-    choice_rows.push(
-        choice_row(
-            "choices-row-own".into(),
-            own_indicator,
-            own_body,
-            row_shortcut(rows.to_string(), own_selected, t),
-            own_selected,
-            own_focused,
-            t,
-        )
-        .mt_1()
-        .on_click(cx.listener(|w, _, window, cx| w.write_own(window, cx)))
-        .into_any_element(),
-    );
+    }
 
     let show_back = prompt.step.is_some_and(|(cur, _)| cur > 1);
     let is_last_step = prompt.step.is_none_or(|(cur, total)| cur >= total);

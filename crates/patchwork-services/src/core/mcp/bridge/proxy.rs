@@ -1,19 +1,20 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 use serde_json::{Value, json};
 
 pub use crate::harness::mcp_proxy::{OWN_SERVER, PROXY_ARG, run_proxy};
 
 use crate::core::mcp::builtin;
-use crate::core::mcp::client::{CALL_TIMEOUT, REQUEST_TIMEOUT, ensure_entry};
+use crate::core::mcp::client::{
+    CALL_TIMEOUT, Conn, REQUEST_TIMEOUT, RpcError, ensure_entry, next_listener_id, notices_for,
+};
 use crate::core::system::Locked;
-
-static LISTENERS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn serve_session(
     stream: TcpStream,
@@ -30,15 +31,11 @@ pub(crate) fn serve_session(
     };
     let running: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> = Arc::default();
     let tokens: Arc<Mutex<HashMap<String, Value>>> = Arc::default();
-    let listening = if chat.is_none() {
-        ensure_entry(server)
-    } else {
-        None
-    };
-    let listener = LISTENERS.fetch_add(1, Ordering::Relaxed);
-    if let Some(entry) = &listening {
+    let notices = chat.is_none().then(|| notices_for(server));
+    let listener = next_listener_id();
+    if let Some(notices) = &notices {
         let (tx, rx) = mpsc::channel::<Value>();
-        entry.notices.locked().push((listener, tx));
+        notices.locked().push((listener, tx));
         let (out, tokens) = (Arc::clone(&out), Arc::clone(&tokens));
         std::thread::spawn(move || {
             for mut notice in rx {
@@ -59,12 +56,13 @@ pub(crate) fn serve_session(
             }
         });
     }
+    let mut handles: Vec<JoinHandle<()>> = Vec::new();
     for line in lines {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         let method = message["method"].as_str().unwrap_or_default().to_string();
-        let Some(id) = message.get("id").cloned() else {
+        let Some(id) = message.get("id").filter(|id| !id.is_null()).cloned() else {
             if method == "notifications/cancelled" {
                 let key = message["params"]["requestId"].to_string();
                 if let Some(flag) = running.locked().get(&key) {
@@ -90,26 +88,12 @@ pub(crate) fn serve_session(
         });
         let stop = Arc::new(AtomicBool::new(false));
         running.locked().insert(id.to_string(), Arc::clone(&stop));
-        std::thread::spawn(move || {
+        handles.retain(|h| !h.is_finished());
+        handles.push(std::thread::spawn(move || {
             let stopped = || stop.load(Ordering::Relaxed);
             let result = match &chat {
                 Some(chat) => builtin::handle_request(chat, &method, &params, &stopped),
-                None => ensure_entry(&server)
-                    .ok_or_else(|| {
-                        format!("Patchwork is not running the MCP server {server}").into()
-                    })
-                    .and_then(|entry| entry.connect())
-                    .and_then(|conn| match method.as_str() {
-                        "initialize" => Ok(conn.info.clone()),
-                        "ping" => Ok(json!({})),
-                        "tools/call" => {
-                            let mut result =
-                                conn.request(&method, params.clone(), CALL_TIMEOUT, &stopped)?;
-                            super::apps::attach(&conn, &server, &params, &mut result);
-                            Ok(result)
-                        }
-                        _ => conn.request(&method, params, REQUEST_TIMEOUT, &stopped),
-                    }),
+                None => relay_request(&server, &method, &params, &stopped),
             };
             running.locked().remove(&id.to_string());
             if let Some(ours) = ours {
@@ -117,18 +101,51 @@ pub(crate) fn serve_session(
             }
             let answer = match result {
                 Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-                Err(message) => {
-                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": message}})
+                Err(RpcError { code, message }) => {
+                    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
                 }
             };
             reply(&out, answer);
-        });
+        }));
     }
-    if let Some(entry) = listening {
-        entry.notices.locked().retain(|(id, _)| *id != listener);
+    for handle in handles {
+        let _ = handle.join();
+    }
+    if let Some(notices) = notices {
+        notices.locked().retain(|(id, _)| *id != listener);
     }
     running
         .locked()
         .values()
         .for_each(|stop| stop.store(true, Ordering::Relaxed));
+}
+
+fn relay_request(
+    server: &str,
+    method: &str,
+    params: &Value,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Value, RpcError> {
+    let entry = ensure_entry(server).ok_or_else(|| {
+        RpcError::internal(format!("Patchwork is not running the MCP server {server}"))
+    })?;
+    let conn = entry.connect().map_err(RpcError::internal)?;
+    let run_on = |conn: &Arc<Conn>| match method {
+        "initialize" => Ok(conn.info.clone()),
+        "ping" => Ok(json!({})),
+        "tools/call" => {
+            let mut result = conn.request_raw(method, params.clone(), CALL_TIMEOUT, stopped)?;
+            super::apps::attach(conn, server, params, &mut result, stopped);
+            Ok(result)
+        }
+        _ => conn.request_raw(method, params.clone(), REQUEST_TIMEOUT, stopped),
+    };
+    match run_on(&conn) {
+        Err(_) if !conn.alive() && !stopped() => {
+            entry.drop_conn(&conn);
+            let fresh = entry.connect().map_err(RpcError::internal)?;
+            run_on(&fresh)
+        }
+        other => other,
+    }
 }

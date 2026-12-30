@@ -8,15 +8,16 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::agent::{AgentProvider, Capabilities, Identity};
+use super::agent::{AgentProvider, Capabilities, Identity, asks_outside_workspace};
 use super::antigravity;
 use super::line_reader::LineReader;
 use super::{AgentKind, AgentStatus, ModelOption, Parsed, Prompt, TurnSpec};
 use crate::core::chats::AccessMode;
+use crate::core::permissions::Target;
 
 pub(crate) use crate::providers::acp::{
-    AcpSpec, LEGACY, SPECS, auth, binary, config_options, env, hides_command, label, models,
-    own_command, remember_models, spec,
+    AcpSpec, LEGACY, SPECS, auth, binary, config_options, env, flatten_config_options,
+    hides_command, label, models, own_command, remember_models, spec,
 };
 
 /// The session mode `mode` runs as, when the agent has modes.
@@ -128,6 +129,20 @@ impl AgentProvider for AcpProvider {
         answers: &HashMap<String, Vec<String>>,
     ) -> String {
         antigravity::approval_reply(reply, allow, answers)
+    }
+
+    fn full_access_reply(&self, reply: &Value) -> Option<String> {
+        if reply.get("question").is_some() || reply.get(antigravity::BY_MESSAGE).is_some() {
+            return None;
+        }
+        Some(antigravity::approval_reply(reply, true, &HashMap::new()))
+    }
+
+    fn mode_asks(&self, spec: &TurnSpec, target: &Target) -> bool {
+        if spec.mode == AccessMode::FullAccess {
+            return false;
+        }
+        asks_outside_workspace(spec, target)
     }
 
     fn own_key_vars(&self) -> &'static [&'static str] {

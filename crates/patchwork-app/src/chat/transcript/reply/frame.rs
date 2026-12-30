@@ -8,7 +8,6 @@ use super::pieces::action_button;
 use quilt::Icon;
 use quilt::Alert;
 use quilt::button::Button;
-use quilt::Collapsible;
 use patchwork_ui::Clipboard;
 use quilt::ShimmerText;
 use gpui::{AnyElement, Div, Role, SharedString, div, prelude::*, px};
@@ -64,7 +63,7 @@ pub(super) fn foot(
     }
     let resumable = chat
         .resumable_reply()
-        .is_some_and(|last| last.id == m.id && !crate::chat::window::is_working(chat));
+        .is_some_and(|last| last.id == m.id && !chat.is_replying());
     let has_text = !m.text.trim().is_empty();
     let has_body = has_text || !m.parts.is_empty() || !m.tools.is_empty() || !m.files.is_empty();
     let mut row_retry = None;
@@ -575,12 +574,7 @@ pub(super) fn head(w: &Workspace, m: &Message, t: &Theme, cx: &mut Context<Works
             },
         ));
         // The steps the fold shows are rows of the transcript's list, cut again when the fold
-        // opens or closes, so the collapsible holds the trigger and the list holds its content.
-        head_box(
-            Collapsible::new()
-                .open(open)
-                .child(trigger)
-                .into_any_element(),
-        )
+        // opens or closes, so the head holds the trigger and the list holds its content.
+        head_box(trigger.into_any_element())
     }
 }

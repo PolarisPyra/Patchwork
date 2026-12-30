@@ -29,20 +29,6 @@ pub(super) struct WorkItem {
     pub(super) elapsed: Option<String>,
 }
 
-/// Whether `part` is a call running now, and whether that call is a message to the person
-/// whose words have not arrived yet, which reads as the reply being written.
-fn running(part: &Part) -> Option<bool> {
-    match part {
-        Part::Tool {
-            status: ToolStatus::Running,
-            name,
-            summary,
-            ..
-        } => Some(is_message_call(name, summary)),
-        _ => None,
-    }
-}
-
 fn latest(messages: &[Message]) -> Option<&Message> {
     messages
         .iter()
@@ -119,17 +105,8 @@ pub(super) fn working_activity(messages: &[Message], busy: bool, now: u64) -> Ac
             .then(|| full_elapsed(now - reply.created_at));
         let (label, tone) = if let Some(label) = pending_approval_label(reply) {
             (label, Tone::Waiting)
-        } else if reply.parts.iter().any(|p| running(p) == Some(false)) {
-            ("Working\u{2026}", Tone::Working)
-        } else if reply.parts.iter().any(|p| running(p) == Some(true)) {
-            ("Responding\u{2026}", Tone::Working)
         } else {
-            let label = match reply.parts.last() {
-                Some(Part::Reasoning { .. }) => "Thinking\u{2026}",
-                Some(Part::Text { text }) if !text.trim().is_empty() => "Responding\u{2026}",
-                _ => "Working\u{2026}",
-            };
-            (label, Tone::Working)
+            ("", Tone::Working)
         };
         return Activity {
             label: label.to_string(),

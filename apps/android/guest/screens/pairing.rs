@@ -339,6 +339,7 @@ fn retry_camera(shell: &mut Shell) {
     if let Some(scan) = shell.screens.pairing.scan.as_mut() {
         scan.camera = Camera::Opening;
         scan.attempt += 1;
+        scan.reading = false;
     }
     shell.refresh();
 }
@@ -408,7 +409,11 @@ pub(crate) fn camera(shell: &mut Shell, picture: Option<loom_android::Picture>, 
 /// The camera's picture as the scanner reads it.
 fn gray(picture: loom_android::Picture) -> scan::Picture {
     let size = |n: u32| usize::try_from(n).unwrap_or(0);
-    scan::Picture::gray(size(picture.width), size(picture.height), picture.luma)
+    scan::Picture {
+        width: size(picture.width),
+        height: size(picture.height),
+        luma: picture.luma,
+    }
 }
 
 /// Pairs with the code read in a picture, if it is a pairing code.

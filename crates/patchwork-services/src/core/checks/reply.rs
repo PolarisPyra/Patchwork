@@ -170,19 +170,8 @@ pub(super) fn check_project(
 }
 
 /// Runs `found` in `root`, with [`LIMIT`], and says what it made of it.
-pub(super) fn finish(found: Command, root: &str, at: u64, enabled: bool) -> TurnChecks {
-    finish_within(found, root, at, LIMIT, enabled)
-}
-
-/// [`finish`] with its time limit given, so a test can watch one run out.
-pub(super) fn finish_within(
-    found: Command,
-    root: &str,
-    at: u64,
-    limit: Duration,
-    enabled: bool,
-) -> TurnChecks {
-    match run(root, &found.line, limit) {
+fn finish(found: Command, root: &str, at: u64, enabled: bool) -> TurnChecks {
+    match run(root, &found.line, LIMIT) {
         Ok(outcome) => {
             let tests = tests_ran(&outcome.output);
             // A command that exits zero having run nothing is not evidence: `cargo test` in a
@@ -215,7 +204,7 @@ pub(super) fn finish_within(
                     Some(format!(
                         "It was still running after {}, so it was stopped, and whether it would \
                          have passed is unknown.",
-                        describe(limit)
+                        describe(LIMIT)
                     ))
                 } else if empty {
                     Some("It exited zero without running any tests, so nothing was checked.".into())

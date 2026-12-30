@@ -14,7 +14,7 @@ use gpui::{App, AppContext as _, Context, Focusable as _, Task, Window};
 use patchwork_ui::editor::{InputEvent, TextArea};
 use patchwork_client::AppState;
 use patchwork_client::local::core::Core;
-use patchwork_client::local::core::settings::VoiceEngine;
+use patchwork_client::local::core::settings::{VoiceCadence, VoiceEngine, VoiceGender};
 use patchwork_domain::chats::{Chat, MessageStatus, Role};
 use crate::chat::host::ChatEvent;
 use super::Composer;
@@ -32,6 +32,23 @@ struct Turn {
 
 /// How long a word takes to come up to full color once it is said.
 const WORD_FADE: Duration = Duration::from_millis(150);
+
+/// The words read in a voice preview.
+pub(crate) const SAMPLE: &str = "Hi, this is Patchwork. What would you like to work on today?";
+
+/// The voice genders the pickers offer.
+pub(crate) const GENDERS: [(VoiceGender, &str); 3] = [
+    (VoiceGender::All, "All"),
+    (VoiceGender::Female, "Female"),
+    (VoiceGender::Male, "Male"),
+];
+
+/// The voice cadences the pickers offer.
+pub(crate) const CADENCES: [(VoiceCadence, &str); 3] = [
+    (VoiceCadence::Natural, "Natural"),
+    (VoiceCadence::Calm, "Calm"),
+    (VoiceCadence::Crisp, "Crisp"),
+];
 
 /// The reply being read aloud, as the words queued to be said, and how far they have been said.
 struct Said {
@@ -283,13 +300,13 @@ impl Session {
     }
 
     /// Waits on the reply to `text`, a message typed and sent during the call.
-    fn typed(&mut self, turn: Turn, chat: String, text: String) {
+    fn typed(&mut self, turn: Turn, chat: Option<String>, text: String) {
         self.drop_turn();
         if matches!(self.status, Phase::Speaking | Phase::Synthesizing) {
             self.audio.skip.store(true, Ordering::Relaxed);
         }
         self.audio.typed.store(true, Ordering::Relaxed);
-        self.chat = Some(chat);
+        self.chat = chat;
         self.waiting = Some(turn);
         self.silent = false;
         self.status(Phase::Waiting, text);
@@ -627,11 +644,11 @@ impl Composer {
             let turn = Turn::new(self.host.chat(cx), &text);
             self.dispatch(text.clone(), queue, window, cx);
             let chat = self.host.chat(cx).map(|c| c.id.clone());
-            if let Some((session, chat)) = self.voice.as_mut().zip(chat)
+            if let Some(session) = self.voice.as_mut()
                 && !queue
             {
                 if let Some(core) = &session.live_core {
-                    core.set_voice_call(Some(chat.clone()));
+                    core.set_voice_call(chat.clone());
                 }
                 session.typed(turn, chat, text);
             }
@@ -654,7 +671,6 @@ impl Composer {
         self.dispatch(text, queue, window, cx);
         if let Some(turn) = turn
             && !installing
-            && self.host.chat(cx).is_some()
         {
             self.begin_voice(Job::Typed, None, Some(turn), window, cx);
         }
@@ -733,18 +749,7 @@ impl Composer {
             cx.emit(ChatEvent::Stop);
             return;
         }
-        let next = !session.audio.muted.load(Ordering::Relaxed);
-        session.audio.muted.store(next, Ordering::Relaxed);
-        session.status = if next { Phase::Muted } else { Phase::Listening };
-        if next {
-            session.caption.clear();
-            session
-                .audio
-                .live_level
-                .store(0.0_f32.to_bits(), Ordering::Relaxed);
-        }
-        cx.notify();
-        cx.emit(ChatEvent::VoiceChanged);
+        self.toggle_live_mic(cx);
     }
 
     /// Turns the call's microphone off or back on, leaving whatever the agent is saying alone.
@@ -1044,12 +1049,21 @@ impl Session {
         window: &mut Window,
         cx: &mut Context<Composer>,
     ) -> anyhow::Result<bool> {
+        if self.chat.is_none()
+            && self.waiting.is_some()
+            && let Some(chat) = composer.host.chat(cx).map(|c| c.id.clone())
+        {
+            self.chat = Some(chat.clone());
+            if let Some(core) = &self.live_core {
+                core.set_voice_call(Some(chat));
+            }
+        }
         if self.then.is_none() && !self.active(composer, window, cx) {
             return Ok(false);
         }
         if let Some(turn) = &mut self.waiting {
             let Some(chat) = composer.host.chat(cx) else {
-                return Ok(false);
+                return Ok(turn.sent.elapsed() < Duration::from_secs(30));
             };
             match turn.reply(chat, self.live)? {
                 ReplyState::Pending => {}
@@ -1124,9 +1138,7 @@ impl Session {
                     if let Some(latest) = self.levels.last_mut() {
                         *latest = level;
                     }
-                    if !self.live {
-                        cx.notify();
-                    }
+                    cx.notify();
                 }
                 Event::Transcript(text) if self.dictate => {
                     composer.editor.update(cx, |field, cx| {
@@ -1147,11 +1159,7 @@ impl Session {
                 Event::Transcript(text) => {
                     let turn = Turn::new(composer.host.chat(cx), &text);
                     composer.dispatch(text.clone(), false, window, cx);
-                    let Some(chat) = composer.host.chat(cx) else {
-                        changed_ui = true;
-                        break Ok(false);
-                    };
-                    self.chat = Some(chat.id.clone());
+                    self.chat = composer.host.chat(cx).map(|c| c.id.clone());
                     if let Some(core) = &self.live_core {
                         core.set_voice_call(self.chat.clone());
                     }

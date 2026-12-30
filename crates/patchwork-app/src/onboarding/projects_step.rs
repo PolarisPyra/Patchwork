@@ -124,13 +124,6 @@ impl Onboarding {
     }
 }
 
-/// A picked button: the same fill and border as `rows::picked` gives a picked row.
-fn picked_button(button: Button, t: &Theme) -> Button {
-    button
-        .border_color(t.border_strong)
-        .bg(patchwork_ui::mix_oklab(t.text, t.bg_editor, 0.06))
-}
-
 /// One of the projects step's two ways in: a large plain tile with an icon.
 fn way_in(
     id: &'static str,
@@ -199,7 +192,7 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
     )
     .aria_expanded(this.creating);
     let new = if this.creating {
-        picked_button(new, t)
+        super::rows::picked(new, t)
     } else {
         new
     };
@@ -307,7 +300,7 @@ pub fn projects_step(this: &Onboarding, t: &Theme, cx: &mut Context<Onboarding>)
             .id(SharedString::from(format!("setup-project-item-{}", p.id)))
             .role(Role::ListItem)
             .child(if is_active {
-                picked_button(row, t)
+                super::rows::picked(row, t)
             } else {
                 row
             })

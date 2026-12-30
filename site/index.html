@@ -182,474 +182,472 @@
       </div>
     </header>
 
-    <div class="page" tabindex="-1" data-page>
-      <main id="main">
-        <!-- Hero -->
-        <section class="hero">
-          <canvas class="particle-cube" aria-hidden="true"></canvas>
-          <div class="wrap wrap-wide">
-            <div class="hero-copy">
-              <h1>Patchwork.<br /><span><em>Agents</em> in concert.</span></h1>
-              <div class="intro">
-                <p class="lede">Run coding agents side by side, approve commands and review their changes in one free, open-source desktop app.</p>
-                <div class="hero-actions">
-                  <a
-                      class="btn btn-primary"
-                      href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage"
-                      data-download="linux"
-                      data-download-label
-                      >Download for Linux</a>
-                  <a class="btn btn-secondary" href="#download">All downloads</a>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="section" id="features">
-          <div class="wrap">
-            <div class="workflow" id="orchestrator">
-              <h2>Keep <em>every task</em><br />within reach.</h2>
-              <div class="workflow-copy">
-                <article>
-                  <svg class="ph ph-list-checks" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z"/></svg>
-                  <h3>Follow parallel tasks</h3>
-                  <p>See the latest reply from each agent. When one needs your input, answer right in the Orchestrator.</p>
-                  <a href="agent-orchestrator/index.html">Explore the Orchestrator</a>
-                </article>
-                <article>
-                  <svg class="ph ph-shield-check" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z"/></svg>
-                  <h3>Set permissions per task</h3>
-                  <p>Let an agent edit files, but ask before running a command. Change the rules as you go.</p>
-                </article>
-                <article>
-                  <svg class="ph ph-git-diff" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M112,152a8,8,0,0,0-8,8v28.69L66.34,151A8,8,0,0,1,64,145.37V95a32,32,0,1,0-16,0v50.38a23.85,23.85,0,0,0,7,17L92.69,200H64a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V160A8,8,0,0,0,112,152ZM40,64A16,16,0,1,1,56,80,16,16,0,0,1,40,64Zm168,97V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z"/></svg>
-                  <h3>Review changes in context</h3>
-                  <p>Read the commands alongside the conversation. Open the diff, stage what you want and reject the rest.</p>
-                </article>
-              </div>
-            </div>
-            <h2 class="more-head">Make the workspace <em>yours.</em></h2>
-            <ul class="cards">
-              <li class="card">
-                <h3>Goals</h3>
-                <p>Set a goal with <code>/goal</code> and the agent works until it is met.</p>
-              </li>
-              <li class="card">
-                <h3>Skills</h3>
-                <p>Write a skill once and every agent can use it.</p>
-              </li>
-              <li class="card">
-                <h3>Imports</h3>
-                <p>Import your chats from Claude Code, Codex, the Gemini CLI or OpenCode.</p>
-              </li>
-              <li class="card">
-                <h3>Scheduled tasks</h3>
-                <p>Start a task on a schedule in any project.</p>
-              </li>
-              <li class="card">
-                <h3>MCP servers and hooks</h3>
-                <p>Servers add tools and hooks add checks, for every agent.</p>
-              </li>
-              <li class="card">
-                <h3>Direct connections</h3>
-                <p>Requests go straight from your computer to your provider.</p>
-              </li>
-              <li class="card">
-                <h3>Model choice</h3>
-                <p>Switch models in the composer or connect an OpenAI-compatible API in Settings.</p>
-              </li>
-              <li class="card">
-                <h3>Usage</h3>
-                <p>Check your session and weekly limits and see when they reset.</p>
-              </li>
-              <li class="card">
-                <h3>Appearance</h3>
-                <p>Pick a color scheme or describe one and have an agent create it.</p>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        <section class="section" id="agents" aria-label="Supported agents">
-          <div class="wrap">
-            <h2>Use the agents you already know</h2>
-            <p class="lede">Already signed in through your terminal? Patchwork uses the same login. Just open a project and choose an agent.</p>
-            <ul class="agents">
-              <li>
-                <a class="agent-name" href="claude-code/index.html">Claude Code</a>
-              </li>
-              <li>
-                <a class="agent-name" href="codex/index.html">Codex</a>
-              </li>
-              <li>
-                <a class="agent-name" href="antigravity/index.html">Antigravity</a>
-              </li>
-              <li>
-                <a class="agent-name" href="opencode/index.html">OpenCode</a>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        <section class="section phone-section" id="phone">
-          <div class="wrap wrap-wide split">
-            <div class="split-copy">
-              <span class="tag" aria-hidden="true">Android app</span>
-              <h2>Continue your work from anywhere</h2>
-              <p>
-                Leave Patchwork running on your computer. If an agent asks to run a command while
-                you’re away from your desk, you can approve or deny it from your phone.
-              </p>
-              <ul class="phone-facts">
-                <li>Open <b>Settings → Devices</b> in Patchwork on your computer. Scan the QR code
-                  with the Android app to connect over your own network.</li>
-                <li>Open a chat to see what the agent has done so far. You can read its replies,
-                  see which tools it used and send a follow-up or start a new chat.</li>
-                <li>In a long chat, swipe between messages to jump back to an earlier question.</li>
-              </ul>
-              <div class="phone-download">
+    <main id="main">
+      <!-- Hero -->
+      <section class="hero">
+        <canvas class="particle-cube" aria-hidden="true"></canvas>
+        <div class="wrap wrap-wide">
+          <div class="hero-copy">
+            <h1>Patchwork.<br /><span><em>Agents</em> in concert.</span></h1>
+            <div class="intro">
+              <p class="lede">Run coding agents side by side, approve commands and review their changes in one free, open-source desktop app.</p>
+              <div class="hero-actions">
                 <a
-                  class="btn btn-secondary"
-                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_android.apk"
-                  data-download="android"
-                  >Download for Android</a
-                >
-                <p class="phone-meta">Android 11 or later · arm64 and x86_64</p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="section" id="gateways">
-          <div class="wrap wrap-wide split split-flip">
-            <div class="split-copy">
-              <span class="tag" aria-hidden="true">Gateways</span>
-              <h2>Send a task from Slack or Discord</h2>
-              <p>
-                Connect your chat app in Settings. Send a request, approve a command, and get the result in the same conversation.
-              </p>
-            </div>
-            <div class="gateways-wrap">
-              <ul class="gateways" aria-label="Chat apps">
-              <li><span>Telegram</span>
-              </li>
-              <li><span>Discord</span>
-              </li>
-              <li><span>Slack</span>
-              </li>
-              <li><span>Signal</span>
-              </li>
-              <li><span>Matrix</span>
-              </li>
-              <li><span>Mattermost</span>
-              </li>
-              <li><span>QQ</span>
-              </li>
-              </ul>
-            </div>
-          </div>
-        </section>
-
-        <section class="section" id="setup">
-          <div class="wrap wrap-wide split split-flip">
-            <div class="split-copy">
-              <h2>Import tasks from existing tools</h2>
-              <ol class="steps" aria-label="Setup steps">
-                <li>
-                  <span class="step-dot" aria-hidden="true">1</span>
-                  <span><b>Agents.</b> Patchwork uses your existing CLI logins.</span>
-                </li>
-                <li>
-                  <span class="step-dot" aria-hidden="true">2</span>
-                  <span><b>Imports.</b> Choose the conversations you want to import.</span>
-                </li>
-                <li>
-                  <span class="step-dot" aria-hidden="true">3</span>
-                  <span><b>Projects.</b> Open the folder that holds your code.</span>
-                </li>
-                <li>
-                  <span class="step-dot" aria-hidden="true">4</span>
-                  <span><b>First task.</b> Pick an agent and describe the change.</span>
-                </li>
-              </ol>
-            </div>
-          </div>
-        </section>
-
-        <!-- Compare: from each vendor's own docs and pricing pages, checked November 2026. Recheck
-             before a release that touches this section; these products change often. -->
-        <section class="section" id="compare">
-          <div class="wrap">
-            <header class="section-head">
-              <h2>Compare desktop apps</h2>
-              <p>Last checked in November 2026.</p>
-            </header>
-            <div class="compare" role="region" aria-label="Comparison table" tabindex="0">
-              <table>
-                <thead>
-                  <tr>
-                    <td></td>
-                    <th scope="col" class="is-us">Patchwork</th>
-                    <th scope="col">Claude desktop app</th>
-                    <th scope="col">Codex app</th>
-                    <th scope="col">Grok Build</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr class="group">
-                    <th scope="colgroup" colspan="5">Providers</th>
-                  </tr>
-                  <tr>
-                    <th scope="row">Coding agents</th>
-                    <td>Claude Code, Codex, Antigravity, OpenCode</td>
-                    <td>Claude only</td>
-                    <td>Codex only</td>
-                    <td>Its own agent</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">API support</th>
-                    <td>DeepSeek, OpenRouter or any OpenAI-compatible endpoint</td>
-                    <td>Claude models only, through Anthropic or a cloud provider</td>
-                    <td>Not documented for the app</td>
-                    <td>OpenAI-compatible endpoints, not for every feature</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Imports chats from</th>
-                    <td>Claude Code, Codex, Gemini CLI, OpenCode</td>
-                    <td>Earlier Claude installs</td>
-                    <td>Claude Code, Claude Cowork, Grok Build (last 30 days)</td>
-                    <td>Not documented</td>
-                  </tr>
-                  <tr class="group">
-                    <th scope="colgroup" colspan="5">Supported Platforms</th>
-                  </tr>
-                  <tr>
-                    <th scope="row">Platforms</th>
-                    <td>Linux, Windows, macOS (Apple silicon)</td>
-                    <td>macOS, Windows, Linux (beta)</td>
-                    <td>macOS, Windows, Linux (preview)</td>
-                    <td>macOS, Windows, Linux</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Account</th>
-                    <td>None</td>
-                    <td>Claude account</td>
-                    <td>ChatGPT account</td>
-                    <td>Grok Build account</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Price</th>
-                    <td>Free</td>
-                    <td>Paid Claude plan</td>
-                    <td>ChatGPT plan, free tier included</td>
-                    <td>Free tier, paid from $8 a month</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Open source</th>
-                    <td>Yes, MIT</td>
-                    <td>No</td>
-                    <td>The CLI is; the app is not stated</td>
-                    <td>No</td>
-                  </tr>
-                  <tr class="group">
-                    <th scope="colgroup" colspan="5">Agent use</th>
-                  </tr>
-                  <tr>
-                    <th scope="row">Permission modes</th>
-                    <td>Supervised, Auto-accept edits, Auto, Full access</td>
-                    <td>Manual, Accept edits, Plan, Auto, Bypass permissions</td>
-                    <td>Ask for approval, Approve for me, Full access, Custom</td>
-                    <td>Auto-review, Allowlist, Run Everything</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Scheduled tasks</th>
-                    <td>On your machine</td>
-                    <td>On your machine or in the cloud</td>
-                    <td>On your machine or in the cloud</td>
-                    <td>In the cloud</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Parallel tasks in worktrees</th>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Diff review</th>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">MCP servers</th>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Skills</th>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Hooks</th>
-                    <td>Yes</td>
-                    <td>Not documented for the app</td>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">View plan usage</th>
-                    <td>Yes</td>
-                    <td>Yes</td>
-                    <td>On the web</td>
-                    <td>On the web</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- FAQ: keep in step with the FAQPage data in the head. -->
-        <section class="section" id="faq">
-          <div class="wrap">
-            <header class="section-head">
-              <h2>Before you download</h2>
-            </header>
-            <div class="faq">
-              <details class="faq-item">
-                <summary><h3>Is Patchwork free?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Yes. Patchwork is free and open source under the MIT License. You pay only for the agent subscriptions or API usage you already have.</p>
-              </details>
-              <details class="faq-item">
-                <summary><h3>Which coding agents does Patchwork support?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Claude Code, Codex, Antigravity and OpenCode, through each CLI&#39;s own sign-in. Without a CLI, add an API key for DeepSeek or any OpenAI-compatible endpoint and use the built-in agent.</p>
-              </details>
-              <details class="faq-item">
-                <summary><h3>Do I need an account?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>No. You can use your existing provider login or API key without creating a Patchwork account.</p>
-              </details>
-              <details class="faq-item">
-                <summary><h3>Can I control what an agent does without asking?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Yes. Each task runs in one of four modes: supervised, auto-accept edits, auto, or full access. When an agent needs permission, it asks in the chat, and you can set rules for which commands it may run.</p>
-              </details>
-              <details class="faq-item">
-                <summary><h3>Can I bring my old conversations?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Yes. Patchwork imports past chats from Claude Code, Codex, the Gemini CLI and OpenCode, so you can carry on where you left off.</p>
-              </details>
-              <details class="faq-item">
-                <summary><h3>Which systems does it run on?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Linux (x86-64 and ARM64 AppImage), Windows (x64 exe, no installer) and macOS on Apple silicon (disk image). Settings → Updates says when a new version is out.</p>
-              </details>
-              <details class="faq-item">
-                <summary><h3>Is there a phone app?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>Yes, for Android 11 or later. Download the APK, then scan the QR code in Settings → Devices on your computer. On the same network, the app shows your chats as they run, sends messages and answers approvals.</p>
-              </details>
-              <details class="faq-item">
-                <summary><h3>Why does my system warn me the first time I open it?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
-                <p>The downloads are not signed with a developer certificate. On Windows, choose More info, then Run anyway. On macOS, drag Patchwork to Applications, Control-click it and choose Open.</p>
-              </details>
-            </div>
-          </div>
-        </section>
-
-        <!-- Download -->
-        <section class="section" id="download">
-          <div class="wrap">
-            <header class="section-head">
-              <canvas class="particle-cube finale" aria-hidden="true"></canvas>
-              <h2>Get Patchwork</h2>
-              <p>Free and open source, for macOS, Windows and Linux, with an app for Android phones.</p>
-            </header>
-
-            <div class="downloads">
-              <article class="dl">
-                <h3>Linux</h3>
-                <p class="dl-file">Patchwork_amd64.AppImage · Patchwork_aarch64.AppImage</p>
-                <p class="dl-note">x86-64 and ARM64. Make it executable, then run it.</p>
-                <pre><code>chmod +x Patchwork_*.AppImage</code></pre>
-                <div class="dl-actions">
-                  <a
-                    class="btn btn-secondary"
+                    class="btn btn-primary"
                     href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage"
                     data-download="linux"
-                    >Download x86-64</a
-                  >
-                  <a
-                    class="btn btn-secondary"
-                    href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_aarch64.AppImage"
-                    >Download ARM64</a
-                  >
-                </div>
-              </article>
+                    data-download-label
+                    >Download for Linux</a>
+                <a class="btn btn-secondary" href="#download">All downloads</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
-              <article class="dl">
-                <h3>Windows</h3>
-                <p class="dl-file">Patchwork_x64.exe</p>
-                <p class="dl-note">x64. Nothing to install: run it from wherever you keep it.</p>
-                <a
-                  class="btn btn-secondary"
-                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_x64.exe"
-                  data-download="windows"
-                  >Download the exe</a
-                >
+      <section class="section" id="features">
+        <div class="wrap">
+          <div class="workflow" id="orchestrator">
+            <h2>Keep <em>every task</em><br />within reach.</h2>
+            <div class="workflow-copy">
+              <article>
+                <svg class="ph ph-list-checks" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z"/></svg>
+                <h3>Follow parallel tasks</h3>
+                <p>See the latest reply from each agent. When one needs your input, answer right in the Orchestrator.</p>
+                <a href="agent-orchestrator/index.html">Explore the Orchestrator</a>
               </article>
-
-              <article class="dl">
-                <h3>macOS</h3>
-                <p class="dl-file">Patchwork_aarch64.dmg</p>
-                <p class="dl-note">Apple silicon. Open it and drag Patchwork to Applications.</p>
-                <a
-                  class="btn btn-secondary"
-                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_aarch64.dmg"
-                  data-download="macos"
-                  >Download the disk image</a
-                >
+              <article>
+                <svg class="ph ph-shield-check" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z"/></svg>
+                <h3>Set permissions per task</h3>
+                <p>Let an agent edit files, but ask before running a command. Change the rules as you go.</p>
               </article>
-
-              <article class="dl">
-                <h3>Android</h3>
-                <p class="dl-file">Patchwork_android.apk</p>
-                <p class="dl-note">Android 11 or later. Pairs with Patchwork on your computer.</p>
-                <a
-                  class="btn btn-secondary"
-                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_android.apk"
-                  data-download="android"
-                  >Download the APK</a
-                >
+              <article>
+                <svg class="ph ph-git-diff" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M112,152a8,8,0,0,0-8,8v28.69L66.34,151A8,8,0,0,1,64,145.37V95a32,32,0,1,0-16,0v50.38a23.85,23.85,0,0,0,7,17L92.69,200H64a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V160A8,8,0,0,0,112,152ZM40,64A16,16,0,1,1,56,80,16,16,0,0,1,40,64Zm168,97V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z"/></svg>
+                <h3>Review changes in context</h3>
+                <p>Read the commands alongside the conversation. Open the diff, stage what you want and reject the rest.</p>
               </article>
             </div>
           </div>
-        </section>
-      </main>
-
-      <footer class="footer">
-        <div class="footer-inner">
-          <nav class="footer-links" aria-label="Pages">
-            <a href="claude-code/index.html">Claude Code<sup>™</sup></a>
-            <a href="codex/index.html">Codex<sup>™</sup></a>
-            <a href="antigravity/index.html">Antigravity<sup>™</sup></a>
-            <a href="opencode/index.html">OpenCode<sup>™</sup></a>
-          </nav>
-          <p class="footer-line">
-            © <span data-year>2026</span> Patchwork · MIT License ·
-            <a href="https://github.com/PolarisPyra/Patchwork">GitHub</a> ·
-            <a href="https://discord.gg/RExrNRYg5">Discord</a> ·
-            <a href="https://ko-fi.com/polarispyra">Donate</a>
-          </p>
-          <p class="footer-legal">
-            Claude Code is a trademark of Anthropic, PBC. Codex is a trademark of OpenAI. Antigravity is a trademark of
-            Google LLC. OpenCode is a trademark of its owner. Patchwork is not affiliated with or endorsed by them.
-          </p>
+          <h2 class="more-head">Make the workspace <em>yours.</em></h2>
+          <ul class="cards">
+            <li class="card">
+              <h3>Goals</h3>
+              <p>Set a goal with <code>/goal</code> and the agent works until it is met.</p>
+            </li>
+            <li class="card">
+              <h3>Skills</h3>
+              <p>Write a skill once and every agent can use it.</p>
+            </li>
+            <li class="card">
+              <h3>Imports</h3>
+              <p>Import your chats from Claude Code, Codex, the Gemini CLI or OpenCode.</p>
+            </li>
+            <li class="card">
+              <h3>Scheduled tasks</h3>
+              <p>Start a task on a schedule in any project.</p>
+            </li>
+            <li class="card">
+              <h3>MCP servers and hooks</h3>
+              <p>Servers add tools and hooks add checks, for every agent.</p>
+            </li>
+            <li class="card">
+              <h3>Direct connections</h3>
+              <p>Requests go straight from your computer to your provider.</p>
+            </li>
+            <li class="card">
+              <h3>Model choice</h3>
+              <p>Switch models in the composer or connect an OpenAI-compatible API in Settings.</p>
+            </li>
+            <li class="card">
+              <h3>Usage</h3>
+              <p>Check your session and weekly limits and see when they reset.</p>
+            </li>
+            <li class="card">
+              <h3>Appearance</h3>
+              <p>Pick a color scheme or describe one and have an agent create it.</p>
+            </li>
+          </ul>
         </div>
-      </footer>
-    </div>
+      </section>
+
+      <section class="section" id="agents" aria-label="Supported agents">
+        <div class="wrap">
+          <h2>Use the agents you already know</h2>
+          <p class="lede">Already signed in through your terminal? Patchwork uses the same login. Just open a project and choose an agent.</p>
+          <ul class="agents">
+            <li>
+              <a class="agent-name" href="claude-code/index.html">Claude Code</a>
+            </li>
+            <li>
+              <a class="agent-name" href="codex/index.html">Codex</a>
+            </li>
+            <li>
+              <a class="agent-name" href="antigravity/index.html">Antigravity</a>
+            </li>
+            <li>
+              <a class="agent-name" href="opencode/index.html">OpenCode</a>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section phone-section" id="phone">
+        <div class="wrap wrap-wide split">
+          <div class="split-copy">
+            <span class="tag" aria-hidden="true">Android app</span>
+            <h2>Continue your work from anywhere</h2>
+            <p>
+              Leave Patchwork running on your computer. If an agent asks to run a command while
+              you’re away from your desk, you can approve or deny it from your phone.
+            </p>
+            <ul class="phone-facts">
+              <li>Open <b>Settings → Devices</b> in Patchwork on your computer. Scan the QR code
+                with the Android app to connect over your own network.</li>
+              <li>Open a chat to see what the agent has done so far. You can read its replies,
+                see which tools it used and send a follow-up or start a new chat.</li>
+              <li>In a long chat, swipe between messages to jump back to an earlier question.</li>
+            </ul>
+            <div class="phone-download">
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_android.apk"
+                data-download="android"
+                >Download for Android</a
+              >
+              <p class="phone-meta">Android 11 or later · arm64 and x86_64</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="gateways">
+        <div class="wrap wrap-wide split split-flip">
+          <div class="split-copy">
+            <span class="tag" aria-hidden="true">Gateways</span>
+            <h2>Send a task from Slack or Discord</h2>
+            <p>
+              Connect your chat app in Settings. Send a request, approve a command, and get the result in the same conversation.
+            </p>
+          </div>
+          <div class="gateways-wrap">
+            <ul class="gateways" aria-label="Chat apps">
+            <li><span>Telegram</span>
+            </li>
+            <li><span>Discord</span>
+            </li>
+            <li><span>Slack</span>
+            </li>
+            <li><span>Signal</span>
+            </li>
+            <li><span>Matrix</span>
+            </li>
+            <li><span>Mattermost</span>
+            </li>
+            <li><span>QQ</span>
+            </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="setup">
+        <div class="wrap wrap-wide split split-flip">
+          <div class="split-copy">
+            <h2>Import tasks from existing tools</h2>
+            <ol class="steps" aria-label="Setup steps">
+              <li>
+                <span class="step-dot" aria-hidden="true">1</span>
+                <span><b>Agents.</b> Patchwork uses your existing CLI logins.</span>
+              </li>
+              <li>
+                <span class="step-dot" aria-hidden="true">2</span>
+                <span><b>Imports.</b> Choose the conversations you want to import.</span>
+              </li>
+              <li>
+                <span class="step-dot" aria-hidden="true">3</span>
+                <span><b>Projects.</b> Open the folder that holds your code.</span>
+              </li>
+              <li>
+                <span class="step-dot" aria-hidden="true">4</span>
+                <span><b>First task.</b> Pick an agent and describe the change.</span>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <!-- Compare: from each vendor's own docs and pricing pages, checked November 2026. Recheck
+           before a release that touches this section; these products change often. -->
+      <section class="section" id="compare">
+        <div class="wrap">
+          <header class="section-head">
+            <h2>Compare desktop apps</h2>
+            <p>Last checked in November 2026.</p>
+          </header>
+          <div class="compare" role="region" aria-label="Comparison table" tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <td></td>
+                  <th scope="col" class="is-us">Patchwork</th>
+                  <th scope="col">Claude desktop app</th>
+                  <th scope="col">Codex app</th>
+                  <th scope="col">Grok Build</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="group">
+                  <th scope="colgroup" colspan="5">Providers</th>
+                </tr>
+                <tr>
+                  <th scope="row">Coding agents</th>
+                  <td>Claude Code, Codex, Antigravity, OpenCode</td>
+                  <td>Claude only</td>
+                  <td>Codex only</td>
+                  <td>Its own agent</td>
+                </tr>
+                <tr>
+                  <th scope="row">API support</th>
+                  <td>DeepSeek, OpenRouter or any OpenAI-compatible endpoint</td>
+                  <td>Claude models only, through Anthropic or a cloud provider</td>
+                  <td>Not documented for the app</td>
+                  <td>OpenAI-compatible endpoints, not for every feature</td>
+                </tr>
+                <tr>
+                  <th scope="row">Imports chats from</th>
+                  <td>Claude Code, Codex, Gemini CLI, OpenCode</td>
+                  <td>Earlier Claude installs</td>
+                  <td>Claude Code, Claude Cowork, Grok Build (last 30 days)</td>
+                  <td>Not documented</td>
+                </tr>
+                <tr class="group">
+                  <th scope="colgroup" colspan="5">Supported Platforms</th>
+                </tr>
+                <tr>
+                  <th scope="row">Platforms</th>
+                  <td>Linux, Windows, macOS (Apple silicon)</td>
+                  <td>macOS, Windows, Linux (beta)</td>
+                  <td>macOS, Windows, Linux (preview)</td>
+                  <td>macOS, Windows, Linux</td>
+                </tr>
+                <tr>
+                  <th scope="row">Account</th>
+                  <td>None</td>
+                  <td>Claude account</td>
+                  <td>ChatGPT account</td>
+                  <td>Grok Build account</td>
+                </tr>
+                <tr>
+                  <th scope="row">Price</th>
+                  <td>Free</td>
+                  <td>Paid Claude plan</td>
+                  <td>ChatGPT plan, free tier included</td>
+                  <td>Free tier, paid from $8 a month</td>
+                </tr>
+                <tr>
+                  <th scope="row">Open source</th>
+                  <td>Yes, MIT</td>
+                  <td>No</td>
+                  <td>The CLI is; the app is not stated</td>
+                  <td>No</td>
+                </tr>
+                <tr class="group">
+                  <th scope="colgroup" colspan="5">Agent use</th>
+                </tr>
+                <tr>
+                  <th scope="row">Permission modes</th>
+                  <td>Supervised, Auto-accept edits, Auto, Full access</td>
+                  <td>Manual, Accept edits, Plan, Auto, Bypass permissions</td>
+                  <td>Ask for approval, Approve for me, Full access, Custom</td>
+                  <td>Auto-review, Allowlist, Run Everything</td>
+                </tr>
+                <tr>
+                  <th scope="row">Scheduled tasks</th>
+                  <td>On your machine</td>
+                  <td>On your machine or in the cloud</td>
+                  <td>On your machine or in the cloud</td>
+                  <td>In the cloud</td>
+                </tr>
+                <tr>
+                  <th scope="row">Parallel tasks in worktrees</th>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">Diff review</th>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">MCP servers</th>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">Skills</th>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">Hooks</th>
+                  <td>Yes</td>
+                  <td>Not documented for the app</td>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">View plan usage</th>
+                  <td>Yes</td>
+                  <td>Yes</td>
+                  <td>On the web</td>
+                  <td>On the web</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ: keep in step with the FAQPage data in the head. -->
+      <section class="section" id="faq">
+        <div class="wrap">
+          <header class="section-head">
+            <h2>Before you download</h2>
+          </header>
+          <div class="faq">
+            <details class="faq-item">
+              <summary><h3>Is Patchwork free?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+              <p>Yes. Patchwork is free and open source under the MIT License. You pay only for the agent subscriptions or API usage you already have.</p>
+            </details>
+            <details class="faq-item">
+              <summary><h3>Which coding agents does Patchwork support?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+              <p>Claude Code, Codex, Antigravity and OpenCode, through each CLI&#39;s own sign-in. Without a CLI, add an API key for DeepSeek or any OpenAI-compatible endpoint and use the built-in agent.</p>
+            </details>
+            <details class="faq-item">
+              <summary><h3>Do I need an account?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+              <p>No. You can use your existing provider login or API key without creating a Patchwork account.</p>
+            </details>
+            <details class="faq-item">
+              <summary><h3>Can I control what an agent does without asking?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+              <p>Yes. Each task runs in one of four modes: supervised, auto-accept edits, auto, or full access. When an agent needs permission, it asks in the chat, and you can set rules for which commands it may run.</p>
+            </details>
+            <details class="faq-item">
+              <summary><h3>Can I bring my old conversations?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+              <p>Yes. Patchwork imports past chats from Claude Code, Codex, the Gemini CLI and OpenCode, so you can carry on where you left off.</p>
+            </details>
+            <details class="faq-item">
+              <summary><h3>Which systems does it run on?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+              <p>Linux (x86-64 and ARM64 AppImage), Windows (x64 exe, no installer) and macOS on Apple silicon (disk image). Settings → Updates says when a new version is out.</p>
+            </details>
+            <details class="faq-item">
+              <summary><h3>Is there a phone app?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+              <p>Yes, for Android 11 or later. Download the APK, then scan the QR code in Settings → Devices on your computer. On the same network, the app shows your chats as they run, sends messages and answers approvals.</p>
+            </details>
+            <details class="faq-item">
+              <summary><h3>Why does my system warn me the first time I open it?</h3><svg class="ph ph-plus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><svg class="ph ph-minus" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg></summary>
+              <p>The downloads are not signed with a developer certificate. On Windows, choose More info, then Run anyway. On macOS, drag Patchwork to Applications, Control-click it and choose Open.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- Download -->
+      <section class="section" id="download">
+        <div class="wrap">
+          <header class="section-head">
+            <canvas class="particle-cube finale" aria-hidden="true"></canvas>
+            <h2>Get Patchwork</h2>
+            <p>Free and open source, for macOS, Windows and Linux, with an app for Android phones.</p>
+          </header>
+
+          <div class="downloads">
+            <article class="dl">
+              <h3>Linux</h3>
+              <p class="dl-file">Patchwork_amd64.AppImage · Patchwork_aarch64.AppImage</p>
+              <p class="dl-note">x86-64 and ARM64. Make it executable, then run it.</p>
+              <pre><code>chmod +x Patchwork_*.AppImage</code></pre>
+              <div class="dl-actions">
+                <a
+                  class="btn btn-secondary"
+                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_amd64.AppImage"
+                  data-download="linux"
+                  >Download x86-64</a
+                >
+                <a
+                  class="btn btn-secondary"
+                  href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_aarch64.AppImage"
+                  >Download ARM64</a
+                >
+              </div>
+            </article>
+
+            <article class="dl">
+              <h3>Windows</h3>
+              <p class="dl-file">Patchwork_x64.exe</p>
+              <p class="dl-note">x64. Nothing to install: run it from wherever you keep it.</p>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_x64.exe"
+                data-download="windows"
+                >Download the exe</a
+              >
+            </article>
+
+            <article class="dl">
+              <h3>macOS</h3>
+              <p class="dl-file">Patchwork_aarch64.dmg</p>
+              <p class="dl-note">Apple silicon. Open it and drag Patchwork to Applications.</p>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_aarch64.dmg"
+                data-download="macos"
+                >Download the disk image</a
+              >
+            </article>
+
+            <article class="dl">
+              <h3>Android</h3>
+              <p class="dl-file">Patchwork_android.apk</p>
+              <p class="dl-note">Android 11 or later. Pairs with Patchwork on your computer.</p>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/PolarisPyra/Patchwork/releases/latest/download/Patchwork_android.apk"
+                data-download="android"
+                >Download the APK</a
+              >
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <nav class="footer-links" aria-label="Pages">
+          <a href="claude-code/index.html">Claude Code<sup>™</sup></a>
+          <a href="codex/index.html">Codex<sup>™</sup></a>
+          <a href="antigravity/index.html">Antigravity<sup>™</sup></a>
+          <a href="opencode/index.html">OpenCode<sup>™</sup></a>
+        </nav>
+        <p class="footer-line">
+          © <span data-year>2026</span> Patchwork · MIT License ·
+          <a href="https://github.com/PolarisPyra/Patchwork">GitHub</a> ·
+          <a href="https://discord.gg/RExrNRYg5">Discord</a> ·
+          <a href="https://ko-fi.com/polarispyra">Donate</a>
+        </p>
+        <p class="footer-legal">
+          Claude Code is a trademark of Anthropic, PBC. Codex is a trademark of OpenAI. Antigravity is a trademark of
+          Google LLC. OpenCode is a trademark of its owner. Patchwork is not affiliated with or endorsed by them.
+        </p>
+      </div>
+    </footer>
   </body>
 </html>

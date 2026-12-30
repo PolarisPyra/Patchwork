@@ -73,12 +73,6 @@ impl TextArea {
         self
     }
 
-    /// The rows a field with lines shows at the least and at the most.
-    #[must_use]
-    pub fn rows(&self) -> (usize, usize) {
-        self.rows
-    }
-
     /// The text.
     #[must_use]
     pub fn value(&self) -> &str {

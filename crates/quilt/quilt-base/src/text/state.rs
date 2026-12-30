@@ -1018,11 +1018,6 @@ impl TextViewState {
         self.list_state.splice(kept..old_count, new_count - kept);
     }
 
-    /// Save bounds and unselect if bounds changed.
-    pub(super) fn update_bounds(&mut self, bounds: Bounds<Pixels>, _cx: &mut App) {
-        self.bounds = bounds;
-    }
-
     /// The index of the top-level block at `content_y`, in this view's content
     /// coordinates (the same space the base selection endpoint stores its point in).
     ///
@@ -1519,7 +1514,7 @@ impl Render for TextViewState {
                     )
                 };
                 let mut revision_changed = false;
-                state.update(cx, |state, cx| {
+                state.update(cx, |state, _| {
                     revision_changed = state
                         .selection_adapter
                         .update_layout_revision(state.selection_revision, state.is_selecting);
@@ -1528,7 +1523,7 @@ impl Render for TextViewState {
                         // retention before inline paint without invalidating rows again.
                         state.preserve_inline_selection = true;
                     }
-                    state.update_bounds(bounds, cx);
+                    state.bounds = bounds;
                     state.compatible_layout_update = false;
                 });
                 if !is_selecting

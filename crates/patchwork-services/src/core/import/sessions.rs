@@ -19,12 +19,7 @@ use std::path::Path;
 use super::{ImportSource, antigravity, claude, codex, opencode, t3};
 
 use crate::core::provider::AgentKind;
-use crate::core::chats::{Role, MessageStatus, AccessMode, Message, Chat, StepStatus};
-
-/// The longest transcript sent to an agent as context. The newest messages are kept.
-const MAX_CONTEXT_BYTES: usize = 200_000;
-const MAX_LISTED_CALLS: usize = 30;
-const MAX_CALL_SUMMARY_CHARS: usize = 200;
+use crate::core::chats::{Role, MessageStatus, AccessMode, Message, Chat};
 
 /// A conversation read from an agent CLI's session files.
 #[derive(Debug, Clone)]
@@ -167,99 +162,4 @@ pub fn to_chat(session: Session, project_id: Option<String>) -> Chat {
             .collect(),
         ..Chat::new(title, session.agent, AccessMode::default())
     }
-}
-
-/// The conversation as text for the first turn of an agent with no session of it.
-///
-/// The newest messages that fit in `MAX_CONTEXT_BYTES`, each labelled with who wrote it, and
-/// each reply with the tools it called, the files it edited and how it ended.
-#[must_use]
-pub fn transcript(messages: &[Arc<Message>]) -> String {
-    let blocks: Vec<String> = messages.iter().filter_map(|m| block(m)).collect();
-    let mut kept = Vec::new();
-    let mut size = 0;
-    for block in blocks.iter().rev() {
-        if size + block.len() > MAX_CONTEXT_BYTES {
-            if kept.is_empty() {
-                kept.push(format!(
-                    "[earlier part cut]\n{}",
-                    end_of(block, MAX_CONTEXT_BYTES)
-                ));
-            }
-            break;
-        }
-        size += block.len();
-        kept.push(block.clone());
-    }
-    let left_out = blocks.len() - kept.len();
-    kept.reverse();
-    let omitted = match left_out {
-        0 => String::new(),
-        1 => " The message before these is left out.".into(),
-        count => format!(" The {count} messages before these are left out."),
-    };
-    format!(
-        "Here is the conversation so far, from an earlier session. Continue it from where it stopped. \
-         Tool calls are listed without their results, so check the project's current state before \
-         relying on them.{omitted}\n\n{}\n\n---\n\n",
-        kept.join("\n\n")
-    )
-}
-
-fn end_of(text: &str, limit: usize) -> &str {
-    let mut start = text.len().saturating_sub(limit);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    &text[start..]
-}
-
-fn block(message: &Message) -> Option<String> {
-    if message.queued {
-        return None;
-    }
-    let text = message.text.trim();
-    if message.role == Role::User {
-        return (!text.is_empty() && !crate::core::orchestration::is_goal_continuation(text))
-            .then(|| format!("User:\n{text}"));
-    }
-    let mut lines = Vec::new();
-    if !text.is_empty() {
-        lines.push(text.to_string());
-    }
-    let calls: Vec<_> = message
-        .tools
-        .iter()
-        .filter(|t| t.parent.is_none())
-        .collect();
-    if !calls.is_empty() {
-        lines.push("Tools called:".into());
-        for call in calls.iter().take(MAX_LISTED_CALLS) {
-            let summary: String = call.summary.chars().take(MAX_CALL_SUMMARY_CHARS).collect();
-            let failed = if call.status == StepStatus::Error {
-                " (failed)"
-            } else {
-                ""
-            };
-            lines.push(format!("- {}: {summary}{failed}", call.name));
-        }
-        if calls.len() > MAX_LISTED_CALLS {
-            lines.push(format!("- and {} more", calls.len() - MAX_LISTED_CALLS));
-        }
-    }
-    if !message.files.is_empty() {
-        lines.push(format!("Files edited: {}", message.files.join(", ")));
-    }
-    match message.status {
-        MessageStatus::Interrupted => {
-            lines.push("[This reply was cut off before it finished.]".into());
-        }
-        MessageStatus::Cancelled => lines.push("[The user stopped this reply.]".into()),
-        MessageStatus::Error => lines.push(format!(
-            "[This reply ended with an error: {}]",
-            message.error.as_deref().unwrap_or("unknown")
-        )),
-        MessageStatus::Streaming | MessageStatus::Complete => {}
-    }
-    (!lines.is_empty()).then(|| format!("Assistant:\n{}", lines.join("\n")))
 }

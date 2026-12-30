@@ -19,7 +19,7 @@ use patchwork_client::local::core::logging::THEME_LOG;
 use patchwork_client::local::core::settings::{LogLevel, Theme as ThemeSetting};
 use patchwork_domain::themes::{SavedScene, Scheme, Theme, Unreadable};
 
-use super::cards::{Slot, add_card, grid, scheme_cards};
+use super::cards::{Slot, grid, scheme_cards};
 use super::editor::{Editing, editor};
 use super::generator_pick::generator_row;
 use super::interface::Fonts;
@@ -236,7 +236,7 @@ impl SettingsDialog {
                 }
             })
             .await;
-            cx.update(|cx| cx.open_with_system(&folder));
+            cx.update(|cx| patchwork_ui::open_with_system(&folder, cx));
         })
         .detach();
     }
@@ -359,7 +359,7 @@ impl Shelf {
         let name = name.to_ascii_lowercase();
         match name.as_str() {
             "palette" | "light palette" | "dark palette" => Some(Self::Palette),
-            "orchestrator theme" => Some(Self::Orchestrator),
+            "orchestrator theme" | "board theme" => Some(Self::Orchestrator),
             "chat theme" => Some(Self::Chat),
             _ => None,
         }
@@ -494,7 +494,7 @@ fn palettes(
     let t = *theme(cx);
     let follows = d.settings.theme == ThemeSetting::System && d.settings.theme_id.is_none();
     // It lights up while a theme's file is held over the pane, which takes the drop.
-    let add_theme = add_card("import-theme", "Add theme", &t)
+    let add_theme = crate::background_picker::add_tile("import-theme", "Add theme", &t)
         .group_drag_over::<ExternalPaths>(PANE, move |style| {
             style.border_color(t.accent).text_color(t.text)
         })

@@ -9,18 +9,18 @@ use gpui::App;
 use loom_core::Element;
 use patchwork_client::Session;
 use patchwork_ui::theme;
-use crate::shared::CHECK;
 use crate::shared::lists::OTHER_CHATS;
 use crate::shared::matches;
 use crate::shared::time::now_ms;
 
 use crate::shell::Shell;
 use crate::ui::{
-    Cx, Ui as _, col, connection_banner, icon, icon_button, picked_haptic, row, scroll,
-    selection_bar, top_bar,
+    Cx, Ui as _, col, connection_notice, icon_button, picked_haptic, scroll, selection_bar, top_bar,
 };
 use patchwork_protocol::chats::Chat;
-use rows::{approval_counts, chat_row, empty_state, list_item, placeholder_rows, search_field};
+use rows::{
+    approval_counts, chat_row, empty_state, list_item, picked_item, placeholder_rows, search_field,
+};
 
 /// How many chats at the top of a project's list fetch their messages when the list opens.
 const PREFETCH: usize = 6;
@@ -78,7 +78,13 @@ fn listed(project: Option<&str>, query: &str, cx: &App) -> Vec<Chat> {
         })
         .cloned()
         .collect();
-    chats.sort_by_key(|chat| !chat.pinned);
+    chats.sort_by_key(|chat| {
+        (
+            !chat.pinned,
+            chat.position,
+            std::cmp::Reverse(chat.created_at),
+        )
+    });
     chats
 }
 
@@ -248,18 +254,8 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         );
     }
     let mut list = col().prop("animate_rows", true);
-    if let Some(notice) = session
-        .connection
-        .error
-        .as_ref()
-        .filter(|notice| !notice.trim().is_empty())
-    {
-        list = list.with_child(
-            col()
-                .pad_h(16.0)
-                .pad_top(8.0)
-                .with_child(connection_banner(notice.clone(), cx)),
-        );
+    if let Some(notice) = connection_notice(session, cx) {
+        list = list.with_child(notice);
     }
     if chats.is_empty() && query.is_empty() && !session.projects.loaded {
         list = list.with_child(placeholder_rows(t));
@@ -278,27 +274,14 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
         let id = chat.id.clone();
         let content = chat_row(&chat, waiting, now, t);
         let item = if let Some(picked) = picked {
-            let on = picked.contains(&chat.id);
-            let (glyph, tint) = if on {
-                ("check-circle-fill", t.accent)
-            } else {
-                ("circle", t.text_subtle)
-            };
-            let (tap, hold) = (id.clone(), id);
-            list_item(
-                format!("chat:{tap}"),
-                row()
-                    .gap(12.0)
-                    .with_child(icon(glyph, CHECK, tint).prop("appear", true).label(if on {
-                        "Selected"
-                    } else {
-                        "Not selected"
-                    }))
-                    .with_child(content.grow(1.0)),
+            picked_item(
+                format!("chat:{id}"),
+                &id,
+                picked.contains(&chat.id),
+                content,
                 t,
+                toggle,
             )
-            .tap(move |shell, cx| toggle(shell, &tap, cx))
-            .long_press(move |shell, cx| toggle(shell, &hold, cx))
         } else {
             let (open, hold) = (id.clone(), id.clone());
             list_item(format!("chat:{id}"), content, t)

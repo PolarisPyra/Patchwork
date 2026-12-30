@@ -25,7 +25,7 @@ pub fn panes(
 ) -> AnyElement {
     w.load_pane_views(cx);
     w.keep_layouts(cx.has_active_drag());
-    let layout = w.shown_layout(cx);
+    let layout = w.layout_mut();
     // A pane shown alone stops being so once another pane takes the focus.
     if layout.maximized.is_some_and(|m| m != layout.focused) {
         layout.maximized = None;
@@ -128,7 +128,7 @@ fn node(
             let fraction = f32::from(at - origin) / length;
             // The workspace is gone only as the window closes, with nothing left to resize.
             let _ = ws.update(cx, |w, cx| {
-                if let Some(split) = w.shown_layout(cx).root.split_at(&drag.path) {
+                if let Some(split) = w.layout_mut().root.split_at(&drag.path) {
                     split.drag_line(drag.at, fraction, PANE_MIN / length);
                     cx.notify();
                 }
@@ -195,7 +195,7 @@ fn line(
             } else {
                 step
             };
-            if let Some(split) = w.shown_layout(cx).root.split_at(&keys_path) {
+            if let Some(split) = w.layout_mut().root.split_at(&keys_path) {
                 split.nudge_line(at, step);
                 cx.stop_propagation();
                 cx.notify();
@@ -204,7 +204,7 @@ fn line(
         .on_drag(drag, |_, _, _, cx| cx.new(|_| gpui::Empty))
         .on_click(cx.listener(move |w, e: &gpui::ClickEvent, _, cx| {
             if e.click_count() == 2
-                && let Some(split) = w.shown_layout(cx).root.split_at(&path)
+                && let Some(split) = w.layout_mut().root.split_at(&path)
             {
                 split.equalize();
                 cx.notify();
@@ -225,7 +225,7 @@ fn pane(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     let marked = focused && {
-        let layout = w.shown_layout(cx);
+        let layout = w.layout_mut();
         layout.panes.len() > 1 && layout.maximized.is_none()
     };
     let body = if focused {

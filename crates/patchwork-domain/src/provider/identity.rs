@@ -98,8 +98,6 @@ pub struct Capabilities {
     pub patchwork_compacts: bool,
     /// The session can be resumed from an earlier message, for undo and forks.
     pub resume_points: bool,
-    /// May be given a system prompt or a personality.
-    pub takes_persona: bool,
     /// Stdin closes once the turn's input is written.
     pub closes_input: bool,
     /// Keeps every API provider's key variable, as it reads its own providers' keys from them.
@@ -124,12 +122,8 @@ pub struct Capabilities {
     pub restores_own_goal: bool,
     /// Keeps a goal of its own, which it pursues between turns while its process stays up.
     pub native_goals: bool,
-    /// Asks about calls through Patchwork's permission relay.
-    pub relays_permissions: bool,
     /// Runs Patchwork's permission hook before its calls.
     pub runs_permission_hook: bool,
-    /// Is told the tools it blocks at launch, and cannot be told about servers.
-    pub blocks_at_launch: bool,
 }
 
 impl Capabilities {
@@ -145,7 +139,6 @@ impl Capabilities {
         restates_calls: false,
         patchwork_compacts: false,
         resume_points: false,
-        takes_persona: true,
         closes_input: false,
         keeps_provider_keys: false,
         dispatches: false,
@@ -159,9 +152,7 @@ impl Capabilities {
         skill_call: SkillCall::ReadFile,
         restores_own_goal: false,
         native_goals: false,
-        relays_permissions: false,
         runs_permission_hook: false,
-        blocks_at_launch: false,
     };
 }
 

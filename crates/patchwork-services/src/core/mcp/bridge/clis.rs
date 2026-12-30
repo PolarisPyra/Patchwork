@@ -318,7 +318,12 @@ pub(super) fn claude_servers(file: &Path, projects: &[Project]) -> Vec<Found> {
                    off: Check,
                    approved: Check| {
         for (name, server) in map.as_object().into_iter().flatten() {
-            let Ok(mut server) = serde_json::from_value::<McpServer>(server.clone()) else {
+            let value = if scope == "plugin" {
+                server.clone()
+            } else {
+                super::plugins::expand_vars(server.clone(), &env_var)
+            };
+            let Ok(mut server) = serde_json::from_value::<McpServer>(value) else {
                 continue;
             };
             server.disabled = off(name);

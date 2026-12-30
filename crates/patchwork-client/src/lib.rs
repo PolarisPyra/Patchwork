@@ -4,7 +4,7 @@
 //! desktop's screens and the phone's read the same thing and draw it in their own way.
 //!
 //! - [`Session`] is the client store every app has: a [`ConnectionState`], a [`ChatsStore`], a
-//!   [`MessagesStore`] and an [`ApprovalsStore`], kept current through a [`Transport`] in
+//!   [`MessagesStore`] and an [`ApprovalsStore`], kept current through a [`RemoteTransport`] in
 //!   `patchwork-protocol`'s types. The phone reaches its Patchwork with a [`RemoteTransport`].
 //! - With the `local` feature, [`local::AppState`] extends it for the desktop, over a `Core` in
 //!   the same process: a `SettingsStore`, a `ProjectsStore`, a
@@ -35,7 +35,7 @@ pub use stores::{
     ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, Draft, HandoffState, HandoffsStore,
     MessagesStore, Pairing, PendingApproval, RemoteProjectsStore, UsageStore,
 };
-pub use transport::{ClientError, RemoteTransport, Transport};
+pub use transport::{ClientError, RemoteTransport};
 
 #[cfg(feature = "local")]
 pub use local::{AppState, ChatAppsStore, GitModel, ProjectsStore, ReplyFiles, SettingsStore};

@@ -12,6 +12,7 @@ pub mod presets;
 pub mod saved;
 pub mod tree;
 
+use crate::chat::window::ChatUi;
 use crate::window::Workspace;
 use patchwork_client::AppState;
 use std::collections::HashSet;
@@ -144,16 +145,16 @@ impl PaneChat {
 
 impl Workspace {
     pub(crate) fn layout_mut(&mut self) -> &mut Layout {
-        if !self.layouts.contains_key(&None) {
-            let id = self.next_pane();
-            return self.layouts.entry(None).or_insert_with(|| Layout::new(id));
+        let ChatUi {
+            layouts, pane_seq, ..
+        } = &mut self.ui;
+        match layouts.entry(None) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                *pane_seq += 1;
+                entry.insert(Layout::new(*pane_seq))
+            }
         }
-        let id = self.pane_seq + 1;
-        self.layouts.entry(None).or_insert_with(|| Layout::new(id))
-    }
-
-    pub(crate) fn shown_layout(&mut self, _cx: &gpui::App) -> &mut Layout {
-        self.layout_mut()
     }
 
     /// A pane number not used before.
@@ -211,7 +212,7 @@ impl Workspace {
 
     /// Gives pane `id` of the shown layout the focus, opening its chat.
     pub(crate) fn focus_pane(&mut self, id: PaneId, cx: &mut Context<Self>) {
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         if layout.focused == id {
             return;
         }
@@ -297,7 +298,7 @@ impl Workspace {
                 .any(|c| c.id == id && c.archived_at.is_none())
         };
         let mut to_load = Vec::new();
-        let layout = self.shown_layout(cx);
+        let layout = self.layout_mut();
         let focused = layout.focused;
         for pane in layout.panes.iter_mut().filter(|p| p.id != focused) {
             if pane

@@ -437,26 +437,40 @@ pub(super) fn cron_schedule(line: &str) -> Result<Schedule, Error> {
     if dom != "*" || month != "*" {
         return Err("Patchwork's schedules repeat by day of the week; use * for the day of the month and the month".into());
     }
+    let m: u32 = minute
+        .parse()
+        .map_err(|e| format!("{minute} is not one minute: {e}"))?;
+    if m > 59 {
+        return Err("The minute or hour is out of range".into());
+    }
     if let Some(every) = hour.strip_prefix("*/") {
         let interval_hours: u32 = every
             .parse()
             .map_err(|e| format!("{hour} is not every N hours: {e}"))?;
+        if interval_hours == 0 {
+            return Err("Every N hours needs N at least 1".into());
+        }
+        if m != 0 {
+            return Err("An hourly schedule must run at minute 0: use 0 */N".into());
+        }
         if dow != "*" {
             return Err("An hourly schedule runs every day; use * for the weekday".into());
         }
         return Ok(Schedule::Hourly { interval_hours });
     }
     if hour == "*" {
+        if m != 0 {
+            return Err("An hourly schedule must run at minute 0: use 0 * * * *".into());
+        }
+        if dow != "*" {
+            return Err("An hourly schedule runs every day; use * for the weekday".into());
+        }
         return Ok(Schedule::Hourly { interval_hours: 1 });
     }
-    let (m, h): (u32, u32) = (
-        minute
-            .parse()
-            .map_err(|e| format!("{minute} is not one minute: {e}"))?,
-        hour.parse()
-            .map_err(|e| format!("{hour} is not one hour: {e}"))?,
-    );
-    if m > 59 || h > 23 {
+    let h: u32 = hour
+        .parse()
+        .map_err(|e| format!("{hour} is not one hour: {e}"))?;
+    if h > 23 {
         return Err("The minute or hour is out of range".into());
     }
     let time = format!("{h:02}:{m:02}");

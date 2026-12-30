@@ -277,7 +277,7 @@ pub(crate) fn handle_link_click(
 pub struct TextView {
     id: ElementId,
     format: Option<TextViewFormat>,
-    text: Option<SharedString>,
+    pub(crate) text: Option<SharedString>,
     pub(crate) state: Option<Entity<TextViewState>>,
     text_view_style: Option<TextViewStyle>,
     inline_code_style: Option<StyleRefinement>,
@@ -1124,6 +1124,11 @@ impl Element for TextView {
             if clipped {
                 clip_bottom = line_safe_clip_bottom(&line_spans, bounds.bottom(), content_bottom);
             }
+        } else if state.read(cx).clamped {
+            state.update(cx, |state, cx| {
+                state.clamped = false;
+                cx.notify();
+            });
         }
 
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);

@@ -80,10 +80,9 @@ impl<T: Clone> Stack<T> {
             return Vec::new();
         }
 
-        let n = self.data.len(); // number of data points
-        let m = self.keys.len(); // number of series
+        let n = self.data.len();
+        let m = self.keys.len();
 
-        // Extract values into a 2D matrix: series x data points
         let mut matrix: Vec<Vec<f32>> = Vec::with_capacity(m);
         for key in &self.keys {
             let mut series_values = Vec::with_capacity(n);
@@ -94,23 +93,17 @@ impl<T: Clone> Stack<T> {
             matrix.push(series_values);
         }
 
-        // Use the natural key order for stacking
-        let order: Vec<usize> = (0..m).collect();
-
-        // Initialize stacks with zeros
         let mut stacks: Vec<Vec<(f32, f32)>> = vec![vec![(0.0, 0.0); n]; m];
 
-        // Compute the stacks based on order
         for j in 0..n {
             let mut y0 = 0.0;
-            for &i in &order {
+            for i in 0..m {
                 let y1 = y0 + matrix[i][j];
                 stacks[i][j] = (y0, y1);
                 y0 = y1;
             }
         }
 
-        // Build the result series
         let mut result = Vec::with_capacity(m);
         for (i, key) in self.keys.iter().enumerate() {
             let points = self

@@ -146,8 +146,24 @@ fn popover_body(w: &mut Usage, t: &Theme, cx: &mut Context<Usage>) -> AnyElement
                 .is_none_or(|s| s.installed)
         })
         .collect();
-    // Counts a rate limit's wait down each second; otherwise keeps "5m ago" and "resets in"
-    // current while the popover stays open.
+    let expired: Vec<AgentKind> = agents
+        .iter()
+        .copied()
+        .filter(|kind| !w.pending.contains(kind))
+        .filter(|kind| {
+            w.entries
+                .get(kind)
+                .and_then(|e| e.usage.as_ref())
+                .is_some_and(|u| {
+                    u.windows
+                        .iter()
+                        .any(|win| !win.disabled && win.resets_at.is_some_and(|at| at <= now))
+                })
+        })
+        .collect();
+    if !expired.is_empty() {
+        w.load(false, &expired, cx);
+    }
     let limited = agents
         .iter()
         .any(|&kind| limited_until(w.entries.get(&kind), now).is_some());
@@ -440,16 +456,61 @@ fn note(entry: Option<&Entry>) -> Option<(String, Option<String>)> {
     }
 }
 
-/// One limit: its name and how much of it is used over a bar, and when it starts over.
 fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
-    let used = window.used_percent.clamp(0., 100.);
-    let share = used / 100.;
-    let colour = fill_colour(share, t);
-    let resets = window.resets_at.map(|at| duration(at.saturating_sub(now)));
     let name = match &window.group {
         Some(group) => format!("{group} · {}", window.label),
         None => window.label.clone(),
     };
+    if window.disabled {
+        return div()
+            .id(SharedString::from(format!("usage-window-{name}")))
+            .role(Role::ListItem)
+            .aria_label(format!("{name}: paused"))
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap_2()
+                    .text_size(px(fs_sm()))
+                    .line_height(gpui::relative(1.33))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(t.text_muted)
+                            .child(window.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex_none()
+                            .text_color(t.text_subtle)
+                            .child("Paused"),
+                    ),
+            )
+            .child(
+                Progress::new(SharedString::from(format!("usage-bar-{name}")))
+                    .xsmall()
+                    .color(t.accent)
+                    .value(0.),
+            )
+            .into_any_element();
+    }
+    let expired = window.resets_at.is_some_and(|at| at <= now);
+    let used = if expired {
+        0.
+    } else {
+        window.used_percent.clamp(0., 100.)
+    };
+    let share = used / 100.;
+    let colour = fill_colour(share, t);
+    let resets = window
+        .resets_at
+        .filter(|&at| at > now)
+        .map(|at| duration(at - now));
     let label = match &resets {
         Some(resets) => format!("{name}: {}% used, resets in {resets}", used.round()),
         None => format!("{name}: {}% used", used.round()),
@@ -469,7 +530,7 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
                 .gap_2()
                 .text_size(px(fs_sm()))
                 .line_height(gpui::relative(1.33))
-                .child(div().min_w_0().truncate().child(window.label.clone()))
+                .child(div().flex_shrink_0().child(window.label.clone()))
                 .children(resets.map(|resets| {
                     div()
                         .min_w_0()
@@ -483,7 +544,6 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
                         .ml_auto()
                         .flex_none()
                         .font_weight(FontWeight::MEDIUM)
-                        // The number takes the bar's warning colour once the limit runs low.
                         .map(|n| {
                             if share >= RUNNING_LOW {
                                 n.text_color(colour)
@@ -491,7 +551,7 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
                                 n.text_color(t.text_muted)
                             }
                         })
-                        .child(format!("{}%", used.round())),
+                        .child(format!("{}% used", used.round())),
                 ),
         )
         .child(

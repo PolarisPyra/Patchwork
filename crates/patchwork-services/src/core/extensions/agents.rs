@@ -238,10 +238,6 @@ impl Library {
         library
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
     pub fn list(&self) -> Arc<[Agent]> {
         self.agents
             .read()

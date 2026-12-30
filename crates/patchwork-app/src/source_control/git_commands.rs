@@ -104,13 +104,14 @@ impl ChangesView {
         self.result = None;
         if action == GitAction::ViewPr {
             if let Some(pr) = self.sync.as_ref().and_then(|s| s.pull_request.as_ref()) {
-                cx.open_url(&pr.url);
+                patchwork_ui::open_url(&pr.url, cx);
             }
             return;
         }
-        let (Some(core), Some(id)) = (self.core(cx), self.project_id.clone()) else {
+        let Some(id) = self.project_id.clone() else {
             return;
         };
+        let core = self.core(cx);
         let chat = self.chat_id(cx);
         let shown = self.root.clone();
         let message = self.message_text(cx);
@@ -239,9 +240,10 @@ impl ChangesView {
     }
 
     pub(super) fn write_message(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(id)) = (self.core(cx), self.project_id.clone()) else {
+        let Some(id) = self.project_id.clone() else {
             return;
         };
+        let core = self.core(cx);
         let chat = self.chat_id(cx);
         self.error = None;
         self.busy = Some("Writing message…".into());
@@ -283,9 +285,10 @@ impl ChangesView {
         step: fn(&str, &str) -> Result<(), patchwork_client::local::core::Error>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(core), Some(id)) = (self.core(cx), self.project_id.clone()) else {
+        let Some(id) = self.project_id.clone() else {
             return;
         };
+        let core = self.core(cx);
         let chat = self.chat_id(cx);
         self.error = None;
         let shown = self.root.clone();
@@ -423,9 +426,10 @@ impl ChangesView {
 
     /// Starts a task whose agent resolves the conflicts, given both sides of each.
     pub(super) fn resolve_with_agent(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(id)) = (self.core(cx), self.project_id.clone()) else {
+        let Some(id) = self.project_id.clone() else {
             return;
         };
+        let core = self.core(cx);
         self.error = None;
         self.resolving = true;
         cx.notify();
@@ -455,9 +459,10 @@ impl ChangesView {
     /// Sends the pull request's failures and comments to the chat that made the branch's newest
     /// commit, or starts a task with them when none did.
     pub(super) fn send_feedback(&mut self, number: u32, cx: &mut Context<Self>) {
-        let (Some(core), Some(id)) = (self.core(cx), self.project_id.clone()) else {
+        let Some(id) = self.project_id.clone() else {
             return;
         };
+        let core = self.core(cx);
         self.pr_error = None;
         self.pr_busy = true;
         cx.notify();
@@ -523,7 +528,7 @@ impl ChangesView {
             if answer.await != Ok(0) {
                 return;
             }
-            let Ok(Some(core)) = this.update(cx, |this, cx| this.core(cx)) else {
+            let Ok(core) = this.update(cx, |this, cx| this.core(cx)) else {
                 return;
             };
             let undone = cx

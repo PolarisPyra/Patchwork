@@ -4,11 +4,11 @@ use std::ops::Range;
 
 use gpui::{EntityInputHandler, Window, point, prelude::*, px};
 use super::field::{
-    Arrow, Backspace, BackspaceEmpty, Bottom, Copy, CtrlSubmit, Cut, Delete, DeleteWordLeft,
-    DeleteWordRight, Down, Edge, End, Home, Left, Newline, PageDown, PageUp, Paste, PastePlain,
-    Right, SelectAll, SelectBottom, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown,
-    SelectPageUp, SelectRight, SelectTop, SelectUp, SelectWordLeft, SelectWordRight, Submit,
-    Submitted, SubmittedBack, Tab, Tabbed, TextArea, Top, Up, WordLeft, WordRight,
+    Arrow, Backspace, Bottom, Copy, CtrlSubmit, Cut, Delete, DeleteWordLeft, DeleteWordRight, Down,
+    Edge, End, Home, Left, Newline, PageDown, PageUp, Paste, PastePlain, Right, SelectAll,
+    SelectBottom, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectPageDown, SelectPageUp,
+    SelectRight, SelectTop, SelectUp, SelectWordLeft, SelectWordRight, Submit, Submitted, Tab,
+    Tabbed, TextArea, Top, Up, WordLeft, WordRight,
 };
 
 impl TextArea {
@@ -260,7 +260,7 @@ impl TextArea {
         cx: &mut Context<Self>,
     ) {
         if self.content.is_empty() {
-            return cx.emit(BackspaceEmpty);
+            return;
         }
         if self.selected.is_empty() {
             self.select_to(self.word_start_before(self.cursor()), window, cx);
@@ -328,7 +328,6 @@ impl TextArea {
 
     pub(crate) fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.content.is_empty() {
-            cx.emit(BackspaceEmpty);
             // A form passes it on too, so a parent listening for Backspace can step back.
             if self.form {
                 cx.propagate();
@@ -353,7 +352,6 @@ impl TextArea {
             return cx.propagate();
         }
         if self.single_line {
-            cx.emit(SubmittedBack);
             return self.pass_enter(false, true, cx);
         }
         if let Some((range, replacement)) = self.continue_list() {

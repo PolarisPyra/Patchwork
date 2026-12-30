@@ -8,7 +8,7 @@ pub(crate) mod proxy;
 mod signin;
 
 #[doc(inline)]
-pub use apps::verified_app_view;
+pub use apps::{app_view_url, verified_app_view};
 #[doc(inline)]
 pub use export::register;
 #[doc(inline)]

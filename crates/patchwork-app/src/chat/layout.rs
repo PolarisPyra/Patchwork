@@ -124,6 +124,9 @@ pub fn focused_chat(
     // Drawn apart, the chat's panel draws the composer under this view instead.
     let apart = composer_apart(w);
     let block = (w.composer_shown() && !apart).then(|| composer_block(w, &t, window, cx));
+    let pending_prompts = (!w.composer_shown())
+        .then(|| pending_prompts_block(w, &t, window, cx))
+        .flatten();
     let parent = subagent_footer(w, &t, cx);
     let header = (!is_new).then(|| header(w, v, &t, window, cx));
     w.reveal_find(v, window, cx);
@@ -139,6 +142,7 @@ pub fn focused_chat(
         .when(is_new, gpui::Styled::justify_center)
         .child(body)
         .children(header)
+        .children(pending_prompts)
         .when_some(parent, gpui::ParentElement::child)
         .when_some(block, |c, block| {
             c.on_drop(move |files: &gpui::ExternalPaths, window, cx| {
@@ -195,6 +199,38 @@ pub(crate) fn composer_apart(w: &Workspace) -> bool {
         && w.chat
             .as_ref()
             .is_some_and(|chat| !chat.messages.is_empty())
+}
+
+fn pending_prompts_block(
+    w: &mut Workspace,
+    t: &Theme,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> Option<Div> {
+    let banner = w.approval_banner(cx);
+    w.shown_choice = None;
+    let prompt = agent_questions::panel(w, t, window, cx);
+    if banner.is_none() && prompt.is_none() {
+        return None;
+    }
+    let narrow_window = quilt::window::window_inner_size(window).width < px(640.);
+    Some(
+        div()
+            .w_full()
+            .min_w_0()
+            .flex_none()
+            .when(narrow_window, |d| d.px_2().pb_2())
+            .when(!narrow_window, |d| d.px_4().pb_3())
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .max_w(px(crate::chat::composer::layout::MAX_W))
+                    .mx_auto()
+                    .children(banner)
+                    .children(prompt),
+            ),
+    )
 }
 
 /// The foot of the chat: what sits over the composer, as wide as it and centred with it, and the

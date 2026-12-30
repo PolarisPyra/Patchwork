@@ -1067,25 +1067,16 @@ fn navigate(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
             }
         };
         Ok(ToolCard::new(CardKind::Preview, if title.is_empty() { at.clone() } else { title })
-            .row(CardRowUrl::of(&at))
+            .row(patchwork_domain::chats::CardRow {
+                label: at.clone(),
+                url: Some(at.clone()),
+                ..Default::default()
+            })
             .action(CardAction::OpenBrowser { label: "Open in canvas".into(), url: at.clone() })
             .action(CardAction::OpenUrl { label: "Open in browser".into(), url: at.clone() })
             .data(json!({"url": at, "next": "browser_read_page lists what is on it; browser_screenshot shows it"}))
             .to_json())
     })
-}
-
-/// A row that opens a web address.
-struct CardRowUrl;
-
-impl CardRowUrl {
-    fn of(url: &str) -> patchwork_domain::chats::CardRow {
-        patchwork_domain::chats::CardRow {
-            label: url.to_string(),
-            url: Some(url.to_string()),
-            ..Default::default()
-        }
-    }
 }
 
 fn tabs(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {

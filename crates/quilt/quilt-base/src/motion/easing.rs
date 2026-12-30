@@ -37,10 +37,6 @@ impl LinearStop {
 /// Invalid easing configuration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EasingError {
-    /// Retained for source compatibility. New validation reports
-    /// [`Self::InvalidBezierControlPoint`].
-    #[deprecated(note = "use InvalidBezierControlPoint")]
-    InvalidBezierX,
     InvalidBezierControlPoint,
     InvalidStepCount,
     InvalidLinearStops,
@@ -48,9 +44,8 @@ pub enum EasingError {
 
 impl fmt::Display for EasingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        #[allow(deprecated)]
         match self {
-            Self::InvalidBezierX | Self::InvalidBezierControlPoint => {
+            Self::InvalidBezierControlPoint => {
                 f.write_str("cubic Bézier control points must be finite and x must be within 0..=1")
             }
             Self::InvalidStepCount => f.write_str("step easing requires a valid step count"),

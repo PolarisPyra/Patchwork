@@ -11,7 +11,6 @@ mod folders;
 mod sign_in;
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -57,21 +56,11 @@ pub struct ClaudeAccount {
 }
 
 impl ClaudeAccount {
-    /// What Claude's process is given to run on this account: a value to set, or None to remove.
-    fn env(&self) -> Vec<(&'static str, Option<OsString>)> {
-        let folder = self.config_dir.clone().into_os_string();
-        std::iter::once(("CLAUDE_CONFIG_DIR", Some(folder)))
-            .chain(KEY_VARS.iter().map(|&key| (key, None)))
-            .collect()
-    }
-
     /// Has `cmd`, a command that runs Claude, run on this account.
     pub(crate) fn apply(&self, cmd: &mut Command) {
-        for (key, value) in self.env() {
-            match value {
-                Some(value) => cmd.env(key, value),
-                None => cmd.env_remove(key),
-            };
+        cmd.env("CLAUDE_CONFIG_DIR", &self.config_dir);
+        for key in KEY_VARS {
+            cmd.env_remove(key);
         }
     }
 

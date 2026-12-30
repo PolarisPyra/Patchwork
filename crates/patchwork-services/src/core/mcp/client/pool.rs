@@ -2,36 +2,72 @@
 
 use crate::core::system::Locked;
 use crate::core::Error;
-use std::collections::{BTreeMap, HashMap};
+use base64::Engine as _;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{
     CALL_TIMEOUT, HttpServer, MAX_NAME, MAX_TOOLS, McpServer, POLL, PROTOCOL, read_config,
     resolved, RETRY_AFTER, START_TIMEOUT, StdioServer, ToolInfo, TurnTool,
 };
 
-/// How long a turn's tool listing waits for cold MCP servers to finish starting before
-/// proceeding with whatever servers are ready.
 const COLD_START_WAIT: Duration = Duration::from_millis(2500);
 
 static POOL: OnceLock<Mutex<HashMap<String, Arc<Entry>>>> = OnceLock::new();
+static NOTICES: OnceLock<Mutex<HashMap<String, Notices>>> = OnceLock::new();
+static LISTENER_IDS: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone)]
+pub(crate) struct RpcError {
+    pub(crate) code: i64,
+    pub(crate) message: Error,
+}
+
+impl RpcError {
+    pub(crate) fn internal(message: impl Into<Error>) -> Self {
+        Self {
+            code: -32603,
+            message: message.into(),
+        }
+    }
+}
+
+pub(crate) fn next_listener_id() -> u64 {
+    LISTENER_IDS.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(crate) fn notices_for(name: &str) -> Notices {
+    let mut map = NOTICES.get_or_init(Default::default).locked();
+    Arc::clone(map.entry(name.to_string()).or_default())
+}
 
 pub(crate) fn pool() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Entry>>> {
     POOL.get_or_init(Default::default).locked()
 }
 
+pub fn shutdown() {
+    let entries: Vec<Arc<Entry>> = {
+        let mut pool = pool();
+        pool.drain().map(|(_, entry)| entry).collect()
+    };
+    drop(entries);
+}
+
 fn new_entry(name: String, config: McpServer) -> Arc<Entry> {
+    let notices = notices_for(&name);
     Arc::new(Entry {
         name,
         config,
         state: Mutex::new(ConnState::Idle),
         ready: Condvar::new(),
-        notices: Arc::default(),
+        notices,
     })
 }
 
@@ -166,22 +202,30 @@ fn ready_servers() -> Vec<(String, McpServer, Arc<Conn>)> {
     out
 }
 
-/// All tools of every running server, without truncation (used when the API harness defers
-/// large external catalogs behind on-demand search).
 #[must_use]
 pub fn all_turn_tools() -> Vec<TurnTool> {
-    let mut taken = std::collections::HashSet::new();
+    let mut taken = HashSet::new();
     let mut out = Vec::new();
     for (server, config, conn) in ready_servers() {
-        for tool in &conn.tools {
+        let tools = conn.tools.locked();
+        for tool in tools.iter() {
             if config.disabled_tools.contains(&tool.name) {
                 continue;
             }
-            let mut name = format!("mcp__{}__{}", clean(&server), clean(&tool.name));
-            name.truncate(MAX_NAME);
-            if !taken.insert(name.clone()) {
-                continue;
-            }
+            let raw = format!("mcp__{}__{}", clean(&server), clean(&tool.name));
+            let name = if raw.len() <= MAX_NAME && !taken.contains(&raw) {
+                raw
+            } else {
+                let mut salt = 0u32;
+                loop {
+                    let candidate = disambiguate_name(&server, &tool.name, salt);
+                    if !taken.contains(&candidate) {
+                        break candidate;
+                    }
+                    salt = salt.saturating_add(1);
+                }
+            };
+            taken.insert(name.clone());
             out.push(TurnTool {
                 name,
                 server: server.clone(),
@@ -193,6 +237,28 @@ pub fn all_turn_tools() -> Vec<TurnTool> {
         }
     }
     out
+}
+
+fn disambiguate_name(server: &str, tool: &str, salt: u32) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(server.as_bytes());
+    hasher.update([0]);
+    hasher.update(tool.as_bytes());
+    if salt > 0 {
+        hasher.update([0]);
+        hasher.update(salt.to_le_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut suffix = String::with_capacity(9);
+    suffix.push('_');
+    for byte in &digest[..4] {
+        let _ = write!(suffix, "{byte:02x}");
+    }
+    let base = format!("mcp__{}__{}", clean(server), clean(tool));
+    let keep = MAX_NAME.saturating_sub(suffix.len());
+    let mut prefix: String = base.chars().take(keep).collect();
+    prefix.push_str(&suffix);
+    prefix
 }
 
 /// The tools of every running server, for a turn, up to `tool_budget`.
@@ -246,23 +312,22 @@ pub fn call(
     let params = json!({"name": tool, "arguments": arguments});
     let conn = entry.connect()?;
     let result = match conn.request("tools/call", params.clone(), CALL_TIMEOUT, stopped) {
-        // The server died or dropped the session; one new start, then the call once more.
-        Err(e) if !conn.alive() && !stopped() => {
-            entry.drop_conn();
+        Err(_) if !conn.alive() && !stopped() => {
+            entry.drop_conn(&conn);
             entry
                 .connect()?
-                .request("tools/call", params, CALL_TIMEOUT, stopped)
-                .map_err(|_discarded| e)?
+                .request("tools/call", params, CALL_TIMEOUT, stopped)?
         }
         other => other?,
     };
-    let text = result["content"]
+    let mut parts: Vec<String> = result["content"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|part| match part["type"].as_str() {
-            Some("text") => part["text"].as_str().unwrap_or_default().to_string(),
-            Some("resource") => part["resource"]["text"].as_str().map_or_else(
+        .filter_map(|part| match part["type"].as_str() {
+            Some("text") => Some(part["text"].as_str().unwrap_or_default().to_string()),
+            Some("image") => Some(format_image_part(part)),
+            Some("resource") => Some(part["resource"]["text"].as_str().map_or_else(
                 || {
                     format!(
                         "(resource {})",
@@ -270,25 +335,56 @@ pub fn call(
                     )
                 },
                 String::from,
-            ),
-            Some("resource_link") => {
-                format!("(resource {})", part["uri"].as_str().unwrap_or_default())
-            }
-            Some(kind) => format!("({kind} content left out)"),
-            None => String::new(),
+            )),
+            Some("resource_link") => Some(format!(
+                "(resource {})",
+                part["uri"].as_str().unwrap_or_default()
+            )),
+            Some(kind) => Some(format!("({kind} content left out)")),
+            None => None,
         })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let text = if text.is_empty() && !result["structuredContent"].is_null() {
-        result["structuredContent"].to_string()
-    } else {
-        text
-    };
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !result["structuredContent"].is_null() {
+        let structured = result["structuredContent"].to_string();
+        if !parts.iter().any(|p| p == &structured) {
+            parts.push(structured);
+        }
+    }
+    let text = parts.join("\n");
     if result["isError"] == true {
         Err(text.into())
     } else {
         Ok(text)
     }
+}
+
+fn format_image_part(part: &Value) -> String {
+    let mime = part["mimeType"].as_str().unwrap_or("image/png");
+    let Some(data) = part["data"].as_str().filter(|d| !d.is_empty()) else {
+        return format!("(image {mime})");
+    };
+    let ext = match mime.to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "bin",
+    };
+    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) {
+        let digest = Sha256::digest(&bytes);
+        let mut hash = String::with_capacity(16);
+        for byte in &digest[..8] {
+            let _ = write!(hash, "{byte:02x}");
+        }
+        let dir = crate::core::system::dirs().cache.join("mcp-images");
+        let path = dir.join(format!("{hash}.{ext}"));
+        if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&path, &bytes).is_ok() {
+            return format!("(image {mime} saved at {})", path.display());
+        }
+        return format!("(image {mime}, {} bytes)", bytes.len());
+    }
+    format!("(image {mime}, {} chars)", data.len())
 }
 
 pub(super) enum ConnState {
@@ -364,7 +460,11 @@ impl Entry {
                 committed: false,
             };
             let started = Conn::start(&self.config, Some(&self.name), Arc::clone(&self.notices))
-                .map(Arc::new);
+                .map(|conn| {
+                    let conn = Arc::new(conn);
+                    conn.watch_tools(&self.notices);
+                    conn
+                });
             let mut state = self.state.locked();
             *state = match &started {
                 Ok(c) => ConnState::Ready(Arc::clone(c)),
@@ -376,7 +476,6 @@ impl Entry {
         }
     }
 
-    /// Waits until this entry is no longer starting, or `deadline` passes.
     fn wait_ready(&self, deadline: Instant) {
         let mut state = self.state.locked();
         while matches!(*state, ConnState::Idle | ConnState::Starting) {
@@ -394,26 +493,194 @@ impl Entry {
         }
     }
 
-    fn drop_conn(&self) {
-        *self.state.locked() = ConnState::Idle;
-        self.ready.notify_all();
+    pub(crate) fn drop_conn(&self, conn: &Arc<Conn>) {
+        let mut state = self.state.locked();
+        if let ConnState::Ready(current) = &*state
+            && Arc::ptr_eq(current, conn)
+        {
+            *state = ConnState::Idle;
+            self.ready.notify_all();
+        }
+    }
+}
+
+pub(crate) fn normalize_schema(schema: Value) -> Value {
+    if !schema.is_object() {
+        return json!({"type": "object", "properties": {}});
+    }
+    let root = schema.clone();
+    let mut visiting = Vec::new();
+    let mut normalized = resolve_schema_node(schema, &root, &mut visiting);
+    let Some(map) = normalized.as_object_mut() else {
+        return json!({"type": "object", "properties": {}});
+    };
+    let mut props = match map.remove("properties") {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let mut required: Vec<String> = map
+        .remove("required")
+        .and_then(|v| v.as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
+    if let Some(Value::Array(branches)) = map.remove("allOf") {
+        for branch in branches {
+            if let Value::Object(mut bmap) = branch {
+                if let Some(Value::Object(bprops)) = bmap.remove("properties") {
+                    for (k, v) in bprops {
+                        props.entry(k).or_insert(v);
+                    }
+                }
+                if let Some(Value::Array(breq)) = bmap.remove("required") {
+                    for r in breq
+                        .into_iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                    {
+                        if !required.contains(&r) {
+                            required.push(r);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for combiner in ["anyOf", "oneOf"] {
+        if let Some(Value::Array(branches)) = map.remove(combiner) {
+            let mut common_req: Option<Vec<String>> = None;
+            for branch in branches {
+                if let Value::Object(mut bmap) = branch {
+                    if let Some(Value::Object(bprops)) = bmap.remove("properties") {
+                        for (k, v) in bprops {
+                            props.entry(k).or_insert(v);
+                        }
+                    }
+                    let breq: Vec<String> = bmap
+                        .remove("required")
+                        .and_then(|v| v.as_array().cloned())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect();
+                    common_req = Some(match common_req {
+                        None => breq,
+                        Some(prev) => prev.into_iter().filter(|r| breq.contains(r)).collect(),
+                    });
+                } else {
+                    common_req = Some(Vec::new());
+                }
+            }
+            for r in common_req.into_iter().flatten() {
+                if !required.contains(&r) {
+                    required.push(r);
+                }
+            }
+        }
+    }
+    map.insert("type".into(), Value::String("object".into()));
+    map.insert("properties".into(), Value::Object(props));
+    if !required.is_empty() {
+        map.insert(
+            "required".into(),
+            Value::Array(required.into_iter().map(Value::String).collect()),
+        );
+    }
+    normalized
+}
+
+fn resolve_json_pointer<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value> {
+    let path = pointer.strip_prefix("#/")?;
+    let mut cur = root;
+    for raw_part in path.split('/') {
+        let part = raw_part.replace("~1", "/").replace("~0", "~");
+        cur = match cur {
+            Value::Object(map) => map.get(&part)?,
+            Value::Array(arr) => arr.get(part.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+fn resolve_schema_node(node: Value, root: &Value, visiting: &mut Vec<String>) -> Value {
+    match node {
+        Value::Object(mut map) => {
+            if let Some(Value::String(ref_path)) = map.remove("$ref") {
+                if !visiting.contains(&ref_path)
+                    && let Some(target) = resolve_json_pointer(root, &ref_path).cloned()
+                {
+                    visiting.push(ref_path);
+                    let mut resolved = resolve_schema_node(target, root, visiting);
+                    visiting.pop();
+                    if let Value::Object(ref mut rmap) = resolved {
+                        for (k, v) in map {
+                            if !matches!(k.as_str(), "$schema" | "$defs" | "definitions") {
+                                let norm_v = resolve_schema_node(v, root, visiting);
+                                rmap.entry(k).or_insert(norm_v);
+                            }
+                        }
+                    }
+                    return resolved;
+                }
+                map.remove("$schema");
+                map.remove("$defs");
+                map.remove("definitions");
+                if map.is_empty() {
+                    return json!({"type": "object"});
+                }
+            }
+            map.remove("$schema");
+            map.remove("$defs");
+            map.remove("definitions");
+            if let Some(Value::Object(props)) = map.remove("properties") {
+                let props = props
+                    .into_iter()
+                    .map(|(k, v)| (k, resolve_schema_node(v, root, visiting)))
+                    .collect();
+                map.insert("properties".into(), Value::Object(props));
+            }
+            if let Some(items) = map.remove("items") {
+                map.insert("items".into(), resolve_schema_node(items, root, visiting));
+            }
+            if let Some(additional) = map.remove("additionalProperties") {
+                let additional = if additional.is_object() {
+                    resolve_schema_node(additional, root, visiting)
+                } else {
+                    additional
+                };
+                map.insert("additionalProperties".into(), additional);
+            }
+            for combiner in ["anyOf", "oneOf", "allOf"] {
+                if let Some(Value::Array(items)) = map.remove(combiner) {
+                    let items = items
+                        .into_iter()
+                        .map(|item| resolve_schema_node(item, root, visiting))
+                        .collect();
+                    map.insert(combiner.into(), Value::Array(items));
+                }
+            }
+            Value::Object(map)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| resolve_schema_node(item, root, visiting))
+                .collect(),
+        ),
+        other => other,
     }
 }
 
 struct Tool {
     name: String,
     description: String,
-    /// The tool's input schema as compact JSON. Held as a tree, a server's schemas took
-    /// several times the room, for as long as the server runs, though only a turn's request
-    /// reads them.
     schema: String,
     read_only: bool,
-    /// The `ui://` resource holding the tool's app view, when it has one.
     ui: Option<String>,
 }
 
 impl Tool {
-    /// The tool's input schema, read back from the JSON it is held as.
     fn parameters(&self) -> Value {
         serde_json::from_str(&self.schema)
             .unwrap_or_else(|_written_by_us| json!({"type": "object", "properties": {}}))
@@ -422,10 +689,18 @@ impl Tool {
 
 pub(crate) struct Conn {
     transport: Transport,
-    tools: Vec<Tool>,
+    tools: Mutex<Vec<Tool>>,
     next_id: AtomicU64,
-    /// The server's answer to `initialize`, given again to the CLIs that share it.
     pub(crate) info: Value,
+    refresh_listener: Mutex<Option<(u64, Notices)>>,
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        if let Some((id, notices)) = self.refresh_listener.locked().take() {
+            notices.locked().retain(|(lid, _)| *lid != id);
+        }
+    }
 }
 
 enum Transport {
@@ -449,9 +724,10 @@ impl Conn {
         };
         let mut conn = Conn {
             transport,
-            tools: Vec::new(),
+            tools: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
             info: Value::Null,
+            refresh_listener: Mutex::new(None),
         };
         let init = json!({
             "protocolVersion": PROTOCOL,
@@ -461,30 +737,44 @@ impl Conn {
         conn.info = conn
             .request("initialize", init, START_TIMEOUT, &|| false)
             .map_err(|e| conn.explain(e))?;
+        if let Transport::Http(h) = &conn.transport
+            && let Some(version) = conn.info["protocolVersion"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+        {
+            h.set_protocol(version);
+        }
         conn.notify("notifications/initialized");
+        let tools = conn.fetch_tools()?;
+        *conn.tools.locked() = tools;
+        Ok(conn)
+    }
+
+    fn fetch_tools(&self) -> Result<Vec<Tool>, Error> {
+        if self.info["capabilities"]
+            .get("tools")
+            .is_none_or(Value::is_null)
+        {
+            return Ok(Vec::new());
+        }
+        let mut tools = Vec::new();
+        let mut seen = HashSet::new();
         let mut cursor: Option<String> = None;
         loop {
             let params = match &cursor {
                 Some(c) => json!({"cursor": c}),
                 None => json!({}),
             };
-            let mut page = conn
+            let mut page = self
                 .request("tools/list", params, START_TIMEOUT, &|| false)
-                .map_err(|e| conn.explain(e))?;
+                .map_err(|e| self.explain(e))?;
             for t in page["tools"].as_array_mut().into_iter().flatten() {
                 let Some(name) = t["name"].as_str() else {
                     continue;
                 };
                 let name = name.to_owned();
-                let mut schema = t["inputSchema"].take();
-                if !schema.is_object() {
-                    schema = json!({"type": "object", "properties": {}});
-                }
-                // Some endpoints refuse a tool whose parameters name their JSON Schema dialect.
-                if let Some(schema) = schema.as_object_mut() {
-                    schema.remove("$schema");
-                }
-                conn.tools.push(Tool {
+                let schema = normalize_schema(t["inputSchema"].take());
+                tools.push(Tool {
                     name,
                     description: t["description"].as_str().unwrap_or_default().into(),
                     schema: schema.to_string(),
@@ -492,16 +782,47 @@ impl Conn {
                     ui: crate::core::mcp::bridge::apps::template_uri(&t["_meta"]).map(String::from),
                 });
             }
-            cursor = page["nextCursor"].as_str().map(String::from);
-            if cursor.is_none() {
-                break;
+            let next = page["nextCursor"]
+                .as_str()
+                .filter(|c| !c.is_empty())
+                .map(String::from);
+            match next {
+                Some(c) if seen.insert(c.clone()) => cursor = Some(c),
+                _ => break,
             }
         }
-        Ok(conn)
+        Ok(tools)
+    }
+
+    fn watch_tools(self: &Arc<Self>, notices: &Notices) {
+        let id = next_listener_id();
+        let (tx, rx) = mpsc::channel::<Value>();
+        notices.locked().push((id, tx));
+        *self.refresh_listener.locked() = Some((id, Arc::clone(notices)));
+        let weak = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            for notice in rx {
+                if notice["method"] == "notifications/tools/list_changed" {
+                    let Some(conn) = weak.upgrade() else {
+                        break;
+                    };
+                    if let Err(e) = conn.refresh_tools() {
+                        log::warn!(error:% = e; "could not refresh MCP tools after list_changed: {{error}}");
+                    }
+                }
+            }
+        });
+    }
+
+    fn refresh_tools(&self) -> Result<(), Error> {
+        let tools = self.fetch_tools()?;
+        *self.tools.locked() = tools;
+        Ok(())
     }
 
     pub(super) fn tool_infos(&self) -> Vec<ToolInfo> {
         self.tools
+            .locked()
             .iter()
             .map(|t| ToolInfo {
                 name: t.name.clone(),
@@ -510,22 +831,21 @@ impl Conn {
             .collect()
     }
 
-    /// The resource holding the app view of the tool `name`, when it has one.
-    pub(crate) fn ui_template(&self, name: &str) -> Option<&str> {
+    pub(crate) fn ui_template(&self, name: &str) -> Option<String> {
         self.tools
+            .locked()
             .iter()
             .find(|t| t.name == name)
-            .and_then(|t| t.ui.as_deref())
+            .and_then(|t| t.ui.clone())
     }
 
-    pub(super) fn alive(&self) -> bool {
+    pub(crate) fn alive(&self) -> bool {
         match &self.transport {
             Transport::Stdio(s) => s.alive(),
             Transport::Http(h) => h.alive.load(Ordering::Relaxed),
         }
     }
 
-    /// A start failure, with the end of the server's stderr when it has any.
     fn explain(&self, error: Error) -> Error {
         match &self.transport {
             Transport::Stdio(s) => {
@@ -539,8 +859,6 @@ impl Conn {
         }
     }
 
-    /// Sends a request and waits for its answer. A request that runs out of time, or whose turn
-    /// is stopped, is cancelled at the server.
     pub(crate) fn request(
         &self,
         method: &str,
@@ -548,22 +866,32 @@ impl Conn {
         timeout: Duration,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Value, Error> {
+        self.request_raw(method, params, timeout, stopped)
+            .map_err(|e| e.message)
+    }
+
+    pub(crate) fn request_raw(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<Value, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut message = json!({"jsonrpc": "2.0", "id": id, "method": method});
-        // A request without params leaves them out; some servers refuse a null.
         if !params.is_null() {
             message["params"] = params;
         }
         let answer = match &self.transport {
-            Transport::Stdio(s) => s.send_request(id, &message)?,
+            Transport::Stdio(s) => s.send_request(id, &message).map_err(RpcError::internal)?,
             Transport::Http(h) => h.send_request(id, message),
         };
         let deadline = Instant::now() + timeout;
         let mut reply = loop {
             match answer.recv_timeout(POLL) {
-                Ok(reply) => break reply?,
+                Ok(reply) => break reply.map_err(RpcError::internal)?,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("The MCP server exited".into());
+                    return Err(RpcError::internal("The MCP server exited"));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let stop = stopped();
@@ -574,21 +902,24 @@ impl Conn {
                             "Timed out"
                         };
                         self.cancel(id, reason);
-                        return Err(if stop {
-                            reason.into()
+                        return Err(RpcError::internal(if stop {
+                            reason.to_string()
                         } else {
                             format!("The MCP server did not answer in {} s", timeout.as_secs())
-                                .into()
-                        });
+                        }));
                     }
                 }
             }
         };
-        if let Some(error) = reply.get("error") {
-            return Err((error["message"]
+        if let Some(error) = reply.get("error").filter(|e| !e.is_null()) {
+            let code = error["code"].as_i64().unwrap_or(-32603);
+            let message = error["message"]
                 .as_str()
-                .map_or_else(|| error.to_string(), String::from))
-            .into());
+                .map_or_else(|| error.to_string(), String::from);
+            return Err(RpcError {
+                code,
+                message: message.into(),
+            });
         }
         Ok(reply["result"].take())
     }

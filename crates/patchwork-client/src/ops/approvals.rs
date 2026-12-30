@@ -41,8 +41,11 @@ impl Session {
         }
         Self::load::<ListApprovals>(NoParams {}, Loaded::Approvals, cx, |session, answer| {
             match answer {
-                Ok((snapshot, _)) => session.approvals.replace(snapshot),
-                Err(e) => session.connection.error = Some(e.to_string()),
+                Ok((snapshot, _)) => {
+                    session.approvals.replace(snapshot);
+                    session.prune_archived_approvals();
+                }
+                Err(e) => session.connection.error = Some(e.short()),
             }
         });
     }

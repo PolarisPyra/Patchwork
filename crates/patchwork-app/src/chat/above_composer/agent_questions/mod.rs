@@ -10,6 +10,7 @@ pub struct Answering {
     id: String,
     answers: HashMap<String, Vec<String>>,
     in_composer: bool,
+    submitting: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
