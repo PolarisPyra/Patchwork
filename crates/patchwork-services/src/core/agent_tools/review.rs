@@ -353,8 +353,13 @@ fn skills(cx: &Cx<'_>, args: &Value) -> String {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 2)
         .collect();
+    let root = cx
+        .core
+        .chat_root(&cx.chat.id)
+        .ok()
+        .map(std::path::PathBuf::from);
     let mut scored: Vec<(usize, crate::core::extensions::skills::Skill)> =
-        crate::core::extensions::skills::all(&cx.core.store.settings())
+        crate::core::extensions::skills::all_in_project(&cx.core.store.settings(), root.as_deref())
             .into_iter()
             .map(|s| {
                 let about = format!("{} {}", s.name, s.description.clone().unwrap_or_default())

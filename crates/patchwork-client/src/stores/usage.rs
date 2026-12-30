@@ -31,6 +31,13 @@ pub struct UsageStore {
 }
 
 impl UsageStore {
+    /// Drops transient in-flight refresh markers while keeping cached usage data.
+    pub fn clear_loading(&mut self) {
+        self.loading = false;
+        self.pending.clear();
+        self.up_to_date = None;
+    }
+
     /// Applies a `usage.list` answer. When `agent` is `Some`, updates that agent in place and
     /// returns `true` if `refresh` was set and its rounded remaining percentages did not change
     /// (and it is not currently rate-limited).

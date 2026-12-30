@@ -17,7 +17,7 @@ mod write;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use db::Database;
@@ -76,8 +76,9 @@ struct Rewrite {
     at: Instant,
     /// The size of its row.
     size: usize,
-    /// Its tool calls as they were then, whose outputs need no writing again.
-    tools: Vec<Arc<ToolCall>>,
+    /// Weak pointers to tool calls as they were when saved, so unchanged outputs need not be
+    /// written again without pinning old uncut tool outputs in memory.
+    tools: Vec<Weak<ToolCall>>,
 }
 
 /// How many chats stay whole when nothing else keeps them so: the one open, a pane beside it,
@@ -198,7 +199,7 @@ impl Inner {
     }
 
     /// The tool calls of the message at `key` whose outputs are saved as they are.
-    fn saved_tools(&self, key: &(String, String)) -> Vec<Arc<ToolCall>> {
+    fn saved_tools(&self, key: &(String, String)) -> Vec<Weak<ToolCall>> {
         self.rewrites
             .get(key)
             .map(|last| last.tools.clone())
@@ -213,10 +214,16 @@ impl Inner {
             let last = Rewrite {
                 at: Instant::now(),
                 size,
-                tools: message.tools.clone(),
+                tools: message.tools.iter().map(Arc::downgrade).collect(),
             };
             self.rewrites.insert(key, last);
         }
+    }
+
+    /// Drops deferred write and rewrite tracking for every message of `chat_id`.
+    pub(super) fn forget_chat_writes(&mut self, chat_id: &str) {
+        self.unwritten.retain(|(chat, _), _| chat != chat_id);
+        self.rewrites.retain(|(chat, _), _| chat != chat_id);
     }
 
     /// Where the chat `id` is among the chats. It stays there while the writer is held.

@@ -10,26 +10,46 @@ use crate::core::provider::AgentKind;
 
 use super::prices::reply_tally;
 use super::types::{
-    Bucket, ChatCost, CostFilter, CostRange, CostReport, ModelCost, ProjectCost, ProviderCost,
-    ReplyCost, Tally,
+    Bucket, ChatCost, CostFilter, CostRange, CostReport, CostSnapshot, ModelCost, ProjectCost,
+    ProviderCost, ReplyCost, Tally,
 };
 
 /// The chats the report lists.
 const TOP_CHATS: usize = 10;
 
 impl Core {
+    /// Reads every reply with token counts, live or kept, and the ids of the chats still open,
+    /// so reports for different ranges or filters can be built in memory.
+    #[must_use]
+    pub fn cost_snapshot(&self) -> CostSnapshot {
+        let (replies, open) = self.counted_replies();
+        CostSnapshot {
+            replies,
+            open,
+            day: Local::now().date_naive(),
+        }
+    }
+
     /// Adds up the tokens and cost of every reply `filter` keeps: the totals, and over `range`
     /// the chart and the breakdowns.
     #[must_use]
     pub fn cost_report(&self, range: CostRange, filter: Option<CostFilter>) -> CostReport {
-        let (mut replies, open) = self.counted_replies();
-        if let Some(f) = &filter {
-            replies.retain(|r| f.keeps(r));
-        }
-        CostReport {
-            filter,
-            ..report(&replies, &open, range, Local::now().date_naive())
-        }
+        self.cost_snapshot().report(range, filter)
+    }
+}
+
+impl CostSnapshot {
+    /// Whether the snapshot was taken on the current local calendar day.
+    #[must_use]
+    pub fn is_today(&self) -> bool {
+        self.day == Local::now().date_naive()
+    }
+
+    /// Adds up the tokens and cost of every reply in this snapshot that `filter` keeps: the
+    /// totals, and over `range` the chart and the breakdowns.
+    #[must_use]
+    pub fn report(&self, range: CostRange, filter: Option<CostFilter>) -> CostReport {
+        report(&self.replies, &self.open, range, filter, self.day)
     }
 }
 
@@ -49,6 +69,7 @@ fn report(
     replies: &[ReplyCost],
     open: &HashSet<String>,
     range: CostRange,
+    filter: Option<CostFilter>,
     today: NaiveDate,
 ) -> CostReport {
     let first = range
@@ -58,6 +79,7 @@ fn report(
     let monthly = range == CostRange::All;
     let mut out = CostReport {
         range,
+        filter,
         monthly,
         ..CostReport::default()
     };
@@ -67,6 +89,9 @@ fn report(
     let mut by_chat: HashMap<&str, (&ReplyCost, Tally)> = HashMap::new();
     let mut by_provider: HashMap<AgentKind, ProviderCost> = HashMap::new();
     for r in replies {
+        if out.filter.as_ref().is_some_and(|f| !f.keeps(r)) {
+            continue;
+        }
         let one = reply_tally(&r.usage, r.model.as_deref());
         let day = day_of(r.at);
         let provider = by_provider.entry(r.agent).or_insert_with(|| ProviderCost {

@@ -540,7 +540,7 @@ fn mount_workspace(
                     let _ = done_tx.send(());
                 });
             let _ =
-                futures::future::select(done_rx, executor.timer(Duration::from_millis(2500))).await;
+                futures::future::select(done_rx, executor.timer(Duration::from_millis(3500))).await;
         }
     })
     .detach();

@@ -34,6 +34,8 @@ pub enum HostEvent {
     Speech(Speech),
     /// The person picked a file. `data` is None when it could not be read whole.
     File {
+        /// The pick launch token tying this file to the chat that opened the picker.
+        token: u64,
         /// The file's name, such as `photo.jpg`.
         name: String,
         /// What it holds.
@@ -88,16 +90,16 @@ pub enum Install {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Speech {
     /// The recognizer is listening.
-    Ready,
+    Ready { session: u64 },
     /// The words heard so far.
-    Partial(String),
+    Partial { session: u64, text: String },
     /// The phrase as heard once the person stopped; it ends the session.
-    Final(String),
+    Final { session: u64, text: String },
     /// How loud the voice is, about -2 to 10.
     Level(f32),
     /// The session ended without a phrase, with Android's error code. -1 means the phone has no
     /// recognizer, and -2 that the microphone permission was refused.
-    Error(i32),
+    Error { session: u64, code: i32 },
     /// The phone finished reading words aloud; false when it has no offline voice to read them.
     Spoken(bool),
     /// The phone began reading this word aloud.
@@ -107,7 +109,7 @@ pub enum Speech {
     /// The person turned Speak replies on or off from the microphone picker.
     Speak(bool),
     /// The microphone began sending only silence, or stopped.
-    Silent(bool),
+    Silent { session: u64, silent: bool },
 }
 
 static INBOX: Mutex<VecDeque<HostEvent>> = Mutex::new(VecDeque::new());

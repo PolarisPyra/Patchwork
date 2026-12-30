@@ -72,7 +72,7 @@ pub(super) fn dictate_button(state: &State, cx: &App) -> Element {
         .h(DISC)
         .justify("center")
         .radius(DISC / 2.0);
-    if state.dictating {
+    if state.dictating() {
         disc.bg(t.accent)
             .press(t.bg_hover)
             .label("Stop dictation")
@@ -103,8 +103,17 @@ pub(super) fn add_button(cx: &App) -> Element {
         .tap(|shell, cx| {
             if gate(shell, "send attachments", Features::ATTACHMENTS, cx) {
                 haptic(Haptic::VirtualKey, cx);
+                let state = &mut shell.screens.chat;
+                state.next_pick_token = state.next_pick_token.wrapping_add(1).max(1);
+                let token = state.next_pick_token;
+                if state.pending_picks.len() >= 8
+                    && let Some(oldest) = state.pending_picks.keys().min().copied()
+                {
+                    state.pending_picks.remove(&oldest);
+                }
+                state.pending_picks.insert(token, state.chat.clone());
                 loom_android::call("keyboard_hide", "");
-                loom_android::call("pick_files", "");
+                loom_android::call("pick_files", &token.to_string());
             }
         })
 }
