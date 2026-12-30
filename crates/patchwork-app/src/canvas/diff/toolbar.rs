@@ -118,13 +118,13 @@ impl Canvas {
                 };
                 let inline_menu = {
                     let words = set(|this, _| {
-                        this.diff_state.unit = Some(DiffInlineUnit::Word);
+                        this.diff_state.set_unit(Some(DiffInlineUnit::Word));
                     });
                     let chars = set(|this, _| {
-                        this.diff_state.unit = Some(DiffInlineUnit::Character);
+                        this.diff_state.set_unit(Some(DiffInlineUnit::Character));
                     });
                     let lines = set(|this, _| {
-                        this.diff_state.unit = None;
+                        this.diff_state.set_unit(None);
                     });
                     move |menu: quilt::menu::PopupMenu,
                           _: &mut gpui::Window,

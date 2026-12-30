@@ -1,4 +1,7 @@
 //! Project parsed rows into a virtual list, keeping indices into the original patch for actions.
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use gpui::{
     prelude::*, AnyElement, HighlightStyle, ListState, ListAlignment, StyledText, div, px, relative,
@@ -6,6 +9,17 @@ use gpui::{
 use patchwork_ui::{Theme, font_mono, fs_sm};
 use super::parse::{Parsed, Row, Kind};
 use super::toolbar::find_in;
+
+/// Maximum modified line pairs kept in the inline word/character diff cache for one diff.
+const MAX_INLINE_CACHE_ENTRIES: usize = 4096;
+
+type InlineRanges = (Vec<Range<usize>>, Vec<Range<usize>>);
+
+#[derive(Default)]
+struct InlineCache {
+    unit: Option<DiffInlineUnit>,
+    entries: HashMap<(usize, usize), InlineRanges>,
+}
 
 #[derive(Debug, Default, Copy, Clone, Eq, PartialEq)]
 pub(crate) enum DiffMode {
@@ -36,6 +50,7 @@ pub(crate) struct DiffState {
     pub(crate) find_lines: Vec<usize>,
     pub(crate) find_active: Option<usize>,
     pub(super) widest_chars: usize,
+    inline_cache: RefCell<InlineCache>,
 }
 impl DiffState {
     pub(crate) fn new(mode: DiffMode) -> Self {
@@ -51,11 +66,21 @@ impl DiffState {
             find_active: None,
             widest_chars: 0,
             list: ListState::new(0, ListAlignment::Top, px(100.)),
+            inline_cache: RefCell::new(InlineCache::default()),
         }
     }
     pub(crate) fn load(&mut self, parsed: Option<Rc<Parsed>>) {
+        self.inline_cache.borrow_mut().entries.clear();
         self.parsed = parsed;
         self.rebuild();
+    }
+    pub(super) fn set_unit(&mut self, unit: Option<DiffInlineUnit>) {
+        if self.unit != unit {
+            self.unit = unit;
+            let mut cache = self.inline_cache.borrow_mut();
+            cache.entries.clear();
+            cache.unit = unit;
+        }
     }
     pub(crate) fn jump(&mut self, forward: bool) {
         let n = self.changes.len();
@@ -194,52 +219,114 @@ impl DiffState {
         }
         self.list.reset(self.lines.len());
     }
+
+    fn push_inline_highlights(
+        &self,
+        (row_idx, row): (usize, &Row),
+        (peer_idx, peer): (usize, &Row),
+        unit: DiffInlineUnit,
+        found: &[Range<usize>],
+        t: &Theme,
+        spans: &mut Vec<(Range<usize>, HighlightStyle)>,
+    ) {
+        if row.text.len() + peer.text.len() >= 8192 {
+            return;
+        }
+        let (key, del_text, add_text, is_add) = match row.kind {
+            Kind::Del => (
+                (row_idx, peer_idx),
+                row.text.as_str(),
+                peer.text.as_str(),
+                false,
+            ),
+            Kind::Add => (
+                (peer_idx, row_idx),
+                peer.text.as_str(),
+                row.text.as_str(),
+                true,
+            ),
+            Kind::Hunk | Kind::Ctx => return,
+        };
+        let color = if is_add { t.success } else { t.danger };
+        let push_ranges =
+            |ranges: &[Range<usize>], spans: &mut Vec<(Range<usize>, HighlightStyle)>| {
+                for r in ranges {
+                    if !found.iter().any(|f| f.start < r.end && r.start < f.end) {
+                        spans.push((
+                            r.clone(),
+                            HighlightStyle {
+                                background_color: Some(color.opacity(0.22)),
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                }
+            };
+        {
+            let cache = self.inline_cache.borrow();
+            if cache.unit == Some(unit)
+                && let Some((del_ranges, add_ranges)) = cache.entries.get(&key)
+            {
+                push_ranges(if is_add { add_ranges } else { del_ranges }, spans);
+                return;
+            }
+        }
+        let computed = compute_inline_ranges(del_text, add_text, unit);
+        push_ranges(if is_add { &computed.1 } else { &computed.0 }, spans);
+        let mut cache = self.inline_cache.borrow_mut();
+        if cache.unit != Some(unit) {
+            cache.entries.clear();
+            cache.unit = Some(unit);
+        } else if cache.entries.len() >= MAX_INLINE_CACHE_ENTRIES {
+            cache.entries.clear();
+        }
+        cache.entries.insert(key, computed);
+    }
+}
+
+fn compute_inline_ranges(del: &str, add: &str, unit: DiffInlineUnit) -> InlineRanges {
+    let diff = match unit {
+        DiffInlineUnit::Word => similar::TextDiff::from_words(del, add),
+        DiffInlineUnit::Character => similar::TextDiff::from_chars(del, add),
+    };
+    let mut del_ranges = Vec::new();
+    let mut add_ranges = Vec::new();
+    let mut del_at = 0usize;
+    let mut add_at = 0usize;
+    for change in diff.iter_all_changes() {
+        let len = change.value().len();
+        match change.tag() {
+            similar::ChangeTag::Equal => {
+                del_at += len;
+                add_at += len;
+            }
+            similar::ChangeTag::Delete => {
+                let end = del_at + len;
+                del_ranges.push(del_at..end);
+                del_at = end;
+            }
+            similar::ChangeTag::Insert => {
+                let end = add_at + len;
+                add_ranges.push(add_at..end);
+                add_at = end;
+            }
+        }
+    }
+    (del_ranges, add_ranges)
 }
 
 fn highlights(
+    row_idx: usize,
     row: &Row,
-    peer: Option<&Row>,
-    unit: Option<DiffInlineUnit>,
+    peer: Option<(usize, &Row)>,
+    state: &DiffState,
     query: &str,
     t: &Theme,
-) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+) -> Vec<(Range<usize>, HighlightStyle)> {
     let found = find_in(&row.text, query);
     let mut spans = Vec::new();
-    if let (Some(peer), Some(unit)) = (peer, unit)
-        && row.text.len() + peer.text.len() < 8192
-    {
-        let diff = match unit {
-            DiffInlineUnit::Word => {
-                similar::TextDiff::from_words(peer.text.as_str(), row.text.as_str())
-            }
-            DiffInlineUnit::Character => {
-                similar::TextDiff::from_chars(peer.text.as_str(), row.text.as_str())
-            }
-        };
-        let mut at = 0;
-        for change in diff.iter_all_changes() {
-            if change.tag() == similar::ChangeTag::Delete {
-                continue;
-            }
-            let end = at + change.value().len();
-            if change.tag() == similar::ChangeTag::Insert
-                && !found.iter().any(|r| r.start < end && at < r.end)
-            {
-                let color = if row.kind == Kind::Add {
-                    t.success
-                } else {
-                    t.danger
-                };
-                spans.push((
-                    at..end,
-                    HighlightStyle {
-                        background_color: Some(color.opacity(0.22)),
-                        ..Default::default()
-                    },
-                ));
-            }
-            at = end;
-        }
+    if let (Some(peer), Some(unit)) = (peer, state.unit) {
+        state.push_inline_highlights((row_idx, row), peer, unit, &found, t, &mut spans);
     }
     spans.extend(found.into_iter().map(|r| {
         (
@@ -255,8 +342,9 @@ fn highlights(
 }
 
 pub(super) fn cell(
+    row_idx: usize,
     row: &Row,
-    peer: Option<&Row>,
+    peer: Option<(usize, &Row)>,
     state: &DiffState,
     query: &str,
     wrap: bool,
@@ -297,7 +385,7 @@ pub(super) fn cell(
                 .when(!wrap, gpui::Styled::whitespace_nowrap)
                 .child(
                     StyledText::new(row.text.clone())
-                        .with_highlights(highlights(row, peer, state.unit, query, t)),
+                        .with_highlights(highlights(row_idx, row, peer, state, query, t)),
                 ),
         )
         .into_any_element()
