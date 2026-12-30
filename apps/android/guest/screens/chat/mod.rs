@@ -16,6 +16,8 @@ mod rail;
 mod talk;
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Subscription};
@@ -82,6 +84,19 @@ pub(crate) struct Picked {
     pub(crate) data: Result<Vec<u8>, &'static str>,
     /// The key of its preview, given to Java, when it is a picture.
     pub(crate) preview: Option<String>,
+    /// Cleared when the picked file is removed or sent so an in-flight decode drops its bitmap.
+    pub(crate) preview_alive: Option<Arc<AtomicBool>>,
+}
+
+impl Drop for Picked {
+    fn drop(&mut self) {
+        if let Some(alive) = &self.preview_alive {
+            alive.store(false, Ordering::Release);
+        }
+        if let Some(key) = self.preview.take() {
+            loom_android::image(&key, &[]);
+        }
+    }
 }
 
 /// A sheet risen over the chat.
@@ -162,10 +177,28 @@ pub(crate) struct State {
     attachment_order: Vec<AttachmentKey>,
     next_attachment_image: u64,
     pending_open_image: Option<(AttachmentKey, String)>,
+    pub(crate) open_picked_preview: Option<(String, Arc<AtomicBool>)>,
+    pub(crate) deferred_image_evictions: Vec<String>,
     ticking: bool,
 }
 
 impl State {
+    pub(crate) fn clear_open_picked_preview(&mut self) {
+        if let Some((key, alive)) = self.open_picked_preview.take() {
+            alive.store(false, Ordering::Release);
+            loom_android::image(&key, &[]);
+        }
+        for key in self.deferred_image_evictions.drain(..) {
+            loom_android::image(&key, &[]);
+        }
+    }
+
+    pub(crate) fn clear_picked_files(&mut self) {
+        self.clear_open_picked_preview();
+        self.files.clear();
+        self.drafts.clear();
+    }
+
     fn follow(&mut self, chat: Option<String>, keep_draft: bool) {
         let previous = std::mem::replace(&mut self.chat, chat);
         self.open.clear();
@@ -173,6 +206,7 @@ impl State {
         self.plan_open = false;
         self.queue_collapsed = false;
         self.sheet = None;
+        self.clear_open_picked_preview();
         self.closing = false;
         self.away = false;
         self.from = None;
@@ -405,7 +439,7 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
                     share_draft(state, cx);
                 }
             }
-            Arrival::File(name, data) => composer::attach(&mut shell.screens.chat, name, data),
+            Arrival::File(name, data) => composer::attach(&mut shell.screens.chat, name, data, cx),
             Arrival::Ended { notice, fatal } => {
                 if shell.screens.chat.talk.is_some() {
                     talk::ended(shell, notice, fatal, cx);
@@ -758,7 +792,10 @@ pub(crate) fn switch_to(shell: &mut Shell, chat_id: String, cx: &mut Cx<'_>) {
 pub(crate) fn close_sheet(shell: &mut Shell) {
     let state = &mut shell.screens.chat;
     match state.sheet {
-        Some(Sheet::Image { .. }) => state.sheet = None,
+        Some(Sheet::Image { .. }) => {
+            state.sheet = None;
+            state.clear_open_picked_preview();
+        }
         Some(_) => state.closing = true,
         None => {}
     }
