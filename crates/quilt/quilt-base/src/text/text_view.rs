@@ -279,7 +279,7 @@ pub struct TextView {
     format: Option<TextViewFormat>,
     pub(crate) text: Option<SharedString>,
     pub(crate) state: Option<Entity<TextViewState>>,
-    text_view_style: Option<TextViewStyle>,
+    text_view_style: Option<Arc<TextViewStyle>>,
     inline_code_style: Option<StyleRefinement>,
     list_style: Option<StyleRefinement>,
     blockquote_style: Option<StyleRefinement>,
@@ -458,6 +458,13 @@ impl TextView {
 
     /// Set [`TextViewStyle`].
     pub fn style(mut self, style: TextViewStyle) -> Self {
+        self.text_view_style = Some(Arc::new(style));
+        self
+    }
+
+    /// Set a shared [`TextViewStyle`], allowing layout to short-circuit unchanged style comparisons
+    /// by pointer identity.
+    pub fn shared_style(mut self, style: Arc<TextViewStyle>) -> Self {
         self.text_view_style = Some(style);
         self
     }
@@ -926,11 +933,16 @@ impl Element for TextView {
         // style only reaches the state when it changed.
         let defaults = cx.try_global::<TextViewDefaults>();
         let theme_style;
-        let mut text_view_style = match (
+        let mut shared_style: Option<&Arc<TextViewStyle>> = None;
+        let mut text_view_style: &TextViewStyle = match (
             &self.text_view_style,
             defaults.and_then(|d| d.style.as_ref()),
         ) {
-            (Some(style), _) | (None, Some(style)) => style,
+            (Some(style), _) => {
+                shared_style = Some(style);
+                style
+            }
+            (None, Some(style)) => style,
             (None, None) => {
                 theme_style = TextViewStyle::from_theme(&crate::Theme::global(cx));
                 &theme_style
@@ -950,6 +962,7 @@ impl Element for TextView {
                 on_inverted_surface = text_view_style.is_inverted_by(color);
                 surface_style = text_view_style.on_text_color(color);
                 text_view_style = &surface_style;
+                shared_style = None;
             }
         }
         let inline_style;
@@ -958,6 +971,7 @@ impl Element for TextView {
             style.refine(refinement);
             inline_style = text_view_style.clone().with_inline_code_style(style);
             text_view_style = &inline_style;
+            shared_style = None;
         }
         let block_style;
         if self.list_style.is_some() || self.blockquote_style.is_some() {
@@ -974,10 +988,26 @@ impl Element for TextView {
             }
             block_style = style;
             text_view_style = &block_style;
+            shared_style = None;
         }
         let foreground = text_view_style.foreground();
-        let text_view_style = (*state.read(cx).text_view_style != *text_view_style)
-            .then(|| Arc::new(text_view_style.clone()));
+        let (style_changed, next_text_view_style) = {
+            let current = &state.read(cx).text_view_style;
+            if let Some(shared) = shared_style
+                && Arc::ptr_eq(current, shared)
+            {
+                (false, None)
+            } else if **current != *text_view_style {
+                let next =
+                    shared_style.map_or_else(|| Arc::new(text_view_style.clone()), Arc::clone);
+                (true, Some(next))
+            } else {
+                // Value-equal under a distinct pointer (e.g. after cache eviction or theme
+                // round-trip): adopt the shared pointer without triggering reflow so subsequent
+                // frames hit the `Arc::ptr_eq` fast path.
+                (false, shared_style.map(Arc::clone))
+            }
+        };
         let code_block_highlighter = self.code_block_highlighter.clone().or_else(|| {
             defaults
                 .filter(|_| !on_inverted_surface)
@@ -985,7 +1015,7 @@ impl Element for TextView {
         });
 
         state.update(cx, |state, cx| {
-            if text_view_style.is_some()
+            if style_changed
                 || match (&state.code_block_highlighter, &code_block_highlighter) {
                     (Some(previous), Some(next)) => !Arc::ptr_eq(previous, next),
                     (None, None) => false,
@@ -1013,7 +1043,7 @@ impl Element for TextView {
             state.selection_format = self.selection_format;
             state.scrollable = self.scrollable;
             state.max_lines = max_lines;
-            if let Some(text_view_style) = text_view_style {
+            if let Some(text_view_style) = next_text_view_style {
                 state.text_view_style = text_view_style;
             }
 

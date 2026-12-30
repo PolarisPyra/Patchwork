@@ -127,7 +127,7 @@ impl RenderOnce for Markdown {
         let extensions = extensions(self.chips, cx);
         let state = state_for(&self.key, &self.source, self.chips, &extensions, cx);
         let t = *theme(cx);
-        let style = style_of(&t, window.text_style().color);
+        let style = cached_style(&t, window.text_style().color, cx);
         let mut root = div().w_full().min_w_0().when(self.after_cut, Styled::pt_2);
         root.style().refine(&self.style);
         root
@@ -149,7 +149,7 @@ impl RenderOnce for Markdown {
                     } else {
                         SelectionFormat::SourceAcrossStyles
                     })
-                    .style(style)
+                    .shared_style(style)
                     .code_block_actions({
                         let key = self.key.clone();
                         move |block, _, cx| code_actions(&key, block, self.reply.as_ref(), cx)
@@ -175,8 +175,88 @@ fn kept_link(link: &Link, allow_system: bool) -> Option<Link> {
     clickable_with_system(&link.url, allow_system).then(|| link.clone())
 }
 
+/// Bounded cache of Patchwork [`TextViewStyle`] instances keyed by every visual token
+/// [`style_of`] reads, so rendering visible Markdown pieces reuses one shared `Arc` per active
+/// scheme/foreground combination and layout short-circuits via `Arc::ptr_eq`.
+const MAX_CACHED_STYLES: usize = 16;
+
+#[derive(Clone, PartialEq, Eq)]
+struct StyleKey {
+    foreground: [u32; 4],
+    muted_foreground: [u32; 4],
+    link: [u32; 4],
+    selection: [u32; 4],
+    code_background: [u32; 4],
+    border: [u32; 4],
+    inline_code_bg: [u32; 4],
+    is_dark: bool,
+    radius: u32,
+    fs_sm: u32,
+    fs_md: u32,
+    fs_lg: u32,
+    font_mono: SharedString,
+}
+
+#[derive(Default)]
+struct CachedStyles {
+    entries: Vec<(StyleKey, Arc<TextViewStyle>)>,
+}
+
+impl Global for CachedStyles {}
+
+fn hsla_bits(c: Hsla) -> [u32; 4] {
+    [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]
+}
+
+fn cached_style(t: &Theme, color: Hsla, cx: &mut App) -> Arc<TextViewStyle> {
+    let radius_px = radius();
+    let sm = fs_sm();
+    let md = fs_md();
+    let lg = fs_lg();
+    let mono = font_mono();
+    let key = StyleKey {
+        foreground: hsla_bits(color),
+        muted_foreground: hsla_bits(t.text_muted),
+        link: hsla_bits(t.accent_text),
+        selection: hsla_bits(t.text_selection()),
+        code_background: hsla_bits(t.bg_panel),
+        border: hsla_bits(t.border),
+        inline_code_bg: hsla_bits(t.bg_selected_muted),
+        is_dark: t.is_dark(),
+        radius: radius_px.to_bits(),
+        fs_sm: sm.to_bits(),
+        fs_md: md.to_bits(),
+        fs_lg: lg.to_bits(),
+        font_mono: mono.clone(),
+    };
+    let cache = cx.default_global::<CachedStyles>();
+    if let Some(pos) = cache.entries.iter().position(|(k, _)| *k == key) {
+        if pos != 0 {
+            let entry = cache.entries.remove(pos);
+            cache.entries.insert(0, entry);
+        }
+        return Arc::clone(&cache.entries[0].1);
+    }
+    let built = Arc::new(style_of(t, color, radius_px, sm, md, lg, mono));
+    if cache.entries.len() >= MAX_CACHED_STYLES {
+        cache.entries.pop();
+    }
+    cache.entries.insert(0, (key, Arc::clone(&built)));
+    built
+}
+
 /// quilt-base's text style in Patchwork's look, its text in `color`.
-fn style_of(t: &Theme, color: Hsla) -> TextViewStyle {
+fn style_of(
+    t: &Theme,
+    color: Hsla,
+    radius_px: f32,
+    sm: f32,
+    md: f32,
+    lg: f32,
+    mono: SharedString,
+) -> TextViewStyle {
+    let h1 = px(lg);
+    let h2 = px(md);
     TextViewStyle::default()
         .with_foreground(color)
         .with_muted_foreground(t.text_muted)
@@ -185,19 +265,19 @@ fn style_of(t: &Theme, color: Hsla) -> TextViewStyle {
         .with_code_background(t.bg_panel)
         .with_border(t.border)
         .with_paragraph_gap(rems(0.5))
-        .with_heading(|level| {
-            StyleRefinement::default().text_size(px(if level == 1 { fs_lg() } else { fs_md() }))
+        .with_heading(move |level| {
+            StyleRefinement::default().text_size(if level == 1 { h1 } else { h2 })
         })
         .with_code_block(
             StyleRefinement::default()
-                .rounded(px(radius()))
+                .rounded(px(radius_px))
                 // Room above the code for its language and copy button.
                 .pt_8()
                 .px_3()
                 .pb_2p5()
-                .text_size(px(fs_sm()))
+                .text_size(px(sm))
                 .line_height(relative(1.5))
-                .font_family(font_mono()),
+                .font_family(mono),
         )
         .with_inline_code(HighlightStyle {
             background_color: Some(t.bg_selected_muted),
