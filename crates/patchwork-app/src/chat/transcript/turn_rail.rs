@@ -284,16 +284,16 @@ pub fn turn_rail(
     window: &Window,
     cx: &mut Context<Workspace>,
 ) -> Option<Stateful<Div>> {
-    let turns = turns_of(rows);
-    let count = turns.len();
     let bounds = w.transcript.list.viewport_bounds();
     let view = f32::from(bounds.size.height);
+    let max_run = view - ROOM - 2. * PAD;
     // A list just handed over has no height until it is laid out.
-    if !has_rail(w, rows) || view == 0. {
+    if view == 0. || max_run < MIN_RUN {
         return None;
     }
-    let max_run = view - ROOM - 2. * PAD;
-    if max_run < MIN_RUN {
+    let turns = turns_of(rows);
+    let count = turns.len();
+    if count < MIN_TURNS {
         return None;
     }
     let run = ((count - 1) as f32 * SPACING)
