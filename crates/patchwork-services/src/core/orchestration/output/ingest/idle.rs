@@ -10,7 +10,7 @@ use crate::core::provider::{ProviderKind, Steer};
 use crate::core::chats::Goal;
 use crate::core::chats::GoalStatus;
 use crate::core::chats::MessageStatus;
-use crate::core::source_control;
+use crate::core::orchestration::changes::attribution::Attribution;
 
 use crate::core::orchestration::output::stream::Unsaved;
 use crate::core::orchestration::messages::queue::FollowUp;
@@ -50,8 +50,11 @@ pub(super) fn go_idle(
     error: Option<&str>,
 ) {
     turn.defer_text(unsaved);
-    let after = source_control::git_changes(&turn.root).unwrap_or_default();
-    let changed = turn.attribution.locked().settle(&turn.root, after);
+    let (after, after_head) = Attribution::snapshot(&turn.root);
+    let changed = turn
+        .attribution
+        .locked()
+        .settle(&turn.root, after, after_head);
     turn.publish_deferred_files(changed);
     record_turn(turn, &segments[*completed..]);
     let completed_segments = &segments[*completed..];

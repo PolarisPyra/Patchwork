@@ -15,7 +15,7 @@ use crate::core::orchestration::turn::end::{TurnEnd, finish};
 use crate::core::orchestration::turn::process::{exit_error, last_lines, with_remedy};
 use crate::core::provider::Parsed;
 use crate::core::settings::LogLevel;
-use crate::core::source_control;
+use crate::core::orchestration::changes::attribution::Attribution;
 use crate::core::system::Locked;
 use crate::core::system::processes::{running, scope};
 
@@ -133,8 +133,11 @@ impl Reading {
         }
 
         if !idle_untouched {
-            let after = source_control::git_changes(&turn.root).unwrap_or_default();
-            let changed = turn.attribution.locked().settle(&turn.root, after);
+            let (after, after_head) = Attribution::snapshot(&turn.root);
+            let changed = turn
+                .attribution
+                .locked()
+                .settle(&turn.root, after, after_head);
             turn.publish_deferred_files(changed);
         }
 
