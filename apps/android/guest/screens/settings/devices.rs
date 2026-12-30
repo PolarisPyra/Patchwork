@@ -88,13 +88,13 @@ fn unpair(shell: &mut Shell, id: String, name: &str, cx: &mut Cx<'_>) {
     };
     match gap.update {
         Some(release) => {
-            let url = release.download_url.clone();
+            let version = release.version.clone();
             shell.show_menu(
                 Menu {
                     title: Some(gap.note),
                     items: vec![MenuItem::new(
-                        format!("Update to {}", release.version),
-                        move |_, cx| install::start(&url, cx),
+                        format!("Update to {version}"),
+                        move |_, cx| install::start(&release, cx),
                     )],
                 },
                 cx,

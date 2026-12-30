@@ -21,6 +21,8 @@ gpui.workspace = true
 base64 = { workspace = true, default-features = true }
 futures = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
+# Verifies release latest.json manifests against Patchwork's release signing key.
+minisign-verify = { workspace = true }
 rusqlite = { workspace = true, features = ["bundled"] }
 # Desktop versions, nightly prereleases among them, compared with the app's.
 semver = { workspace = true, default-features = true }

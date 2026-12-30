@@ -5056,6 +5056,7 @@ dependencies = [
  "futures",
  "gpui",
  "log",
+ "minisign-verify",
  "patchwork-domain",
  "patchwork-protocol",
  "patchwork-services",
