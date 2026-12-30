@@ -440,8 +440,9 @@ impl Composer {
             #[cfg(feature = "voice")]
             voice_cut: lru::LruCache::new(std::num::NonZeroUsize::MIN.saturating_add(15)),
         };
-        // Only probe connected agents and the active chat/default agent, rather than every CLI on PATH.
-        let initial = offered(this.picks(cx).agent, cx);
+        // Only probe connected agents and the default agent at startup; `Workspace` is still
+        // being constructed here so `self.host` cannot be read yet.
+        let initial = offered(AppState::get(cx).settings.default_agent(), cx);
         for kind in initial {
             this.load_models(kind, cx);
         }
@@ -682,6 +683,8 @@ impl Composer {
     pub(crate) fn swap_draft(
         &mut self,
         draft: (patchwork_ui::editor::EditorDraft, Vec<Attachment>),
+        chat_agent: Option<AgentKind>,
+        project_agent: Option<AgentKind>,
         cx: &mut Context<Self>,
     ) -> (patchwork_ui::editor::EditorDraft, Vec<Attachment>) {
         let editor = self
@@ -690,7 +693,14 @@ impl Composer {
         let attachments = std::mem::replace(&mut self.attachments, draft.1);
         self.inline.clear();
         self.adopt_inline(cx);
-        let active = self.picks(cx).agent;
+        let active = chat_agent.unwrap_or_else(|| {
+            let base = project_agent.unwrap_or_else(|| AppState::get(cx).settings.default_agent());
+            if self.draft.model_picked {
+                self.draft.agent.unwrap_or(base)
+            } else {
+                base
+            }
+        });
         self.ensure_models(active, cx);
         self.recalled = None;
         self.release_held(cx);

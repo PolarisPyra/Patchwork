@@ -515,7 +515,17 @@ impl Workspace {
                     .remove_kept(now.as_deref())
                     .unwrap_or_default();
                 let leaving = this.composer.read(cx).draft_mentions(cx);
-                let left = this.composer.update(cx, |c, cx| c.swap_draft(next, cx));
+                let chat_agent = this.chat.as_ref().map(|chat| chat.agent);
+                let project_agent = if chat_agent.is_none() {
+                    this.project(cx)
+                        .and_then(|project| this.core.project_granular(&project.id))
+                        .map(|project| project.main.agent)
+                } else {
+                    None
+                };
+                let left = this.composer.update(cx, |c, cx| {
+                    c.swap_draft(next, chat_agent, project_agent, cx)
+                });
                 if let Some(id) = this.chat_drafts.shown.clone() {
                     if leaving.is_empty() {
                         this.chat_drafts.mentions.remove(&id);
