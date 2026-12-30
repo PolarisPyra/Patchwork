@@ -10,10 +10,10 @@ use crate::core::Core;
 use super::lifecycle::note;
 
 /// `app_state` key for the chat the user had open last.
-const LAST_CHAT_KEY: &str = "last_chat_id";
+pub const LAST_CHAT_KEY: &str = "last_chat_id";
 
 /// `app_state` key for what filled the window when the app last closed.
-const LAST_PLACE_KEY: &str = "last_place";
+pub const LAST_PLACE_KEY: &str = "last_place";
 
 /// `chat` with only its last message and those still streaming, running background tasks,
 /// queued, or waiting on an approval, so listing every chat does not send each one's whole history.

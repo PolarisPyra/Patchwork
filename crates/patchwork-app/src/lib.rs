@@ -567,20 +567,32 @@ fn mount_workspace(
     let workspace = cx.new(|cx| Workspace::new(core, window, cx));
     let drafts_ws = workspace.downgrade();
     cx.on_app_quit(move |cx| {
-        let flush = drafts_ws
-            .update(cx, |ws, cx| ws.take_quit_draft_flush(cx))
+        let (draft_flush, state_flush) = drafts_ws
+            .update(cx, |ws, cx| {
+                (ws.take_quit_draft_flush(cx), ws.take_quit_state_flush())
+            })
             .ok()
-            .filter(|flush| !flush.is_empty());
+            .map_or((None, None), |(draft, state)| {
+                (
+                    (!draft.is_empty()).then_some(draft),
+                    (!state.is_empty()).then_some(state),
+                )
+            });
         let executor = cx.background_executor().clone();
         async move {
-            let Some(flush) = flush else {
+            if draft_flush.is_none() && state_flush.is_none() {
                 return;
-            };
+            }
             let (done_tx, done_rx) = oneshot::channel::<()>();
             let _ = std::thread::Builder::new()
-                .name("app-quit-draft-flush".into())
+                .name("app-quit-flush".into())
                 .spawn(move || {
-                    flush.run();
+                    if let Some(flush) = draft_flush {
+                        flush.run();
+                    }
+                    if let Some(flush) = state_flush {
+                        flush.run();
+                    }
                     let _ = done_tx.send(());
                 });
             let _ =

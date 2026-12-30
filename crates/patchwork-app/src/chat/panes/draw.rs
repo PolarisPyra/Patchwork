@@ -24,7 +24,7 @@ pub fn panes(
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
     w.load_pane_views(cx);
-    w.keep_layouts(cx.has_active_drag());
+    w.keep_layouts(cx.has_active_drag(), cx);
     let layout = w.layout_mut();
     // A pane shown alone stops being so once another pane takes the focus.
     if layout.maximized.is_some_and(|m| m != layout.focused) {

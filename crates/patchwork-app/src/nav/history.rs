@@ -1,10 +1,8 @@
 //! Back and forward through the places the window showed, and the place saved for the next
 //! launch.
 
-use std::sync::Arc;
-
 use gpui::prelude::*;
-use patchwork_services::core::chats::LastPlace;
+use patchwork_services::core::chats::{LAST_PLACE_KEY, LastPlace};
 use patchwork_client::AppState;
 
 use crate::nav::{Page, Place};
@@ -42,13 +40,12 @@ impl Workspace {
             return;
         }
         self.saved_place = Some(place.clone());
-        let core = Arc::clone(&self.core);
-        cx.background_spawn(async move {
-            if let Err(e) = core.set_last_place(&place) {
+        match serde_json::to_string(&place) {
+            Ok(saved) => self.queue_state(LAST_PLACE_KEY, saved, cx),
+            Err(e) => {
                 log::warn!(error:% = e; "could not record what the window shows: {{error}}");
             }
-        })
-        .detach();
+        }
     }
 
     /// Opens what filled the window when the app last closed, else the orchestrator page, with
