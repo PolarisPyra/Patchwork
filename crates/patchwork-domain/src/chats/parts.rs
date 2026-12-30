@@ -48,6 +48,12 @@ impl Parts {
         &self.0
     }
 
+    /// Mutable access to the shared part allocations, so callers can inspect each part before
+    /// cloning with [`Arc::make_mut`].
+    pub fn shared_mut(&mut self) -> &mut [Arc<Part>] {
+        &mut self.0
+    }
+
     #[must_use]
     pub fn iter(&self) -> Iter<'_> {
         self.into_iter()
