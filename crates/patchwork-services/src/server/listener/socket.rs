@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::platform::Locked;
-use patchwork_protocol::{Capabilities, Features};
+use patchwork_protocol::chats::SubscribeChatParams;
+use patchwork_protocol::frames::Answer;
+use patchwork_protocol::methods::SubscribeChat;
+use patchwork_protocol::{Capabilities, Features, Method as _};
 use patchwork_socket::Waiter;
 use serde_json::Value;
 use tungstenite::protocol::frame::CloseFrame;
@@ -16,7 +19,9 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::protocol::{Role, WebSocketConfig};
 use tungstenite::{Bytes, Message, Utf8Bytes, WebSocket};
 
-use super::answers::{answer_frame, failure, frame_text, is_concurrent_read, is_priority_read};
+use super::answers::{
+    answer_frame, failure, frame_text, is_concurrent_read, is_priority_read, params_of,
+};
 use super::{
     CLOSE_POLL, CLOSE_WAIT, GOING_AWAY, Live, MAX_IN_FLIGHT, MAX_MESSAGE, MAX_QUEUED_COMMANDS,
     MAX_QUEUED_READS, OutgoingQueue, QUIET, SERVER_ERROR, SILENT, Shared, Socket, UNAUTHORIZED,
@@ -226,6 +231,10 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
             out: Arc::clone(&out),
             deltas: peer_caps.is_some_and(|caps| caps.has_feature(Features::DELTAS)),
             approval_sync: peer_caps.is_some_and(|caps| caps.has_feature(Features::APPROVAL_SYNC)),
+            chat_subscriptions: peer_caps
+                .is_some_and(|caps| caps.has_feature(Features::CHAT_SUBSCRIPTIONS)),
+            subscribed_chat: None,
+            seq: 0,
         },
     );
     let _registered = Registered {
@@ -306,6 +315,24 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
                 continue;
             };
             let method = frame["method"].as_str().unwrap_or_default();
+            if method == SubscribeChat::NAME {
+                let req_id = frame.get("id").cloned().unwrap_or(Value::Null);
+                let reply = match serde_json::from_value::<SubscribeChatParams>(params_of(&frame)) {
+                    Ok(params) => {
+                        live.shared.set_subscribed_chat(id, params.chat_id);
+                        frame_text(&Answer {
+                            id: req_id,
+                            result: Value::Null,
+                        })
+                    }
+                    Err(err) => frame_text(&failure(req_id, &err.to_string())),
+                };
+                if ws.write(Message::text(reply)).is_err() {
+                    return;
+                }
+                inline_wrote = true;
+                continue;
+            }
             if is_concurrent_read(method) {
                 let priority = is_priority_read(method);
                 let id = frame.get("id").cloned().unwrap_or(Value::Null);

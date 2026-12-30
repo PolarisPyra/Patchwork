@@ -212,6 +212,7 @@ impl Session {
             let was = session.chats.open.take();
             session.messages.switch(was.as_deref(), None);
         });
+        Self::sync_chat_subscription(cx);
     }
 
     /// Loads a bounded inline thumbnail for chat display, using the binary `GET /attachment`

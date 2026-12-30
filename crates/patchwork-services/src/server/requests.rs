@@ -22,8 +22,8 @@ use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetHandoff, GetKeptHandoff,
     GetServerInfo, GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals,
     ListChats, ListMessages, ListMessagesPage, ListModels, ListProjects, RemoveProject, SendTurn,
-    SetDefaultEffort, SetDefaultModel, SetSettings, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
-    UpdateProject,
+    SetDefaultEffort, SetDefaultModel, SetSettings, SteerTurn, StopTurn, SubscribeChat,
+    UnqueueTurn, UpdateChat, UpdateProject,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -70,6 +70,7 @@ impl Core {
                     })
                     .collect())
             }),
+            SubscribeChat::NAME => Err("chats.subscribe requires a WebSocket connection".into()),
             ListMessages::NAME => answer::<ListMessages>(params, |ChatParams { chat_id }| {
                 let messages = core
                     .store()

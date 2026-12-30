@@ -98,6 +98,9 @@ impl Features {
     pub const ATTACHMENT_THUMBS: Self = Self(1 << 14);
     /// Paginated chat history (`messages.page`) with row and byte budgets plus older-history cursor.
     pub const PAGED_MESSAGES: Self = Self(1 << 15);
+    /// Subscribing a WebSocket to message body pushes for the visible chat (`chats.subscribe`),
+    /// keeping background chats to list summaries and approvals with per-socket sequencing.
+    pub const CHAT_SUBSCRIPTIONS: Self = Self(1 << 16);
     /// Server generation and monotonic per-resource versions in `server.info` for verified resume.
     pub const SYNC_VERSIONS: Self = Self(1 << 17);
 
@@ -119,6 +122,7 @@ impl Features {
         (Self::HANDOFFS, "Handoff briefs"),
         (Self::ATTACHMENT_THUMBS, "Image thumbnails & streaming"),
         (Self::PAGED_MESSAGES, "Paged chat history"),
+        (Self::CHAT_SUBSCRIPTIONS, "Visible chat subscriptions"),
         (Self::SYNC_VERSIONS, "Sync resource versions"),
     ];
 
@@ -146,6 +150,7 @@ impl Features {
             | Self::HANDOFFS.0
             | Self::ATTACHMENT_THUMBS.0
             | Self::PAGED_MESSAGES.0
+            | Self::CHAT_SUBSCRIPTIONS.0
             | Self::SYNC_VERSIONS.0,
     );
 

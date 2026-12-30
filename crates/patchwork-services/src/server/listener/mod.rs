@@ -30,7 +30,7 @@ mod requests;
 mod socket;
 
 use interfaces::{cached_network_addresses, network_addresses};
-use pushes::{downgrade_expired, push_changes, push_frame};
+use pushes::{downgrade_expired, push_changes, push_data, push_frame_with_data};
 use requests::accept;
 
 /// The port the server listens on when it is free.
@@ -270,6 +270,12 @@ struct Socket {
     /// Whether the client takes the text a streaming message gained in place of the message.
     deltas: bool,
     approval_sync: bool,
+    /// Whether this client negotiated visible-chat detail subscriptions and per-socket sequencing.
+    chat_subscriptions: bool,
+    /// Chat ID whose message bodies and streaming deltas this socket is currently subscribed to.
+    subscribed_chat: Option<String>,
+    /// Per-socket contiguous push sequence used when `chat_subscriptions` is enabled.
+    seq: u64,
 }
 
 impl Socket {
@@ -280,6 +286,33 @@ impl Socket {
                 let _ = self.out.push_text(text);
             }
             Outgoing::Close(code, reason) => self.out.push_close(code, reason),
+        }
+    }
+
+    /// Whether a socket using [`Features::CHAT_SUBSCRIPTIONS`] should receive `push`.
+    ///
+    /// List summaries, deletions, global notices, and messages carrying approval state changes
+    /// always pass through; ordinary message bodies and streaming text deltas go only to sockets
+    /// subscribed to that chat.
+    fn wants_push(&self, push: &Push, gained: Option<&Push>, has_approval: bool) -> bool {
+        match push {
+            Push::MessageAppended(appended) => {
+                self.subscribed_chat.as_deref() == Some(appended.chat_id.as_str())
+            }
+            Push::MessageUpserted(message) => {
+                if self.subscribed_chat.as_deref() == Some(message.chat_id.as_str()) {
+                    return true;
+                }
+                // `gained.is_some()` means only trailing prose/reasoning text changed; approvals
+                // did not change, so unsubscribed sockets can skip the delta.
+                gained.is_none() && has_approval
+            }
+            Push::ChatUpserted(_)
+            | Push::ChatDeleted(_)
+            | Push::MessageDeleted(_)
+            | Push::UpdateChanged(_)
+            | Push::ProjectsChanged
+            | Push::SettingsChanged(_) => true,
         }
     }
 }
@@ -706,11 +739,24 @@ impl Shared {
         }
     }
 
+    /// Updates the chat whose message bodies socket `id` is subscribed to.
+    pub(super) fn set_subscribed_chat(&self, id: u64, chat_id: Option<String>) {
+        if let Some(socket) = self.sockets.locked().get_mut(&id) {
+            socket.subscribed_chat = chat_id;
+        }
+    }
+
     /// Sends `push` to every open socket, or `gained` in its place to the sockets that take
-    /// what a streaming message gained. Each is written once, however many sockets it goes to.
+    /// what a streaming message gained. Each payload is serialized once regardless of socket
+    /// count; sockets that negotiated visible-chat subscriptions skip unsubscribed message bodies
+    /// and use contiguous per-socket sequence numbers.
     fn broadcast(&self, push: &Push, gained: Option<&Push>) {
-        let sockets = self.sockets.locked();
+        let mut sockets = self.sockets.locked();
+        if sockets.is_empty() {
+            return;
+        }
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let (mut whole_data, mut legacy_data, mut part_data) = (None, None, None);
         let (mut whole, mut legacy, mut part) = (None, None, None);
         let has_expired = matches!(
             push,
@@ -722,17 +768,59 @@ impl Shared {
                 }
             ))
         );
-        for socket in sockets.values() {
-            let frame = match gained {
-                Some(gained) if socket.deltas => {
-                    part.get_or_insert_with(|| push_frame(gained, seq))
+        let has_approval = matches!(
+            push,
+            Push::MessageUpserted(m) if m.parts.iter().any(|p| matches!(
+                p,
+                patchwork_protocol::messages::Part::Approval { .. }
+            ))
+        );
+        for socket in sockets.values_mut() {
+            if socket.chat_subscriptions && !socket.wants_push(push, gained, has_approval) {
+                continue;
+            }
+            let frame = if socket.chat_subscriptions {
+                socket.seq = socket.seq.saturating_add(1);
+                let socket_seq = socket.seq;
+                match gained {
+                    Some(gained) if socket.deltas => {
+                        let data = part_data.get_or_insert_with(|| push_data(gained));
+                        push_frame_with_data(gained.name(), data, socket_seq)
+                    }
+                    _ if has_expired && !socket.approval_sync => {
+                        let data =
+                            legacy_data.get_or_insert_with(|| push_data(&downgrade_expired(push)));
+                        push_frame_with_data(push.name(), data, socket_seq)
+                    }
+                    _ => {
+                        let data = whole_data.get_or_insert_with(|| push_data(push));
+                        push_frame_with_data(push.name(), data, socket_seq)
+                    }
                 }
-                _ if has_expired && !socket.approval_sync => {
-                    legacy.get_or_insert_with(|| push_frame(&downgrade_expired(push), seq))
+            } else {
+                match gained {
+                    Some(gained) if socket.deltas => part
+                        .get_or_insert_with(|| {
+                            let data = part_data.get_or_insert_with(|| push_data(gained));
+                            push_frame_with_data(gained.name(), data, seq)
+                        })
+                        .clone(),
+                    _ if has_expired && !socket.approval_sync => legacy
+                        .get_or_insert_with(|| {
+                            let data = legacy_data
+                                .get_or_insert_with(|| push_data(&downgrade_expired(push)));
+                            push_frame_with_data(push.name(), data, seq)
+                        })
+                        .clone(),
+                    _ => whole
+                        .get_or_insert_with(|| {
+                            let data = whole_data.get_or_insert_with(|| push_data(push));
+                            push_frame_with_data(push.name(), data, seq)
+                        })
+                        .clone(),
                 }
-                _ => whole.get_or_insert_with(|| push_frame(push, seq)),
             };
-            socket.send(Outgoing::Text(frame.clone()));
+            socket.send(Outgoing::Text(frame));
         }
     }
 }
