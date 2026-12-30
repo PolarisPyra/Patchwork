@@ -4,7 +4,8 @@
 //! are only noted, so saving a task does not start it for every open pull request.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -14,10 +15,11 @@ use crate::core::system::now_ms;
 use crate::core::{Core, Error};
 
 /// How often the repositories are asked for new events.
-const POLL_EVERY_MS: u64 = 60_000;
+const POLL_EVERY: Duration = Duration::from_secs(60);
 
-/// When the repositories were last asked, in the app state.
-const POLLED_KEY: &str = "scheduled_events_polled";
+/// Monotonic timestamp of the most recent GitHub event poll (kept in memory; cross-restart event
+/// deduplication is handled by `SEEN_KEY`).
+static LAST_POLLED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The events each task has seen, in the app state, by kind and task id.
 const SEEN_KEY: &str = "scheduled_seen:";
@@ -68,6 +70,18 @@ struct WorkflowRun {
     head_branch: String,
 }
 
+fn poll_due() -> bool {
+    let now = Instant::now();
+    let mut last = LAST_POLLED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if last.is_some_and(|prev| now.duration_since(prev) < POLL_EVERY) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
 impl Core {
     /// Starts the tasks whose event has come in their repository since the last poll, and
     /// returns their names. Asks GitHub at most once a minute; called on every scheduler tick.
@@ -78,20 +92,8 @@ impl Core {
                 t.enabled && matches!(t.trigger, Trigger::PullRequestOpened | Trigger::CheckFailed)
             })
             .collect();
-        if watching.is_empty() {
+        if watching.is_empty() || !poll_due() {
             return Vec::new();
-        }
-        let now = now_ms();
-        let polled: u64 = self
-            .store
-            .state(POLLED_KEY)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or_default();
-        if now.saturating_sub(polled) < POLL_EVERY_MS {
-            return Vec::new();
-        }
-        if let Err(e) = self.store.set_state(POLLED_KEY, &now.to_string()) {
-            log::warn!(error:% = e; "could not note the repositories were asked: {{error}}");
         }
         // Tasks of one project and kind share one answer from GitHub.
         let mut asked: HashMap<(String, &'static str), Option<Vec<Event>>> = HashMap::new();
