@@ -39,7 +39,7 @@ use debug_log::{LaunchLog, Record};
 #[doc(inline)]
 pub use files::{LogChunk, channels, export, logs_folder, read, session, session_dir};
 #[doc(inline)]
-pub use format::local_time;
+pub use format::{local_time, value_reports_error};
 #[doc(inline)]
 pub use main_log::start_main_log;
 #[doc(inline)]
