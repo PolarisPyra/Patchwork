@@ -2,10 +2,11 @@
 
 use super::requests::slash_commands;
 use serde_json::{Value, json};
-use crate::core::chats::{Question, QuestionOption};
+use crate::core::chats::{BackgroundTask, Question, QuestionOption, SubAgent, TaskStatus};
 use crate::core::permissions::Target;
 use crate::core::permissions::PermissionKind;
 use crate::core::provider::Parsed;
+use crate::core::provider::TaskEvent;
 use crate::core::provider::ToolStart;
 use crate::core::provider::TurnSpec;
 use crate::core::provider::file_touched;
@@ -18,6 +19,55 @@ use crate::core::provider::tool_finished;
 use crate::core::provider::say_at_start;
 use crate::core::provider::tool_started;
 use crate::core::provider::opencode::{request_usage, todo_plan, tool_name};
+use crate::core::system::now_ms;
+
+pub(in crate::core::provider::opencode) fn subagent_of(
+    name: &str,
+    input: &Value,
+) -> Option<SubAgent> {
+    if !matches!(name, "subagent" | "task") {
+        return None;
+    }
+    let kind = input["agent"]
+        .as_str()
+        .or_else(|| input["subagent_type"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("subagent");
+    let description = input["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(kind);
+    Some(SubAgent {
+        kind: kind.into(),
+        description: description.into(),
+        model: input["model"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from),
+        prompt: input["prompt"].as_str().map(String::from),
+    })
+}
+
+fn unwrap_background_result(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let body = if let Some(rest) = trimmed.strip_prefix("<background-result")
+        && let Some((_, after_open)) = rest.split_once('>')
+    {
+        after_open
+            .strip_suffix("</background-result>")
+            .unwrap_or(after_open)
+            .trim()
+    } else {
+        trimmed
+    };
+    (!body.is_empty()).then(|| body.to_owned())
+}
 
 /// Maps one line from the bridge: the session's `opencode serve` events, and its own
 /// `bridge.*` lines.
@@ -27,6 +77,35 @@ pub(in crate::core::provider::opencode) fn parse_serve(
     message_id: &str,
 ) -> Vec<Parsed> {
     let data = &v["data"];
+    if let Some(child_id) = v["patchworkChildSessionId"].as_str() {
+        match v["type"].as_str() {
+            Some("session.execution.succeeded") => {
+                return vec![Parsed::Task(TaskEvent::Ended {
+                    task_id: child_id.into(),
+                    status: TaskStatus::Done,
+                    summary: None,
+                    output: None,
+                })];
+            }
+            Some("session.execution.failed") => {
+                return vec![Parsed::Task(TaskEvent::Ended {
+                    task_id: child_id.into(),
+                    status: TaskStatus::Failed,
+                    summary: Some(message_of(v)),
+                    output: None,
+                })];
+            }
+            Some("session.execution.interrupted") => {
+                return vec![Parsed::Task(TaskEvent::Ended {
+                    task_id: child_id.into(),
+                    status: TaskStatus::Stopped,
+                    summary: None,
+                    output: None,
+                })];
+            }
+            _ => {}
+        }
+    }
     match v["type"].as_str() {
         Some("bridge.session") => data_str(v, "sessionID")
             .map(|id| Parsed::SessionId(id.into()))
@@ -59,16 +138,35 @@ pub(in crate::core::provider::opencode) fn parse_serve(
             let (Some(id), Some(name)) = (data["id"].as_str(), data["name"].as_str()) else {
                 return Vec::new();
             };
-            let mut started = tool_started(
-                message_id,
-                ToolStart::new(
+            let is_top_level = v["patchworkParentToolId"].is_null();
+            let subagent = is_top_level
+                .then(|| subagent_of(name, &data["input"]))
+                .flatten();
+            let expect_bg = is_top_level && subagent.is_some() && name == "subagent";
+            let start = match subagent {
+                Some(sub) => {
+                    let summary = one_line(&sub.description);
+                    ToolStart {
+                        id,
+                        name: "Agent",
+                        summary,
+                        subagent: Some(sub),
+                        parent: None,
+                    }
+                }
+                None => ToolStart::new(
                     id,
                     tool_name(name),
                     one_line(&tool_summary(&data["input"], spec.root)),
                 ),
-            );
+            };
+            let mut started = tool_started(message_id, start);
             say_at_start(&mut started, &data["input"]);
-            vec![started]
+            let mut out = vec![started];
+            if expect_bg {
+                out.push(Parsed::Task(TaskEvent::Expected { tool_id: id.into() }));
+            }
+            out
         }
         Some(kind @ ("session.tool.success" | "session.tool.failed")) => {
             let Some(id) = data["id"].as_str() else {
@@ -82,12 +180,44 @@ pub(in crate::core::provider::opencode) fn parse_serve(
             } else {
                 data["content"][0]["text"].as_str()
             };
-            let mut out = vec![tool_finished(
+            let mut out = Vec::new();
+            let is_top_level = v["patchworkParentToolId"].is_null();
+            if !failed
+                && is_top_level
+                && matches!(data["name"].as_str(), Some("subagent" | "task"))
+                && let Some(child_id) = data["metadata"]["sessionID"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                && data["metadata"]["status"] == "running"
+            {
+                let description = data["input"]["description"]
+                    .as_str()
+                    .or_else(|| data["input"]["agent"].as_str())
+                    .unwrap_or("Subagent");
+                out.push(Parsed::Task(TaskEvent::Started {
+                    task: BackgroundTask {
+                        tool_id: id.into(),
+                        task_id: Some(child_id.into()),
+                        run_id: None,
+                        kind: "agent".into(),
+                        description: description.into(),
+                        status: TaskStatus::Running,
+                        started_at: now_ms(),
+                        summary: None,
+                        output: None,
+                        cut_off: false,
+                    },
+                    task_id: child_id.into(),
+                    top_level: true,
+                    backgrounded: true,
+                }));
+            }
+            out.push(tool_finished(
                 message_id,
                 id,
                 failed,
                 output.unwrap_or_default(),
-            )];
+            ));
             let writes = matches!(data["name"].as_str(), Some("write" | "edit" | "patch"));
             if !failed && writes {
                 out.extend(
@@ -103,6 +233,26 @@ pub(in crate::core::provider::opencode) fn parse_serve(
                 );
             }
             out
+        }
+        Some("session.synthetic") if data["metadata"]["source"] == "subagent" => {
+            let Some(child_id) = data["metadata"]["childID"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            else {
+                return Vec::new();
+            };
+            let status = match data["metadata"]["state"].as_str() {
+                Some("completed") => TaskStatus::Done,
+                Some("error") => TaskStatus::Failed,
+                _ => TaskStatus::Stopped,
+            };
+            let summary = data["text"].as_str().and_then(unwrap_background_result);
+            vec![Parsed::Task(TaskEvent::Ended {
+                task_id: child_id.into(),
+                status,
+                summary,
+                output: None,
+            })]
         }
         Some("session.step.ended") => {
             let Some(request_id) = v["id"].as_str() else {
@@ -121,10 +271,14 @@ pub(in crate::core::provider::opencode) fn parse_serve(
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
+            let mut reply = json!({"kind": "permission", "requestID": request});
+            if let Some(session_id) = data["sessionID"].as_str() {
+                reply["sessionID"] = json!(session_id);
+            }
             vec![Parsed::Approval {
                 title: permission_title(action).into(),
                 detail: one_line(&resources.join(", ")),
-                reply: json!({"kind": "permission", "requestID": request}),
+                reply,
                 questions: Vec::new(),
                 target: permission_target(action, &resources),
             }]
@@ -155,13 +309,17 @@ pub(in crate::core::provider::opencode) fn parse_serve(
                 })
                 .collect();
             let ids: Vec<&str> = questions.iter().map(|q| q.id.as_str()).collect();
+            let mut reply = json!({"kind": "question", "requestID": request, "questions": ids});
+            if let Some(session_id) = data["sessionID"].as_str() {
+                reply["sessionID"] = json!(session_id);
+            }
             vec![Parsed::Approval {
                 title: "Question".into(),
                 detail: questions
                     .first()
                     .map(|q| q.question.clone())
                     .unwrap_or_default(),
-                reply: json!({"kind": "question", "requestID": request, "questions": ids}),
+                reply,
                 questions,
                 target: None,
             }]
@@ -204,13 +362,20 @@ pub(in crate::core::provider::opencode) fn parse_serve(
                 .iter()
                 .map(|f| json!({"key": f["key"], "type": f["type"]}))
                 .collect();
+            let mut reply = json!({"kind": "form", "requestID": request, "fields": shapes});
+            if let Some(session_id) = form["sessionID"]
+                .as_str()
+                .or_else(|| data["sessionID"].as_str())
+            {
+                reply["sessionID"] = json!(session_id);
+            }
             vec![Parsed::Approval {
                 title: "Question".into(),
                 detail: questions
                     .first()
                     .map(|q| q.question.clone())
                     .unwrap_or_default(),
-                reply: json!({"kind": "form", "requestID": request, "fields": shapes}),
+                reply,
                 questions,
                 target: None,
             }]

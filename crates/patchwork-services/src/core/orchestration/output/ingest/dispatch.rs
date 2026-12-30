@@ -219,20 +219,25 @@ impl Reading {
             }
             Parsed::Steered => self.steered(),
             Parsed::SteerRejected(message) => self.steer_rejected(&message),
-            Parsed::SubagentsKilled(which) => match which {
-                Some(ids) => {
-                    for id in ids {
-                        if let Some(flag) = self.agy_subagent_kills.remove(&id) {
+            Parsed::SubagentsKilled(which) => {
+                self.agy_parent_transcript
+                    .locked()
+                    .note_killed(which.as_deref());
+                match which {
+                    Some(ids) => {
+                        for id in ids {
+                            if let Some(flag) = self.agy_subagent_kills.remove(&id) {
+                                flag.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                    None => {
+                        for (_, flag) in self.agy_subagent_kills.drain() {
                             flag.store(true, Ordering::SeqCst);
                         }
                     }
                 }
-                None => {
-                    for (_, flag) in self.agy_subagent_kills.drain() {
-                        flag.store(true, Ordering::SeqCst);
-                    }
-                }
-            },
+            }
             Parsed::SessionId(id) => self.session_started(id),
             Parsed::GoalReviewRequested(id) => {
                 let (goal, pending_question, last_user, has_queued) = self
@@ -439,7 +444,15 @@ impl Reading {
                 self.stream_error.get_or_insert(message);
             }
             Parsed::SessionLost => self.session_lost = true,
-            Parsed::Replaying(on) => self.replaying = on,
+            Parsed::Replaying(on) => {
+                self.replaying = on;
+                if !on
+                    && self.turn.agent == provider::AgentKind::Antigravity
+                    && crate::core::system::ssh::split(&self.turn.root).is_none()
+                {
+                    self.agy_parent_transcript.locked().sync_to_end_if_unread();
+                }
+            }
             // A reply Stop interrupted ends as stopped, not as cut short by a steering message.
             Parsed::Event(ChatEvent::MessageCutOff { .. })
                 if self.turn.cancelled.load(Ordering::SeqCst) => {}
@@ -721,6 +734,14 @@ impl Reading {
         }
         *self.turn.live_session_id.locked() = Some(id.clone());
         if self.turn.restoring {
+            if self.turn.agent == provider::AgentKind::Antigravity
+                && crate::core::system::ssh::split(&self.turn.root).is_none()
+            {
+                let mut tracker = self.agy_parent_transcript.locked();
+                if !tracker.has_session() {
+                    tracker.set_session(&id, self.replaying);
+                }
+            }
             self.turn.session_id = Some(id);
             return;
         }
@@ -738,6 +759,14 @@ impl Reading {
             && let Err(e) = self.turn.core.set_resume_point(&self.turn.chat_id, None)
         {
             log::warn!(error:% = e; "failed to forget a resume point: {{error}}");
+        }
+        if self.turn.agent == provider::AgentKind::Antigravity
+            && crate::core::system::ssh::split(&self.turn.root).is_none()
+        {
+            let mut tracker = self.agy_parent_transcript.locked();
+            if !tracker.has_session() {
+                tracker.set_session(&id, self.replaying);
+            }
         }
         self.turn.session_id = Some(id);
     }

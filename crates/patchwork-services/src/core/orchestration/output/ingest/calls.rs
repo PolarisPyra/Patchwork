@@ -5,11 +5,12 @@ use std::sync::Arc;
 use super::read::Reading;
 use crate::core::chats::{BackgroundTask, TaskStatus, ToolCall};
 use crate::core::events::ChatEvent;
+use crate::core::orchestration::tasks::background::CallReturn;
 use crate::core::orchestration::tasks::delegate::mark_call;
 use crate::core::orchestration::tasks::subagents::{finish_child, follow_agy_children, open_child};
 use crate::core::orchestration::turn::process::terminate;
 use crate::core::orchestration::turn::stuck::LOOP_LIMIT;
-use crate::core::provider::{ProviderKind, antigravity::SWARM_TASK_PREFIX};
+use crate::core::provider::{AgentKind, ProviderKind, antigravity::SWARM_TASK_PREFIX};
 
 impl Reading {
     /// Shows one event of the reply.
@@ -127,7 +128,7 @@ impl Reading {
         {
             tool.child_chat_id = Some(child.chat_id.clone());
             if let Some(transcript) = self.reader.transcript(&tool.id) {
-                follow_agy_children(&self.turn, child, vec![transcript], None);
+                follow_agy_children(&self.turn, child, vec![transcript], None, None);
             } else {
                 self.children.insert(tool.id.clone(), child);
             }
@@ -170,7 +171,19 @@ impl Reading {
         {
             return false;
         }
-        !self.background.call_returned(tool_id, message_id, is_error)
+        match self.background.call_returned(tool_id, message_id, is_error) {
+            CallReturn::Pass => true,
+            CallReturn::Hold(listed) => {
+                if let Some(event) = listed {
+                    self.publish_event(event);
+                }
+                false
+            }
+            CallReturn::FinishNow(event) => {
+                self.publish_event(event);
+                false
+            }
+        }
     }
 
     pub(super) fn publish_event(&mut self, event: ChatEvent) {
@@ -185,21 +198,30 @@ impl Reading {
             } => Some((message_id.clone(), tool_id.clone(), *is_error)),
             _ => None,
         };
+        let local = crate::core::system::ssh::split(&turn.root).is_none();
+        let is_agy_subagent = matches!(
+            &event,
+            ChatEvent::ToolFinished {
+                tool_id,
+                is_error: false,
+                ..
+            } if self.children.contains_key(tool_id)
+                && local
+                && turn.agent == AgentKind::Antigravity
+        );
         let transcripts = match &event {
             ChatEvent::ToolFinished {
                 tool_id,
                 is_error: false,
                 output: Some(output),
                 ..
-            } if self.children.contains_key(tool_id)
-                && crate::core::system::ssh::split(&turn.root).is_none() =>
-            {
+            } if self.children.contains_key(tool_id) && local => {
                 turn.agent.provider().child_transcripts(output)
             }
             _ => Vec::new(),
         };
         if let Some((parent_message_id, tool_id, _)) = &finished
-            && !transcripts.is_empty()
+            && (!transcripts.is_empty() || is_agy_subagent)
             && let Some(child) = self.children.remove(tool_id)
         {
             let task = BackgroundTask {
@@ -227,6 +249,8 @@ impl Reading {
                 child,
                 transcripts,
                 Some((parent_message_id.clone(), tool_id.clone(), task)),
+                (turn.agent == AgentKind::Antigravity)
+                    .then(|| Arc::clone(&self.agy_parent_transcript)),
             );
             return;
         }

@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::process::{Child, ChildStdout};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
@@ -23,7 +23,9 @@ use crate::core::orchestration::tasks::background::Background;
 use crate::core::orchestration::tasks::subagents::SubagentChat;
 use crate::core::orchestration::turn::start::Turn;
 use crate::core::orchestration::turn::stuck::Repeats;
-use crate::core::provider::{Capabilities, LineReader, ProviderKind, Route, Steer};
+use crate::core::provider::{
+    AgentKind, Capabilities, LineReader, ProviderKind, Route, Steer, antigravity,
+};
 use crate::core::settings::LogLevel;
 use crate::core::system::{Locked, now_ms};
 
@@ -157,6 +159,7 @@ pub(super) struct Reading {
     pub(super) asked_questions: HashSet<String>,
     pub(super) children: HashMap<String, SubagentChat>,
     pub(super) agy_subagent_kills: HashMap<String, Arc<AtomicBool>>,
+    pub(super) agy_parent_transcript: Arc<Mutex<antigravity::ParentTranscriptTracker>>,
     pub(super) early_finished: HashMap<String, (bool, Option<String>)>,
     pub(super) background: Background,
     /// Every message of the turn: the first reply, then one per steering message taken.
@@ -205,6 +208,13 @@ impl Reading {
     fn new(turn: Turn, pid: u32) -> Self {
         let provider = turn.agent.provider();
         let goal = turn.core.store.chat(&turn.chat_id).and_then(|t| t.goal);
+        let mut agy_parent_transcript = antigravity::ParentTranscriptTracker::default();
+        if turn.agent == AgentKind::Antigravity
+            && crate::core::system::ssh::split(&turn.root).is_none()
+            && let Some(id) = turn.session_id.as_deref()
+        {
+            agy_parent_transcript.set_session(id, true);
+        }
         Self {
             segments: vec![turn.message_id.clone()],
             reader: provider.reader(),
@@ -223,6 +233,7 @@ impl Reading {
             asked_questions: HashSet::new(),
             children: HashMap::new(),
             agy_subagent_kills: HashMap::new(),
+            agy_parent_transcript: Arc::new(Mutex::new(agy_parent_transcript)),
             early_finished: HashMap::new(),
             background: Background::default(),
             completed: 0,

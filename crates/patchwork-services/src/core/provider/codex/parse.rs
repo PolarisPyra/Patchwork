@@ -1,7 +1,7 @@
 //! Reads what `codex app-server` sends back into agent events.
 
 use serde_json::{Value, json};
-use super::subagents::{SUBAGENT_READ, subagent_started};
+use super::subagents::{SUBAGENT_READ, subagent_call, subagent_started};
 
 use crate::core::permissions::Target;
 use crate::core::events::ChatEvent;
@@ -49,18 +49,30 @@ pub(super) fn codex_item(
         // which is also the id of the call that shows it. Its path ends in the name the model
         // gave it; the agent it runs as is on its chat, so the call shows once that is read.
         Some("subAgentActivity") => {
-            let Some(chat) = item["agentThreadId"].as_str() else {
+            let Some(chat) = item["agentThreadId"].as_str().filter(|s| !s.is_empty()) else {
                 return;
             };
             match item["kind"].as_str() {
                 Some("started") if !completed => {
-                    let name = item["agentPath"].as_str().unwrap_or_default();
-                    let name = name.rsplit('/').next().unwrap_or_default();
-                    out.push(Parsed::Send(
-                        json!({"id": format!("{SUBAGENT_READ} {chat} {name}"), "method": "thread/read",
-                            "params": {"threadId": chat}})
-                        .to_string(),
-                    ));
+                    let name = item["agentPath"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .trim();
+                    let model = item["model"].as_str();
+                    if name.is_empty() {
+                        out.push(Parsed::Send(
+                            json!({"id": format!("{SUBAGENT_READ} {chat} {name}"), "method": "thread/read",
+                                "params": {"threadId": chat}})
+                            .to_string(),
+                        ));
+                    } else {
+                        out.push(subagent_call(
+                            chat, name, None, model, None, spec, message_id,
+                        ));
+                    }
                 }
                 Some("completed") if completed => {
                     let output = item["error"]
@@ -69,7 +81,62 @@ pub(super) fn codex_item(
                         .unwrap_or_default();
                     out.push(tool_finished(message_id, chat, failed, output));
                 }
+                Some("interrupted") if completed => {
+                    let output = item["error"]
+                        .as_str()
+                        .or_else(|| item["summary"].as_str())
+                        .unwrap_or("Subagent was interrupted.");
+                    out.push(tool_finished(message_id, chat, true, output));
+                }
                 _ => {}
+            }
+        }
+        Some("collabAgentToolCall") => {
+            let tool = item["tool"].as_str().unwrap_or_default();
+            if completed && tool == "spawnAgent" && !failed {
+                let prompt = item["prompt"].as_str();
+                let model = item["model"].as_str();
+                for receiver in item["receiverThreadIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    out.push(subagent_call(
+                        receiver, "subagent", prompt, model, prompt, spec, message_id,
+                    ));
+                }
+            }
+            if completed && let Some(states) = item["agentsStates"].as_object() {
+                for (receiver, state) in states {
+                    if receiver.is_empty() {
+                        continue;
+                    }
+                    let message = state["message"].as_str().unwrap_or_default();
+                    match state["status"].as_str() {
+                        Some("completed") => {
+                            out.push(tool_finished(message_id, receiver, false, message));
+                        }
+                        Some("errored") => {
+                            let output = if message.is_empty() {
+                                "Subagent failed."
+                            } else {
+                                message
+                            };
+                            out.push(tool_finished(message_id, receiver, true, output));
+                        }
+                        Some("interrupted" | "shutdown") => {
+                            let output = if message.is_empty() {
+                                "Subagent was stopped."
+                            } else {
+                                message
+                            };
+                            out.push(tool_finished(message_id, receiver, true, output));
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
         Some("plan") if completed => {

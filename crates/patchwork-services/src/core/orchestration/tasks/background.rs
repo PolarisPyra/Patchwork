@@ -14,6 +14,12 @@ use crate::core::provider::claude::SHELL_TASK;
 use crate::core::events::ChatEvent;
 use crate::core::chats::{BackgroundTask, TaskStatus};
 
+pub(in crate::core::orchestration) enum CallReturn {
+    Pass,
+    Hold(Option<ChatEvent>),
+    FinishNow(ChatEvent),
+}
+
 #[derive(Debug)]
 struct Entry {
     task: BackgroundTask,
@@ -128,28 +134,46 @@ impl Background {
         tool_id: &str,
         message_id: &str,
         is_error: bool,
-    ) -> bool {
+    ) -> CallReturn {
         let was_expected = self.expected.remove(tool_id);
         if is_error {
             self.deferred_calls.remove(tool_id);
-            return false;
+            return CallReturn::Pass;
         }
         if let Some(entry) = self.tasks.get_mut(tool_id) {
             if entry.ended {
-                return was_expected && entry.reported && entry.task.kind != SHELL_TASK;
+                if !entry.reported || entry.task.kind == SHELL_TASK {
+                    return CallReturn::Pass;
+                }
+                if entry.call_message.is_some() {
+                    return CallReturn::Hold(None);
+                }
+                if was_expected {
+                    let failed = entry.task.status != TaskStatus::Done;
+                    let summary = entry.task.summary.clone();
+                    entry.call_message = Some(message_id.into());
+                    return CallReturn::FinishNow(finished_call(
+                        message_id.into(),
+                        tool_id.into(),
+                        failed,
+                        summary,
+                    ));
+                }
+                return CallReturn::Pass;
             }
             if !entry.reported || entry.task.kind == SHELL_TASK {
-                return false;
+                return CallReturn::Pass;
             }
             entry.call = Some((message_id.into(), is_error));
-            return true;
+            let listed = self.list(tool_id, message_id);
+            return CallReturn::Hold(listed);
         }
         if was_expected {
             self.deferred_calls
                 .insert(tool_id.into(), (message_id.into(), is_error));
-            return true;
+            return CallReturn::Hold(None);
         }
-        false
+        CallReturn::Pass
     }
 
     pub(in crate::core::orchestration) fn keeps_stdin_open(&self) -> bool {
@@ -239,18 +263,27 @@ impl Background {
         message_id: &str,
     ) -> Vec<ChatEvent> {
         let tool_id = task.tool_id.clone();
-        self.expected.remove(&tool_id);
+        let was_expected = self.expected.remove(&tool_id);
         let deferred = self.deferred_calls.remove(&tool_id);
         self.by_task.insert(task_id, tool_id.clone());
-        self.insert(task, top_level, true);
+        let already_live = self
+            .tasks
+            .get(&tool_id)
+            .is_some_and(|e| e.reported && !e.ended);
+        if !already_live {
+            self.insert(task, top_level, true);
+        }
+        let mut hold_list_message: Option<String> = None;
         if let Some(call) = deferred
             && let Some(entry) = self.tasks.get_mut(&tool_id)
             && entry.task.kind != SHELL_TASK
         {
+            hold_list_message = Some(call.0.clone());
             entry.call = Some(call);
         }
-        if backgrounded {
-            self.list(&tool_id, message_id).into_iter().collect()
+        if backgrounded || was_expected || hold_list_message.is_some() {
+            let list_msg = hold_list_message.as_deref().unwrap_or(message_id);
+            self.list(&tool_id, list_msg).into_iter().collect()
         } else {
             Vec::new()
         }

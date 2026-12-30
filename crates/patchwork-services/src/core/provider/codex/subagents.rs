@@ -27,19 +27,40 @@ pub(super) fn subagent_started(
     message_id: &str,
 ) -> Parsed {
     let found = &read["result"]["thread"];
-    let kind = subagent_kind(found["agentRole"].as_str().unwrap_or(name), spec);
+    let role = found["agentRole"].as_str().unwrap_or(name);
+    let model = found["model"].as_str();
+    subagent_call(chat, role, None, model, None, spec, message_id)
+}
+
+pub(super) fn subagent_call(
+    chat: &str,
+    role: &str,
+    description: Option<&str>,
+    model: Option<&str>,
+    prompt: Option<&str>,
+    spec: &TurnSpec,
+    message_id: &str,
+) -> Parsed {
+    let kind = subagent_kind(role, spec);
+    let summary = description
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| kind.clone(), crate::core::provider::one_line);
     let subagent = SubAgent {
-        kind: kind.clone(),
-        description: kind.clone(),
-        model: found["model"].as_str().map(String::from),
-        prompt: None,
+        kind,
+        description: summary.clone(),
+        model: model
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(String::from),
+        prompt: prompt.map(String::from),
     };
     tool_started(
         message_id,
         ToolStart {
             id: chat,
             name: "Agent",
-            summary: kind,
+            summary,
             subagent: Some(subagent),
             parent: None,
         },

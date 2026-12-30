@@ -38,7 +38,7 @@ pub(super) fn claude_tool_use(
     let id = block["id"].as_str().unwrap_or_default();
     let name = block["name"].as_str().unwrap_or("Tool");
     let input = &block["input"];
-    let subagent = subagent_of(input);
+    let subagent = subagent_of(name, input);
     let expect_bg = parent.is_none()
         && subagent.is_some()
         && input["run_in_background"].as_bool() == Some(true)
@@ -237,10 +237,16 @@ pub fn parse(v: &Value, root: &str, message_id: &str) -> Vec<Parsed> {
             if let Some(task_id) = v["task_id"].as_str() {
                 // A task with no output, such as a subagent's own command, has an empty file name.
                 let output = v["output_file"].as_str().filter(|path| !path.is_empty());
+                let summary = v["summary"]
+                    .as_str()
+                    .or_else(|| v["result"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
                 out.push(Parsed::Task(TaskEvent::Ended {
                     task_id: task_id.into(),
                     status: claude_ended_status(v["status"].as_str().unwrap_or_default()),
-                    summary: v["summary"].as_str().map(String::from),
+                    summary,
                     output: output.map(String::from),
                 }));
             }

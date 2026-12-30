@@ -3,7 +3,7 @@
 //! The call that starts them returns at once, and they work on alone. Their steps are not sent
 //! over ACP, so they are read from the transcript agy writes for each conversation.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -251,6 +251,11 @@ impl Transcript {
         self.ended
     }
 
+    #[must_use]
+    pub fn has_open_calls(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     pub fn read_new(&mut self, message_id: &str, root: &str) -> Vec<ChatEvent> {
         if self.path.is_none() {
             self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
@@ -365,4 +370,275 @@ fn arguments(args: &Value) -> Value {
         })
         .collect::<serde_json::Map<_, _>>()
         .into()
+}
+
+#[derive(Debug, Clone)]
+struct SpawnMeta {
+    role: Option<String>,
+    prompt: Option<String>,
+}
+
+#[derive(Debug)]
+struct DiscoveredSpawn {
+    role: Option<String>,
+    prompt: Option<String>,
+    transcripts: Vec<Transcript>,
+    failed: bool,
+    error: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ClaimedSpawn {
+    pub transcripts: Vec<Transcript>,
+    pub failed: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct ParentTranscriptTracker {
+    candidates: Vec<PathBuf>,
+    path: Option<PathBuf>,
+    offset: u64,
+    has_read: bool,
+    partial: Vec<u8>,
+    pending_calls: VecDeque<Option<SpawnMeta>>,
+    spawns: VecDeque<DiscoveredSpawn>,
+    reports: HashMap<String, String>,
+    killed_ids: HashSet<String>,
+    kill_all_gen: u64,
+    stop_all_gen: u64,
+}
+
+impl ParentTranscriptTracker {
+    #[must_use]
+    pub fn has_session(&self) -> bool {
+        !self.candidates.is_empty()
+    }
+
+    pub fn set_session(&mut self, session_id: &str, seek_to_end: bool) {
+        if !is_conversation_id(session_id) {
+            return;
+        }
+        self.candidates = candidate_paths(session_id, None);
+        self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
+        self.offset = if seek_to_end {
+            self.path
+                .as_ref()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .map_or(0, |m| m.len())
+        } else {
+            0
+        };
+        self.has_read = false;
+        self.partial.clear();
+        self.pending_calls.clear();
+    }
+
+    pub fn sync_to_end_if_unread(&mut self) {
+        if self.has_read {
+            return;
+        }
+        if self.path.is_none() {
+            self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
+        }
+        if let Some(len) = self
+            .path
+            .as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+        {
+            self.offset = len;
+        }
+    }
+
+    #[must_use]
+    pub fn generations(&self) -> (u64, u64) {
+        (self.kill_all_gen, self.stop_all_gen)
+    }
+
+    pub fn note_killed(&mut self, which: Option<&[String]>) {
+        match which {
+            Some(ids) => {
+                for id in ids {
+                    self.killed_ids.insert(id.clone());
+                }
+            }
+            None => {
+                self.kill_all_gen = self.kill_all_gen.saturating_add(1);
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn is_stopped(
+        &self,
+        child_ids: &[String],
+        spawn_kill_gen: u64,
+        spawn_stop_gen: u64,
+    ) -> bool {
+        self.kill_all_gen > spawn_kill_gen
+            || self.stop_all_gen > spawn_stop_gen
+            || child_ids.iter().any(|id| self.killed_ids.contains(id))
+    }
+
+    #[must_use]
+    pub fn child_report(&self, child_id: &str) -> Option<&str> {
+        self.reports.get(child_id).map(String::as_str)
+    }
+
+    pub fn poll(&mut self) {
+        if self.path.is_none() {
+            self.path = self.candidates.iter().find(|p| p.is_file()).cloned();
+        }
+        let Some(path) = self.path.as_ref() else {
+            return;
+        };
+        let Ok(mut file) = File::open(path) else {
+            return;
+        };
+        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+            return;
+        }
+        let mut bytes = Vec::new();
+        let Ok(read) = file.take(MAX_READ_BYTES).read_to_end(&mut bytes) else {
+            return;
+        };
+        if read == 0 {
+            return;
+        }
+        self.offset += read as u64;
+        self.has_read = true;
+        self.partial.extend_from_slice(&bytes);
+        let Some(end) = self.partial.iter().rposition(|b| *b == b'\n') else {
+            return;
+        };
+        let complete: Vec<u8> = self.partial.drain(..=end).collect();
+        for line in complete.split(|b| *b == b'\n') {
+            if let Ok(step) = serde_json::from_slice::<Value>(line) {
+                self.ingest_step(&step);
+            }
+        }
+    }
+
+    fn ingest_step(&mut self, step: &Value) {
+        match step["type"].as_str() {
+            Some("PLANNER_RESPONSE") => {
+                let calls = step["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
+                for call in calls {
+                    let name = call["name"].as_str().unwrap_or_default();
+                    if matches!(name, "invoke_subagent" | "start_subagent") {
+                        let args = arguments(&call["args"]);
+                        let role = args["Role"]
+                            .as_str()
+                            .or_else(|| {
+                                args["Subagents"]
+                                    .as_array()
+                                    .and_then(|arr| arr.first())
+                                    .and_then(|item| item["Role"].as_str())
+                            })
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(crate::core::provider::one_line);
+                        let prompt = args["Prompt"]
+                            .as_str()
+                            .or_else(|| {
+                                args["Subagents"]
+                                    .as_array()
+                                    .and_then(|arr| arr.first())
+                                    .and_then(|item| item["Prompt"].as_str())
+                            })
+                            .map(String::from);
+                        self.pending_calls
+                            .push_back(Some(SpawnMeta { role, prompt }));
+                    } else {
+                        self.pending_calls.push_back(None);
+                    }
+                }
+            }
+            Some("GENERIC") => {
+                let planned = self.pending_calls.pop_front().flatten();
+                let failed = step["status"] == "ERROR";
+                let content = step["content"].as_str().unwrap_or_default();
+                let error = if failed {
+                    step["error"]
+                        .as_str()
+                        .or(Some(content))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                } else {
+                    None
+                };
+                let transcripts = if failed {
+                    Vec::new()
+                } else {
+                    child_transcripts(content)
+                };
+                if planned.is_some() || !transcripts.is_empty() {
+                    let (role, prompt) = match planned {
+                        Some(meta) => (meta.role, meta.prompt),
+                        None => (None, None),
+                    };
+                    self.spawns.push_back(DiscoveredSpawn {
+                        role,
+                        prompt,
+                        transcripts,
+                        failed,
+                        error,
+                    });
+                }
+            }
+            Some("SYSTEM_MESSAGE") => {
+                let sender = step["sender"].as_str().unwrap_or_default().trim();
+                let content = step["content"].as_str().unwrap_or_default().trim();
+                if content.contains("All your subagents and background tasks have been stopped") {
+                    self.stop_all_gen = self.stop_all_gen.saturating_add(1);
+                } else if is_conversation_id(sender)
+                    && !sender.eq_ignore_ascii_case("system")
+                    && !content.is_empty()
+                {
+                    self.reports.insert(sender.to_owned(), content.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn claim_spawn(&mut self, role: &str, prompt: Option<&str>) -> Option<ClaimedSpawn> {
+        let role = role.trim();
+        let at = if let Some(prompt) = prompt
+            && !role.is_empty()
+        {
+            self.spawns.iter().position(|s| {
+                s.role.as_deref() == Some(role) && s.prompt.as_deref() == Some(prompt)
+            })
+        } else {
+            None
+        }
+        .or_else(|| {
+            (!role.is_empty())
+                .then(|| {
+                    self.spawns
+                        .iter()
+                        .position(|s| s.role.as_deref() == Some(role))
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            prompt.and_then(|p| {
+                self.spawns
+                    .iter()
+                    .position(|s| s.prompt.as_deref() == Some(p))
+            })
+        })
+        .or_else(|| self.spawns.iter().position(|s| s.role.is_none()))
+        .or_else(|| (role.is_empty() && !self.spawns.is_empty()).then_some(0))?;
+
+        let claimed = self.spawns.remove(at)?;
+        Some(ClaimedSpawn {
+            transcripts: claimed.transcripts,
+            failed: claimed.failed,
+            error: claimed.error,
+        })
+    }
 }

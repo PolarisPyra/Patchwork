@@ -29,6 +29,12 @@ pub(in crate::core::orchestration) type Controls = Arc<Mutex<HashMap<String, mps
 
 const TRANSCRIPT_POLL: Duration = Duration::from_millis(500);
 
+const RESOLVE_POLL: Duration = Duration::from_millis(250);
+
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+const REPORT_SETTLE: Duration = Duration::from_secs(2);
+
 /// An agy sub agent whose transcript grows no further for this long is taken to be done. A swarm
 /// worker is not: it parks between wakes for as long as the swarm runs.
 const TRANSCRIPT_IDLE: Duration = Duration::from_secs(10 * 60);
@@ -81,6 +87,7 @@ pub(in crate::core::orchestration) struct SubagentChat {
     pub(in crate::core::orchestration) chat_id: String,
     pub(in crate::core::orchestration) message_id: String,
     pub(in crate::core::orchestration) description: String,
+    pub(in crate::core::orchestration) prompt: Option<String>,
     pub(in crate::core::orchestration) started_at: u64,
     pub(in crate::core::orchestration) has_text: bool,
 }
@@ -140,6 +147,7 @@ pub(in crate::core::orchestration) fn open_child(
         } else {
             sub.description.clone()
         },
+        prompt: sub.prompt.clone(),
         started_at: tool.started_at.unwrap_or(created_at),
         has_text: false,
     })
@@ -176,12 +184,16 @@ pub(in crate::core::orchestration) fn follow_agy_children(
     mut child: SubagentChat,
     mut transcripts: Vec<provider::antigravity::Transcript>,
     parent_tool: Option<(String, String, BackgroundTask)>,
+    parent_tracker: Option<Arc<Mutex<provider::antigravity::ParentTranscriptTracker>>>,
 ) {
     let core = Arc::clone(&turn.core);
     let exited = Arc::clone(&turn.exited);
     let cancelled = Arc::clone(&turn.cancelled);
     let cancel_gen = Arc::clone(&turn.cancel_gen);
     let generation = cancel_gen.load(Ordering::SeqCst);
+    let (spawn_kill_gen, spawn_stop_gen) = parent_tracker
+        .as_ref()
+        .map_or((0, 0), |tracker| tracker.locked().generations());
     let parent_chat_id = turn.chat_id.clone();
     let root = crate::core::system::ssh::here(&turn.root).to_string();
     let (chat_id, message_id) = (child.chat_id.clone(), child.message_id.clone());
@@ -189,14 +201,119 @@ pub(in crate::core::orchestration) fn follow_agy_children(
     let spawned = std::thread::Builder::new()
         .name("agy-subagents".into())
         .spawn(move || {
+            let mut parent_tool = parent_tool;
+            let mut spawn_error: Option<String> = None;
+            let mut stopped_by_parent = false;
+            let mut unresolved_timeout = false;
+
+            if transcripts.is_empty() {
+                if let Some(tracker) = &parent_tracker {
+                    let resolve_started = Instant::now();
+                    loop {
+                        let was_cancelled = cancelled.load(Ordering::SeqCst)
+                            || cancel_gen.load(Ordering::SeqCst) != generation;
+                        if exited.load(Ordering::SeqCst) || was_cancelled {
+                            break;
+                        }
+                        let claimed = {
+                            let mut guard = tracker.locked();
+                            guard.poll();
+                            if guard.is_stopped(&[], spawn_kill_gen, spawn_stop_gen) {
+                                stopped_by_parent = true;
+                                None
+                            } else {
+                                guard.claim_spawn(&child.description, child.prompt.as_deref())
+                            }
+                        };
+                        if stopped_by_parent {
+                            break;
+                        }
+                        if let Some(claimed) = claimed {
+                            if claimed.failed {
+                                spawn_error = Some(
+                                    claimed
+                                        .error
+                                        .unwrap_or_else(|| "Subagent failed to start.".into()),
+                                );
+                            } else {
+                                transcripts = claimed.transcripts;
+                                if let Some((_, _, task)) = &mut parent_tool {
+                                    task.task_id = transcripts.first().map(|t| t.id().to_owned());
+                                }
+                            }
+                            break;
+                        }
+                        if resolve_started.elapsed() >= RESOLVE_TIMEOUT {
+                            unresolved_timeout = true;
+                            break;
+                        }
+                        std::thread::sleep(RESOLVE_POLL);
+                    }
+                } else {
+                    unresolved_timeout = true;
+                }
+            }
+
             let mut last_step = Instant::now();
-            loop {
-                let was_cancelled = cancelled.load(Ordering::SeqCst)
-                    || cancel_gen.load(Ordering::SeqCst) != generation;
-                let stopping = exited.load(Ordering::SeqCst) || was_cancelled;
+            let mut reported_at: Option<Instant> = None;
+            let mut all_reported = false;
+
+            if !transcripts.is_empty() && spawn_error.is_none() && !stopped_by_parent {
+                let child_ids: Vec<String> =
+                    transcripts.iter().map(|t| t.id().to_owned()).collect();
+                loop {
+                    let was_cancelled = cancelled.load(Ordering::SeqCst)
+                        || cancel_gen.load(Ordering::SeqCst) != generation;
+                    let stopping = exited.load(Ordering::SeqCst) || was_cancelled;
+                    for transcript in &mut transcripts {
+                        for mut event in transcript.read_new(&child.message_id, &root) {
+                            last_step = Instant::now();
+                            if let ChatEvent::TextDelta { text, .. } = &mut event {
+                                if child.has_text {
+                                    text.insert_str(0, "\n\n");
+                                }
+                                child.has_text = true;
+                            }
+                            publish(&core, &child.chat_id, event);
+                        }
+                    }
+                    let mut reports_ready = false;
+                    if let Some(tracker) = &parent_tracker {
+                        let mut guard = tracker.locked();
+                        guard.poll();
+                        if guard.is_stopped(&child_ids, spawn_kill_gen, spawn_stop_gen) {
+                            stopped_by_parent = true;
+                        } else {
+                            reports_ready = transcripts.iter().all(|t| {
+                                t.is_done()
+                                    || (guard.child_report(t.id()).is_some() && !t.has_open_calls())
+                            });
+                        }
+                    }
+                    let done = transcripts
+                        .iter()
+                        .all(provider::antigravity::Transcript::is_done);
+                    let reported_done = if reports_ready && !done {
+                        let since = *reported_at.get_or_insert_with(Instant::now);
+                        since.elapsed() >= REPORT_SETTLE
+                    } else {
+                        reported_at = None;
+                        false
+                    };
+                    if reported_done {
+                        all_reported = true;
+                    }
+                    let quiet = last_step.elapsed() > TRANSCRIPT_IDLE
+                        && transcripts
+                            .iter()
+                            .all(provider::antigravity::Transcript::ends_when_quiet);
+                    if done || reported_done || stopped_by_parent || stopping || quiet {
+                        break;
+                    }
+                    std::thread::sleep(TRANSCRIPT_POLL);
+                }
                 for transcript in &mut transcripts {
                     for mut event in transcript.read_new(&child.message_id, &root) {
-                        last_step = Instant::now();
                         if let ChatEvent::TextDelta { text, .. } = &mut event {
                             if child.has_text {
                                 text.insert_str(0, "\n\n");
@@ -206,34 +323,55 @@ pub(in crate::core::orchestration) fn follow_agy_children(
                         publish(&core, &child.chat_id, event);
                     }
                 }
-                let done = transcripts
-                    .iter()
-                    .all(provider::antigravity::Transcript::is_done);
-                let quiet = last_step.elapsed() > TRANSCRIPT_IDLE
-                    && transcripts
-                        .iter()
-                        .all(provider::antigravity::Transcript::ends_when_quiet);
-                if done || stopping || quiet {
-                    break;
-                }
-                std::thread::sleep(TRANSCRIPT_POLL);
             }
-            let failed = transcripts
-                .iter()
-                .any(provider::antigravity::Transcript::has_failed);
-            let killed = transcripts
-                .iter()
-                .any(provider::antigravity::Transcript::is_killed);
+
+            let failed = spawn_error.is_some()
+                || transcripts
+                    .iter()
+                    .any(provider::antigravity::Transcript::has_failed);
+            let killed = stopped_by_parent
+                || transcripts
+                    .iter()
+                    .any(provider::antigravity::Transcript::is_killed);
             let was_cancelled =
                 cancelled.load(Ordering::SeqCst) || cancel_gen.load(Ordering::SeqCst) != generation;
-            let ended = transcripts
-                .iter()
-                .all(provider::antigravity::Transcript::has_ended);
-            let outputs: Vec<&str> = transcripts
-                .iter()
-                .filter_map(provider::antigravity::Transcript::final_output)
-                .collect();
-            let combined_output = (!outputs.is_empty()).then(|| outputs.join("\n\n"));
+            let ended = all_reported
+                || unresolved_timeout
+                || (!transcripts.is_empty()
+                    && transcripts
+                        .iter()
+                        .all(provider::antigravity::Transcript::has_ended));
+            let reports_fallback: Vec<String> = if let Some(tracker) = &parent_tracker {
+                let guard = tracker.locked();
+                transcripts
+                    .iter()
+                    .filter_map(|t| {
+                        t.final_output()
+                            .map(String::from)
+                            .or_else(|| guard.child_report(t.id()).map(String::from))
+                    })
+                    .collect()
+            } else {
+                transcripts
+                    .iter()
+                    .filter_map(provider::antigravity::Transcript::final_output)
+                    .map(String::from)
+                    .collect()
+            };
+            let combined_output = spawn_error
+                .or_else(|| (!reports_fallback.is_empty()).then(|| reports_fallback.join("\n\n")));
+            if !child.has_text
+                && let Some(text) = combined_output.as_ref().filter(|t| !t.trim().is_empty())
+            {
+                publish(
+                    &core,
+                    &child.chat_id,
+                    ChatEvent::TextDelta {
+                        message_id: child.message_id.clone(),
+                        text: text.clone(),
+                    },
+                );
+            }
             let (status, error) = if failed {
                 (MessageStatus::Error, combined_output.clone())
             } else if killed || was_cancelled {
