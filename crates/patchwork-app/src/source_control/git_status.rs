@@ -181,6 +181,13 @@ pub struct ChangesView {
     pub(super) root: Option<String>,
     pub(super) sync: Option<GitSyncState>,
     pub commits: Vec<GitCommit>,
+    /// Incremented whenever `commits` changes so cached graph rows rebuild once per load/append.
+    pub(super) commits_rev: u64,
+    /// Virtualized commit history list, keeping measured row heights across scrolls and detail toggles.
+    pub(super) graph_list: patchwork_ui::MeasuredList,
+    /// Cached theme-independent graph layout rows, keyed by `(commits_rev, searching)`.
+    pub(super) graph_rows: Vec<super::commit_graph::GraphRow>,
+    pub(super) graph_cache_key: Option<(u64, bool)>,
     pub(super) log_search: Entity<TextArea>,
     log_seq: u64,
     pages: usize,
@@ -281,12 +288,11 @@ impl ChangesView {
                 return;
             }
             this.pages = 1;
-            this.commits.clear();
+            this.reset_commits();
             this.log_error = None;
             this.log_loaded = false;
             this.log_in_flight = false;
             this.loading_more = false;
-            this.more = false;
             this.log_seq += 1;
             let seq = this.log_seq;
             cx.notify();
@@ -329,6 +335,10 @@ impl ChangesView {
             root: None,
             sync: None,
             commits: Vec::new(),
+            commits_rev: 0,
+            graph_list: patchwork_ui::MeasuredList::new(gpui::px(200.)),
+            graph_rows: Vec::new(),
+            graph_cache_key: None,
             log_seq: 0,
             log_search,
             pages: 1,
@@ -413,6 +423,48 @@ impl ChangesView {
         self.pending_missing = false;
     }
 
+    pub(super) fn reset_commits(&mut self) {
+        let old_count = self.commits.len() + usize::from(self.more);
+        self.commits.clear();
+        self.more = false;
+        self.commits_rev = self.commits_rev.wrapping_add(1);
+        self.graph_rows.clear();
+        self.graph_cache_key = None;
+        if old_count > 0 {
+            self.graph_list.splice(0..old_count, 0);
+        }
+    }
+
+    pub(super) fn replace_commits(&mut self, commits: Vec<GitCommit>, more: bool) {
+        let old_count = self.commits.len() + usize::from(self.more);
+        self.commits = commits;
+        self.more = more;
+        self.commits_rev = self.commits_rev.wrapping_add(1);
+        self.graph_cache_key = None;
+        let new_count = self.commits.len() + usize::from(self.more);
+        if new_count > old_count {
+            self.graph_list
+                .splice(old_count..old_count, new_count - old_count);
+        } else if new_count < old_count {
+            self.graph_list.splice(new_count..old_count, 0);
+        }
+        self.graph_list.remeasure();
+    }
+
+    pub(super) fn append_commits(&mut self, list: Vec<GitCommit>, more: bool) {
+        let old_commits = self.commits.len();
+        let old_count = old_commits + usize::from(self.more);
+        let seen: HashSet<String> = self.commits.iter().map(|c| c.hash.clone()).collect();
+        self.commits
+            .extend(list.into_iter().filter(|c| !seen.contains(&c.hash)));
+        self.more = more;
+        self.commits_rev = self.commits_rev.wrapping_add(1);
+        self.graph_cache_key = None;
+        let new_count = self.commits.len() + usize::from(self.more);
+        self.graph_list
+            .splice(old_commits..old_count, new_count - old_commits);
+    }
+
     /// Starts any background git loads deferred while Source Control was hidden.
     pub(super) fn flush_pending(&mut self, cx: &mut Context<Self>) {
         if self.project_id.is_none() {
@@ -459,8 +511,7 @@ impl ChangesView {
             self.pages = 1;
             self.log_seq += 1;
             self.sync = None;
-            self.commits.clear();
-            self.more = false;
+            self.reset_commits();
             self.log_error = None;
             self.log_loaded = false;
             self.log_in_flight = false;
@@ -642,8 +693,8 @@ impl ChangesView {
                 this.log_in_flight = false;
                 match log {
                     Ok(list) => {
-                        this.more = list.len() == limit;
-                        this.commits = list;
+                        let more = list.len() == limit;
+                        this.replace_commits(list, more);
                         this.log_error = None;
                     }
                     Err(e) => this.log_error = Some(e.to_string()),
@@ -752,12 +803,9 @@ impl ChangesView {
                 this.loading_more = false;
                 match log {
                     Ok(list) => {
-                        this.more = list.len() == PAGE;
+                        let more = list.len() == PAGE;
                         this.pages += 1;
-                        let seen: HashSet<String> =
-                            this.commits.iter().map(|c| c.hash.clone()).collect();
-                        this.commits
-                            .extend(list.into_iter().filter(|c| !seen.contains(&c.hash)));
+                        this.append_commits(list, more);
                         this.log_error = None;
                     }
                     Err(e) => this.log_error = Some(e.to_string()),
