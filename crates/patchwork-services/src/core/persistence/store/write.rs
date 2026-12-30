@@ -18,6 +18,15 @@ pub(crate) enum UnreadChange {
     Clear,
 }
 
+/// How a single-message write updates an `app_state` entry in the same SQLite transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StateChange<'a> {
+    None,
+    Set(&'a str, &'a str),
+    /// Clears `key` only if its stored first line matches `expected`.
+    ClearIfFirstLine(&'a str, &'a str),
+}
+
 impl Store {
     /// Edit only chat fields. The closure sees no messages, and the existing
     /// transcript and its output cache stay untouched even if the write fails.
@@ -363,40 +372,38 @@ impl Store {
         message_id: &str,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
-        self.update_message_with_state(id, message_id, UnreadChange::Keep, None, f)
+        self.update_message_with_state(id, message_id, UnreadChange::Keep, StateChange::None, f)
     }
 
-    /// Like `update_message`, and when `mark_unread` is set on a top-level chat that is not yet
-    /// unread, also persists `unread:{id} = 1` in the same SQLite transaction.
-    pub(crate) fn update_message_with_unread(
-        &self,
-        id: &str,
-        message_id: &str,
-        mark_unread: bool,
-        f: impl FnOnce(&mut Chat),
-    ) -> Result<(), Error> {
-        let unread = if mark_unread {
-            UnreadChange::Mark
-        } else {
-            UnreadChange::Keep
-        };
-        self.update_message_with_state(id, message_id, unread, None, f)
-    }
-
-    /// Like `update_message`, and also applies `unread` and an optional `app_state` upsert
-    /// `(key, value)` in the same SQLite transaction without copying the whole chat.
+    /// Like `update_message`, and also applies `unread` and an optional `app_state` change in the
+    /// same SQLite transaction without copying the whole chat.
     pub(crate) fn update_message_with_state(
         &self,
         id: &str,
         message_id: &str,
         unread: UnreadChange,
-        state: Option<(&str, &str)>,
+        state: StateChange<'_>,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
         let mut db = self.writer();
         let key = (id.to_owned(), message_id.to_owned());
         let (message, index, unread_write, state_write) = {
             let Some((mut inner, index)) = self.whole(id, Some(&db)).transpose()? else {
+                // If the chat was deleted concurrently, still clear a matching process note so it
+                // never leaks in `app_state`, while never writing a new orphan key.
+                if let StateChange::ClearIfFirstLine(state_key, expected) = state {
+                    let matches = self
+                        .lock()
+                        .state
+                        .get(state_key)
+                        .is_some_and(|v| v.lines().next() == Some(expected));
+                    if matches {
+                        let tx = db.transaction().map_err(err)?;
+                        forget_state(&tx, state_key).map_err(err)?;
+                        tx.commit().map_err(err)?;
+                        self.lock().remove_state_value(state_key);
+                    }
+                }
                 return Ok(());
             };
             let unread_write = match unread {
@@ -408,8 +415,17 @@ impl Store {
                 UnreadChange::Clear if inner.chats[index].unread => Some(false),
                 UnreadChange::Keep | UnreadChange::Mark | UnreadChange::Clear => None,
             };
-            let state_write =
-                state.filter(|(k, v)| inner.state.get(*k).map(String::as_str) != Some(*v));
+            let state_write = match state {
+                StateChange::None => None,
+                StateChange::Set(k, v) => {
+                    (inner.state.get(k).map(String::as_str) != Some(v)).then_some((k, Some(v)))
+                }
+                StateChange::ClearIfFirstLine(k, expected) => inner
+                    .state
+                    .get(k)
+                    .is_some_and(|v| v.lines().next() == Some(expected))
+                    .then_some((k, None)),
+            };
             let before = inner.chats[index]
                 .messages
                 .iter()
@@ -464,7 +480,10 @@ impl Store {
                 None => {}
             }
             if let Some((state_key, state_value)) = state_write {
-                write_state(&tx, state_key, state_value)?;
+                match state_value {
+                    Some(value) => write_state(&tx, state_key, value)?,
+                    None => forget_state(&tx, state_key)?,
+                }
             }
             tx.commit()
         });
@@ -478,7 +497,10 @@ impl Store {
         }
         let mut inner = self.lock();
         if let Some((state_key, state_value)) = state_write {
-            inner.set_state_value(state_key.to_owned(), state_value.to_owned());
+            match state_value {
+                Some(value) => inner.set_state_value(state_key.to_owned(), value.to_owned()),
+                None => inner.remove_state_value(state_key),
+            }
         }
         let Some((_, message, row)) = row else {
             return Ok(());

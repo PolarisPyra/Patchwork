@@ -8,13 +8,13 @@ use std::sync::atomic::Ordering;
 use crate::core::system::Locked;
 use crate::core::{provider, Error, orchestration, Core};
 use crate::core::provider::ProviderKind;
-use crate::core::chats::{Attachment, Chat, Message, NOT_FOUND, StepStatus};
+use crate::core::chats::{Attachment, Message, NOT_FOUND, StepStatus};
 use crate::core::orchestration::output::stream::mark_queued;
 use crate::core::orchestration::turn::process::write_to;
 use crate::core::orchestration::turn::runner::watch_steer;
 use crate::core::orchestration::turn::start::RunningTurn;
 use crate::core::orchestration::{Runner, Delivery, TurnRequest};
-use crate::core::events::ChatEvent;
+use crate::core::events::{ChatEvent, ChatEventEnvelope};
 
 /// A message sent during a turn, kept until the agent answers it or the turn ends.
 pub(in crate::core::orchestration) struct FollowUp {
@@ -423,7 +423,8 @@ impl Core {
         }
         edited.text = text;
         edited.attachments = attachments;
-        self.store.update_chat(chat_id, |t| {
+        let mut updated = false;
+        self.store.update_message(chat_id, message_id, |t| {
             if let Some(m) = t
                 .messages
                 .iter_mut()
@@ -432,9 +433,16 @@ impl Core {
             {
                 m.text.clone_from(&edited.text);
                 m.attachments.clone_from(&edited.attachments);
+                updated = true;
             }
         })?;
-        orchestration::publish(self, chat_id, ChatEvent::MessageEdited { message: edited });
+        if !updated {
+            return Err("That message is no longer queued".into());
+        }
+        self.emit(ChatEventEnvelope {
+            chat_id: chat_id.to_string(),
+            event: ChatEvent::MessageEdited { message: edited },
+        });
         Ok(())
     }
 
@@ -565,67 +573,105 @@ impl Core {
         if self.compacting(chat_id) {
             return Err("This chat is compacting; the message goes once it ends".into());
         }
-        let chat = self.chat(chat_id)?;
-        let Some(message) = chat.messages.iter().find(|m| m.id == message_id) else {
-            return Err("Message not found".into());
-        };
+        let (message, session_id, subagents) = self
+            .store
+            .with_chat(chat_id, |chat| {
+                let message = chat
+                    .messages
+                    .iter()
+                    .find(|m| m.id == message_id)
+                    .map(Arc::clone)?;
+                let subagents = chat
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.tools)
+                    .filter(|c| {
+                        c.subagent.is_some()
+                            && c.parent.is_none()
+                            && c.status == StepStatus::Running
+                    })
+                    .map(|c| c.id.clone())
+                    .collect::<Vec<_>>();
+                Some((message, chat.session_id.clone(), subagents))
+            })
+            .ok_or(NOT_FOUND)?
+            .ok_or("Message not found")?;
         let activated = if message.queued {
             self.activate_queued_goal(chat_id, &message.text)?
         } else {
             false
         };
-        // Moved below the replies so far before the agent has it, as its answer may start at once.
-        if message.queued {
-            self.set_queued(chat_id, std::slice::from_ref(message), false)?;
-        }
         if activated {
-            orchestration::publish(
-                self,
-                chat_id,
-                ChatEvent::MessageSteered {
+            self.store.update_chat(chat_id, |t| {
+                mark_queued(t, message_id, false);
+                if let Some(m) = t.messages.iter_mut().find(|m| m.id == message_id) {
+                    Arc::make_mut(m).steer = true;
+                }
+            })?;
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.to_string(),
+                event: ChatEvent::MessageQueued {
+                    message_id: message_id.into(),
+                    queued: false,
+                },
+            });
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.to_string(),
+                event: ChatEvent::MessageSteered {
                     message_id: message_id.into(),
                 },
-            );
+            });
             return Ok(());
         }
-        let steered = self.hand_over_queued(&chat, message);
+        // Moved below the replies so far before the agent has it, as its answer may start at once.
+        if message.queued {
+            self.set_queued(chat_id, std::slice::from_ref(&message), false)?;
+        }
+        let steered = self.hand_over_queued(chat_id, session_id.as_deref(), &subagents, &message);
         if message.queued && !matches!(steered, Ok(true)) {
-            self.set_queued(chat_id, std::slice::from_ref(message), true)?;
+            self.set_queued(chat_id, std::slice::from_ref(&message), true)?;
         }
         if !steered? {
             return Err("That message is no longer queued or could not be sent".into());
         }
-        orchestration::publish(
-            self,
-            chat_id,
-            ChatEvent::MessageSteered {
-                message_id: message_id.into(),
-            },
-        );
+        let mut marked_steered = false;
+        self.store.update_message(chat_id, message_id, |t| {
+            if let Some(m) = t
+                .messages
+                .iter_mut()
+                .find(|m| m.id == message_id && !m.queued)
+            {
+                if !m.steer {
+                    Arc::make_mut(m).steer = true;
+                }
+                marked_steered = true;
+            }
+        })?;
+        if marked_steered {
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.to_string(),
+                event: ChatEvent::MessageSteered {
+                    message_id: message_id.into(),
+                },
+            });
+        }
         Ok(())
     }
 
-    /// Gives `chat`'s running agent the queued `message` as a steer. False when it cannot take it.
-    fn hand_over_queued(&self, chat: &Chat, message: &Message) -> Result<bool, Error> {
-        let (chat_id, message_id) = (chat.id.as_str(), message.id.as_str());
-        let subagents: Vec<String> = chat
-            .messages
-            .iter()
-            .flat_map(|m| &m.tools)
-            .filter(|c| {
-                c.subagent.is_some() && c.parent.is_none() && c.status == StepStatus::Running
-            })
-            .map(|c| c.id.clone())
-            .collect();
+    /// Gives `chat_id`'s running agent the queued `message` as a steer. False when it cannot take it.
+    fn hand_over_queued(
+        &self,
+        chat_id: &str,
+        session_id: Option<&str>,
+        subagents: &[String],
+        message: &Message,
+    ) -> Result<bool, Error> {
+        let message_id = message.id.as_str();
         let text = orchestration::goal::agent_text(&self.store, chat_id, message.text.clone());
         let text = self.chat_app_context(chat_id, text);
-        let promoted = self.runner.promote_queued(
-            chat_id,
-            message_id,
-            &text,
-            chat.session_id.as_deref(),
-            &subagents,
-        );
+        let promoted = self
+            .runner
+            .promote_queued(chat_id, message_id, &text, session_id, subagents);
         // A message queued before the running turn started is not in its queue, so it goes to
         // the agent as a new steer would.
         if promoted {
@@ -643,8 +689,7 @@ impl Core {
             merged: &[],
         };
         Ok(matches!(
-            self.runner
-                .steer(chat_id, input, chat.session_id.as_deref(), &subagents),
+            self.runner.steer(chat_id, input, session_id, subagents),
             Delivery::Steered | Delivery::Resumed
         ))
     }
@@ -655,16 +700,21 @@ impl Core {
             for m in queued {
                 mark_queued(t, &m.id, value);
             }
+            if value {
+                t.messages
+                    .iter_mut()
+                    .filter(|m| m.steer && queued.iter().any(|q| q.id == m.id))
+                    .for_each(|m| Arc::make_mut(m).steer = false);
+            }
         })?;
         for m in queued {
-            orchestration::publish(
-                self,
-                chat_id,
-                ChatEvent::MessageQueued {
+            self.emit(ChatEventEnvelope {
+                chat_id: chat_id.to_string(),
+                event: ChatEvent::MessageQueued {
                     message_id: m.id.clone(),
                     queued: value,
                 },
-            );
+            });
         }
         Ok(())
     }

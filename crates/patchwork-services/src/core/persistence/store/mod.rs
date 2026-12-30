@@ -33,7 +33,7 @@ pub(super) use codec::{dec, decode_list, enc, err, from_json, json};
 use state::{DraftCache, GatewayCache};
 pub(super) use state::{forget_state, write_state};
 pub(crate) use open::DB_FILE;
-pub(crate) use write::UnreadChange;
+pub(crate) use write::{StateChange, UnreadChange};
 
 #[derive(Debug)]
 pub struct Store {

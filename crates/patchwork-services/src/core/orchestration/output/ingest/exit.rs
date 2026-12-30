@@ -82,11 +82,6 @@ impl Reading {
             scope::stop(unit);
         }
         turn.exited.store(true, Ordering::SeqCst);
-        crate::core::orchestration::turn::recovery::forget_agent(
-            &turn.core.store,
-            &turn.chat_id,
-            pid,
-        );
         let tail = stderr_tail.join().unwrap_or_default();
         let mut cancelled = turn.cancelled.load(Ordering::SeqCst);
         let (mut status, mut error) = if cancelled {
@@ -158,6 +153,7 @@ impl Reading {
                 cancelled,
                 goal_continues,
                 session_lost,
+                forget_pid: Some(pid),
             },
         );
     }
