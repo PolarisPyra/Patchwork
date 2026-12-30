@@ -126,16 +126,9 @@ fn rpc_over_http(
     let request_id = frame.get("id").cloned().unwrap_or(Value::Null);
     let peer = request.capabilities();
     let local_ip = stream.local_addr().ok().map(|addr| addr.ip());
-    let resolved_network = live.resolve_request_network(backend, local_ip, request);
-    let caller = match rpc::caller(
-        live,
-        backend.store(),
-        request.token(),
-        peer,
-        resolved_network
-            .as_ref()
-            .map(|(n, u)| (n.as_str(), u.as_str())),
-    ) {
+    let caller = match rpc::caller(live, backend.store(), request.token(), peer, || {
+        live.resolve_request_network(backend, local_ip, request)
+    }) {
         Ok(caller) => caller,
         Err(e) => {
             http::respond_json(stream, 503, &failure(request_id, &e.to_string()));
@@ -154,6 +147,7 @@ fn rpc_over_http(
     }
     let params = params_of(&frame);
     let answer = if method == CLAIM {
+        let resolved_network = live.resolve_request_network(backend, local_ip, request);
         stream.peer_addr().map_err(Into::into).and_then(|addr| {
             rpc::claim(
                 live,

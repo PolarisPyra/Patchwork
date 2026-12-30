@@ -8,8 +8,20 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use super::super::NetworkAddress;
+
+struct CachedAddresses {
+    network: bool,
+    port: u16,
+    fetched_at: Instant,
+    addresses: Vec<NetworkAddress>,
+}
+
+const ADDRESS_CACHE_TTL: Duration = Duration::from_secs(5);
+static ADDRESS_CACHE: Mutex<Option<CachedAddresses>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KindHint {
@@ -43,6 +55,38 @@ pub(super) fn lan_ip() -> Option<Ipv4Addr> {
         IpAddr::V4(ip) if is_usable_ipv4(ip) => Some(ip),
         _ => None,
     }
+}
+
+/// Like [`network_addresses`], reusing a short-lived snapshot so bursts of incoming requests do
+/// not re-enumerate OS interfaces on every connection while interface changes still surface quickly.
+pub(super) fn cached_network_addresses(network: bool, port: u16) -> Vec<NetworkAddress> {
+    if !network {
+        return Vec::new();
+    }
+    let now = Instant::now();
+    let cached = ADDRESS_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .filter(|entry| {
+            entry.network == network
+                && entry.port == port
+                && now.duration_since(entry.fetched_at) < ADDRESS_CACHE_TTL
+        })
+        .map(|entry| entry.addresses.clone());
+    if let Some(addresses) = cached {
+        return addresses;
+    }
+    let addresses = network_addresses(network, port);
+    *ADDRESS_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CachedAddresses {
+        network,
+        port,
+        fetched_at: Instant::now(),
+        addresses: addresses.clone(),
+    });
+    addresses
 }
 
 /// Reachable IPv4 network interfaces the running server can be paired over, in display order.
