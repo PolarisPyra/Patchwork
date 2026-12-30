@@ -417,10 +417,12 @@ impl Reading {
                 if self.caps.patchwork_compacts && self.compaction.is_compacting() => {}
             Parsed::Compacting => {
                 self.turn.compacting.store(true, Ordering::SeqCst);
-                self.turn.save_text(&mut self.unsaved);
-                self.turn.publish(ChatEvent::Compacting {
-                    message_id: self.turn.message_id.clone(),
-                });
+                self.turn.publish_after_text(
+                    &mut self.unsaved,
+                    ChatEvent::Compacting {
+                        message_id: self.turn.message_id.clone(),
+                    },
+                );
             }
             Parsed::Compacted(summary) => {
                 self.turn.compacting.store(false, Ordering::SeqCst);
@@ -853,11 +855,13 @@ impl Reading {
             top_level,
             &self.turn.message_id,
         );
-        self.turn.save_text(&mut self.unsaved);
-        self.turn.publish(ChatEvent::Usage {
-            usage: message_usage(&self.requests, &message_id),
-            message_id,
-        });
+        self.turn.publish_after_text(
+            &mut self.unsaved,
+            ChatEvent::Usage {
+                usage: message_usage(&self.requests, &message_id),
+                message_id,
+            },
+        );
     }
 
     /// The turn's total output, of which what its requests did not count is added.
