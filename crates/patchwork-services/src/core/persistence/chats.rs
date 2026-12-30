@@ -760,6 +760,111 @@ fn decode(
     (calls, parts)
 }
 
+/// Loads one bounded page of messages for `chat_id` directly from SQLite using the
+/// `(chat_id, position)` index, returning `(messages_oldest_first, has_more)`.
+///
+/// Only the tool outputs belonging to messages in the returned page are read, avoiding full-chat
+/// hydration for cold chats.
+pub(super) fn load_message_page(
+    conn: &Connection,
+    chat_id: &str,
+    before_id: Option<&str>,
+    limit: usize,
+) -> rusqlite::Result<(Vec<Arc<Message>>, bool)> {
+    let limit = limit.max(1);
+    let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+    let before_pos = match before_id {
+        Some(id) => {
+            let pos: Option<i64> = conn
+                .query_row(
+                    "SELECT position FROM messages WHERE chat_id = ?1 AND id = ?2",
+                    params![chat_id, id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(pos) = pos else {
+                return Ok((Vec::new(), false));
+            };
+            Some(pos)
+        }
+        None => None,
+    };
+
+    let mut outputs = Outputs::new();
+    let mut messages = Vec::with_capacity(limit.saturating_add(1));
+    if let Some(pos) = before_pos {
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, id, role, text, created_at, status, tools, plan, files, error,
+                    approvals, attachments, steer, finished_at, usage, queued, parts, cut_off,
+                    refusal, turn, checks, cursor, review, via, background
+             FROM messages
+             WHERE chat_id = ?1 AND position < ?2
+             ORDER BY position DESC
+             LIMIT ?3",
+        )?;
+        let mut rows = stmt.query(params![chat_id, pos, fetch])?;
+        while let Some(r) = rows.next()? {
+            messages.push(Arc::new(decode_message_row(r, false, Some(&mut outputs))?));
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, id, role, text, created_at, status, tools, plan, files, error,
+                    approvals, attachments, steer, finished_at, usage, queued, parts, cut_off,
+                    refusal, turn, checks, cursor, review, via, background
+             FROM messages
+             WHERE chat_id = ?1
+             ORDER BY position DESC
+             LIMIT ?2",
+        )?;
+        let mut rows = stmt.query(params![chat_id, fetch])?;
+        while let Some(r) = rows.next()? {
+            messages.push(Arc::new(decode_message_row(r, false, Some(&mut outputs))?));
+        }
+    }
+
+    let has_more = messages.len() > limit;
+    if has_more {
+        messages.truncate(limit);
+    }
+    messages.reverse();
+
+    if !messages.is_empty() {
+        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
+        let whole = at_work(&messages);
+        read_outputs_for_messages(conn, &ids, &whole, &mut outputs)?;
+        fill_outputs(&mut messages, outputs);
+    }
+    Ok((messages, has_more))
+}
+
+/// Reads saved tool outputs only for the listed `message_ids`.
+fn read_outputs_for_messages(
+    conn: &Connection,
+    message_ids: &[&str],
+    whole: &HashSet<(&str, &str)>,
+    outputs: &mut Outputs,
+) -> rusqlite::Result<()> {
+    if message_ids.is_empty() {
+        return Ok(());
+    }
+    let ids_json = json(&message_ids);
+    let mut stmt = conn.prepare(
+        "SELECT o.message_id, o.tool_id, o.output
+         FROM json_each(?1) AS ids
+         JOIN tool_outputs AS o ON o.message_id = ids.value",
+    )?;
+    let mut rows = stmt.query([&ids_json])?;
+    while let Some(row) = rows.next()? {
+        let (message, tool): (String, String) = (row.get(0)?, row.get(1)?);
+        let output = HeldOutput::of(
+            row.get_ref(2)?.as_str()?,
+            whole.contains(&(message.as_str(), tool.as_str())),
+        );
+        outputs.entry(message).or_default().insert(tool, output);
+    }
+    Ok(())
+}
+
 /// Reads the messages of the chats `ids` into `lists`, in the same order, or only those in
 /// `keep`. A single chat is read by its id; more are read in one pass over every message.
 ///

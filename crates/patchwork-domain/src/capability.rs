@@ -93,6 +93,8 @@ impl Features {
     /// Briefs a model writes of a chat brought into a message (`chats.handoff`), and the check that
     /// one written before still holds (`chats.keptHandoff`).
     pub const HANDOFFS: Self = Self(1 << 13);
+    /// Paginated chat history (`messages.page`) with row and byte budgets plus older-history cursor.
+    pub const PAGED_MESSAGES: Self = Self(1 << 15);
 
     /// Every named feature known to this build, in bit order, for diagnostics and settings UI.
     pub const ALL_NAMED: &'static [(Self, &'static str)] = &[
@@ -110,6 +112,7 @@ impl Features {
         (Self::EFFORT, "Thinking effort"),
         (Self::DRAFTS, "Composer drafts"),
         (Self::HANDOFFS, "Handoff briefs"),
+        (Self::PAGED_MESSAGES, "Paged chat history"),
     ];
 
     /// Features present in the initial `BASELINE` capability version before explicit feature
@@ -133,7 +136,8 @@ impl Features {
             | Self::APPROVAL_SYNC.0
             | Self::EFFORT.0
             | Self::DRAFTS.0
-            | Self::HANDOFFS.0,
+            | Self::HANDOFFS.0
+            | Self::PAGED_MESSAGES.0,
     );
 
     /// Creates a bitmask from raw `u64` bits, preserving unknown future bits.

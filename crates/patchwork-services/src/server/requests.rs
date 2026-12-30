@@ -17,12 +17,13 @@ use patchwork_protocol::app::{
 use patchwork_protocol::chats::{
     self as client, ArchiveParams, ChatParams, NewChatParams, UpdateChatParams,
 };
-use patchwork_protocol::messages::{AttachmentData, AttachmentParams};
+use patchwork_protocol::messages::{AttachmentData, AttachmentParams, MessagePageParams};
 use patchwork_protocol::methods::{
     AnswerApproval, ArchiveChat, CreateChat, DeleteChat, GetAttachment, GetHandoff, GetKeptHandoff,
     GetServerInfo, GetSettings, GetUpdate, GetUsage, InstallUpdate, ListAgents, ListApprovals,
-    ListChats, ListMessages, ListModels, ListProjects, RemoveProject, SendTurn, SetDefaultEffort,
-    SetDefaultModel, SetSettings, SteerTurn, StopTurn, UnqueueTurn, UpdateChat, UpdateProject,
+    ListChats, ListMessages, ListMessagesPage, ListModels, ListProjects, RemoveProject, SendTurn,
+    SetDefaultEffort, SetDefaultModel, SetSettings, SteerTurn, StopTurn, UnqueueTurn, UpdateChat,
+    UpdateProject,
 };
 use patchwork_protocol::turns::{
     AnswerParams, PendingApprovalItem, PendingApprovals, QueuedParams, SendParams, Sent,
@@ -31,7 +32,7 @@ use patchwork_protocol::usage::{AgentUsage, UsageParams, UsageSnapshot, UsageWin
 use patchwork_protocol::{Capabilities, Method, decode, encode};
 use serde_json::Value;
 
-use super::wire::{agent_id, client_chat, client_chat_as, client_messages};
+use super::wire::{agent_id, client_chat, client_chat_as, client_messages, client_messages_page};
 use crate::core::chats::{AccessMode, ApprovalStatus, NewChat};
 use crate::core::provider::{AgentKind, detect_agent};
 use crate::core::Core;
@@ -72,6 +73,33 @@ impl Core {
                     .with_chat(&chat_id, |chat| chat.messages.clone())
                     .ok_or(crate::core::chats::NOT_FOUND)?;
                 Ok(client_messages(&chat_id, &messages))
+            }),
+            ListMessagesPage::NAME => answer::<ListMessagesPage>(params, |p: MessagePageParams| {
+                const DEFAULT_PAGE_LIMIT: usize = 40;
+                const MAX_PAGE_LIMIT: usize = 100;
+                const DEFAULT_PAGE_BYTES: usize = 512 * 1024;
+                const MIN_PAGE_BYTES: usize = 64 * 1024;
+                const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
+
+                let limit = p
+                    .limit
+                    .unwrap_or(DEFAULT_PAGE_LIMIT)
+                    .clamp(1, MAX_PAGE_LIMIT);
+                let max_bytes = p
+                    .max_bytes
+                    .unwrap_or(DEFAULT_PAGE_BYTES)
+                    .clamp(MIN_PAGE_BYTES, MAX_PAGE_BYTES);
+                let (messages, has_more) = core
+                    .store()
+                    .message_page(&p.chat_id, p.before_id.as_deref(), limit)
+                    .ok_or(crate::core::chats::NOT_FOUND)?;
+                Ok(client_messages_page(
+                    &p.chat_id,
+                    &messages,
+                    has_more,
+                    p.before_id.is_some(),
+                    max_bytes,
+                ))
             }),
             GetAttachment::NAME => answer::<GetAttachment>(params, |p: AttachmentParams| {
                 const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;

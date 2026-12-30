@@ -75,7 +75,8 @@ fn request_timeout(method: &str) -> Duration {
         | "update.status"
         | "update.install"
         | "messages.attachment"
-        | "messages.list" => SLOW_REQUEST_TIMEOUT,
+        | "messages.list"
+        | "messages.page" => SLOW_REQUEST_TIMEOUT,
         _ => REQUEST_TIMEOUT,
     }
 }

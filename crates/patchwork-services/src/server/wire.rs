@@ -91,6 +91,102 @@ pub(super) fn client_messages(chat_id: &str, messages: &[Arc<Message>]) -> Vec<w
     listed
 }
 
+/// Converts a chronological slice of messages into a bounded [`wire::MessagePage`] under
+/// `max_bytes`. Always includes at least the newest message in the slice so a single large
+/// message never stalls paging.
+pub(super) fn client_messages_page(
+    chat_id: &str,
+    messages: &[Arc<Message>],
+    has_more_stored: bool,
+    requested_before: bool,
+    max_bytes: usize,
+) -> wire::MessagePage {
+    let mut output_budget = LIST_OUTPUTS.min(max_bytes / 2).max(64 * 1024);
+    let mut used_bytes = 0usize;
+    let mut listed = Vec::with_capacity(messages.len());
+    let mut trimmed_by_budget = false;
+
+    for m in messages.iter().rev() {
+        let allowed = output_budget.min(MESSAGE_OUTPUTS);
+        let mut unspent = allowed;
+        let wire_msg = client_message_within(chat_id, m, &mut unspent);
+        let est = estimate_wire_message_bytes(&wire_msg);
+        if !listed.is_empty() && used_bytes.saturating_add(est) > max_bytes {
+            trimmed_by_budget = true;
+            break;
+        }
+        output_budget -= allowed - unspent;
+        used_bytes = used_bytes.saturating_add(est);
+        listed.push(wire_msg);
+    }
+    listed.reverse();
+
+    let has_more = has_more_stored || trimmed_by_budget;
+    let next_before_id = has_more
+        .then(|| listed.first().map(|m| m.id.clone()))
+        .flatten();
+    let partial = has_more || requested_before;
+    wire::MessagePage {
+        messages: listed,
+        has_more,
+        next_before_id,
+        partial,
+    }
+}
+
+fn estimate_wire_message_bytes(message: &wire::Message) -> usize {
+    let mut bytes = 192 + message.id.len() + message.chat_id.len();
+    for file in &message.files {
+        bytes += file.len() + 4;
+    }
+    for att in &message.attachments {
+        bytes += att.len() + 4;
+    }
+    for part in &message.parts {
+        bytes += match part {
+            wire::Part::Text { text }
+            | wire::Part::Reasoning { text }
+            | wire::Part::Error { text } => text.len() + 32,
+            wire::Part::Tool {
+                id,
+                name,
+                summary,
+                output,
+                ..
+            } => id.len() + name.len() + summary.len() + output.len() + 96,
+            wire::Part::Approval {
+                id,
+                title,
+                detail,
+                questions,
+                answers,
+                ..
+            } => {
+                let q_len: usize = questions
+                    .iter()
+                    .map(|q| {
+                        q.id.len()
+                            + q.header.len()
+                            + q.question.len()
+                            + q.options
+                                .iter()
+                                .map(|o| o.label.len() + o.description.len())
+                                .sum::<usize>()
+                    })
+                    .sum();
+                let a_len: usize = answers
+                    .iter()
+                    .map(|(k, v)| k.len() + v.iter().map(String::len).sum::<usize>())
+                    .sum();
+                id.len() + title.len() + detail.len() + q_len + a_len + 96
+            }
+            wire::Part::Plan { steps } => steps.iter().map(|s| s.text.len() + 32).sum::<usize>(),
+            wire::Part::Unknown { kind } => kind.len() + 24,
+        };
+    }
+    bytes
+}
+
 /// A message as the web client has it, its tool outputs taking no more than `left` bytes,
 /// which is brought down by what they took.
 fn client_message_within(chat_id: &str, m: &Message, left: &mut usize) -> wire::Message {

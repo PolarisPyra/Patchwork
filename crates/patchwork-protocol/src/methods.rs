@@ -10,7 +10,7 @@ use crate::app::{
 };
 use crate::chats::{ArchiveParams, Chat, ChatParams, Handoff, NewChatParams, UpdateChatParams};
 use crate::devices::{Device, DeviceAbout, DeviceParams};
-use crate::messages::{AttachmentData, AttachmentParams, Message};
+use crate::messages::{AttachmentData, AttachmentParams, Message, MessagePage, MessagePageParams};
 use crate::turns::{AnswerParams, PendingApprovals, QueuedParams, SendParams, Sent};
 use crate::usage::{UsageParams, UsageSnapshot};
 
@@ -56,6 +56,13 @@ method!(
     "messages.list",
     ChatParams,
     Vec<Message>
+);
+method!(
+    /// `messages.page`: one bounded page of a chat's messages, oldest first, with cursor metadata.
+    ListMessagesPage,
+    "messages.page",
+    MessagePageParams,
+    MessagePage
 );
 method!(
     GetAttachment,
