@@ -1,17 +1,17 @@
 //! The Graph pane: the commit history of the checked-out branch and its upstream, drawn as lanes. A
 //! commit not pushed yet is a hollow dot, and the lines down from it are dashed.
 
+use patchwork_client::AppState;
 use patchwork_ui::logos::agent_logo;
 use std::sync::Arc;
-use std::collections::HashMap;
 
+use quilt::ScrollableElement as _;
 use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{
     Anchor, AnyElement, App, Bounds, FontWeight, Hsla, PathBuilder, Pixels, Point, Role,
-    SharedString, WeakEntity, Window, canvas, div, point, prelude::*, px,
+    SharedString, WeakEntity, Window, canvas, div, list, point, prelude::*, px,
 };
-use patchwork_domain::chats::Chat;
 use patchwork_client::local::core::source_control::GitCommit;
 
 use super::commit_details::commit_items;
@@ -20,7 +20,7 @@ use crate::source_control::host::SourceControlEvent;
 use quilt::{Empty, EmptyHeader, EmptyTitle};
 use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use patchwork_ui::icons::{IconName, Spinner};
-use patchwork_ui::{fs_md, fs_sm, radius_sm, Theme};
+use patchwork_ui::{fs_md, fs_sm, radius_sm, Theme, theme};
 
 /// Row height, lane width, and the radius of the bends where a lane shifts over.
 const ROW: f32 = 22.;
@@ -31,21 +31,39 @@ fn x(lane: usize) -> f32 {
     LANE * (lane as f32 + 1.)
 }
 
+/// Theme-independent lane color slot, resolved against the current theme at paint time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaneColor {
+    Head,
+    Slot(u8),
+}
+
+impl LaneColor {
+    fn resolve(self, head: Hsla, palette: &[Hsla; 4]) -> Hsla {
+        match self {
+            Self::Head => head,
+            Self::Slot(i) => palette[usize::from(i)],
+        }
+    }
+}
+
 /// A lane waiting for the commit `id` further down, drawn in `color`; `pending` while it leads
 /// down from a commit not pushed yet.
 #[derive(Clone)]
 struct Lane {
     id: String,
-    color: Hsla,
+    color: LaneColor,
     pending: bool,
 }
 
-struct GraphRow<'a> {
-    commit: &'a GitCommit,
-    input: Vec<Lane>,
-    output: Vec<Lane>,
-    lane: usize,
-    color: Hsla,
+/// Precomputed theme-independent lane strokes and dot geometry for a single commit row.
+pub(super) struct GraphRow {
+    lanes: Arc<[Stroke]>,
+    width: f32,
+    dot: f32,
+    color: LaneColor,
+    head: bool,
+    pushed: bool,
 }
 
 fn is_head(commit: &GitCommit) -> bool {
@@ -63,27 +81,27 @@ fn lane_colors(t: &Theme) -> [Hsla; 4] {
     ]
 }
 
-/// Which lanes run through each commit's row, read top to bottom from commits in graph order.
-fn layout<'a>(commits: &'a [GitCommit], t: &Theme) -> Vec<GraphRow<'a>> {
-    let colors = lane_colors(t);
-    let head = t.accent;
-    let mut rows: Vec<GraphRow> = Vec::new();
-    let mut color_index = colors.len() - 1;
+/// Which lanes run through each commit's row, read top to bottom from commits in graph order,
+/// precomputing the row strokes once per commit list load.
+fn layout_rows(commits: &[GitCommit]) -> Vec<GraphRow> {
+    let mut rows = Vec::with_capacity(commits.len());
+    let mut input: Vec<Lane> = Vec::new();
+    let mut color_index: u8 = 3;
     let mut next_color = || {
-        color_index = (color_index + 1) % colors.len();
-        colors[color_index]
+        color_index = (color_index + 1) % 4;
+        LaneColor::Slot(color_index)
     };
     for commit in commits {
-        let input = rows.last().map(|r| r.output.clone()).unwrap_or_default();
-        let mut output = Vec::new();
+        let mut output = Vec::with_capacity(input.len() + commit.parents.len());
         let pending = !commit.pushed;
+        let head = is_head(commit);
         let mut first_parent_added = false;
         for lane in &input {
             if lane.id != commit.hash {
                 output.push(lane.clone());
             } else if !first_parent_added && let Some(parent) = commit.parents.first() {
                 // The first lane reaching this commit carries on to its first parent.
-                let color = if is_head(commit) { head } else { lane.color };
+                let color = if head { LaneColor::Head } else { lane.color };
                 output.push(Lane {
                     id: parent.clone(),
                     color,
@@ -99,8 +117,8 @@ fn layout<'a>(commits: &'a [GitCommit], t: &Theme) -> Vec<GraphRow<'a>> {
             .enumerate()
             .skip(usize::from(first_parent_added))
         {
-            let color = if i == 0 && is_head(commit) {
-                head
+            let color = if i == 0 && head {
+                LaneColor::Head
             } else {
                 next_color()
             };
@@ -114,17 +132,25 @@ fn layout<'a>(commits: &'a [GitCommit], t: &Theme) -> Vec<GraphRow<'a>> {
             .iter()
             .position(|l| l.id == commit.hash)
             .unwrap_or(input.len());
-        let color = output
-            .get(lane)
-            .or(input.get(lane))
-            .map_or(if is_head(commit) { head } else { colors[0] }, |l| l.color);
+        let color = output.get(lane).or(input.get(lane)).map_or(
+            if head {
+                LaneColor::Head
+            } else {
+                LaneColor::Slot(0)
+            },
+            |l| l.color,
+        );
+        let lanes: Arc<[Stroke]> = strokes(commit, &input, &output, lane, color).into();
+        let width = LANE * (input.len().max(output.len()).max(1) as f32 + 1.);
         rows.push(GraphRow {
-            commit,
-            input,
-            output,
-            lane,
+            lanes,
+            width,
+            dot: x(lane),
             color,
+            head,
+            pushed: commit.pushed,
         });
+        input = output;
     }
     rows
 }
@@ -139,18 +165,23 @@ enum Seg {
 
 struct Stroke {
     segs: Vec<Seg>,
-    color: Hsla,
+    color: LaneColor,
     dashed: bool,
 }
 
-/// The row's lanes, as `RowGraph` draws them.
-fn strokes(row: &GraphRow) -> Vec<Stroke> {
+/// The row's lanes, as `row_graph` draws them.
+fn strokes(
+    commit: &GitCommit,
+    input: &[Lane],
+    output: &[Lane],
+    circle: usize,
+    row_color: LaneColor,
+) -> Vec<Stroke> {
     use Seg::{Move, Arc, Line};
-    let (commit, circle) = (row.commit, row.lane);
     let mid = ROW / 2.;
     let mut out_strokes = Vec::new();
     let mut out = 0;
-    for (i, lane) in row.input.iter().enumerate() {
+    for (i, lane) in input.iter().enumerate() {
         if lane.id == commit.hash {
             // Another lane waiting for this commit joins its dot here.
             if i == circle {
@@ -166,7 +197,7 @@ fn strokes(row: &GraphRow) -> Vec<Stroke> {
                     dashed: lane.pending,
                 });
             }
-        } else if out < row.output.len() && lane.id == row.output[out].id {
+        } else if out < output.len() && lane.id == output[out].id {
             let segs = if i == out {
                 vec![Move(x(i), 0.), Line(x(i), ROW)]
             } else {
@@ -189,7 +220,7 @@ fn strokes(row: &GraphRow) -> Vec<Stroke> {
     }
     // A merge's further parents branch off to their own lanes.
     for parent in commit.parents.iter().skip(1) {
-        let Some(p) = row.output.iter().rposition(|l| &l.id == parent) else {
+        let Some(p) = output.iter().rposition(|l| &l.id == parent) else {
             continue;
         };
         out_strokes.push(Stroke {
@@ -199,11 +230,11 @@ fn strokes(row: &GraphRow) -> Vec<Stroke> {
                 Move(x(p) - LANE, mid),
                 Line(x(circle), mid),
             ],
-            color: row.output[p].color,
-            dashed: row.output[p].pending,
+            color: output[p].color,
+            dashed: output[p].pending,
         });
     }
-    if let Some(lane) = row.input.get(circle) {
+    if let Some(lane) = input.get(circle) {
         out_strokes.push(Stroke {
             segs: vec![Move(x(circle), 0.), Line(x(circle), mid)],
             color: lane.color,
@@ -213,7 +244,7 @@ fn strokes(row: &GraphRow) -> Vec<Stroke> {
     if !commit.parents.is_empty() {
         out_strokes.push(Stroke {
             segs: vec![Move(x(circle), mid), Line(x(circle), ROW)],
-            color: row.color,
+            color: row_color,
             dashed: !commit.pushed,
         });
     }
@@ -233,17 +264,21 @@ fn circle_path(c: Point<Pixels>, r: f32, stroke: Option<f32>) -> Option<gpui::Pa
 }
 
 /// The row's lanes and its commit's dot.
-fn row_graph(row: &GraphRow, panel: Hsla) -> impl IntoElement {
-    let lanes = strokes(row);
-    let width = LANE * (row.input.len().max(row.output.len()).max(1) as f32 + 1.);
-    let head = row.commit.refs.iter().any(|r| r.kind == "head");
-    let radius = if head { 4.5 } else { 3.5 };
-    let (dot, color, pushed) = (x(row.lane), row.color, row.commit.pushed);
+fn row_graph(
+    row: &GraphRow,
+    head_color: Hsla,
+    palette: [Hsla; 4],
+    panel: Hsla,
+) -> impl IntoElement {
+    let lanes = Arc::clone(&row.lanes);
+    let width = row.width;
+    let radius = if row.head { 4.5 } else { 3.5 };
+    let (dot, color, pushed) = (row.dot, row.color.resolve(head_color, &palette), row.pushed);
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, (), window: &mut Window, _| {
             let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-            for stroke in &lanes {
+            for stroke in lanes.iter() {
                 let mut path = PathBuilder::stroke(px(1.5));
                 if stroke.dashed {
                     path = path.dash_array(&[px(2.), px(2.5)]);
@@ -258,7 +293,7 @@ fn row_graph(row: &GraphRow, panel: Hsla) -> impl IntoElement {
                     }
                 }
                 if let Ok(path) = path.build() {
-                    window.paint_path(path, stroke.color);
+                    window.paint_path(path, stroke.color.resolve(head_color, &palette));
                 }
             }
             let center = at(dot, ROW / 2.);
@@ -331,90 +366,56 @@ fn open_change(
     }
 }
 
-pub fn section(
-    view: &ChangesView,
-    live: &[Arc<Chat>],
-    archived: &[Arc<Chat>],
-    t: &Theme,
-    cx: &mut Context<ChangesView>,
-) -> AnyElement {
-    if let Some(e) = &view.log_error {
-        return div()
-            .id("graph-error")
-            .role(Role::Alert)
-            .px_2()
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap_1()
-            .text_size(px(fs_md()))
-            .child(div().text_color(t.text).child("Couldn't read the history."))
-            .child(super::git_warning("git-history-error", e.clone(), t))
-            .child(
-                patchwork_ui::button("graph-retry")
-                    .small()
-                    .label("Retry")
-                    .on_click(cx.listener(|this, _, _, cx| this.load_log(cx))),
-            )
-            .into_any_element();
+impl ChangesView {
+    /// Ensures cached theme-independent graph rows match the current commit list and search state.
+    pub(super) fn ensure_graph_rows(&mut self, searching: bool) {
+        let key = (self.commits_rev, searching);
+        if self.graph_cache_key == Some(key) {
+            return;
+        }
+        self.graph_rows = if searching || self.commits.is_empty() {
+            Vec::new()
+        } else {
+            layout_rows(&self.commits)
+        };
+        self.graph_cache_key = Some(key);
     }
-    let searching = !view.log_search.read(cx).value().trim().is_empty();
-    let rows = if searching {
-        Vec::new()
-    } else {
-        layout(&view.commits, t)
-    };
-    if !view.log_loaded && view.commits.is_empty() {
-        return div()
-            .id("graph-loading")
-            .role(Role::Status)
-            .aria_label("Loading the history")
-            .h(px(ROW))
-            .px_2()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .text_size(px(fs_md()))
-            .text_color(t.text_muted)
-            .child(Spinner::new().with_size(px(12.)).color(t.text_muted))
-            .child("Loading history…")
-            .into_any_element();
-    }
-    if view.commits.is_empty() {
-        return Empty::new()
-            .p_4()
-            .header(
-                EmptyHeader::new().title(
-                    EmptyTitle::new()
-                        .text_size(px(fs_md()))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(t.text_muted)
-                        .child(if searching {
-                            "No matching commits"
-                        } else {
-                            "No commits"
-                        }),
-                ),
-            )
-            .into_any_element();
-    }
-    let live_by_id: HashMap<&str, &Chat> = live
-        .iter()
-        .map(|th| (th.id.as_str(), th.as_ref()))
-        .collect();
-    let archived_by_id: HashMap<&str, &Chat> = archived
-        .iter()
-        .map(|th| (th.id.as_str(), th.as_ref()))
-        .collect();
-    let hover = t.bg_hover;
-    let mut list = div()
-        .id("commit-history")
-        .role(Role::List)
-        .aria_label("Commit history")
-        .flex()
-        .flex_col();
-    let weak = cx.entity().downgrade();
-    for (index, commit) in view.commits.iter().enumerate() {
+
+    /// Renders a single virtualized item of the commit history list (`0..commits.len()` for
+    /// commit rows with optional expanded detail, and `commits.len()` for the Load more button).
+    pub(super) fn graph_entry(
+        &mut self,
+        ix: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = *theme(cx);
+        if ix == self.commits.len() {
+            if !self.more {
+                return div().w_full().into_any_element();
+            }
+            return div()
+                .w_full()
+                .h(px(ROW))
+                .flex()
+                .items_center()
+                .px_2()
+                .child(
+                    patchwork_ui::button("load-more")
+                        .ghost()
+                        .accessibility_label("Load more")
+                        .h_auto()
+                        .p_0()
+                        .text_color(t.accent_text)
+                        .child(div().text_size(px(fs_md())).child("Load more"))
+                        .on_click(cx.listener(|v, _, _, cx| v.load_more(cx))),
+                )
+                .into_any_element();
+        }
+        let Some(commit) = self.commits.get(ix) else {
+            return div().w_full().into_any_element();
+        };
+        let palette = lane_colors(&t);
         let head = commit.refs.iter().find(|r| r.kind == "head");
         // The branch is named once, at its commit; a remote only where it is somewhere else.
         let remotes: Vec<&str> = if head.is_some() {
@@ -427,16 +428,19 @@ pub fn section(
                 .map(|r| r.name.as_str())
                 .collect()
         };
-        let chat = commit
-            .chat_id
-            .as_deref()
-            .and_then(|id| live_by_id.get(id).or(archived_by_id.get(id)).copied());
-        let is_live = chat.is_some_and(|th| live_by_id.contains_key(th.id.as_str()));
+        let chat = commit.chat_id.as_deref().and_then(|id| {
+            AppState::get(cx)
+                .chats
+                .iter()
+                .find(|th| th.parent.is_none() && th.id == id)
+                .cloned()
+        });
+        let is_live = chat.as_ref().is_some_and(|th| th.archived_at.is_none());
         // Only a live chat's replies can be undone; an archived one is restored first.
         let undoable = is_live && !commit.replies.is_empty();
-        let menu_open = view.menu_for(&commit.hash);
+        let menu_open = self.menu_for(&commit.hash);
         let group = SharedString::from(format!("commit:{}", commit.hash));
-        let mark = chat.map(|th| {
+        let mark = chat.as_ref().map(|th| {
             let logo = agent_logo(th.agent, th.model.as_deref(), 12.);
             if is_live {
                 let label = format!("Committed from {}", th.title);
@@ -444,7 +448,7 @@ pub fn section(
                 let view = cx.weak_entity();
                 patchwork_ui::button(SharedString::from(format!("from:{}", commit.hash)))
                     .ghost()
-                    .accessibility_label(label.clone())
+                    .accessibility_label(label)
                     .size_4()
                     .p_0()
                     .flex_none()
@@ -462,14 +466,15 @@ pub fn section(
                 div()
                     .id(SharedString::from(format!("from:{}", commit.hash)))
                     .role(Role::Image)
-                    .aria_label(label.clone())
+                    .aria_label(label)
                     .flex()
                     .flex_none()
                     .child(logo)
                     .into_any_element()
             }
         });
-        let chat_id = chat.map(|th| th.id.clone());
+        let chat_id = chat.as_ref().map(|th| th.id.clone());
+        let weak = cx.entity().downgrade();
         let undo = undoable.then(|| {
             let (hash, chat) = (commit.hash.clone(), chat_id.clone().unwrap_or_default());
             let replies = commit.clone();
@@ -500,8 +505,8 @@ pub fn section(
                 .on_open_change(open_change(&weak, hash))
         });
         let more_key = format!("more:{}", commit.hash);
-        let more_open = view.menu_for(&more_key);
-        let detail_open = view.detail_open(&commit.hash);
+        let more_open = self.menu_for(&more_key);
+        let detail_open = self.detail_open(&commit.hash);
         // A commit's menu, with the replies it can undo under a line.
         let menu = {
             let (commit, chat) = (commit.clone(), chat_id.clone().unwrap_or_default());
@@ -518,26 +523,24 @@ pub fn section(
                 items.into_iter().fold(m, PopupMenu::item)
             }
         };
-        let more = {
-            patchwork_ui::button(SharedString::from(format!("more:{}", commit.hash)))
-                .ghost()
-                .accessibility_label("Commit actions")
-                .size_4()
-                .p_0()
-                .flex_none()
-                .justify_center()
-                .rounded(px(radius_sm()))
-                .text_color(t.text_muted)
-                .aria_expanded(more_open)
-                .when(!more_open, |b| {
-                    b.opacity(0.)
-                        .group_hover(group.clone(), |s| s.opacity(1.))
-                        .focus(|s| s.opacity(1.))
-                })
-                .child(patchwork_ui::icons::icon(IconName::DotsThree, 12.))
-                .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone())
-                .on_open_change(open_change(&weak, more_key))
-        };
+        let more = patchwork_ui::button(SharedString::from(format!("more:{}", commit.hash)))
+            .ghost()
+            .accessibility_label("Commit actions")
+            .size_4()
+            .p_0()
+            .flex_none()
+            .justify_center()
+            .rounded(px(radius_sm()))
+            .text_color(t.text_muted)
+            .aria_expanded(more_open)
+            .when(!more_open, |b| {
+                b.opacity(0.)
+                    .group_hover(group.clone(), |s| s.opacity(1.))
+                    .focus(|s| s.opacity(1.))
+            })
+            .child(patchwork_ui::icons::icon(IconName::DotsThree, 12.))
+            .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone())
+            .on_open_change(open_change(&weak, more_key));
         let detail_hash = commit.hash.clone();
         let refs = (head.is_some() || !remotes.is_empty()).then(|| {
             let ref_names: SharedString = match head {
@@ -556,84 +559,184 @@ pub fn section(
                 .text_color(if head.is_some() {
                     t.accent_text
                 } else {
-                    rows.get(index).map_or(t.text_muted, |row| row.color)
+                    self.graph_rows
+                        .get(ix)
+                        .map_or(t.text_muted, |row| row.color.resolve(t.accent, &palette))
                 })
-                .child(ref_names.clone())
+                .child(ref_names)
         });
-        list = list.child(
-            div()
-                .id(group.clone())
-                .group(group.clone())
-                .role(Role::ListItem)
-                .aria_label(commit.subject.clone())
-                .h(px(ROW))
-                .min_w_0()
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .pr_2()
-                .pl_1()
-                .hover(move |s| s.bg(hover))
-                .when_some(rows.get(index), |d, row| {
-                    d.child(row_graph(row, t.bg_panel))
-                })
-                .children(mark)
-                .child(
-                    patchwork_ui::button(SharedString::from(format!("subject:{}", commit.hash)))
-                        .ghost()
-                        .accessibility_label(commit.subject.clone())
-                        .h_auto()
-                        .p_0()
-                        .min_w_0()
-                        .flex_shrink(1.)
-                        .text_color(t.text)
-                        .when(head.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
-                        .aria_expanded(detail_open)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(fs_md()))
-                                .child(commit.subject.clone()),
-                        )
-                        .on_click(
-                            cx.listener(move |v, _, _, cx| v.toggle_detail(&detail_hash, cx)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(fs_sm()))
-                        .text_color(t.text_muted)
-                        .child(commit.author.clone()),
-                )
-                .children(undo)
-                .child(more)
-                .children(refs)
-                .context_menu(menu),
-        );
-        list = list.children(view.detail_view(commit, t, cx));
-    }
-    if view.more {
-        list = list.child(
-            div().h(px(ROW)).flex().items_center().px_2().child(
-                patchwork_ui::button("load-more")
+        let hover = t.bg_hover;
+        let row_line = div()
+            .id(group.clone())
+            .group(group)
+            .role(Role::ListItem)
+            .aria_label(commit.subject.clone())
+            .h(px(ROW))
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .pr_2()
+            .pl_1()
+            .hover(move |s| s.bg(hover))
+            .when_some(self.graph_rows.get(ix), |d, row| {
+                d.child(row_graph(row, t.accent, palette, t.bg_panel))
+            })
+            .children(mark)
+            .child(
+                patchwork_ui::button(SharedString::from(format!("subject:{}", commit.hash)))
                     .ghost()
-                    .accessibility_label("Load more")
+                    .accessibility_label(commit.subject.clone())
                     .h_auto()
                     .p_0()
-                    .text_color(t.accent_text)
-                    .child(div().text_size(px(fs_md())).child("Load more"))
-                    .on_click(cx.listener(|v, _, _, cx| v.load_more(cx))),
-            ),
-        );
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .text_color(t.text)
+                    .when(head.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .aria_expanded(detail_open)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(fs_md()))
+                            .child(commit.subject.clone()),
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| v.toggle_detail(&detail_hash, cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(fs_sm()))
+                    .text_color(t.text_muted)
+                    .child(commit.author.clone()),
+            )
+            .children(undo)
+            .child(more)
+            .children(refs)
+            .context_menu(menu);
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(row_line)
+            .children(self.detail_view(commit, &t, cx))
+            .into_any_element()
     }
-    let error = view
-        .undo_error
-        .clone()
-        .map(|e| super::git_warning("undo-error", e, t));
-    div().children(error).child(list).into_any_element()
+}
+
+pub fn section(view: &mut ChangesView, t: &Theme, cx: &mut Context<ChangesView>) -> AnyElement {
+    if let Some(e) = &view.log_error {
+        return div()
+            .id("graph-error")
+            .role(Role::Alert)
+            .flex_1()
+            .min_h_0()
+            .px_2()
+            .pb_1()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .text_size(px(fs_md()))
+            .child(div().text_color(t.text).child("Couldn't read the history."))
+            .child(super::git_warning("git-history-error", e.clone(), t))
+            .child(
+                patchwork_ui::button("graph-retry")
+                    .small()
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.load_log(cx))),
+            )
+            .overflow_y_scrollbar()
+            .into_any_element();
+    }
+    let searching = !view.log_search.read(cx).value().trim().is_empty();
+    if !view.log_loaded && view.commits.is_empty() {
+        return div()
+            .id("graph-loading")
+            .role(Role::Status)
+            .aria_label("Loading the history")
+            .flex_1()
+            .min_h_0()
+            .h(px(ROW))
+            .px_2()
+            .flex()
+            .items_start()
+            .gap_1p5()
+            .text_size(px(fs_md()))
+            .text_color(t.text_muted)
+            .child(
+                div()
+                    .h(px(ROW))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(Spinner::new().with_size(px(12.)).color(t.text_muted))
+                    .child("Loading history…"),
+            )
+            .into_any_element();
+    }
+    if view.commits.is_empty() {
+        return div()
+            .flex_1()
+            .min_h_0()
+            .child(
+                Empty::new().p_4().header(
+                    EmptyHeader::new().title(
+                        EmptyTitle::new()
+                            .text_size(px(fs_md()))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(t.text_muted)
+                            .child(if searching {
+                                "No matching commits"
+                            } else {
+                                "No commits"
+                            }),
+                    ),
+                ),
+            )
+            .into_any_element();
+    }
+    view.ensure_graph_rows(searching);
+    let error = view.undo_error.clone().map(|e| {
+        div()
+            .flex_none()
+            .child(super::git_warning("undo-error", e, t))
+    });
+    let row: patchwork_ui::RenderRow = std::rc::Rc::new(
+        cx.processor(|this, ix: usize, window, cx| this.graph_entry(ix, window, cx)),
+    );
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .overflow_hidden()
+        .children(error)
+        .child(
+            div()
+                .id("commit-history")
+                .role(Role::List)
+                .aria_label("Commit history")
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .child(
+                    div().size_full().min_w_0().pr_2().pb_1().child(
+                        list(view.graph_list.state().clone(), {
+                            let row = std::rc::Rc::clone(&row);
+                            move |ix, window, cx| row(ix, window, cx)
+                        })
+                        .size_full(),
+                    ),
+                )
+                .child(view.graph_list.measurer(row))
+                .vertical_scrollbar(&view.graph_list),
+        )
+        .into_any_element()
 }
