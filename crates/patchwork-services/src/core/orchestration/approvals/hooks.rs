@@ -51,8 +51,8 @@ impl Runner {
         let target = Target::new(kind, resources);
         let full = core
             .store
-            .chat(&chat_id)
-            .is_some_and(|t| t.access_mode == AccessMode::FullAccess);
+            .with_chat_as_held(&chat_id, |t| t.access_mode == AccessMode::FullAccess)
+            .unwrap_or(false);
         let denied = match unasked(core, &chat_id, &root, &target, !full) {
             Unasked::Run => {
                 return self.claim(core, &chat_id, Path::new(&root), &text("title"), &target);
