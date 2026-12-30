@@ -744,6 +744,7 @@ class PatchworkActivity : Activity() {
     private var pendingListen: Runnable? = null
     private var voice: TextToSpeech? = null
     private var voiceReady = false
+    private var voiceLanguage: String? = null
     private val pendingChunks = ArrayDeque<String>()
     private var streamClosed = false
     private var streamSpeaking = false
@@ -1279,6 +1280,7 @@ class PatchworkActivity : Activity() {
         if (!voiceReady) {
             voice?.shutdown()
             voice = null
+            voiceLanguage = null
         } else {
             voice?.stop()
         }
@@ -1316,6 +1318,7 @@ class PatchworkActivity : Activity() {
             engine.shutdown()
             voice = null
             voiceReady = false
+            voiceLanguage = null
             val hadWork = pendingChunks.isNotEmpty() || streamSpeaking || streamClosed
             pendingChunks.clear()
             streamClosed = false
@@ -1343,39 +1346,173 @@ class PatchworkActivity : Activity() {
     }
 
     private fun pickVoice(engine: TextToSpeech): Boolean {
-        val here = Locale.getDefault()
-        val voices = engine.voices ?: emptySet()
+        if (pickVoiceForLocale(engine, Locale.getDefault())) {
+            return true
+        }
+        if (pickVoiceForLocale(engine, Locale.US)) {
+            return true
+        }
+        val fallback = engine.defaultVoice ?: return false
+        voiceLanguage = fallback.locale?.language
+        return true
+    }
+
+    private fun pickVoiceForLocale(engine: TextToSpeech, target: Locale): Boolean {
+        val targetLang = target.language
+        if (targetLang.isNullOrEmpty()) {
+            return false
+        }
+        val voices =
+            try {
+                engine.voices ?: emptySet()
+            } catch (_: RuntimeException) {
+                emptySet()
+            }
         val installed =
             voices
                 .filter {
                     !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) &&
-                        it.locale.language == here.language
+                        it.locale.language.equals(targetLang, ignoreCase = true)
                 }
                 .sortedWith(
                     compareByDescending<Voice> { !it.isNetworkConnectionRequired }
-                        .thenByDescending { it.locale.country == here.country }
+                        .thenByDescending {
+                            target.country.isNotEmpty() &&
+                                it.locale.country.equals(target.country, ignoreCase = true)
+                        }
                         .thenByDescending { it.quality }
                 )
                 .firstOrNull()
         if (installed != null) {
             engine.voice = installed
+            voiceLanguage = targetLang.lowercase(Locale.ROOT)
             return true
         }
-        val localeResult = engine.setLanguage(here)
+        val localeResult = engine.setLanguage(target)
         if (
             localeResult != TextToSpeech.LANG_MISSING_DATA &&
                 localeResult != TextToSpeech.LANG_NOT_SUPPORTED
         ) {
+            voiceLanguage = targetLang.lowercase(Locale.ROOT)
             return true
         }
-        val usResult = engine.setLanguage(Locale.US)
-        if (
-            usResult != TextToSpeech.LANG_MISSING_DATA &&
-                usResult != TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            return true
+        return false
+    }
+
+    /** Lightweight script and stopword detector so Android TTS switches voice to match replies. */
+    private fun detectSpeechLocale(text: String): Locale? {
+        var kana = 0
+        var hangul = 0
+        var cjk = 0
+        var devanagari = 0
+        var cyrillic = 0
+        var arabic = 0
+        var latin = 0
+        var esMarks = 0
+        var frMarks = 0
+        var ptMarks = 0
+        var deMarks = 0
+
+        for (ch in text) {
+            val code = ch.code
+            when {
+                code in 0x3040..0x30FF || code in 0x31F0..0x31FF -> kana += 1
+                code in 0xAC00..0xD7AF -> hangul += 1
+                code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF -> cjk += 1
+                code in 0x0900..0x097F -> devanagari += 1
+                code in 0x0400..0x04FF -> cyrillic += 1
+                code in 0x0600..0x06FF -> arabic += 1
+                ch == '¿' || ch == '¡' || ch == 'ñ' || ch == 'Ñ' -> {
+                    esMarks += 1
+                    latin += 1
+                }
+                ch == 'ã' || ch == 'Ã' || ch == 'õ' || ch == 'Õ' -> {
+                    ptMarks += 1
+                    latin += 1
+                }
+                ch == 'ß' || ch == 'ä' || ch == 'Ä' || ch == 'ö' || ch == 'Ö' || ch == 'ü' || ch == 'Ü' -> {
+                    deMarks += 1
+                    latin += 1
+                }
+                ch == 'œ' || ch == 'Œ' || ch == 'ê' || ch == 'Ê' || ch == 'è' || ch == 'È' ||
+                    ch == 'ù' || ch == 'Ù' || ch == 'â' || ch == 'Â' || ch == 'î' || ch == 'Î' ||
+                    ch == 'ô' || ch == 'Ô' -> {
+                    frMarks += 1
+                    latin += 1
+                }
+                ch.isLetter() -> latin += 1
+            }
         }
-        return engine.defaultVoice != null
+
+        if (kana >= 2) return Locale.JAPANESE
+        if (hangul >= 2) return Locale.KOREAN
+        if (devanagari >= 3 && devanagari * 2 >= latin) return Locale.forLanguageTag("hi")
+        if (cyrillic >= 3 && cyrillic * 2 >= latin) return Locale.forLanguageTag("ru")
+        if (arabic >= 3 && arabic * 2 >= latin) return Locale.forLanguageTag("ar")
+        if (cjk >= 2 && cjk * 2 >= latin) return Locale.SIMPLIFIED_CHINESE
+        if (latin < 6) return null
+
+        var en = 0
+        var es = esMarks * 2
+        var fr = frMarks
+        var pt = ptMarks * 2
+        var it = 0
+        var de = deMarks * 2
+
+        val words = text.split(Regex("[^\\p{L}']+"))
+        for (raw in words) {
+            if (raw.length < 2) continue
+            val word = raw.lowercase(Locale.ROOT)
+            if (
+                word.startsWith("c'") ||
+                    word.startsWith("qu'") ||
+                    word.startsWith("l'") ||
+                    word.startsWith("d'") ||
+                    word.startsWith("j'")
+            ) {
+                fr += 2
+            }
+            when (word) {
+                "the", "and", "that", "this", "with", "from", "have", "your", "are", "was",
+                "for", "not", "you", "can", "will", "here", "there", "what", "when", "which" ->
+                    en += 1
+                "los", "las", "una", "pero", "más", "están", "este", "esta", "también",
+                "puede", "porque", "hola", "gracias", "muy", "sin", "con", "del" -> es += 1
+                "les", "des", "dans", "pour", "pas", "avec", "vous", "nous", "très", "est",
+                "sont", "cette", "bonjour", "merci", "aussi", "tout", "être" -> fr += 1
+                "não", "você", "vocês", "uma", "também", "isso", "olá", "obrigado", "obrigada",
+                "pelo", "pela", "muito", "aqui", "agora", "então", "com" -> pt += 1
+                "che", "non", "sono", "della", "delle", "degli", "questo", "questa", "anche",
+                "perché", "più", "ciao", "grazie", "tutto", "molto", "dove", "quando" -> it += 1
+                "und", "der", "die", "das", "nicht", "ist", "mit", "für", "auf", "eine",
+                "ein", "auch", "aber", "hallo", "danke", "oder", "sind", "wird" -> de += 1
+                "mais" -> {
+                    fr += 1
+                    pt += 1
+                }
+                "que", "por", "para", "como", "está", "sobre" -> {
+                    es += 1
+                    pt += 1
+                }
+            }
+        }
+
+        val candidates =
+            listOf(
+                Locale.forLanguageTag("es") to es,
+                Locale.FRENCH to fr,
+                Locale.forLanguageTag("pt") to pt,
+                Locale.ITALIAN to it,
+                Locale.GERMAN to de,
+            )
+        val best = candidates.maxByOrNull { it.second } ?: return null
+        if (best.second >= 2 && best.second > en) {
+            return best.first
+        }
+        if (en >= 2 && en > best.second) {
+            return Locale.ENGLISH
+        }
+        return null
     }
 
     private fun drainSpeech(engine: TextToSpeech): Boolean {
@@ -1384,6 +1521,10 @@ class PatchworkActivity : Activity() {
         var queuedAny = false
         while (pendingChunks.isNotEmpty()) {
             val chunk = pendingChunks.removeFirst()
+            val detected = detectSpeechLocale(chunk)
+            if (detected != null && !detected.language.equals(voiceLanguage, ignoreCase = true)) {
+                pickVoiceForLocale(engine, detected)
+            }
             val items = pieces(chunk, TextToSpeech.getMaxSpeechInputLength())
             for (piece in items) {
                 val id = "words-$session-$sessionPieces"
@@ -1514,6 +1655,7 @@ class PatchworkActivity : Activity() {
         voice?.shutdown()
         voice = null
         voiceReady = false
+        voiceLanguage = null
         pieceWords.clear()
         unregisterAudioMonitors()
         abandonVoiceAudioFocus()

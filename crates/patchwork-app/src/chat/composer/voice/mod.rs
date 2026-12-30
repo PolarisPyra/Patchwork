@@ -802,8 +802,8 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         cx.notify();
-        let engine = AppState::get(cx).settings.voice.engine;
-        if !missing_packs(&job, engine).is_empty() {
+        let voice = &AppState::get(cx).settings.voice;
+        if !missing_packs(&job, voice.engine, &voice.dictation_language).is_empty() {
             self.voice_offer = Some(job);
             self.voice_read_id = read_id;
             cx.emit(ChatEvent::VoiceChanged);
@@ -916,14 +916,9 @@ impl Composer {
         };
         let read_id = self.voice_read_id.take();
         let live = matches!(job, Job::Conversation);
-        let engine = AppState::get(cx).settings.voice.engine;
-        self.begin_voice(
-            Job::Install(missing_packs(&job, engine)),
-            None,
-            None,
-            window,
-            cx,
-        );
+        let voice = &AppState::get(cx).settings.voice;
+        let packs = missing_packs(&job, voice.engine, &voice.dictation_language);
+        self.begin_voice(Job::Install(packs), None, None, window, cx);
         if let Some(session) = &mut self.voice {
             session.live = live;
             session.then = Some(job);
@@ -955,9 +950,9 @@ impl Composer {
                     };
                     chime.play(&AppState::get(cx).settings.voice);
                 }
-                let engine = AppState::get(cx).settings.voice.engine;
+                let voice = &AppState::get(cx).settings.voice;
                 if let Some(job) = session.then.take()
-                    && missing_packs(&job, engine).is_empty()
+                    && missing_packs(&job, voice.engine, &voice.dictation_language).is_empty()
                     && session.active(self, window, cx)
                 {
                     let read_id = session.then_read_id.take();
@@ -985,10 +980,19 @@ impl Session {
     }
 }
 
-pub(super) fn missing_packs(job: &Job, engine: VoiceEngine) -> Vec<models::Pack> {
+pub(super) fn missing_packs(
+    job: &Job,
+    engine: VoiceEngine,
+    dictation_language: &str,
+) -> Vec<models::Pack> {
     let voice_pack = models::Pack::for_engine(engine);
+    let live_asr_pack = if dictation_language == "en" {
+        models::Pack::Recognition
+    } else {
+        models::Pack::Whisper
+    };
     let needed: Vec<models::Pack> = match job {
-        Job::Conversation => vec![voice_pack, models::Pack::Recognition],
+        Job::Conversation => vec![voice_pack, live_asr_pack],
         Job::Read(_) | Job::Typed => vec![voice_pack],
         Job::Dictate(language) if language != "en" => vec![models::Pack::Whisper],
         Job::Test | Job::Dictate(_) => vec![models::Pack::Recognition],
@@ -1000,8 +1004,8 @@ pub(super) fn missing_packs(job: &Job, engine: VoiceEngine) -> Vec<models::Pack>
         .collect()
 }
 
-pub(super) fn missing_size(job: &Job, engine: VoiceEngine) -> u32 {
-    missing_packs(job, engine)
+pub(super) fn missing_size(job: &Job, engine: VoiceEngine, dictation_language: &str) -> u32 {
+    missing_packs(job, engine, dictation_language)
         .into_iter()
         .map(models::Pack::download_mb)
         .sum()
