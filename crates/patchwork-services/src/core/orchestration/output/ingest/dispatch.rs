@@ -677,7 +677,7 @@ impl Reading {
     }
 
     fn end_stopped_replies(&mut self) {
-        self.turn.save_text(&mut self.unsaved);
+        self.turn.defer_text(&mut self.unsaved);
         let replies = &self.segments[self.completed..];
         record_turn(&self.turn, replies);
         if let Some((last, earlier)) = replies.split_last() {

@@ -41,12 +41,20 @@ impl Store {
         edit: impl FnOnce(&mut Chat) -> Result<R, Error>,
     ) -> Result<Option<R>, Error> {
         let mut db = self.writer();
-        let (before, index) = {
+        let (before, index, present_forget) = {
             let inner = self.lock();
             let Some(index) = inner.index(id) else {
                 return Ok(None);
             };
-            (inner.chats[index].with_messages(Vec::new()), index)
+            let present_forget: Vec<&String> = forget
+                .iter()
+                .filter(|key| inner.state.contains_key(key.as_str()))
+                .collect();
+            (
+                inner.chats[index].with_messages(Vec::new()),
+                index,
+                present_forget,
+            )
         };
         let mut next = before.clone();
         let result = edit(&mut next)?;
@@ -54,19 +62,19 @@ impl Store {
             return Err("A metadata update cannot replace the chat or its messages".into());
         }
         let diff = ChatRowDiff::between(&before, &next);
-        if !diff.any_metadata() && forget.is_empty() {
+        if !diff.any_metadata() && present_forget.is_empty() {
             return Ok(Some(result));
         }
-        if diff.any_persisted() || !forget.is_empty() {
+        if diff.any_persisted() || !present_forget.is_empty() {
             let tx = db.transaction().map_err(err)?;
             save_chat_row(&tx, &next, Some(&before)).map_err(err)?;
-            for key in forget {
+            for key in &present_forget {
                 forget_state(&tx, key).map_err(err)?;
             }
             tx.commit().map_err(err)?;
         }
         let mut inner = self.lock();
-        for key in forget {
+        for key in present_forget {
             inner.remove_state_value(key);
         }
         let held = &mut inner.chats[index];
@@ -347,12 +355,26 @@ impl Store {
         message_id: &str,
         f: impl FnOnce(&mut Chat),
     ) -> Result<(), Error> {
+        self.update_message_with_unread(id, message_id, false, f)
+    }
+
+    /// Like `update_message`, and when `mark_unread` is set on a top-level chat that is not yet
+    /// unread, also persists `unread:{id} = 1` in the same SQLite transaction.
+    pub(crate) fn update_message_with_unread(
+        &self,
+        id: &str,
+        message_id: &str,
+        mark_unread: bool,
+        f: impl FnOnce(&mut Chat),
+    ) -> Result<(), Error> {
         let mut db = self.writer();
         let key = (id.to_owned(), message_id.to_owned());
-        let (message, index) = {
+        let (message, index, will_mark_unread) = {
             let Some((mut inner, index)) = self.whole(id, Some(&db)).transpose()? else {
                 return Ok(());
             };
+            let will_mark_unread =
+                mark_unread && inner.chats[index].parent.is_none() && !inner.chats[index].unread;
             let before = inner.chats[index]
                 .messages
                 .iter()
@@ -370,7 +392,7 @@ impl Store {
                 (None, None) => true,
                 _ => false,
             };
-            if unchanged && !inner.unwritten.contains_key(&key) {
+            if unchanged && !inner.unwritten.contains_key(&key) && !will_mark_unread {
                 if let Some(was) = before
                     && let Some((position, now)) = after
                     && !Arc::ptr_eq(&was, &now)
@@ -379,16 +401,27 @@ impl Store {
                 }
                 return Ok(());
             }
-            (after, index)
+            if will_mark_unread {
+                inner.chats[index].unread = true;
+            }
+            (after, index, will_mark_unread)
         };
-        let Some((position, message)) = message else {
+        let row = message.as_ref().map(|(position, msg)| {
+            let saved = self.lock().saved_tools(&key);
+            let row = MessageRow::new(msg, &saved);
+            drop(saved);
+            (*position, Arc::clone(msg), row)
+        });
+        if row.is_none() && !will_mark_unread {
             return Ok(());
-        };
-        let saved = self.lock().saved_tools(&key);
-        let row = MessageRow::new(&message, &saved);
-        drop(saved);
+        }
         let written = db.transaction().and_then(|tx| {
-            write_message(&tx, id, position, &row)?;
+            if let Some((position, _, row)) = &row {
+                write_message(&tx, id, *position, row)?;
+            }
+            if will_mark_unread {
+                write_state(&tx, &format!("unread:{id}"), "1")?;
+            }
             tx.commit()
         });
         if let Err(e) = written {
@@ -399,6 +432,9 @@ impl Store {
             }
             return Err(err(e).into());
         }
+        let Some((_, message, row)) = row else {
+            return Ok(());
+        };
         let mut inner = self.lock();
         inner.unwritten.remove(&key);
         let note_msg = inner.chats[index]

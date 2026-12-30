@@ -17,7 +17,7 @@ use crate::core::settings::LogLevel;
 use crate::core::orchestration::messages::queue::FollowUp;
 use crate::core::orchestration::changes::checkpoint;
 use crate::core::orchestration::goal;
-use crate::core::orchestration::output::stream::{mark_queued, publish};
+use crate::core::orchestration::output::stream::{mark_queued, publish, publish_turn_completed};
 use crate::core::orchestration::turn::chat_run::HookDecision;
 use crate::core::orchestration::turn::start::{Turn, TurnRequest};
 
@@ -224,28 +224,19 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
     // Earlier messages of the turn were answered in full before a steer moved it on. None are
     // left when the agent went idle after its last reply, which was completed then.
     if let Some((last, earlier)) = segments.split_last() {
-        if !cancelled && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
-            let _ = turn
-                .core
-                .store
-                .try_update_chat_metadata(&turn.chat_id, |t| {
-                    if t.parent.is_none() {
-                        t.unread = true;
-                    }
-                });
-        }
+        let mut mark_unread =
+            !cancelled && matches!(status, MessageStatus::Complete | MessageStatus::Error);
         for id in earlier {
-            turn.publish(ChatEvent::TurnCompleted {
-                message_id: id.clone(),
-                status: MessageStatus::Complete,
-                error: None,
-            });
+            publish_turn_completed(
+                &turn.core,
+                &turn.chat_id,
+                id,
+                MessageStatus::Complete,
+                None,
+                std::mem::take(&mut mark_unread),
+            );
         }
-        turn.publish(ChatEvent::TurnCompleted {
-            message_id: last.clone(),
-            status,
-            error,
-        });
+        publish_turn_completed(&turn.core, &turn.chat_id, last, status, error, mark_unread);
         // A reply that failed on its agent's usage limit warns of it until the agent replies in
         // the chat again.
         if !cancelled && status == MessageStatus::Error {

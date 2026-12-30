@@ -49,15 +49,10 @@ pub(super) fn go_idle(
     stopped: bool,
     error: Option<&str>,
 ) {
-    turn.save_text(unsaved);
+    turn.defer_text(unsaved);
     let after = source_control::git_changes(&turn.root).unwrap_or_default();
     let changed = turn.attribution.locked().settle(&turn.root, after);
-    for path in changed {
-        turn.publish(ChatEvent::FileTouched {
-            message_id: turn.message_id.clone(),
-            path,
-        });
-    }
+    turn.publish_deferred_files(changed);
     record_turn(turn, &segments[*completed..]);
     let completed_segments = &segments[*completed..];
     let lapsed: Vec<(String, String, bool)> = {

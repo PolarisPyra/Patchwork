@@ -24,7 +24,7 @@ impl Reading {
     pub(super) fn end(mut self, mut child: Child, stderr_tail: JoinHandle<String>) {
         // The stream has closed, whether the turn finished, failed, or was cancelled.
         self.flush_deltas();
-        self.turn.save_text(&mut self.unsaved);
+        self.turn.defer_text(&mut self.unsaved);
         // Active segments in `segments[completed..]` are flushed by `TurnCompleted` in `finish`.
         self.turn
             .core
@@ -140,12 +140,7 @@ impl Reading {
         if !idle_untouched {
             let after = source_control::git_changes(&turn.root).unwrap_or_default();
             let changed = turn.attribution.locked().settle(&turn.root, after);
-            for path in changed {
-                turn.publish(ChatEvent::FileTouched {
-                    message_id: turn.message_id.clone(),
-                    path,
-                });
-            }
+            turn.publish_deferred_files(changed);
         }
 
         // An agent that went idle had no active goal, and a turn that replaced it may have set one

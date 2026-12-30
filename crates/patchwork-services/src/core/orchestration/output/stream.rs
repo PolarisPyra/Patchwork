@@ -64,6 +64,60 @@ impl Turn {
         self.save_only_text(unsaved);
     }
 
+    /// Marks streamed text and reasoning unwritten without flushing while the reply is still
+    /// unfinished; used right before `TurnCompleted`, which flushes the message synchronously.
+    pub(in crate::core::orchestration) fn defer_text(&self, unsaved: &mut Unsaved) {
+        let thinking = std::mem::take(&mut unsaved.thinking);
+        let text = std::mem::take(&mut unsaved.text);
+        if !thinking && !text {
+            return;
+        }
+        self.core
+            .store
+            .update_message_deferred(&self.chat_id, &self.message_id, |chat| {
+                if thinking
+                    && let Some(msg) = chat
+                        .messages
+                        .iter_mut()
+                        .find(|m| m.id == self.message_id)
+                        .map(Arc::make_mut)
+                {
+                    end_thinking(msg);
+                }
+            });
+    }
+
+    /// Records settled turn-end file touches in one deferred store update (flushed by the
+    /// immediately following `TurnCompleted`, or in one transaction if already finished) and
+    /// emits `FileTouched` for each path.
+    pub(in crate::core::orchestration) fn publish_deferred_files(&self, paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.core
+            .store
+            .update_message_deferred(&self.chat_id, &self.message_id, |chat| {
+                if let Some(msg) = chat
+                    .messages
+                    .iter_mut()
+                    .find(|m| m.id == self.message_id)
+                    .map(Arc::make_mut)
+                {
+                    for path in &paths {
+                        if !msg.files.contains(path) {
+                            msg.files.push(path.clone());
+                        }
+                    }
+                }
+            });
+        for path in paths {
+            self.emit(ChatEvent::FileTouched {
+                message_id: self.message_id.clone(),
+                path,
+            });
+        }
+    }
+
     pub(in crate::core::orchestration) fn save_only_text(&self, unsaved: &mut Unsaved) {
         if !std::mem::take(&mut unsaved.text) {
             return;
@@ -106,6 +160,34 @@ pub(crate) fn publish(core: &Core, chat_id: &str, event: ChatEvent) {
         core.bump_approvals_version();
     }
     if let Err(e) = save_event(core, chat_id, &event) {
+        log::warn!(error:% = e; "failed to save agent event: {{error}}");
+    }
+    core.emit(ChatEventEnvelope {
+        chat_id: chat_id.into(),
+        event,
+    });
+}
+
+/// Persists `TurnCompleted` (and optionally `unread = true` for top-level chats in the same
+/// SQLite transaction) before broadcasting the event.
+pub(crate) fn publish_turn_completed(
+    core: &Core,
+    chat_id: &str,
+    message_id: &str,
+    status: MessageStatus,
+    error: Option<String>,
+    mark_unread: bool,
+) {
+    let event = ChatEvent::TurnCompleted {
+        message_id: message_id.to_owned(),
+        status,
+        error,
+    };
+    core.bump_approvals_version();
+    if let Err(e) = core
+        .store
+        .update_message_with_unread(chat_id, message_id, mark_unread, |t| apply(t, &event))
+    {
         log::warn!(error:% = e; "failed to save agent event: {{error}}");
     }
     core.emit(ChatEventEnvelope {
