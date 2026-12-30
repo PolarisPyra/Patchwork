@@ -362,6 +362,8 @@ enum Arrival {
     Speak(bool),
     /// The microphone began or stopped sending only silence.
     Silent { session: u64, silent: bool },
+    /// Voice input or playback was interrupted by Android audio focus, route change, or pause.
+    Interrupted,
 }
 
 /// What the microphone and the file picker reported, waiting for the chat to take it.
@@ -491,6 +493,11 @@ pub(crate) fn heard(heard: Speech, cx: &mut App) {
         Speech::Speak(on) => device.arrived.push(Arrival::Speak(on)),
         Speech::Silent { session, silent } => {
             device.arrived.push(Arrival::Silent { session, silent });
+        }
+        Speech::Interrupted => {
+            device.listening = None;
+            device.hearing = None;
+            device.arrived.push(Arrival::Interrupted);
         }
         Speech::Level(_) => {}
     });
@@ -658,6 +665,11 @@ fn device_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
                 {
                     talk::set_silent(&mut shell.screens.chat, silent);
                 }
+            }
+            Arrival::Interrupted => {
+                shell.screens.chat.dictation = None;
+                shell.screens.chat.pending_dictations.clear();
+                talk::interrupt(&mut shell.screens.chat, cx);
             }
         }
     }
