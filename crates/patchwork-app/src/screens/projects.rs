@@ -81,8 +81,9 @@ impl Workspace {
                 let watched = core.watch_project(&read, chat.as_deref(), seq, move |changed| {
                     let _ = events.unbounded_send(changed);
                 });
-                let branch = patchwork_services::core::source_control::git_branch(&root);
-                let changes = patchwork_services::core::source_control::git_changes(&root)
+                let (branch, changes) =
+                    patchwork_services::core::source_control::git_changes_with_branch(&root);
+                let changes = changes
                     .inspect_err(|e| {
                         log::warn!(error:% = e; "could not list the changed files: {{error}}");
                     })
