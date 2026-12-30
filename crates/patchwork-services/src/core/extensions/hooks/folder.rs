@@ -1,15 +1,43 @@
 //! The hooks folder, and reading the bundles in it from their manifests, Codex's format included.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::core::settings::Settings;
+use crate::core::system::Locked;
 use super::{Bundle, HookEvent, BundleApp, Hook, HookHandler};
 use crate::core::provider::AgentKind;
 
 static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// How long a scanned hooks listing is reused before re-reading the hooks folder.
+const CACHE_TTL: Duration = Duration::from_secs(5);
+
+struct CachedBundles {
+    root: PathBuf,
+    fetched: Instant,
+    bundles: Vec<Bundle>,
+}
+
+struct HooksCache {
+    generation: u64,
+    entry: Option<CachedBundles>,
+}
+
+static CACHE: Mutex<HooksCache> = Mutex::new(HooksCache {
+    generation: 0,
+    entry: None,
+});
+
+/// Drops any cached hooks listing so the next read scans the hooks folder fresh.
+pub fn invalidate_cache() {
+    let mut state = CACHE.locked();
+    state.generation = state.generation.wrapping_add(1);
+    state.entry = None;
+}
 
 /// Remembers the config folder, where the default hooks folder is.
 ///
@@ -23,37 +51,117 @@ pub fn init(config_dir: &Path) {
     {
         log::warn!(error:% = e; "could not rename the plugins folder to hooks: {{error}}");
     }
+    invalidate_cache();
 }
 
 fn default_dir() -> PathBuf {
     CONFIG_DIR.get().cloned().unwrap_or_default().join("hooks")
 }
 
-/// The hooks folder in use.
-pub fn dir(settings: &Settings) -> PathBuf {
-    match settings.hooks_dir.as_deref().map(str::trim) {
+/// The hooks folder for an optional configured override.
+#[must_use]
+pub fn dir_for(hooks_dir: Option<&str>) -> PathBuf {
+    match hooks_dir.map(str::trim) {
         Some(path) if !path.is_empty() => PathBuf::from(path),
         _ => default_dir(),
     }
 }
 
-/// Every bundle in the hooks folder, by name.
-pub fn list(settings: &Settings) -> Vec<Bundle> {
-    let root = dir(settings);
-    let mut bundles: Vec<Bundle> = std::fs::read_dir(&root)
+/// The hooks folder in use.
+#[must_use]
+pub fn dir(settings: &Settings) -> PathBuf {
+    dir_for(settings.hooks_dir.as_deref())
+}
+
+fn read_dir_uncached(root: &Path) -> Vec<Bundle> {
+    let mut bundles: Vec<Bundle> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .filter(|entry| entry.path().is_dir())
-        .filter_map(|entry| {
-            let path = entry.path();
-            let id = entry.file_name().to_string_lossy().into_owned();
-            let enabled = !settings.disabled_hooks.contains(&id);
-            read_bundle(&path, enabled)
-        })
+        .filter_map(|entry| read_bundle(&entry.path(), true))
         .collect();
     bundles.sort_by_key(|bundle| bundle.name.to_lowercase());
+    for bundle in &bundles {
+        for hook in &bundle.hooks {
+            if !hook.event.runs_in_patchwork()
+                && matches!(hook.handler, HookHandler::Command { .. })
+                && let Some(matcher) = &hook.matcher
+                && let Err(e) = regex::Regex::new(&format!("^(?:{matcher})$"))
+            {
+                log::warn!(
+                    matcher:% = matcher, error:% = e;
+                    "hook matcher {{matcher}} is not a valid pattern and matches no tool: {{error}}"
+                );
+            }
+        }
+    }
     bundles
+}
+
+fn with_cached<R>(root: &Path, f: impl FnOnce(&[Bundle]) -> R) -> R {
+    let generation = {
+        let state = CACHE.locked();
+        if let Some(entry) = state.entry.as_ref()
+            && entry.root == root
+            && entry.fetched.elapsed() < CACHE_TTL
+        {
+            return f(&entry.bundles);
+        }
+        state.generation
+    };
+    let bundles = read_dir_uncached(root);
+    let result = f(&bundles);
+    let mut state = CACHE.locked();
+    if state.generation == generation {
+        state.entry = Some(CachedBundles {
+            root: root.to_path_buf(),
+            fetched: Instant::now(),
+            bundles,
+        });
+    }
+    result
+}
+
+/// Every bundle in the hooks folder, by name, applying `disabled_hooks` dynamically on read.
+#[must_use]
+pub fn list_for(hooks_dir: Option<&str>, disabled_hooks: &[String]) -> Vec<Bundle> {
+    let root = dir_for(hooks_dir);
+    with_cached(&root, |bundles| {
+        bundles
+            .iter()
+            .cloned()
+            .map(|mut bundle| {
+                bundle.enabled = !disabled_hooks.contains(&bundle.id);
+                bundle
+            })
+            .collect()
+    })
+}
+
+/// Whether any enabled bundle has a command hook for one of `events`.
+#[must_use]
+pub fn has_turn_hook_for(
+    hooks_dir: Option<&str>,
+    disabled_hooks: &[String],
+    events: &[HookEvent],
+) -> bool {
+    let root = dir_for(hooks_dir);
+    with_cached(&root, |bundles| {
+        bundles.iter().any(|bundle| {
+            !disabled_hooks.contains(&bundle.id)
+                && bundle.hooks.iter().any(|hook| {
+                    events.contains(&hook.event)
+                        && matches!(hook.handler, HookHandler::Command { .. })
+                })
+        })
+    })
+}
+
+/// Every bundle in the hooks folder, by name.
+#[must_use]
+pub fn list(settings: &Settings) -> Vec<Bundle> {
+    list_for(settings.hooks_dir.as_deref(), &settings.disabled_hooks)
 }
 
 /// Where `plugin.json` sits inside a bundle: Patchwork's own place, then Codex's.

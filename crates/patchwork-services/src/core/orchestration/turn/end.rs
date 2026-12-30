@@ -279,26 +279,24 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         }
     }
     // On a thread of its own, so a slow hook does not hold up the next turn.
-    {
-        let (core, chat_id, root) = (
+    let ended = if cancelled {
+        HookEvent::Interrupt
+    } else {
+        HookEvent::Stop
+    };
+    if has_turn_hooks(&turn.core, &turn.chat_id, &[ended, HookEvent::SessionEnd]) {
+        let (core, chat_id, root, agent) = (
             Arc::clone(&turn.core),
             turn.chat_id.clone(),
             turn.root.clone(),
-        );
-        let (agent, ended) = (
             turn.agent,
-            if cancelled {
-                HookEvent::Interrupt
-            } else {
-                HookEvent::Stop
-            },
         );
         std::thread::spawn(move || {
             for event in [ended, HookEvent::SessionEnd] {
                 turn_hooks(&core, event, &chat_id, &root, agent, Some(status));
             }
-        })
-    };
+        });
+    }
 
     // Unanswered steers have already been delivered, so clear their pending UI state
     // before continuing them in a new turn.
@@ -349,6 +347,21 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
     }
 }
 
+/// Whether `chat_id` has any enabled turn command hook for one of `events`.
+pub(in crate::core::orchestration) fn has_turn_hooks(
+    core: &Core,
+    chat_id: &str,
+    events: &[HookEvent],
+) -> bool {
+    if core.is_dispatcher(chat_id) {
+        return false;
+    }
+    let (hooks_dir, disabled_hooks) = core
+        .store
+        .with_settings(|s| (s.hooks_dir.clone(), s.disabled_hooks.clone()));
+    crate::core::extensions::hooks::has_turn_hook_for(hooks_dir.as_deref(), &disabled_hooks, events)
+}
+
 /// Runs the enabled hooks for `event` and logs the ones that failed. A chat app's dispatcher
 /// runs none.
 pub(in crate::core::orchestration) fn turn_hooks(
@@ -363,6 +376,9 @@ pub(in crate::core::orchestration) fn turn_hooks(
     if core.is_dispatcher(chat_id) {
         return;
     }
+    let (hooks_dir, disabled_hooks) = core
+        .store
+        .with_settings(|s| (s.hooks_dir.clone(), s.disabled_hooks.clone()));
     let name = |value: serde_json::Result<Value>| {
         value
             .ok()
@@ -378,7 +394,11 @@ pub(in crate::core::orchestration) fn turn_hooks(
         agent: &agent,
         status: status.as_deref(),
     };
-    for failure in crate::core::extensions::hooks::run_hooks(&core.store.settings(), &context) {
+    for failure in crate::core::extensions::hooks::run_hooks_for(
+        hooks_dir.as_deref(),
+        &disabled_hooks,
+        &context,
+    ) {
         log::warn!(event = event.name(), failure:%; "hook {{event}} {{failure}}");
     }
 }
