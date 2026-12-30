@@ -6,7 +6,7 @@ use crate::core::system::ssh;
 use crate::core::chats::Role;
 use crate::core::source_control::{self, FileChange, landed};
 use crate::core::{Core, Error};
-use super::git::{git, git_stdin, off_branch};
+use super::git::{git, git_stdin, in_worktree};
 use super::state::{Worktree, WorktreeMark};
 
 /// Deletes `branch` from the repository at `top` when it is there and the default branch
@@ -33,6 +33,25 @@ pub(super) fn delete_if_landed(top: &str, branch: &str) -> Result<bool, Error> {
 /// merged a pull request of it as it is.
 pub(super) fn unshipped(worktree: &Worktree, project_head: &str) -> Result<usize, Error> {
     branch_unshipped(&worktree.top, "HEAD", &worktree.branch, project_head)
+}
+
+/// Like [`unshipped`], also returning the resolved default base ref so callers that follow with
+/// [`Core::landed_on_with`] do not probe remotes and default refs a second time.
+pub(super) fn unshipped_with_base(
+    worktree: &Worktree,
+    project_head: &str,
+) -> Result<(usize, Option<String>), Error> {
+    let (base, local) = base_refs(&worktree.top, true);
+    let commits = branch_unshipped_with_base(
+        &worktree.top,
+        "HEAD",
+        &worktree.branch,
+        project_head,
+        base.as_deref(),
+        local.as_deref(),
+        true,
+    )?;
+    Ok((commits, base))
 }
 
 /// The repository top, HEAD, and default branch refs of one project, read once per project
@@ -253,18 +272,44 @@ impl Core {
         project: &str,
         head: &str,
     ) -> Result<Option<(String, String)>, Error> {
-        // Every change in the worktree, also those outside the project's folder in it.
-        let changes = source_control::git_changes(&worktree.top)?;
+        let project_branch = source_control::git_branch(project);
+        let base_ref = source_control::base_ref(&worktree.top);
+        Self::landed_on_with(
+            worktree,
+            project_branch.as_deref(),
+            head,
+            base_ref.as_deref(),
+            None,
+        )
+    }
+
+    /// Like [`Self::landed_on`], reusing already-resolved `project_branch`, `base_ref`, and
+    /// whole-worktree `top_changes` (only when the caller already scanned `worktree.top`).
+    pub(super) fn landed_on_with(
+        worktree: &Worktree,
+        project_branch: Option<&str>,
+        head: &str,
+        base_ref: Option<&str>,
+        top_changes: Option<&[FileChange]>,
+    ) -> Result<Option<(String, String)>, Error> {
+        let owned_changes;
+        let changes = if let Some(changes) = top_changes {
+            changes
+        } else {
+            // Every change in the worktree, also those outside the project's folder in it.
+            owned_changes = source_control::git_changes(&worktree.top)?;
+            &owned_changes
+        };
         let mut candidates = vec![(
-            source_control::git_branch(project).unwrap_or_else(|| "the project's HEAD".into()),
+            project_branch.unwrap_or("the project's HEAD").to_owned(),
             head.to_owned(),
         )];
-        if let Some(base) = source_control::base_ref(&worktree.top)
-            && let Ok(rev) = git(&worktree.top, &["rev-parse", "--verify", "-q", &base])
+        if let Some(base) = base_ref
+            && let Ok(rev) = git(&worktree.top, &["rev-parse", "--verify", "-q", base])
         {
-            candidates.push((base, rev.trim().to_owned()));
+            candidates.push((base.to_owned(), rev.trim().to_owned()));
         }
-        Ok(changes_on(worktree, &changes, candidates))
+        Ok(changes_on(worktree, changes, candidates))
     }
 
     /// What each task worktree has, by task id: work not merged yet, a branch other than its
@@ -344,11 +389,10 @@ impl Core {
                 if ssh::is_remote(&project) {
                     return None;
                 }
-                let top = git(&project, &["rev-parse", "--show-toplevel"])
-                    .ok()?
-                    .trim()
-                    .to_owned();
-                let head = git(&top, &["rev-parse", "HEAD"]).ok()?.trim().to_owned();
+                let rev = git(&project, &["rev-parse", "--show-toplevel", "HEAD"]).ok()?;
+                let mut lines = rev.lines().map(str::trim);
+                let top = lines.next().filter(|s| !s.is_empty())?.to_owned();
+                let head = lines.next().filter(|s| !s.is_empty())?.to_owned();
                 let (base, local_base) = base_refs(&top, fetch);
                 Some(ProjectBase {
                     top,
@@ -368,11 +412,31 @@ impl Core {
         projects: &mut HashMap<String, Option<ProjectBase>>,
         fetch: bool,
     ) -> Option<WorktreeMark> {
-        if off_branch(worktree).is_some() {
+        let mut branch_head: Option<&str> = None;
+        let mut dirty = false;
+        let status = in_worktree(worktree, &["status", "--porcelain=v2", "--branch", "-z"]).ok();
+        if let Some(out) = status.as_deref() {
+            let mut entries = out.split('\0');
+            while let Some(entry) = entries.next() {
+                if entry.is_empty() {
+                    continue;
+                }
+                if let Some(head) = entry.strip_prefix("# branch.head ") {
+                    branch_head = Some(head);
+                } else if !entry.starts_with('#') {
+                    dirty = true;
+                    if entry.starts_with("2 ") {
+                        let _ = entries.next();
+                    }
+                    break;
+                }
+            }
+        }
+        if let Some(head) = branch_head
+            && head != worktree.branch
+        {
             return Some(WorktreeMark::OffBranch);
         }
-        let dirty =
-            git(&worktree.top, &["status", "--porcelain"]).is_ok_and(|out| !out.trim().is_empty());
         if dirty {
             return Some(WorktreeMark::Unmerged);
         }
