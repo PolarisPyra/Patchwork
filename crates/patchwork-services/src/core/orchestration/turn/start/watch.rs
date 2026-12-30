@@ -58,6 +58,9 @@ pub(super) fn watch(w: &Watched) {
                 log::warn!(pid = w.pid; "Antigravity said nothing for the stall limit; stopping it");
                 w.stalled.store(true, Ordering::SeqCst);
                 terminate(w.pid, Arc::clone(&w.exited));
+                if let Some(unit) = &w.scope {
+                    scope::stop(unit);
+                }
                 return;
             }
             continue;
