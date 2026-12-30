@@ -193,6 +193,7 @@ fn shared_relays(agent: AgentKind, root: &str) -> BTreeMap<String, Vec<String>> 
         AgentKind::Claude => claude_servers(
             &crate::core::provider::claude::settings_file(),
             std::slice::from_ref(&project),
+            false,
         ),
         AgentKind::Codex => codex_servers(
             &crate::core::provider::codex::config_file(),
