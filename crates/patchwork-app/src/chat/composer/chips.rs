@@ -15,7 +15,6 @@ use quilt::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use patchwork_ui::icons::icon;
 use patchwork_ui::{Choice, fill_menu, menu_shape};
 use super::menus::{Menu, Pick};
-use super::model_picker::rows::picker_agents;
 use patchwork_client::local::core::settings::Settings;
 use crate::chat::host::ChatEvent;
 use super::draft::{Composer, Picks, offered};
@@ -60,7 +59,7 @@ impl Composer {
             Menu::Model => {
                 let picks = self.picks(cx);
                 let agents = offered(picks.agent, cx);
-                self.reload_bare_models(&picker_agents(&agents, picks.agent), cx);
+                self.reload_bare_models(&agents, cx);
             }
             Menu::Attach => self.load_prompts(cx),
             Menu::Agent => self.load_roles(cx),
@@ -237,24 +236,14 @@ impl Composer {
         let Some(id) = chat else {
             match pick {
                 Pick::Model(agent, model) => {
-                    let core = Arc::clone(AppState::get(cx).core());
-                    let saved = core.update_settings(|s| {
-                        s.agents.retain(|k| *k != agent);
-                        s.agents.insert(0, agent);
-                        match model {
-                            Some(model) => {
-                                s.tokens.default_models.insert(agent, model);
-                            }
-                            None => {
-                                s.tokens.default_models.remove(&agent);
-                            }
-                        }
-                    });
-                    if let Err(e) = saved {
-                        AppState::set_error(cx, Some(e.to_string()));
-                    }
-                    AppState::update(cx, AppState::reload_settings);
+                    // Draft picks only affect this draft; global defaults are updated only via
+                    // Settings or explicit "Make default".
+                    self.draft.agent = Some(agent);
+                    self.draft.model = model;
+                    self.draft.model_picked = true;
+                    self.draft.effort = None;
                     self.draft.effort_picked = false;
+                    self.draft.compact = None;
                 }
                 Pick::Effort(effort) => {
                     self.draft.effort = effort;
@@ -274,10 +263,10 @@ impl Composer {
             }
             return cx.notify();
         };
-        // New chats start with the access, effort and compact window last picked.
+        // New chats inherit the access mode and effort last picked, but not a per-chat compact
+        // window override (e.g. a lowered window for a local model).
         match &pick {
             Pick::Effort(effort) => self.draft.effort.clone_from(effort),
-            Pick::Compact(window) => self.draft.compact = *window,
             Pick::Access(mode) => self.draft.access = *mode,
             _ => {}
         }
@@ -497,11 +486,13 @@ impl Composer {
         let agent = current.agent;
         let model = current.model.as_deref();
         let (label, effort) = c.model_caption(agent, model, current.effort.as_deref());
-        let button = super::footer::model_trigger(
+        let button = super::footer::model_trigger_sized(
             agent,
             model,
             &label,
             effort.as_deref(),
+            false,
+            true,
             patchwork_ui::theme(cx),
             cx,
         );
@@ -516,7 +507,7 @@ impl Composer {
             .dropdown_menu(move |menu, window, cx| {
                 let mut items = entity.update(cx, |c, cx| {
                     let agents = offered(agent, cx);
-                    c.reload_bare_models(&picker_agents(&agents, agent), cx);
+                    c.reload_bare_models(&agents, cx);
                     let save = Rc::clone(&save);
                     let previous = current.clone();
                     let entity_for_pick = cx.entity();

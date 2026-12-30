@@ -14,6 +14,7 @@ mod collapsed;
 mod frame;
 mod host;
 mod keys;
+mod motion;
 mod provider_folders;
 mod rename_field;
 mod reorder;
@@ -24,16 +25,20 @@ mod task_list;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::PathBuf;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Empty, FocusHandle, ScrollHandle, Subscription, Task, Window, prelude::*};
+use gpui::{
+    Empty, Entity, FocusHandle, Focusable as _, ScrollHandle, Subscription, Task, Window,
+    prelude::*,
+};
 use patchwork_client::local::core::Core;
 use patchwork_domain::chats::Chat;
+use patchwork_domain::projects::ProjectSort;
 use patchwork_client::AppState;
+use patchwork_ui::editor::{InputEvent, TextArea};
 
 pub use host::{SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_WIDTH, SidebarEvent, SidebarHost, View};
 pub use rows::Row;
@@ -65,6 +70,14 @@ pub struct Sidebar {
     menu_row: Option<String>,
     /// Whether the task tree shows only chats that need attention.
     attention_only: bool,
+    /// Whether the inline project filter input is shown under the Projects heading.
+    filter_open: bool,
+    /// Text field for the inline project filter.
+    filter_field: Option<Entity<TextArea>>,
+    /// Live query typed in the inline project filter.
+    filter_query: String,
+    /// Smooth expand/collapse, reorder glide, and exit transitions for the tree.
+    motion: motion::SidebarMotion,
     /// Target task and whether the dragged task lands below it.
     task_drop: Option<(String, bool)>,
     project_drop: Option<(String, bool)>,
@@ -110,6 +123,10 @@ impl Sidebar {
             hovered_row: None,
             menu_row: None,
             attention_only: false,
+            filter_open: false,
+            filter_field: None,
+            filter_query: String::new(),
+            motion: motion::SidebarMotion::default(),
             task_drop: None,
             project_drop: None,
             tree_focus: cx.focus_handle().tab_stop(true),
@@ -170,10 +187,6 @@ impl Sidebar {
         cx.emit(SidebarEvent::OpenChat(id.to_owned()));
     }
 
-    fn archive(&mut self, id: &str, cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::Archive(id.to_owned()));
-    }
-
     fn new_chat_in(
         &mut self,
         project: Option<String>,
@@ -181,14 +194,6 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         cx.emit(SidebarEvent::NewChat { project, folder });
-    }
-
-    fn open_folder(&mut self, cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::OpenFolder);
-    }
-
-    fn add_dropped_folders(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        cx.emit(SidebarEvent::AddFolders(paths.to_vec()));
     }
 
     /// Opens the project and folder chat `id` is in, so its row shows in the task tree.
@@ -211,6 +216,78 @@ impl Sidebar {
             self.save_collapsed(cx);
             cx.notify();
         }
+    }
+
+    pub(crate) fn set_project_sort(&mut self, sort: ProjectSort, cx: &mut Context<Self>) {
+        if AppState::get(cx).settings.project_sort == sort {
+            return;
+        }
+        self.change(
+            "sort the projects",
+            move |core| core.update_settings(|s| s.project_sort = sort),
+            cx,
+        );
+    }
+
+    pub(crate) fn toggle_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.filter_open {
+            self.close_filter(window, cx);
+        } else {
+            self.open_filter(window, cx);
+        }
+    }
+
+    pub(crate) fn open_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.filter_field.get_or_insert_with(|| {
+            let field = cx.new(|cx| TextArea::input(cx).placeholder("Filter projects…"));
+            cx.subscribe_in(&field, window, |this, field, e: &InputEvent, _, cx| {
+                if matches!(e, InputEvent::Change) {
+                    this.filter_query = field.read(cx).value().to_string();
+                    cx.notify();
+                }
+            })
+            .detach();
+            field
+        });
+        let focus = field.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        if !self.filter_open {
+            self.filter_open = true;
+            self.motion
+                .toggle_disclosure("filter-bar", true, cx.reduce_motion());
+        }
+        if self.collapsed.remove(task_list::PROJECTS_SECTION) {
+            self.motion
+                .toggle_disclosure(task_list::PROJECTS_SECTION, true, cx.reduce_motion());
+            self.save_collapsed(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter_query.clear();
+        if let Some(field) = &self.filter_field {
+            field.update(cx, |f, cx| f.set_value(String::new(), window, cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.filter_open && self.filter_query.is_empty() {
+            return;
+        }
+        self.filter_open = false;
+        self.filter_query.clear();
+        if let Some(field) = &self.filter_field {
+            let focused = field.read(cx).focus_handle(cx).is_focused(window);
+            field.update(cx, |f, cx| f.set_value(String::new(), window, cx));
+            if focused {
+                window.focus(&self.tree_focus, cx);
+            }
+        }
+        self.motion
+            .toggle_disclosure("filter-bar", false, cx.reduce_motion());
+        cx.notify();
     }
 
     /// A project was added: it starts closed like the rest of the list. Call it before the

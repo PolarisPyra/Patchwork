@@ -1,7 +1,7 @@
 //! The text and number fields of a settings pane: what each holds, saving it, and the dropdown a pane has open.
 
 use std::rc::Rc;
-use patchwork_ui::editor::{Backspace, Input, InputEvent, TextArea, Down, Up, Textarea};
+use patchwork_ui::editor::{Backspace, Input, InputEvent, TextArea, Textarea};
 use gpui::{
     AnyElement, App, Div, Entity, FocusHandle, Focusable, SharedString, Subscription, Window, div,
     prelude::*, px,
@@ -17,42 +17,31 @@ pub type Save = Rc<dyn Fn(&mut SettingsDialog, String, &mut Context<SettingsDial
 /// What Backspace does in a field that is already empty.
 pub(super) type Back = Rc<dyn Fn(&mut SettingsDialog, &mut Context<SettingsDialog>)>;
 
-/// What Up (-1) and Down (1) do in a field.
-pub(super) type Step = Rc<dyn Fn(&mut SettingsDialog, isize, &mut Context<SettingsDialog>)>;
-
-/// The kit editor behind a field: one line, or several.
+/// The kit editor behind a field, and whether it has several lines.
 #[derive(Clone)]
-enum Area {
-    Line(Entity<TextArea>),
-    Lines(Entity<TextArea>),
+struct Area {
+    editor: Entity<TextArea>,
+    lines: bool,
 }
 
 impl Area {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match self {
-            Self::Line(e) | Self::Lines(e) => e.read(cx).focus_handle(cx),
-        }
+        self.editor.read(cx).focus_handle(cx)
     }
 
     fn text(&self, cx: &App) -> String {
-        match self {
-            Self::Line(e) | Self::Lines(e) => e.read(cx).value().to_string(),
-        }
+        self.editor.read(cx).value().to_string()
     }
 
     fn set_text(&self, text: &str, window: &mut Window, cx: &mut App) {
         let text = text.to_owned();
-        match self {
-            Self::Line(e) => e.update(cx, |f, cx| f.set_value(text, window, cx)),
-            Self::Lines(e) => e.update(cx, |f, cx| f.set_value(text, window, cx)),
-        }
+        self.editor
+            .update(cx, |f, cx| f.set_value(text, window, cx));
     }
 
     fn set_placeholder(&self, text: SharedString, window: &mut Window, cx: &mut App) {
-        match self {
-            Self::Line(e) => e.update(cx, |f, cx| f.set_placeholder(text, window, cx)),
-            Self::Lines(e) => e.update(cx, |f, cx| f.set_placeholder(text, window, cx)),
-        }
+        self.editor
+            .update(cx, |f, cx| f.set_placeholder(text, window, cx));
     }
 }
 
@@ -73,8 +62,6 @@ pub struct Field {
     submit: Option<Save>,
     /// What Backspace does in a live field that is empty.
     back: Option<Back>,
-    /// What Up and Down do; without it, they move the caret.
-    step: Option<Step>,
     pending: Pending,
     /// The dialog's subscriptions to the editor, kept as long as the field.
     _watch: Vec<Subscription>,
@@ -228,7 +215,10 @@ impl SettingsDialog {
                         .placeholder(placeholder.clone())
                 });
                 watch = subscribe_field!(cx, window, &e, key.clone(), kind.live, true);
-                Area::Lines(e)
+                Area {
+                    editor: e,
+                    lines: true,
+                }
             } else {
                 let e = cx.new(|cx| {
                     TextArea::input(cx)
@@ -236,7 +226,10 @@ impl SettingsDialog {
                         .placeholder(placeholder.clone())
                 });
                 watch = subscribe_field!(cx, window, &e, key.clone(), kind.live, false);
-                Area::Line(e)
+                Area {
+                    editor: e,
+                    lines: false,
+                }
             };
             area.set_text(value, window, cx);
             self.fields.insert(
@@ -248,7 +241,6 @@ impl SettingsDialog {
                     save: Rc::clone(&save),
                     submit: None,
                     back: None,
-                    step: None,
                     pending: Pending::default(),
                     _watch: watch,
                 },
@@ -263,8 +255,11 @@ impl SettingsDialog {
         if let Some(text) = field.pending.text.take() {
             area.set_text(&text, window, cx);
         }
-        if let (Some(masked), Area::Line(e)) = (field.pending.masked.take(), &area) {
-            e.update(cx, |f, cx| f.set_masked(masked, window, cx));
+        if let Some(masked) = field.pending.masked.take()
+            && !area.lines
+        {
+            area.editor
+                .update(cx, |f, cx| f.set_masked(masked, window, cx));
         }
         if !focused && field.shown != value {
             field.shown = value.to_string();
@@ -274,28 +269,27 @@ impl SettingsDialog {
             field.placeholder = placeholder.clone();
             area.set_placeholder(placeholder, window, cx);
         }
-        let (back, step) = (field.back.is_some(), field.step.is_some());
-        let editor = match &area {
-            Area::Line(e) if kind.search => Input::new(e)
+        let back = field.back.is_some();
+        let editor = if area.lines {
+            Textarea::new(&area.editor).into_any_element()
+        } else if kind.search {
+            Input::new(&area.editor)
                 .prefix(
                     div()
                         .text_color(patchwork_ui::theme(cx).text_muted)
                         .child(icon(IconName::MagnifyingGlass, 14.)),
                 )
                 .aria_label(label)
-                .into_any_element(),
-            Area::Line(e) => {
-                let input = Input::new(e).aria_label(label);
-                // A field with a button inside is a size taller, so the button fits in its box.
-                match suffix {
-                    Some(suffix) => input.suffix(suffix).into_any_element(),
-                    None => input.small().into_any_element(),
-                }
+                .into_any_element()
+        } else {
+            let input = Input::new(&area.editor).aria_label(label);
+            // A field with a button inside is a size taller, so the button fits in its box.
+            match suffix {
+                Some(suffix) => input.suffix(suffix).into_any_element(),
+                None => input.small().into_any_element(),
             }
-            Area::Lines(e) => Textarea::new(e).into_any_element(),
         };
         let k = key.clone();
-        let (up, down) = (key.clone(), key);
         div()
             .flex()
             .items_center()
@@ -316,23 +310,6 @@ impl SettingsDialog {
                                 back(d, cx);
                             }
                         }))
-                    })
-                    .when(step, |d| {
-                        d.capture_action(cx.listener(move |d, _: &Up, _, cx| {
-                            if let Some(step) = d.fields.get(&up).and_then(|f| f.step.clone()) {
-                                step(d, -1, cx);
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .capture_action(cx.listener(
-                            move |d, _: &Down, _, cx| {
-                                if let Some(step) = d.fields.get(&down).and_then(|f| f.step.clone())
-                                {
-                                    step(d, 1, cx);
-                                    cx.stop_propagation();
-                                }
-                            },
-                        ))
                     })
                     .child(editor),
             )

@@ -327,16 +327,10 @@ impl Theme {
         self.warning.opacity(0.28)
     }
 
-    /// Behind the current match of a find; its text is drawn in [`Self::find_match_current_text`].
+    /// Behind the current match of a find.
     #[must_use]
     pub fn find_match_current(&self) -> Hsla {
         self.warning
-    }
-
-    /// The text of the current match of a find, over [`Self::find_match_current`].
-    #[must_use]
-    pub fn find_match_current_text(&self) -> Hsla {
-        self.bg_editor
     }
 
     /// The wash behind a success status, as `danger_soft` and `warning_soft` are for theirs.

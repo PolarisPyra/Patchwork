@@ -16,6 +16,12 @@ use patchwork_ui::icons::icon;
 /// The milliseconds in a minute, for the pairing code's time left.
 const MINUTE_MS: u64 = 60_000;
 
+/// How many whole minutes remain before a pairing code expires, or `None` once it has.
+pub(super) fn pairing_minutes_left(code: Option<&(String, u64)>, now: u64) -> Option<u64> {
+    code.filter(|(_, until)| *until > now)
+        .map(|(_, until)| until.saturating_sub(now).div_ceil(MINUTE_MS))
+}
+
 /// The one-time code sent to a bot to make a pairing, the button that makes one, and who has
 /// paired on `platform`.
 pub(super) fn pairing_row(
@@ -24,41 +30,35 @@ pub(super) fn pairing_row(
     cx: &mut Context<SettingsDialog>,
 ) -> AnyElement {
     let t = *theme(cx);
-    let code = d
-        .gateway
-        .code
-        .clone()
-        .filter(|(_, until)| *until > now_ms());
-    let shown = code.map(|(code, until)| {
-        let minutes = until.saturating_sub(now_ms()).div_ceil(MINUTE_MS);
-        div()
-            .id("gw-code")
-            .role(Role::Status)
-            .aria_label(format!("Pairing code {code}, {minutes} min left"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .font_family(font_mono())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(code),
-            )
-            .child(
-                div()
-                    .text_size(px(fs_sm()))
-                    .text_color(t.text_muted)
-                    .font_features(tabular_figures())
-                    .child(format!("{minutes} min")),
-            )
-    });
+    let now = now_ms();
+    let shown = pairing_minutes_left(d.gateway.code.as_ref(), now)
+        .zip(d.gateway.code.as_ref().map(|(code, _)| code.clone()))
+        .map(|(minutes, code)| {
+            div()
+                .id("gw-code")
+                .role(Role::Status)
+                .aria_label(format!("Pairing code {code}, {minutes} min left"))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .font_family(font_mono())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(code),
+                )
+                .child(
+                    div()
+                        .text_size(px(fs_sm()))
+                        .text_color(t.text_muted)
+                        .font_features(tabular_figures())
+                        .child(format!("{minutes} min")),
+                )
+        });
     let pairing = token_row("Pairing code", &t).children(shown).child(
         patchwork_ui::action_button("gw-new-code")
             .label("New code")
-            .on_click(cx.listener(|d, _, _, cx| {
-                d.gateway.code = Some(d.core.new_pairing_code());
-                cx.notify();
-            })),
+            .on_click(cx.listener(|d, _, _, cx| d.new_pairing_code(cx))),
     );
     let names: Vec<&str> = d
         .gateway

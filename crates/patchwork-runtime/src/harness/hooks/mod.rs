@@ -114,10 +114,6 @@ impl AgentHook {
 #[must_use]
 pub fn run_tool_hook(hook: &AgentHook, input: &Value, root: &str) -> Option<String> {
     let HookAction::Command { command } = &hook.action;
-    run_command(hook, command, input, root)
-}
-
-fn run_command(hook: &AgentHook, command: &str, input: &Value, root: &str) -> Option<String> {
     let event = hook.event.name();
     let done = run_hook_process(
         root,

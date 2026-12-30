@@ -55,11 +55,6 @@ impl MenuEntry {
     }
 }
 
-/// The mark on the agent new chats start with, which is picked under General.
-fn default_badge(t: &Theme) -> Tag {
-    accent_tag("Default", t)
-}
-
 /// `.badge`, green when `ok`, red when `bad`.
 pub(super) fn status_badge(text: impl Into<SharedString>, ok: bool, bad: bool, t: &Theme) -> Tag {
     let b = Tag::secondary().child(text.into());
@@ -164,8 +159,8 @@ impl SettingsDialog {
                     )
                 );
             let on = self.settings.agents.contains(&kind);
-            // The first connected agent is the one new chats start with; General picks it.
-            let is_default = self.settings.agents.first() == Some(&kind);
+            // General picks which connected agent new chats start with.
+            let is_default = self.settings.default_agent() == kind;
             let path = self.settings.agent_paths.get(&kind).cloned();
             let prompted = self
                 .settings
@@ -210,7 +205,7 @@ impl SettingsDialog {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(label),
                         )
-                        .when(is_default, |d| d.child(default_badge(&t))),
+                        .when(is_default, |d| d.child(accent_tag("Default", &t))),
                 )
                 .child(
                     div()
@@ -470,7 +465,7 @@ impl SettingsDialog {
             .child(provider_title(view))
             .children(provider_actions(
                 view,
-                "",
+                "api-",
                 prompting,
                 self.movable(p),
                 &t,
@@ -533,6 +528,10 @@ pub(super) fn provider_actions(
             }));
         }
     }
+    let delete_id = id.clone();
+    entries.push(MenuEntry::new("Delete", move |d, _, cx| {
+        d.delete_provider(delete_id.clone(), cx);
+    }));
     [
         more_menu(format!("more-{ids}{id}"), &p.name, entries, cx),
         switch(

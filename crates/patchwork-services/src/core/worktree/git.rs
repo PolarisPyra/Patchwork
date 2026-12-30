@@ -61,7 +61,8 @@ pub(super) fn in_progress(top: &str) -> bool {
 
 /// The canonical form of the path git printed.
 pub(super) fn canonical(printed: &str) -> Result<PathBuf, Error> {
-    std::fs::canonicalize(printed.trim()).map_err(|e| Error::from(e.to_string()))
+    crate::core::system::files::paths::canonicalize(printed.trim())
+        .map_err(|e| Error::from(e.to_string()))
 }
 
 /// The settings that name the committer as Patchwork in a repository at `top` without a name of

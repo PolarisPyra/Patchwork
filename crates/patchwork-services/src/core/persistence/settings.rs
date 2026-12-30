@@ -18,9 +18,10 @@ pub(super) fn save_settings(tx: &Transaction, settings: &Settings) -> rusqlite::
     )?;
     tx.execute("DELETE FROM projects", [])?;
     for (i, p) in settings.projects.iter().enumerate() {
+        let archived_at = p.archived_at.and_then(|ts| i64::try_from(ts).ok());
         tx.execute(
-            "INSERT INTO projects (id, name, path, position) VALUES (?1, ?2, ?3, ?4)",
-            params![p.id, p.name, p.path, i],
+            "INSERT INTO projects (id, name, path, position, pinned, archived_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![p.id, p.name, p.path, i, i32::from(p.pinned), archived_at],
         )?;
     }
     Ok(())
@@ -51,13 +52,18 @@ pub(super) fn load_settings(conn: &Connection) -> rusqlite::Result<Settings> {
     };
     settings.upgrade();
     // Folders added on Windows before paths were kept plain carry the `\\?\` prefix.
-    let mut stmt = conn.prepare("SELECT id, name, path FROM projects ORDER BY position")?;
+    let mut stmt =
+        conn.prepare("SELECT id, name, path, pinned, archived_at FROM projects ORDER BY position")?;
     settings.projects = stmt
         .query_map([], |r| {
+            let pinned: i64 = r.get(3)?;
+            let archived_at: Option<i64> = r.get(4)?;
             Ok(crate::core::projects::Project {
                 id: r.get(0)?,
                 name: r.get(1)?,
                 path: plain_path(r.get(2)?),
+                pinned: pinned != 0,
+                archived_at: archived_at.and_then(|ts| u64::try_from(ts).ok()),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

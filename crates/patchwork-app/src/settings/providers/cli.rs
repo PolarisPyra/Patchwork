@@ -49,19 +49,6 @@ pub fn has_details(kind: AgentKind) -> bool {
     cli(kind).is_some()
 }
 
-/// Reads `kind`'s CLI.
-fn read(kind: AgentKind) -> Result<Info, patchwork_client::local::core::Error> {
-    kind.provider().read_cli()
-}
-
-/// Runs one of `kind`'s read-only diagnostics commands.
-fn run_command(
-    kind: AgentKind,
-    command: InfoCommand,
-) -> Result<String, patchwork_client::local::core::Error> {
-    kind.provider().run_cli_command(command)
-}
-
 /// A part of the Details page, shown one at a time under its tabs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Section {
@@ -178,7 +165,7 @@ impl SettingsDialog {
         details.error = None;
         let kind = details.kind;
         self.run(
-            move || read(kind),
+            move || kind.provider().read_cli(),
             move |d, info, _| {
                 if let Some(details) = d.providers.details.as_mut().filter(|x| x.kind == kind) {
                     details.busy = false;
@@ -202,7 +189,7 @@ impl SettingsDialog {
         details.output = None;
         let kind = details.kind;
         self.run(
-            move || run_command(kind, command),
+            move || kind.provider().run_cli_command(command),
             move |d, out, _| {
                 if let Some(details) = d.providers.details.as_mut().filter(|x| x.kind == kind) {
                     details.busy = false;
@@ -271,7 +258,10 @@ pub fn render(
             .disabled(busy)
             .label("Read again")
             .when(!busy, |b| {
-                b.on_click(cx.listener(|d, _, _, cx| d.read_details(cx)))
+                b.on_click(cx.listener(move |d, _, _, cx| {
+                    patchwork_client::local::core::provider::invalidate_models(Some(kind));
+                    d.read_details(cx);
+                }))
             })
     };
 

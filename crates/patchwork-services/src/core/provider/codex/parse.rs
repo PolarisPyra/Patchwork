@@ -1,7 +1,7 @@
 //! Reads what `codex app-server` sends back into agent events.
 
 use serde_json::{Value, json};
-use super::subagents::{SUBAGENT_READ, subagent_started};
+use super::subagents::{SUBAGENT_READ, subagent_call, subagent_started};
 
 use crate::core::permissions::Target;
 use crate::core::events::ChatEvent;
@@ -40,29 +40,103 @@ pub(super) fn codex_item(
 ) {
     let root = spec.root;
     let id = item["id"].as_str().unwrap_or_default();
-    let failed = matches!(item["status"].as_str(), Some("failed" | "declined"));
+    let failed = matches!(
+        item["status"].as_str(),
+        Some("failed" | "declined" | "cancelled" | "interrupted")
+    );
     match item["type"].as_str() {
         // A subagent starting or ending. Its own frames come under its chat, `agentThreadId`,
         // which is also the id of the call that shows it. Its path ends in the name the model
         // gave it; the agent it runs as is on its chat, so the call shows once that is read.
         Some("subAgentActivity") => {
-            let Some(chat) = item["agentThreadId"].as_str() else {
+            let Some(chat) = item["agentThreadId"].as_str().filter(|s| !s.is_empty()) else {
                 return;
             };
             match item["kind"].as_str() {
                 Some("started") if !completed => {
-                    let name = item["agentPath"].as_str().unwrap_or_default();
-                    let name = name.rsplit('/').next().unwrap_or_default();
-                    out.push(Parsed::Send(
-                        json!({"id": format!("{SUBAGENT_READ} {chat} {name}"), "method": "thread/read",
-                            "params": {"threadId": chat}})
-                        .to_string(),
-                    ));
+                    let name = item["agentPath"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .trim();
+                    let model = item["model"].as_str();
+                    if name.is_empty() {
+                        out.push(Parsed::Send(
+                            json!({"id": format!("{SUBAGENT_READ} {chat} {name}"), "method": "thread/read",
+                                "params": {"threadId": chat}})
+                            .to_string(),
+                        ));
+                    } else {
+                        out.push(subagent_call(
+                            chat, name, None, model, None, spec, message_id,
+                        ));
+                    }
                 }
                 Some("completed") if completed => {
-                    out.push(tool_finished(message_id, chat, false, ""));
+                    let output = item["error"]
+                        .as_str()
+                        .or_else(|| item["summary"].as_str())
+                        .unwrap_or_default();
+                    out.push(tool_finished(message_id, chat, failed, output));
+                }
+                Some("interrupted") if completed => {
+                    let output = item["error"]
+                        .as_str()
+                        .or_else(|| item["summary"].as_str())
+                        .unwrap_or("Subagent was interrupted.");
+                    out.push(tool_finished(message_id, chat, true, output));
                 }
                 _ => {}
+            }
+        }
+        Some("collabAgentToolCall") => {
+            let tool = item["tool"].as_str().unwrap_or_default();
+            if completed && tool == "spawnAgent" && !failed {
+                let prompt = item["prompt"].as_str();
+                let model = item["model"].as_str();
+                for receiver in item["receiverThreadIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    out.push(subagent_call(
+                        receiver, "subagent", prompt, model, prompt, spec, message_id,
+                    ));
+                }
+            }
+            if completed && let Some(states) = item["agentsStates"].as_object() {
+                for (receiver, state) in states {
+                    if receiver.is_empty() {
+                        continue;
+                    }
+                    let message = state["message"].as_str().unwrap_or_default();
+                    match state["status"].as_str() {
+                        Some("completed") => {
+                            out.push(tool_finished(message_id, receiver, false, message));
+                        }
+                        Some("errored") => {
+                            let output = if message.is_empty() {
+                                "Subagent failed."
+                            } else {
+                                message
+                            };
+                            out.push(tool_finished(message_id, receiver, true, output));
+                        }
+                        Some("interrupted" | "shutdown") => {
+                            let output = if message.is_empty() {
+                                "Subagent was stopped."
+                            } else {
+                                message
+                            };
+                            out.push(tool_finished(message_id, receiver, true, output));
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
         Some("plan") if completed => {
@@ -307,6 +381,21 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                 .and_then(|id| id.strip_prefix(SUBAGENT_READ)?.trim_start().split_once(' '));
             if let Some((chat, name)) = subagent {
                 out.push(subagent_started(chat, name, v, spec, message_id));
+            } else if spec.session_id.is_some()
+                && matches!(
+                    id.as_u64(),
+                    Some(
+                        CHAT_REQUEST
+                            | BARE_CHAT_REQUEST
+                            | GOAL_PRE_CLEAR_REQUEST
+                            | GOAL_PRE_GET_REQUEST
+                    )
+                )
+                && error.is_some_and(|m| {
+                    m.starts_with("no rollout found") || m.starts_with("thread not found")
+                })
+            {
+                out.extend([Parsed::SessionLost, Parsed::Finished]);
             } else if id == GOAL_PRE_GET_REQUEST {
                 if let Some(message) = error {
                     out.extend([Parsed::Error(message.into()), Parsed::Finished]);
@@ -344,7 +433,10 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                                 spec.native_goal_question_resume.filter(|objective| {
                                     goal.is_null()
                                         || (goal["status"] == "paused"
-                                            && goal["objective"].as_str() == Some(*objective))
+                                            && goal["objective"].as_str()
+                                                == Some(
+                                                    super::native_objective(objective).as_ref(),
+                                                ))
                                 });
                             if let Some(objective) = resume_question {
                                 out.push(Parsed::TemporaryGoalPause(objective.into()));
@@ -401,18 +493,39 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                     Some(message) => Parsed::SteerRejected(message.into()),
                     None => Parsed::Steered,
                 });
-            } else if (id == CHAT_REQUEST || id == BARE_CHAT_REQUEST)
-                && spec.session_id.is_some()
-                && error.is_some_and(|m| m.starts_with("no rollout found"))
-            {
-                // Codex saves a chat with its first turn, so one whose first turn failed cannot
-                // be resumed. It holds nothing, so a new chat takes its place.
-                out.push(Parsed::Send(if id == BARE_CHAT_REQUEST {
-                    bare_chat_request(spec, None)
+            } else if id == super::input::HISTORY_REQUEST {
+                if let (Some(thread), Some(history)) = (spec.session_id, spec.history) {
+                    if error.is_none() {
+                        out.extend(begin(
+                            &TurnSpec {
+                                session_id: None,
+                                ..*spec
+                            },
+                            thread,
+                            None,
+                        ));
+                    } else if v["error"]["code"] == -32601 {
+                        log::info!("Codex lacks thread/inject_items, sending quoted history");
+                        let text = history.prepend(spec.text);
+                        let fallback = TurnSpec {
+                            text: &text,
+                            history: None,
+                            session_id: None,
+                            ..*spec
+                        };
+                        out.extend(begin(&fallback, thread, None));
+                    } else {
+                        out.extend([
+                            Parsed::Error(error.unwrap_or("History injection failed").into()),
+                            Parsed::Finished,
+                        ]);
+                    }
                 } else {
-                    json!({"id": CHAT_REQUEST, "method": "thread/start", "params": chat_params(spec, None)})
-                        .to_string()
-                }));
+                    out.extend([
+                        Parsed::Error("Missing history or thread for Codex handoff".into()),
+                        Parsed::Finished,
+                    ]);
+                }
             } else if id == CHAT_REQUEST && error.is_some_and(|m| m.contains("approvals_reviewer"))
             {
                 out.push(Parsed::Send(bare_chat_request(spec, spec.session_id)));
@@ -422,11 +535,15 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
                 && let Some(chat_id) = v["result"]["thread"]["id"].as_str()
             {
                 out.push(Parsed::SessionId(chat_id.into()));
-                out.extend(begin(
-                    spec,
-                    chat_id,
-                    v["result"]["thread"]["model"].as_str(),
-                ));
+                if let Some(history) = spec.history {
+                    out.push(Parsed::Send(super::input::inject(history, chat_id)));
+                } else {
+                    out.extend(begin(
+                        spec,
+                        chat_id,
+                        v["result"]["thread"]["model"].as_str(),
+                    ));
+                }
             }
         }
         (Some(_), Some(_)) => out.push(codex_server_request(v)),
@@ -510,7 +627,12 @@ pub fn parse(v: &Value, spec: &TurnSpec, message_id: &str) -> Vec<Parsed> {
             }
             out.push(Parsed::Finished);
         }
-        // Sent after each model request; `last` is that request, and its total is the context.
+        (None, Some("account/rateLimits/updated")) => {
+            let windows = crate::core::usage::codex::windows_from_snapshot(&params["rateLimits"]);
+            if !windows.is_empty() {
+                out.push(Parsed::Usage(windows));
+            }
+        }
         (None, Some("thread/tokenUsage/updated")) => {
             let usage = &params["tokenUsage"];
             let last = &usage["last"];

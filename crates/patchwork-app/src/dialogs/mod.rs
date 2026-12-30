@@ -28,8 +28,6 @@ use crate::dialogs::model_switcher::ModelSwitcherDialog;
 use crate::search::Palette;
 use crate::settings::SettingsDialog;
 
-use crate::screens::background::Owner;
-
 /// The dialogs and menus over the window, each while it is open.
 ///
 /// The workspace opens and closes them, since what each does when it closes reaches into the
@@ -45,7 +43,7 @@ pub(crate) struct Dialogs {
     pub(crate) settings: Option<Entity<SettingsDialog>>,
     pub(crate) add_project: Option<Entity<AddProject>>,
     /// A chat's background picker, with whose background it picks.
-    pub(crate) background: Option<(Owner, Entity<BackgroundDialog>)>,
+    pub(crate) background: Option<(String, Entity<BackgroundDialog>)>,
     pub(crate) granular: Option<Entity<GranularDialog>>,
     /// Git's sign-in questions, shown while a command waits on one.
     pub(crate) credentials: Entity<CredentialDialog>,

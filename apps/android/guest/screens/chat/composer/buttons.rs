@@ -4,7 +4,7 @@ use patchwork_client::{Features, Session};
 use patchwork_ui::{fs_sm, theme};
 use crate::shared::{Haptic, agent_kind, haptic, model_name};
 use patchwork_domain::provider::{Logo};
-use crate::screens::chat::{State, effort, gate, models, running, talk};
+use crate::screens::chat::{State, compacting, effort, gate, models, running, talk};
 use crate::ui::{Ui as _, color, icon, row, text};
 
 use super::send::{send};
@@ -16,6 +16,7 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
     let t = theme(cx);
     let has = !state.draft.trim().is_empty() || state.files.iter().any(|f| f.data.is_ok());
     let busy = running(cx);
+    let is_compacting = compacting(cx);
     let disc = row()
         .with_key("send")
         .w(DISC)
@@ -41,6 +42,10 @@ pub(super) fn send_button(state: &State, goal: bool, cx: &App) -> Element {
             })
             .with_child(icon("arrow-up", SEND_GLYPH, t.bg_editor).with_key("send-arrow"))
             .tap(send)
+    } else if is_compacting {
+        disc.bg(t.bg_selected_muted)
+            .label("Compacting context. Wait for it to finish")
+            .with_child(icon("stop", SEND_GLYPH, t.text_subtle).with_key("stop-square"))
     } else if busy || goal {
         disc.bg(t.text)
             .press(t.text_muted)

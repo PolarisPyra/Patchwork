@@ -10,14 +10,16 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::core::events::{ChatEvent, ChatEventEnvelope};
+use crate::core::orchestration::output::stream::publish;
 use crate::core::orchestration::Runner;
 use super::wait::Unanswered;
 use crate::core::orchestration::turn::start::Turn;
-use crate::core::system::new_id;
+use crate::core::system::{new_id, now_ms};
 use crate::core::provider::AgentKind;
 use crate::core::chats::delegate::{self, Ask, RESULT};
 use crate::core::chats::{
-    AgentPick, Message, MessageStatus, SubAgent, Chat, ChatParent, ToolCall, sub_agent_of,
+    AgentPick, BackgroundTask, Chat, ChatParent, Message, MessageStatus, SubAgent, TaskStatus,
+    ToolCall, sub_agent_of,
 };
 use crate::core::{Error, Core};
 
@@ -32,25 +34,27 @@ const LINK_WAIT: Duration = Duration::from_secs(3);
 /// tools (`OWN_TIMEOUT_SECS`), so the caller hears that it ran out rather than a dropped call.
 const MAX_RUN: Duration = Duration::from_secs(60 * 60);
 
-/// A call to the tool as the caller's reply shows it, until the sub agent it starts takes it up.
 pub(in crate::core::orchestration) struct Called {
     tool_id: String,
-    /// The chat the call's card opens, which the sub agent is then made as.
+    message_id: String,
     child_id: String,
     summary: String,
+    started_at: u64,
 }
 
-/// Makes a call to the tool a sub agent's card as it is first shown, opening a chat that the
-/// sub agent is about to be made as.
-pub(in crate::core::orchestration) fn mark_call(turn: &Turn, tool: &mut ToolCall) {
+pub(in crate::core::orchestration) fn mark_call(
+    turn: &Turn,
+    message_id: &str,
+    tool: &mut ToolCall,
+) {
     if tool.parent.is_some() || !delegate::is_call(&tool.name, &tool.summary) {
         return;
     }
     let store = &turn.core.store;
-    let Some(pick) = store
-        .chat(&turn.chat_id)
-        .and_then(|chat| sub_agent_of(store, &chat))
-    else {
+    let Some((chat, _)) = store.chat_as_held(&turn.chat_id) else {
+        return;
+    };
+    let Some(pick) = sub_agent_of(store, &chat) else {
         return;
     };
     let child_id = new_id();
@@ -63,8 +67,10 @@ pub(in crate::core::orchestration) fn mark_call(turn: &Turn, tool: &mut ToolCall
     tool.child_chat_id = Some(child_id.clone());
     let call = Called {
         tool_id: tool.id.clone(),
+        message_id: message_id.to_owned(),
         child_id,
         summary: tool.summary.clone(),
+        started_at: tool.started_at.unwrap_or_else(now_ms),
     };
     turn.core
         .runner
@@ -143,13 +149,14 @@ impl Runner {
         }
     }
 
-    /// Runs a sub agent for the chat's agent on the agent its chat names for them, and waits
-    /// for its answer: until its turn ends, the caller's turn ends or `stopped`, or `MAX_RUN`.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the arguments give no prompt, the chat's sub agents run on its own
-    /// agent, the sub agent cannot be started, or it ends without finishing its work.
+    pub(in crate::core::orchestration) fn take_background_delegated(
+        &self,
+        chat_id: &str,
+        tool_id: &str,
+    ) -> bool {
+        self.with_run(chat_id, |run| run.background_delegated.remove(tool_id))
+    }
+
     pub(crate) fn run_sub_agent(
         &self,
         core: &Arc<Core>,
@@ -160,28 +167,39 @@ impl Runner {
         let ask = match Ask::parse(args) {
             Ok(ask) => ask,
             Err(e) => {
-                // Its card is taken all the same, or the next call would be shown as this one.
                 self.claim_call(chat_id, "", stopped);
                 return Err(e);
             }
         };
-        let parent = core
+        let (parent, _) = core
             .store
-            .chat(chat_id)
+            .chat_as_held(chat_id)
             .ok_or("This chat is no longer here")?;
         let pick = sub_agent_of(&core.store, &parent)
             .ok_or("This chat's sub agents run on its own agent; start one with your own tool")?;
-        // Only Patchwork's own agent is offered the background, and the tool that ends it.
         let background = ask.background && parent.agent == AgentKind::Api;
         let stop = self.turn_stop_check(chat_id)?;
         let bg_stop = self.with_turn(chat_id, |turn| {
             let cancelled = Arc::clone(&turn.cancelled);
+            let exited = Arc::clone(&turn.exited);
             let cancel_gen = Arc::clone(&turn.cancel_gen);
             let generation = cancel_gen.load(Ordering::SeqCst);
-            (cancelled, cancel_gen, generation)
+            (cancelled, exited, cancel_gen, generation)
         });
         let gone = || stopped() || stop();
         let call = self.claim_call(chat_id, &ask.description, &gone);
+        let bg_meta = call.as_ref().map(|c| {
+            (
+                c.tool_id.clone(),
+                c.message_id.clone(),
+                c.started_at,
+                if ask.description.is_empty() {
+                    delegate::shown(&c.summary).to_string()
+                } else {
+                    ask.description.clone()
+                },
+            )
+        });
         let chat = child_chat(parent, pick, &ask, call);
         let child_id = chat.id.clone();
         core.store.insert_chats(vec![chat.clone()])?;
@@ -193,19 +211,110 @@ impl Runner {
         if !background {
             return self.await_child(core, &child_id, &sent.id, &gone);
         }
-        let core = Arc::clone(core);
-        let child = child_id.clone();
-        std::thread::spawn(move || {
-            let gone = || {
-                bg_stop
-                    .as_ref()
-                    .is_some_and(|(cancelled, cancel_gen, generation)| {
-                        cancelled.load(Ordering::SeqCst)
-                            || cancel_gen.load(Ordering::SeqCst) != *generation
-                    })
+        let parent_task = bg_meta.map(|(tool_id, message_id, started_at, description)| {
+            self.with_run(chat_id, |run| {
+                run.background_delegated.insert(tool_id.clone());
+            });
+            let task = BackgroundTask {
+                tool_id: tool_id.clone(),
+                task_id: Some(child_id.clone()),
+                run_id: None,
+                kind: "agent".into(),
+                description,
+                status: TaskStatus::Running,
+                started_at,
+                summary: None,
+                output: None,
+                cut_off: false,
             };
-            let _ = core.runner.await_child(&core, &child, &sent.id, &gone);
+            publish(
+                core,
+                chat_id,
+                ChatEvent::BackgroundTaskStarted {
+                    message_id: message_id.clone(),
+                    task: task.clone(),
+                },
+            );
+            (chat_id.to_owned(), message_id, tool_id, task)
         });
+        let core_bg = Arc::clone(core);
+        let child = child_id.clone();
+        let fallback_task = parent_task.clone();
+        if let Err(e) = std::thread::Builder::new()
+            .name("api-subagent".into())
+            .spawn(move || {
+                let gone = || {
+                    bg_stop
+                        .as_ref()
+                        .is_some_and(|(cancelled, exited, cancel_gen, generation)| {
+                            cancelled.load(Ordering::SeqCst)
+                                || exited.load(Ordering::SeqCst)
+                                || cancel_gen.load(Ordering::SeqCst) != *generation
+                        })
+                };
+                let outcome = core_bg
+                    .runner
+                    .await_child(&core_bg, &child, &sent.id, &gone);
+                if let Some((parent_chat_id, parent_message_id, parent_tool_id, mut task)) =
+                    parent_task
+                {
+                    let (is_error, output, task_status) = match outcome {
+                        Ok(text) => (false, Some(text), TaskStatus::Done),
+                        Err(err) => (
+                            true,
+                            Some(err.to_string()),
+                            if gone() {
+                                TaskStatus::Stopped
+                            } else {
+                                TaskStatus::Failed
+                            },
+                        ),
+                    };
+                    task.status = task_status;
+                    task.summary = output
+                        .as_deref()
+                        .and_then(|o| o.lines().find(|l| !l.trim().is_empty()))
+                        .map(|l| l.trim().to_owned());
+                    publish(
+                        &core_bg,
+                        &parent_chat_id,
+                        ChatEvent::ToolFinished {
+                            message_id: parent_message_id.clone(),
+                            tool_id: parent_tool_id,
+                            is_error,
+                            output,
+                        },
+                    );
+                    publish(
+                        &core_bg,
+                        &parent_chat_id,
+                        ChatEvent::BackgroundTaskEnded {
+                            message_id: parent_message_id,
+                            task,
+                        },
+                    );
+                }
+            })
+        {
+            log::warn!(error:% = e; "failed to track background subagent: {{error}}");
+            if let Some((parent_chat_id, parent_message_id, parent_tool_id, mut task)) =
+                fallback_task
+            {
+                self.with_run(&parent_chat_id, |run| {
+                    run.background_delegated.remove(&parent_tool_id);
+                });
+                task.status = TaskStatus::Failed;
+                publish(
+                    core,
+                    &parent_chat_id,
+                    ChatEvent::BackgroundTaskEnded {
+                        message_id: parent_message_id,
+                        task,
+                    },
+                );
+            }
+            return Err(format!("Could not track background sub agent: {e}").into());
+        }
         Ok(format!(
             "Started sub agent {child_id}. Carry on with your own work, and call {RESULT} with this id for its answer."
         ))
@@ -229,14 +338,19 @@ impl Runner {
             .as_str()
             .map(str::trim)
             .unwrap_or_default();
-        let child = core
+        let child_id = core
             .store
-            .chat(id)
-            .filter(|t| t.parent.as_ref().is_some_and(|p| p.chat_id == chat_id))
+            .with_chat_as_held(id, |t| {
+                t.parent
+                    .as_ref()
+                    .is_some_and(|p| p.chat_id == chat_id)
+                    .then(|| t.id.clone())
+            })
+            .flatten()
             .ok_or("No sub agent with that id in this chat")?;
         let stop = self.turn_stop_check(chat_id)?;
         let gone = || stopped() || stop();
-        self.wait_for_reply(core, &child.id, None, &gone, MAX_RUN)
+        self.wait_for_reply(core, &child_id, None, &gone, MAX_RUN)
             .map_err(|why| {
                 Error::from(match why {
                     Unanswered::Stopped => "Stopped waiting with this turn",

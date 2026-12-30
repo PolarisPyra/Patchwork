@@ -11,8 +11,6 @@ use crate::core::provider::AgentKind;
 use crate::core::chats::Chat;
 use crate::core::{Error, Core};
 
-use super::options::can_switch;
-
 /// An agent with the model and effort it runs at. None leaves either to the agent's CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,13 +99,16 @@ impl Core {
     ///
     /// Returns an error when the chat is unknown.
     pub fn chat_granular(&self, id: &str) -> Result<Granular, Error> {
-        let chat = self.chat(id)?;
-        Ok(Granular {
-            main: AgentPick {
+        let main = self
+            .store
+            .with_chat_as_held(id, |chat| AgentPick {
                 agent: chat.agent,
-                model: chat.model,
-                effort: chat.effort,
-            },
+                model: chat.model.clone(),
+                effort: chat.effort.clone(),
+            })
+            .ok_or(super::NOT_FOUND)?;
+        Ok(Granular {
+            main,
             reserves: saved(&self.store, id),
         })
     }
@@ -116,15 +117,18 @@ impl Core {
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown, its agent would change after the conversation
-    /// has started, or the change cannot be saved.
+    /// Returns an error when the chat is unknown, its agent would change during a reply, or the change cannot be saved.
     pub fn set_chat_granular(&self, id: &str, mut granular: Granular) -> Result<(), Error> {
         granular.tidy();
-        let chat = self.chat(id)?;
         let Granular { main, reserves } = granular;
-        can_switch(&chat, main.agent)?;
+        let (chat_agent, chat_model, chat_effort) = self
+            .store
+            .with_chat_as_held(id, |chat| {
+                (chat.agent, chat.model.clone(), chat.effort.clone())
+            })
+            .ok_or(super::NOT_FOUND)?;
         let same_main =
-            chat.agent == main.agent && chat.model == main.model && chat.effort == main.effort;
+            chat_agent == main.agent && chat_model == main.model && chat_effort == main.effort;
         let same_reserves = saved(&self.store, id) == reserves;
         if same_main && same_reserves {
             return Ok(());
@@ -135,7 +139,14 @@ impl Core {
             save(&self.store, id, &reserves)?;
         }
         if !same_main {
-            self.switch_agent(&chat, main.agent, main.model, main.effort)?;
+            self.switch_agent(
+                id,
+                chat_agent,
+                chat_model.as_deref(),
+                main.agent,
+                main.model,
+                main.effort,
+            )?;
         }
         // An idle agent was started with what the chat ran with before.
         self.runner.retire_idle(id);
@@ -166,7 +177,7 @@ impl Core {
         self.store.set_state(&project_key(project_id), &json)
     }
 
-    /// Forgets what each new chat in the project starts with, so a new chat there is asked.
+    /// Forgets what each new chat in the project starts with.
     ///
     /// # Errors
     ///
@@ -201,18 +212,21 @@ impl Core {
         let mut failed = Vec::new();
         for id in &chats {
             // Read as each is reached: a chat may have started since the list was made.
-            let Some(chat) = self.store.chat(id) else {
+            // Release the store lock before calling `set_chat_granular`, which re-enters `Store`.
+            let Some(kept_main) = self.store.with_chat_as_held(id, |chat| {
+                let started = !chat.messages.is_empty() && !chat.context_pending;
+                (started && chat.agent != granular.main.agent).then(|| AgentPick {
+                    agent: chat.agent,
+                    model: chat.model.clone(),
+                    effort: chat.effort.clone(),
+                })
+            }) else {
                 continue;
             };
-            let mut given = granular.clone();
-            let started = !chat.messages.is_empty() && !chat.context_pending;
-            if started && chat.agent != given.main.agent {
-                given.main = AgentPick {
-                    agent: chat.agent,
-                    model: chat.model,
-                    effort: chat.effort,
-                };
-            }
+            let given = Granular {
+                main: kept_main.unwrap_or_else(|| granular.main.clone()),
+                reserves: granular.reserves.clone(),
+            };
             if let Err(e) = self.set_chat_granular(id, given) {
                 log::warn!(
                     chat = id.as_str(), error:% = e;
@@ -232,19 +246,25 @@ impl Core {
         }
     }
 
-    /// Whether a new chat in `project_id` is asked what it runs with: granular chats are on, and
-    /// its project has no settings to give it.
+    /// Resolves the default provider, model, and effort for a new chat or task following
+    /// `Global default -> Project override`.
     #[must_use]
-    pub fn asks_granular(&self, project_id: Option<&str>) -> bool {
-        self.store.settings().granular_chats
-            && project_id.is_none_or(|id| self.project_granular(id).is_none())
+    pub fn resolve_default_pick(
+        &self,
+        project_id: Option<&str>,
+        fallback_model: Option<&str>,
+    ) -> AgentPick {
+        if let Some(project) = project_id.and_then(|id| self.project_granular(id)) {
+            return project.main;
+        }
+        self.store.settings().global_default_pick(fallback_model)
     }
 
-    /// Gives a chat just made in a project the project's granular settings.
-    pub(super) fn give_project_granular(&self, chat: &mut Chat) {
-        if !self.store.settings().granular_chats {
-            return;
-        }
+    /// Applies a project's saved override to a newly created chat.
+    ///
+    /// Project provider/model/effort overrides always apply (unless the caller passed an explicit
+    /// per-chat override). Executor reserves apply whenever granular chats are enabled.
+    pub(super) fn give_project_granular(&self, chat: &mut Chat, overrides_project: bool) {
         let Some(granular) = chat
             .project_id
             .as_deref()
@@ -252,11 +272,16 @@ impl Core {
         else {
             return;
         };
-        if let Err(e) = save(&self.store, &chat.id, &granular.reserves) {
+        if self.store.settings().granular_chats
+            && granular.reserves != Reserves::default()
+            && let Err(e) = save(&self.store, &chat.id, &granular.reserves)
+        {
             log::warn!(error:% = e; "could not save a new chat's granular settings: {{error}}");
         }
-        chat.agent = granular.main.agent;
-        chat.model = granular.main.model;
-        chat.effort = granular.main.effort;
+        if !overrides_project {
+            chat.agent = granular.main.agent;
+            chat.model = granular.main.model;
+            chat.effort = granular.main.effort;
+        }
     }
 }

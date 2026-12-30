@@ -89,7 +89,7 @@ pub trait ChatHost {
     /// Answers the agent's question with `answer`.
     fn answer(&self, answer: String, cx: &mut App);
 
-    /// Sends `message`, first asking what a new granular chat runs with when its project asks.
+    /// Sends `message`.
     fn send(&self, message: Outgoing, window: &mut Window, cx: &mut App);
 
     /// The composer offers to move the message to another project.
@@ -136,6 +136,8 @@ pub enum ChatEvent {
     Reload,
     /// Open Settings at a page.
     OpenSettings(&'static str),
+    /// Open granular settings for the open chat or active project.
+    OpenGranular,
     /// Stop the background task the agent gave this id.
     StopTask(String),
     /// Start again the background task, by its tool call's id, that Patchwork closing ended.

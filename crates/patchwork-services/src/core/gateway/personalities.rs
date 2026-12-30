@@ -37,7 +37,7 @@ const EXAMPLES: &[(&str, &str)] = &[
 ];
 
 /// A personality in the folder.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Personality {
     /// The file's name without `.md`.
     pub name: String,

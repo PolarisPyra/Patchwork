@@ -56,8 +56,26 @@ pub fn sign_in(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), 
     let mut cmd = CommandBuilder::new(&program);
     cmd.args(["mcp", "login", name.as_str()]);
     cmd.cwd(folder);
+    for (key, value) in crate::core::system::login_env().iter() {
+        if key != "PATH" {
+            cmd.env(key, value);
+        }
+    }
+    let mut paths = Vec::new();
+    if let Some(dir) = program.parent().filter(|d| !d.as_os_str().is_empty()) {
+        paths.push(dir.to_path_buf());
+    }
     if let Some(path) = crate::core::system::search_path() {
-        cmd.env("PATH", path);
+        for dir in std::env::split_paths(&path) {
+            if !paths.contains(&dir) {
+                paths.push(dir);
+            }
+        }
+    }
+    if !paths.is_empty()
+        && let Ok(joined) = std::env::join_paths(paths)
+    {
+        cmd.env("PATH", joined);
     }
     let mut child = pair
         .slave
@@ -132,13 +150,11 @@ pub fn cancel_sign_in(agent: AgentKind, key: &str, projects: &[Project]) {
 /// cannot start, or it says the sign-out failed.
 pub fn sign_out(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), Error> {
     let (name, folder) = target(agent, key, projects)?;
-    let mut cmd = crate::platform::command(program(agent)?);
+    let program = program(agent)?;
+    let mut cmd = crate::core::provider::command_at(&program);
     cmd.args(["mcp", "logout", name.as_str()])
         .current_dir(folder)
         .stdin(std::process::Stdio::null());
-    if let Some(path) = crate::core::system::search_path() {
-        cmd.env("PATH", path);
-    }
     let out = cmd
         .output()
         .map_err(|e| format!("Could not start {}: {e}", cli_name(agent)))?;
@@ -165,9 +181,18 @@ fn target(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(String, 
         AgentKind::Codex => codex_servers(&crate::core::provider::codex::config_file(), projects),
         _ => Vec::new(),
     };
+    let ours = crate::core::mcp::client::read_config().mcp_servers;
     let found = found
         .into_iter()
-        .find(|f| crate::core::mcp::identity(&f.server) == key)
+        .find(|f| {
+            let id = super::launch::patchwork_server(&f.name, &f.server, &ours).map_or_else(
+                || crate::core::mcp::identity(&f.server),
+                |(name, server)| {
+                    crate::core::mcp::identity(&crate::core::mcp::client::resolved(name, server))
+                },
+            );
+            id == key
+        })
         .ok_or("That server is no longer in the CLI's config")?;
     if found.server.url.is_none() {
         return Err(format!("{} runs as a command, which has no sign-in", found.name).into());
@@ -182,10 +207,8 @@ fn target(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(String, 
     Ok((found.name, folder))
 }
 
-/// The CLI's program, from the PATH.
 fn program(agent: AgentKind) -> Result<PathBuf, Error> {
-    crate::core::system::find_program(cli_name(agent))
-        .ok_or_else(|| format!("{} is not installed", cli_name(agent)).into())
+    crate::core::provider::agent_binary(agent)
 }
 
 fn cli_name(agent: AgentKind) -> &'static str {

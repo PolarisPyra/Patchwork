@@ -60,6 +60,37 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Opens `dialog` elevated over the window, clearing its dialog slot when it closes.
+    fn open_elevated_dialog<D: gpui::Render + 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        width: f32,
+        margin_ratio: f32,
+        dialog: &gpui::Entity<D>,
+        clear: fn(&mut Self, &mut Context<Self>),
+    ) {
+        let workspace = cx.entity().downgrade();
+        let margin_top = window.viewport_size().height * margin_ratio;
+        let body = dialog.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let closed = workspace.clone();
+            dialog
+                .w(px(width))
+                .p_0()
+                .overflow_hidden()
+                .margin_top(margin_top)
+                .bg(theme(cx).bg_elevated)
+                .child(body.clone())
+                .on_close(move |_, _, cx| {
+                    let _ = closed.update(cx, |this, cx| {
+                        clear(this, cx);
+                        cx.notify();
+                    });
+                })
+        });
+    }
+
     pub fn toggle_branch_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialogs.read(cx).branch_switcher.is_some() {
             window.close_dialog(cx);
@@ -104,24 +135,14 @@ impl Workspace {
             },
         )
         .detach();
-        let workspace = cx.entity().downgrade();
-        let margin_top = window.viewport_size().height * 0.14;
-        let body = dialog_view.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let closed = workspace.clone();
-            dialog
-                .w(px(crate::dialogs::branch_switcher::WIDTH))
-                .p_0()
-                .overflow_hidden()
-                .margin_top(margin_top)
-                .bg(theme(cx).bg_elevated)
-                .child(body.clone())
-                .on_close(move |_, _, cx| {
-                    let _ = closed.update(cx, |this, cx| {
-                        this.dialogs_mut(cx, |d| d.branch_switcher = None);
-                    });
-                })
-        });
+        self.open_elevated_dialog(
+            window,
+            cx,
+            crate::dialogs::branch_switcher::WIDTH,
+            0.14,
+            &dialog_view,
+            |this, cx| this.dialogs_mut(cx, |d| d.branch_switcher = None),
+        );
         dialog_view.update(cx, |d, cx| d.focus_search(window, cx));
         self.dialogs_mut(cx, |d| d.branch_switcher = Some(dialog_view));
         cx.notify();
@@ -186,24 +207,14 @@ impl Workspace {
             },
         )
         .detach();
-        let workspace = cx.entity().downgrade();
-        let margin_top = window.viewport_size().height * 0.14;
-        let body = dialog_view.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let closed = workspace.clone();
-            dialog
-                .w(px(crate::dialogs::chat_outline::WIDTH))
-                .p_0()
-                .overflow_hidden()
-                .margin_top(margin_top)
-                .bg(theme(cx).bg_elevated)
-                .child(body.clone())
-                .on_close(move |_, _, cx| {
-                    let _ = closed.update(cx, |this, cx| {
-                        this.dialogs_mut(cx, |d| d.chat_outline = None);
-                    });
-                })
-        });
+        self.open_elevated_dialog(
+            window,
+            cx,
+            crate::dialogs::chat_outline::WIDTH,
+            0.14,
+            &dialog_view,
+            |this, cx| this.dialogs_mut(cx, |d| d.chat_outline = None),
+        );
         dialog_view.update(cx, |d, cx| d.focus_search(window, cx));
         self.dialogs_mut(cx, |d| d.chat_outline = Some(dialog_view));
         cx.notify();
@@ -221,7 +232,7 @@ impl Workspace {
         }
         let inbox =
             cx.new(|cx| crate::dialogs::attention_inbox::AttentionInboxDialog::new(window, cx));
-        let inbox_refresh = inbox.clone();
+        let inbox_refresh = inbox.downgrade();
         cx.subscribe_in(
             &inbox,
             window,
@@ -243,44 +254,51 @@ impl Workspace {
                         approval_id,
                         allow,
                     } => {
-                        if let Err(e) = this.core.chats().answer(
-                            chat_id,
-                            approval_id,
-                            *allow,
-                            std::collections::HashMap::new(),
-                            None,
-                        ) {
-                            log::warn!(error:% = e; "could not answer the approval: {{error}}");
-                        }
-                        this.reload(cx);
-                        inbox_refresh.update(
-                            cx,
-                            crate::dialogs::attention_inbox::AttentionInboxDialog::refresh,
-                        );
+                        let core = Arc::clone(&this.core);
+                        let chat_id = chat_id.clone();
+                        let approval_id = approval_id.clone();
+                        let allow = *allow;
+                        let inbox_refresh = inbox_refresh.clone();
+                        let task = cx.background_spawn(async move {
+                            core.chats().answer(
+                                &chat_id,
+                                &approval_id,
+                                allow,
+                                std::collections::HashMap::new(),
+                                None,
+                            )
+                        });
+                        cx.spawn(async move |this, cx| {
+                            let outcome = task.await;
+                            let _ = this.update(cx, |this, cx| {
+                                if let Err(e) = outcome {
+                                    AppState::set_error(
+                                        cx,
+                                        Some(format!("Could not answer the request. {e}")),
+                                    );
+                                    log::warn!(error:% = e; "could not answer the approval: {{error}}");
+                                }
+                                this.reload(cx);
+                                let _ = inbox_refresh.update(
+                                    cx,
+                                    crate::dialogs::attention_inbox::AttentionInboxDialog::refresh,
+                                );
+                            });
+                        })
+                        .detach();
                     }
                 }
             },
         )
         .detach();
-        let workspace = cx.entity().downgrade();
-        let margin_top = window.viewport_size().height * 0.12;
-        let body = inbox.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let closed = workspace.clone();
-            dialog
-                .w(px(crate::dialogs::attention_inbox::WIDTH))
-                .p_0()
-                .overflow_hidden()
-                .margin_top(margin_top)
-                .bg(theme(cx).bg_elevated)
-                .child(body.clone())
-                .on_close(move |_, _, cx| {
-                    let _ = closed.update(cx, |this, cx| {
-                        this.dialogs_mut(cx, |d| d.attention_inbox = None);
-                        cx.notify();
-                    });
-                })
-        });
+        self.open_elevated_dialog(
+            window,
+            cx,
+            crate::dialogs::attention_inbox::WIDTH,
+            0.12,
+            &inbox,
+            |this, cx| this.dialogs_mut(cx, |d| d.attention_inbox = None),
+        );
         window.focus(&inbox.focus_handle(cx), cx);
         self.dialogs_mut(cx, |d| d.attention_inbox = Some(inbox));
         cx.notify();
@@ -337,25 +355,14 @@ impl Workspace {
             },
         )
         .detach();
-        let workspace = cx.entity().downgrade();
-        let margin_top = window.viewport_size().height * 0.15;
-        let body = switcher.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let closed = workspace.clone();
-            dialog
-                .w(px(crate::dialogs::model_switcher::WIDTH))
-                .p_0()
-                .overflow_hidden()
-                .margin_top(margin_top)
-                .bg(theme(cx).bg_elevated)
-                .child(body.clone())
-                .on_close(move |_, _, cx| {
-                    let _ = closed.update(cx, |this, cx| {
-                        this.dialogs_mut(cx, |d| d.model_switcher = None);
-                        cx.notify();
-                    });
-                })
-        });
+        self.open_elevated_dialog(
+            window,
+            cx,
+            crate::dialogs::model_switcher::WIDTH,
+            0.15,
+            &switcher,
+            |this, cx| this.dialogs_mut(cx, |d| d.model_switcher = None),
+        );
         window.focus(&switcher.focus_handle(cx), cx);
         self.dialogs_mut(cx, |d| d.model_switcher = Some(switcher));
         cx.notify();

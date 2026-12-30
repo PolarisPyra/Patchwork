@@ -289,18 +289,6 @@ impl ParsedDocument {
         }
     }
 
-    /// Converts the node to markdown format.
-    ///
-    /// This is used to generate markdown for test.
-    #[allow(dead_code)]
-    pub(crate) fn to_markdown(&self) -> String {
-        self.blocks
-            .iter()
-            .map(|child| child.to_markdown())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    }
-
     pub(super) fn render_root(
         &self,
         list_state: Option<ListState>,

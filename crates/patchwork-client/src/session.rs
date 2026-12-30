@@ -1,5 +1,6 @@
 //! The client store: a Patchwork's projects and chats, the open chat's messages, the approvals
-//! waiting, the paired devices, and how the connection stands, kept current from a [`Transport`].
+//! waiting, the paired devices, and how the connection stands, kept current from a
+//! [`RemoteTransport`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use std::time::{Duration, Instant};
 use futures::channel::{mpsc, oneshot};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global};
-use patchwork_protocol::{Capabilities, Compatibility, Method, NoParams};
+use patchwork_protocol::{Capabilities, Method, NoParams};
 use patchwork_protocol::app::{DesktopUpdate, ServerInfo};
 use patchwork_protocol::devices::{DeviceAbout, DeviceParams};
 use patchwork_protocol::methods::{
@@ -22,19 +23,21 @@ use crate::stores::{
     AgentsStore, ApprovalsStore, ChatsStore, ConnectionState, DevicesStore, MessagesStore, Pairing,
     RemoteProjectsStore, UsageStore,
 };
-use crate::transport::{Arrival, ClientError, Ended, RemoteTransport, Transport};
+use crate::transport::{Arrival, ClientError, Ended, RemoteTransport};
 
 /// How long the session waits before its second try to open a lost socket again. The first try
 /// is made at once, and each wait after is twice the one before.
 const RECONNECT_FIRST: Duration = Duration::from_millis(250);
 /// The longest it waits between tries.
 const RECONNECT_MOST: Duration = Duration::from_secs(5);
+/// How long the app may stay in the background before returning replaces its socket.
+const RESUME_RECONNECT_AFTER: Duration = Duration::from_secs(3);
 
 /// What the pairing screen says once the Patchwork unpaired this device from its side.
 const UNPAIRED_THERE: &str =
     "This phone was unpaired on the computer. To use it again, pair with a new code";
 
-/// A Patchwork as a client sees it, reached through a [`Transport`]. A GPUI global: screens
+/// A Patchwork as a client sees it, reached through a [`RemoteTransport`]. A GPUI global: screens
 /// observe it with `cx.observe_global::<Session>`.
 #[derive(Debug, Default)]
 pub struct Session {
@@ -95,7 +98,10 @@ impl Loaded {
             (Self::Chats, Push::ChatUpserted(_) | Push::ChatDeleted(_))
             | (
                 Self::Approvals,
-                Push::MessageUpserted(_) | Push::MessageDeleted(_) | Push::ChatDeleted(_),
+                Push::MessageUpserted(_)
+                | Push::MessageDeleted(_)
+                | Push::ChatUpserted(_)
+                | Push::ChatDeleted(_),
             ) => true,
             (Self::Messages(chat), Push::MessageUpserted(message)) => *chat == message.chat_id,
             (Self::Messages(chat), Push::MessageAppended(appended)) => *chat == appended.chat_id,
@@ -135,7 +141,11 @@ impl Order {
             Push::MessageUpserted(message) => self.is_behind_messages(at, &message.chat_id),
             Push::MessageAppended(appended) => self.is_behind_messages(at, &appended.chat_id),
             // Something gone stays gone, whichever came first.
-            Push::ChatDeleted(_) | Push::MessageDeleted(_) | Push::UpdateChanged(_) => false,
+            Push::ChatDeleted(_)
+            | Push::MessageDeleted(_)
+            | Push::UpdateChanged(_)
+            | Push::ProjectsChanged
+            | Push::SettingsChanged(_) => false,
         }
     }
 
@@ -151,6 +161,7 @@ impl Order {
 struct Behind {
     /// Pushes were missed, so every list is.
     everything: bool,
+    projects: bool,
     approvals: bool,
     /// The chats whose messages are.
     chats: Vec<String>,
@@ -174,20 +185,11 @@ impl Session {
         cx.update_global::<Self, _>(|session, _| session.about = about);
     }
 
-    /// Whether this build and the connected Patchwork speak a common capability version, once
-    /// [`Self::server`] has loaded.
-    #[must_use]
-    pub fn compatibility(&self) -> Option<Compatibility> {
-        self.server
-            .as_ref()
-            .map(|server| Capabilities::current().check(server.capabilities))
-    }
-
     /// Takes answers and pushes from `transport`, reached at `address`, and loads its projects,
     /// its chats and the open chat's messages. With the device's `token`, it connects again
     /// whenever the socket closes.
     pub fn connect(
-        transport: Arc<dyn Transport>,
+        transport: Arc<RemoteTransport>,
         address: String,
         token: Option<String>,
         cx: &mut App,
@@ -212,28 +214,18 @@ impl Session {
                         return;
                     }
                     let behind = cx.update_global::<Self, _>(|session, _| session.take(round));
-                    if behind.everything {
-                        Self::reload_lists(cx);
-                    } else if behind.approvals {
-                        Self::reload_approvals(cx);
-                    }
-                    for chat_id in behind.chats {
-                        Self::load_messages(chat_id, cx);
-                    }
-                    for chat_id in behind.mark_read {
-                        Self::mark_read(chat_id, cx);
-                    }
+                    Self::handle_behind(behind, cx);
                 });
             }
         })
         .detach();
-        if token.is_some() {
-            Self::watch(&transport, cx);
-        }
-        cx.update_global::<Self, _>(|session, _| {
+        let watchable = token.is_some().then(|| Arc::clone(&transport));
+        let id = cx.update_global::<Self, _>(|session, _| {
             // What was kept came over another connection, and may have changed since.
             session.order = Order::default();
             session.approvals.version = 0;
+            session.connection.connection_id = session.connection.connection_id.wrapping_add(1);
+            let id = session.connection.connection_id;
             session.connection.transport = Some(transport);
             session.connection.token = token;
             session
@@ -241,7 +233,11 @@ impl Session {
                 .note(now_ms(), format!("connected to {address}"));
             session.connection.pairing = Pairing::Connected(address);
             session.connection.error = None;
+            id
         });
+        if let Some(transport) = watchable {
+            Self::watch(&transport, id, cx);
+        }
         Self::describe(cx);
         Self::reload(cx);
     }
@@ -386,7 +382,7 @@ impl Session {
                             session
                                 .log
                                 .note(now_ms(), format!("loading server info failed: {e}"));
-                            session.connection.error = Some(e.to_string());
+                            session.connection.error = Some(e.short());
                         });
                     }
                 }
@@ -412,12 +408,11 @@ impl Session {
 
     /// Opens `transport`'s socket again once it closes, while it is the session's transport.
     /// A refused token ends the session: the device has to pair again.
-    fn watch(transport: &Arc<dyn Transport>, cx: &mut App) {
+    fn watch(transport: &Arc<RemoteTransport>, id: u64, cx: &mut App) {
         let (ended, closed) = oneshot::channel();
         transport.on_close(Box::new(move |how| {
             let _ = ended.send(how);
         }));
-        let source = Arc::downgrade(transport);
         let opened = Instant::now();
         cx.spawn(async move |cx| {
             let Ok(how) = closed.await else {
@@ -425,11 +420,9 @@ impl Session {
             };
             let lasted = opened.elapsed();
             let saved = |cx: &mut App| {
-                let connection = &Self::get(cx).connection;
-                connection
-                    .is_through(&source)
-                    .then(|| connection.saved())
-                    .flatten()
+                Self::get(cx)
+                    .connection
+                    .saved_for(id)
                     .map(|(address, token)| (address.to_string(), token.to_string()))
             };
             let Some((address, token)) = cx.update(saved) else {
@@ -439,23 +432,44 @@ impl Session {
                 cx.update(Self::unpaired_there);
                 return;
             }
-            cx.update(|cx| {
-                cx.update_global::<Self, _>(|session, _| {
-                    session
-                        .log
-                        .note(now_ms(), format!("the connection closed after {lasted:?}"));
-                    session.connection.error = Some("Reconnecting".into());
-                });
-            });
             let early = cx.update(|cx| {
-                cx.update_global::<Self, _>(|session, _| session.connection.wait_after(lasted))
+                cx.update_global::<Self, _>(|session, _| {
+                    if session.connection.connection_id == id {
+                        session.connection.transport = None;
+                        session.connection.error = Some("Reconnecting".into());
+                        session
+                            .log
+                            .note(now_ms(), format!("the connection closed after {lasted:?}"));
+                    }
+                    session.connection.wait_after(lasted)
+                })
             });
             if !early.is_zero() {
                 log::info!("the connection closed after {lasted:?}; waiting {early:?}");
+            }
+            cx.update(|cx| Self::reconnect_loop(address, token, id, early, cx));
+        })
+        .detach();
+    }
+
+    /// Keeps trying to open a socket at `address` with `token` while `id` is the current
+    /// connection. Each failed try waits longer, up to [`RECONNECT_MOST`].
+    fn reconnect_loop(address: String, token: String, id: u64, early: Duration, cx: &mut App) {
+        cx.spawn(async move |cx| {
+            let saved = |cx: &mut App| {
+                Self::get(cx)
+                    .connection
+                    .saved_for(id)
+                    .map(|(address, token)| (address.to_string(), token.to_string()))
+            };
+            if !early.is_zero() {
                 cx.background_executor().timer(early).await;
             }
             let mut wait = RECONNECT_FIRST;
             loop {
+                if cx.update(saved).is_none() {
+                    return;
+                }
                 let task = cx.background_spawn({
                     let address = address.clone();
                     let token = token.clone();
@@ -491,6 +505,60 @@ impl Session {
                     }
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Called when the app returns to the foreground after `away`. A socket left stale by the
+    /// OS is probed and replaced at once, and the lists and open chat are refreshed so the
+    /// screen catches up with what changed while it was in the background.
+    pub fn on_resume(away: Duration, cx: &mut App) {
+        let (saved, transport) = {
+            let connection = &Self::get(cx).connection;
+            (
+                connection
+                    .saved()
+                    .map(|(address, token)| (address.to_string(), token.to_string())),
+                connection.transport.clone(),
+            )
+        };
+        let Some((address, token)) = saved else {
+            return;
+        };
+        let Some(transport) = transport else {
+            // Already reconnecting: try now rather than waiting out the reconnect backoff.
+            let (id, old) = cx.update_global::<Self, _>(|session, _| {
+                session.connection.connection_id = session.connection.connection_id.wrapping_add(1);
+                let id = session.connection.connection_id;
+                let old = session.connection.transport.take();
+                session.connection.error = Some("Reconnecting".into());
+                session.log.note(
+                    now_ms(),
+                    "returned to the foreground; retrying the connection",
+                );
+                (id, old)
+            });
+            drop(old);
+            Self::reconnect_loop(address, token, id, Duration::ZERO, cx);
+            return;
+        };
+        if away < RESUME_RECONNECT_AFTER {
+            Self::reload(cx);
+            return;
+        }
+        let source = Arc::downgrade(&transport);
+        cx.spawn(async move |cx| {
+            let alive = cx
+                .background_spawn(async move { transport.probe().is_ok() })
+                .await;
+            cx.update(|cx| {
+                if !Self::get(cx).connection.is_through(&source) {
+                    return;
+                }
+                if alive {
+                    Self::reload(cx);
+                }
+            });
         })
         .detach();
     }
@@ -563,7 +631,7 @@ impl Session {
     {
         Self::call_then::<M>(params, cx, |session, answer| match answer {
             Ok(output) => done(session, output),
-            Err(e) => session.connection.error = Some(e.to_string()),
+            Err(e) => session.connection.error = Some(e.short()),
         });
     }
 
@@ -585,7 +653,7 @@ impl Session {
             cx.update(|cx| {
                 if Self::get(cx).connection.is_through(&source) {
                     cx.update_global::<Self, _>(|session, _| {
-                        session.connection.error = Some(e.to_string());
+                        session.connection.error = Some(e.short());
                     });
                     Self::reload(cx);
                 }
@@ -645,21 +713,30 @@ impl Session {
                 if !Self::get(cx).connection.is_through(&source) {
                     return;
                 }
-                let ok = cx.update_global::<Self, _>(|session, _| {
+                let (ok, behind) = cx.update_global::<Self, _>(|session, _| {
                     let at = answer.as_ref().ok().map(|(_, at)| *at);
                     if at.is_some() {
                         session.connection.error = None;
                     }
                     done(session, answer);
-                    if let Some(at) = at {
-                        session.take_again(&loaded, at);
+                    let mut behind =
+                        at.map_or_else(Behind::default, |at| session.take_again(&loaded, at));
+                    if matches!(loaded, Loaded::Chats)
+                        && let Some(open) = session.chats.open.clone()
+                        && session.chats.find(&open).is_some_and(|c| c.unread)
+                    {
+                        session.chats.update(&open, |c| c.unread = false);
+                        if !behind.mark_read.contains(&open) {
+                            behind.mark_read.push(open);
+                        }
                     }
                     session.order.loading = session.order.loading.saturating_sub(1);
                     if session.order.loading == 0 {
                         session.order.since.clear();
                     }
-                    at.is_some()
+                    (at.is_some(), behind)
                 });
+                Self::handle_behind(behind, cx);
                 if ok && matches!(loaded, Loaded::Chats) {
                     Self::prefetch_recent(cx, 4);
                 }
@@ -691,17 +768,97 @@ impl Session {
         behind
     }
 
-    /// Takes again the pushes that came after `loaded` was asked for, at `at`, and change what it
-    /// holds: the answer may have been read before them, and so lost them.
-    fn take_again(&mut self, loaded: &Loaded, at: u64) {
+    fn handle_behind(behind: Behind, cx: &mut App) {
+        if behind.everything {
+            Self::reload_lists(cx);
+        } else {
+            if behind.projects {
+                Self::load_projects(cx);
+            }
+            if behind.approvals {
+                Self::reload_approvals(cx);
+            }
+        }
+        for chat_id in behind.chats {
+            Self::load_messages(chat_id, cx);
+        }
+        for chat_id in behind.mark_read {
+            Self::mark_read(chat_id, cx);
+        }
+    }
+
+    pub(crate) fn is_archived(&self, chat_id: &str) -> bool {
+        self.chats
+            .list
+            .iter()
+            .any(|c| c.id == chat_id && c.archived_at.is_some())
+    }
+
+    pub(crate) fn prune_archived_approvals(&mut self) {
+        let archived: HashSet<&str> = self
+            .chats
+            .list
+            .iter()
+            .filter(|c| c.archived_at.is_some())
+            .map(|c| c.id.as_str())
+            .collect();
+        if !archived.is_empty() {
+            self.approvals.list.retain(|a| {
+                !archived.contains(a.chat_id.as_str())
+                    && !a
+                        .parent_chat_id
+                        .as_deref()
+                        .is_some_and(|parent| archived.contains(parent))
+            });
+        }
+    }
+
+    fn take_again(&mut self, loaded: &Loaded, at: u64) -> Behind {
         let since = std::mem::take(&mut self.order.since);
-        let mut ignored = Behind::default();
+        let mut behind = Behind::default();
         for (came, push) in &since {
             if *came > at && loaded.takes(push) {
-                self.apply(push.clone(), &mut ignored);
+                if matches!(loaded, Loaded::Approvals) {
+                    self.apply_approval_push(push, &mut behind);
+                } else {
+                    self.apply(push.clone(), &mut behind);
+                }
             }
         }
         self.order.since = since;
+        behind
+    }
+
+    fn apply_approval_push(&mut self, push: &Push, behind: &mut Behind) {
+        match push {
+            Push::ChatUpserted(chat) => {
+                if chat.archived_at.is_some() {
+                    self.approvals.forget_chat(&chat.id);
+                }
+            }
+            Push::ChatDeleted(gone) => {
+                self.approvals.forget_chat(&gone.id);
+            }
+            Push::MessageUpserted(message) => {
+                if self.is_archived(&message.chat_id) {
+                    self.approvals.forget_message(&message.id);
+                    return;
+                }
+                let unlisted = self.order.chats_at > 0
+                    && !self.chats.list.iter().any(|c| c.id == message.chat_id);
+                self.approvals.note(message);
+                if unlisted {
+                    behind.approvals = true;
+                }
+            }
+            Push::MessageDeleted(gone) => {
+                self.approvals.forget_message(&gone.id);
+            }
+            Push::MessageAppended(_)
+            | Push::UpdateChanged(_)
+            | Push::ProjectsChanged
+            | Push::SettingsChanged(_) => {}
+        }
     }
 
     /// Keeps when chat `chat_id`'s messages came, and forgets it for the chats whose messages
@@ -719,17 +876,15 @@ impl Session {
     fn apply(&mut self, push: Push, behind: &mut Behind) {
         match push {
             Push::ChatUpserted(mut chat) => {
+                if chat.archived_at.is_some() {
+                    self.approvals.forget_chat(&chat.id);
+                }
                 self.drafts.keep_typed(&mut chat);
-                if self.chats.is_open(&chat.id) {
-                    self.chats.clear_local_unread(&chat.id);
-                    if chat.unread {
-                        chat.unread = false;
-                        if !behind.mark_read.contains(&chat.id) {
-                            behind.mark_read.push(chat.id.clone());
-                        }
+                if self.chats.is_open(&chat.id) && chat.unread {
+                    chat.unread = false;
+                    if !behind.mark_read.contains(&chat.id) {
+                        behind.mark_read.push(chat.id.clone());
                     }
-                } else {
-                    self.chats.reconcile_unread(&mut chat);
                 }
                 self.chats.upsert(chat);
             }
@@ -741,15 +896,20 @@ impl Session {
                 }
             }
             Push::MessageUpserted(message) => {
+                let archived = self.is_archived(&message.chat_id);
                 let unlisted = self.order.chats_at > 0
                     && !self.chats.list.iter().any(|c| c.id == message.chat_id);
-                self.approvals.note(&message);
+                if archived {
+                    self.approvals.forget_message(&message.id);
+                } else {
+                    self.approvals.note(&message);
+                }
                 if self.chats.is_open(&message.chat_id) {
                     self.messages.upsert(message);
                 } else if !unlisted {
                     self.messages.upsert_kept(message);
                 }
-                if unlisted {
+                if unlisted && !archived {
                     behind.approvals = true;
                 }
             }
@@ -772,6 +932,15 @@ impl Session {
             Push::UpdateChanged(update) => {
                 self.desktop_update_error = None;
                 self.desktop_update = Some(update);
+            }
+            Push::ProjectsChanged => {
+                behind.projects = true;
+            }
+            Push::SettingsChanged(settings) => {
+                self.agents.default_agent = Some(settings.default_agent);
+                self.agents.default_models = settings.default_models;
+                self.agents.show_thoughts = settings.show_thoughts;
+                self.projects.sort = settings.project_sort;
             }
         }
     }

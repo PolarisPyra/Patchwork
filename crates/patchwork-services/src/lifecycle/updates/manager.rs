@@ -9,7 +9,7 @@ use crate::platform::Locked;
 use super::UpdateChannel;
 use super::install;
 use super::release;
-use super::status::{ReleaseNotes, UpdateState, UpdateStatus};
+use super::status::{ChannelNotes, ReleaseNotes, UpdateState, UpdateStatus};
 use crate::lifecycle::restart::{self, RestartResult};
 
 const FIRST_CHECK: Duration = Duration::from_secs(30);
@@ -39,6 +39,8 @@ struct Inner {
     last_check: Option<Instant>,
     /// The notes of the newer release the last check found.
     notes: Option<ReleaseNotes>,
+    /// The latest release notes fetched from the active channel's manifest.
+    channel_notes: Option<ChannelNotes>,
     /// The latest release's tag as the last probe read it.
     probed: Option<String>,
     /// The user asked for the update, so the app restarts into it once it is installed.
@@ -105,7 +107,9 @@ impl Updates {
         inner.channel = Some(channel);
         inner.shown = UpdateState::Idle;
         inner.notes = None;
+        inner.channel_notes = None;
         inner.last_check = None;
+        inner.probed = None;
         Ok(())
     }
 
@@ -133,6 +137,7 @@ impl Updates {
             can_install: install::can_install(),
             state: inner.shown.clone(),
             notes: inner.notes.clone(),
+            channel_notes: inner.channel_notes.clone(),
         }
     }
 
@@ -153,13 +158,29 @@ impl Updates {
         restart::evaluate(self.is_ready(), running_turns, force, resumes_at_launch)
     }
 
-    /// Whether the latest release's tag moved since the last probe, which means one was just
-    /// published.
+    /// Whether a background check can run now: idle and not already waiting for a restart into an
+    /// installed update.
+    fn can_background_check(&self) -> bool {
+        let inner = self.lock();
+        inner.check == Check::Idle && !matches!(inner.shown, UpdateState::Ready { .. })
+    }
+
+    /// Whether the latest Stable release's tag moved since the last probe, which means one was
+    /// just published. Preview and Nightly do not publish to `latest.txt`.
     fn published(&self) -> bool {
+        if self.channel() != UpdateChannel::Stable {
+            return false;
+        }
         let Some(tag) = release::latest_tag() else {
             return false;
         };
         let mut inner = self.lock();
+        if inner.channel != Some(UpdateChannel::Stable)
+            || inner.check != Check::Idle
+            || matches!(inner.shown, UpdateState::Ready { .. })
+        {
+            return false;
+        }
         let moved = inner.probed.as_ref().is_some_and(|probed| *probed != tag);
         inner.probed = Some(tag);
         moved
@@ -242,18 +263,24 @@ impl Updates {
                     .finish(|watched, _| watched.then_some(UpdateState::Failed { message }));
             }
         };
+        let version = release.version().to_string();
+        let parsed_notes = release
+            .body
+            .as_deref()
+            .map(|body| release::notes(&version, body))
+            .filter(|notes| !notes.text.is_empty());
+        self.lock().channel_notes = parsed_notes.clone().map(|notes| ChannelNotes {
+            version: version.clone(),
+            notes,
+        });
         if !release.replaces(crate::platform::VERSION) {
+            self.lock().notes = None;
             return self.finish(|watched, shown| {
                 let stale = matches!(shown, UpdateState::Idle | UpdateState::Failed { .. });
                 (watched || stale).then_some(UpdateState::UpToDate)
             });
         }
-        let version = release.version().to_string();
-        self.lock().notes = release
-            .body
-            .as_deref()
-            .map(|body| release::notes(&version, body))
-            .filter(|notes| !notes.text.is_empty());
+        self.lock().notes = parsed_notes;
         if !install::can_install() || self.lock().check != Check::Watched {
             return self.finish(|_, _| Some(UpdateState::Available { version }));
         }
@@ -373,10 +400,12 @@ impl Updates {
             .spawn(move || {
                 std::thread::sleep(FIRST_CHECK);
                 loop {
-                    let minutes = check_every_minutes();
-                    let every = Duration::from_secs(u64::from(minutes.clamp(10, 60)) * 60);
-                    if updates.published() || updates.due(every) {
-                        updates.check(false);
+                    if updates.can_background_check() {
+                        let minutes = check_every_minutes();
+                        let every = Duration::from_secs(u64::from(minutes.clamp(10, 60)) * 60);
+                        if updates.published() || updates.due(every) {
+                            updates.check(false);
+                        }
                     }
                     std::thread::sleep(TICK);
                 }

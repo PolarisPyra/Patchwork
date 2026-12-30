@@ -200,6 +200,7 @@ impl ChangesView {
 
 impl Render for ChangesView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.flush_pending(cx);
         let t = *theme(cx);
         let changes = self.host.changes(cx).to_vec();
         let has_project = self.host.has_project(cx);

@@ -4,7 +4,7 @@ use crate::harness::Error;
 use std::fmt::Write as _;
 use serde_json::{Value, json};
 use super::request::{Failure, Reply};
-use super::{Agent, emit};
+use super::{Agent, ModelWindow, emit};
 
 /// Tool results kept whole each time a conversation is cut to fit: older ones become a note.
 const KEEP_RESULTS: [usize; 3] = [8, 2, 0];
@@ -56,6 +56,27 @@ fn images_note(provider: &str, count: usize) -> String {
     };
     let it = if count == 1 { "it was" } else { "they were" };
     format!("(The user attached {what} {provider} cannot read, so {it} left out. Tell the user.)")
+}
+
+/// Counts serialized JSON bytes without allocating an intermediate `String`.
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The size the system prompt and tools take in every request, estimated from their text.
+pub(super) fn fixed_size(system: &str, tools: &Value) -> u64 {
+    let mut counter = ByteCounter(0);
+    let _ = serde_json::to_writer(&mut counter, tools);
+    (system.len() + counter.0) as u64 / CHARS_PER_TOKEN
 }
 
 /// Characters per token, for sizing text the endpoint has not counted.
@@ -152,20 +173,44 @@ fn summary_request(messages: &[Value]) -> Value {
 
 /// The summary as the conversation's first message, then the kept messages. When the first of them
 /// is the user's, the summary joins it, since some endpoints refuse two user messages in a row.
-fn with_summary(summary: &str, mut tail: Vec<Value>) -> Vec<Value> {
+fn with_summary(summary: Value, mut tail: Vec<Value>) -> Vec<Value> {
     let Some(first) = tail.first_mut().filter(|m| m["role"] == "user") else {
         let mut messages = vec![json!({"role": "user", "content": summary})];
         messages.extend(tail);
         return messages;
     };
-    match &mut first["content"] {
-        Value::Array(parts) => parts.insert(0, json!({"type": "text", "text": summary})),
-        content => {
-            let text = content.as_str().unwrap_or_default();
-            *content = json!(format!("{summary}\n\n{text}"));
-        }
-    }
+    let existing = first["content"].take();
+    first["content"] = combine_user_content(summary, existing);
     tail
+}
+
+fn combine_user_content(first: Value, second: Value) -> Value {
+    match (first, second) {
+        (Value::String(mut a), Value::String(b)) => {
+            if !a.is_empty() && !b.is_empty() {
+                a.push_str("\n\n");
+            }
+            a.push_str(&b);
+            Value::String(a)
+        }
+        (Value::Array(mut a), Value::Array(b)) => {
+            a.extend(b);
+            Value::Array(a)
+        }
+        (Value::Array(mut a), Value::String(b)) => {
+            if !b.is_empty() {
+                a.push(json!({"type": "text", "text": b}));
+            }
+            Value::Array(a)
+        }
+        (Value::String(a), Value::Array(mut b)) => {
+            if !a.is_empty() {
+                b.insert(0, json!({"type": "text", "text": a}));
+            }
+            Value::Array(b)
+        }
+        (Value::Null, other) | (other, _) => other,
+    }
 }
 
 impl Agent {
@@ -182,9 +227,15 @@ impl Agent {
     /// Summarizes the conversation before the next request once it reached the size to compact
     /// at, so the request starts small again.
     pub(super) fn compact_if_full(&mut self) -> Result<(), Error> {
+        // A single user message has no prior conversation to summarize, and `summarize(true)`
+        // appends the latest user message verbatim — so compacting here cannot shrink it and
+        // would only block Turn 1 on `model_window()` before the first request flies.
+        if self.messages.len() <= 1 {
+            return Ok(());
+        }
         let at = self.compact_at();
         // When the system prompt and tools alone fill that much, summarizing frees nothing.
-        if at == 0 || at <= self.fixed_size() || self.context.max(self.estimate()) < at {
+        if at == 0 || at <= self.fixed_size || self.context.max(self.estimate()) < at {
             return Ok(());
         }
         emit(&json!({"type": "api.compacting"}));
@@ -205,17 +256,14 @@ impl Agent {
         }
     }
 
-    /// The model's context window, asked of the endpoint once a turn.
+    /// The model's context window, from saved provider metadata or the background endpoint probe.
     fn model_window(&mut self) -> Option<u64> {
-        if self.model_window.is_none() {
-            self.model_window = Some(self.endpoint_window());
-        }
-        self.model_window.flatten()
-    }
-
-    /// The size the system prompt and tools take in every request, estimated from their text.
-    fn fixed_size(&self) -> u64 {
-        (self.system.len() + self.tools.to_string().len()) as u64 / CHARS_PER_TOKEN
+        let window = match std::mem::replace(&mut self.model_window, ModelWindow::Known(None)) {
+            ModelWindow::Known(window) => window,
+            ModelWindow::Pending(handle) => handle.join().ok().flatten(),
+        };
+        self.model_window = ModelWindow::Known(window);
+        window
     }
 
     /// The size of the next request, estimated from its text. The endpoint's own count comes only
@@ -223,7 +271,7 @@ impl Agent {
     /// only after cutting it to fit.
     fn estimate(&self) -> u64 {
         let text: usize = self.messages.iter().map(text_len).sum();
-        self.fixed_size() + text as u64 / CHARS_PER_TOKEN
+        self.fixed_size + text as u64 / CHARS_PER_TOKEN
     }
 
     /// Replaces the conversation with the model's summary of it, followed by its latest messages
@@ -233,11 +281,9 @@ impl Agent {
         let latest = resume
             .then(|| self.messages.iter().rev().find(|m| m["role"] == "user"))
             .flatten()
-            .and_then(|m| m["content"].as_str())
-            .map(str::to_string);
+            .map(|m| m["content"].clone());
         let start = self.tail_start();
         let tail = self.messages.split_off(start);
-        // A retry after a context error may follow part of a reply, so the summary does not stream.
         self.quiet = true;
         let reply = match self.summarize_in_place() {
             Ok(reply) => Ok(reply),
@@ -263,18 +309,40 @@ impl Agent {
             "This conversation was compacted. A summary of it so far:\n\n{}",
             reply.content.trim()
         );
-        // A kept user message is the latest one, so it is not repeated.
         let latest = latest.filter(|_| tail.iter().all(|m| m["role"] != "user"));
-        if let Some(latest) = latest {
-            let _ = write!(
-                summary,
-                "\n\nThe user's latest message, which the work above was answering:\n\n{latest}"
-            );
-        }
-        if !tail.is_empty() {
-            summary.push_str("\n\nThe latest messages follow as they were.");
-        }
-        self.messages = with_summary(&summary, tail);
+        let summary_content = match latest {
+            Some(Value::Array(parts)) => {
+                let mut combined = vec![json!({
+                    "type": "text",
+                    "text": format!("{summary}\n\nThe user's latest message, which the work above was answering:")
+                })];
+                combined.extend(parts);
+                if !tail.is_empty() {
+                    combined.push(json!({
+                        "type": "text",
+                        "text": "The latest messages follow as they were."
+                    }));
+                }
+                Value::Array(combined)
+            }
+            Some(Value::String(text)) => {
+                let _ = write!(
+                    summary,
+                    "\n\nThe user's latest message, which the work above was answering:\n\n{text}"
+                );
+                if !tail.is_empty() {
+                    summary.push_str("\n\nThe latest messages follow as they were.");
+                }
+                Value::String(summary)
+            }
+            _ => {
+                if !tail.is_empty() {
+                    summary.push_str("\n\nThe latest messages follow as they were.");
+                }
+                Value::String(summary)
+            }
+        };
+        self.messages = with_summary(summary_content, tail);
         self.on_disk = None;
         self.context = 0;
         Ok(())

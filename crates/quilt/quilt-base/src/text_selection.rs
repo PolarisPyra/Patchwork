@@ -1678,6 +1678,27 @@ impl TextSelectionHandle {
     }
 }
 
+/// `window_point` as an endpoint of `participant`, resolved into its content
+/// space by its registration. Both `inside` flags hold: the point is on the
+/// participant.
+fn endpoint_at(
+    participant: &Entity<SelectableTextState>,
+    registration: &TextSelectionRegistration,
+    window_point: Point<Pixels>,
+    cx: &App,
+) -> SelectionEndpoint {
+    let content_point = window_point - registration.bounds.origin - registration.scroll_offset;
+    let content_key_resolver = participant.read(cx).content_key_resolver.clone();
+    SelectionEndpoint {
+        participant: Some(participant.downgrade()),
+        point: content_point,
+        inside: true,
+        inside_text: true,
+        content_key: None,
+        content_key_resolver: content_key_resolver.map(|resolver| (resolver, content_point)),
+    }
+}
+
 #[derive(Clone)]
 struct ParticipantRegistration {
     participant: WeakEntity<SelectableTextState>,
@@ -2267,22 +2288,22 @@ impl WindowSelectionState {
         self.publish_snapshots(cx);
     }
 
-    /// Clears both window selection and every participant's local selection.
-    pub fn clear(&mut self, cx: &mut App) {
-        let handlers = self.clear_state(cx);
-        dispatch_clear_handlers(handlers, cx);
-    }
-
     fn clear_state(&mut self, cx: &mut App) -> Vec<ClearHandler> {
         self.draw_changed.get_mut().clear();
         self.table_cell_anchor.set(None);
         self.touch_select_all = false;
+        self.unit = None;
+        self.drag_containment = None;
+        self.reset_gesture(cx)
+    }
+
+    /// Drops the gesture state and clears every participant's local selection,
+    /// returning the handlers the caller must dispatch.
+    fn reset_gesture(&mut self, cx: &mut App) -> Vec<ClearHandler> {
         self.stop_anchor_auto_scroll(cx);
         self.anchor = None;
         self.cursor = None;
         self.pending_extension_anchor = None;
-        self.unit = None;
-        self.drag_containment = None;
         self.is_selecting = false;
         self.did_hit_text = false;
         if self.touch.reset() {
@@ -2467,24 +2488,8 @@ impl WindowSelectionState {
             self.table_cell_anchor.set(None);
             self.touch_select_all = false;
         }
-        self.stop_anchor_auto_scroll(cx);
-        self.anchor = None;
-        self.cursor = None;
-        self.pending_extension_anchor = None;
         self.unit = unit;
-        self.is_selecting = false;
-        self.did_hit_text = false;
-        if self.touch.reset() {
-            self.touch_changed(cx);
-        }
-        self.prune_dead_participants();
-        let handlers = self
-            .participants
-            .borrow()
-            .values()
-            .filter_map(|registration| registration.participant.upgrade())
-            .filter_map(|participant| participant.update(cx, |state, cx| state.clear_state(cx)))
-            .collect();
+        let handlers = self.reset_gesture(cx);
         self.pending_extension_anchor = pending_extension_anchor;
         handlers
     }
@@ -2688,25 +2693,10 @@ impl WindowSelectionState {
                 point(end.x - inset, end.y + last.layout.line_height() / 2.),
             )
         };
-        let content_key_resolver = participant.read(cx).content_key_resolver.clone();
-        let to_endpoint = |window_point: Point<Pixels>| {
-            let content_point =
-                window_point - registration.bounds.origin - registration.scroll_offset;
-            SelectionEndpoint {
-                participant: Some(participant.downgrade()),
-                point: content_point,
-                inside: true,
-                inside_text: true,
-                content_key: None,
-                content_key_resolver: content_key_resolver
-                    .clone()
-                    .map(|resolver| (resolver, content_point)),
-            }
-        };
         self.table_cell_anchor.set(None);
         self.touch_select_all = true;
-        self.anchor = Some(to_endpoint(anchor));
-        self.cursor = Some(to_endpoint(cursor));
+        self.anchor = Some(endpoint_at(&participant, &registration, anchor, cx));
+        self.cursor = Some(endpoint_at(&participant, &registration, cursor, cx));
         self.did_hit_text = true;
         self.is_selecting = false;
         self.touch.menu_open = true;
@@ -2801,16 +2791,6 @@ impl WindowSelectionState {
         self.keep_touch_selection(cx);
     }
 
-    fn begin_in_window(
-        &mut self,
-        position: Point<Pixels>,
-        extend: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.begin_impl(position, extend, true, Some(window), cx);
-    }
-
     fn update_in_window(
         &mut self,
         position: Point<Pixels>,
@@ -2818,7 +2798,7 @@ impl WindowSelectionState {
         cx: &mut Context<Self>,
     ) {
         if !cx.has_active_drag() {
-            self.update_impl(position, Some(window), cx);
+            self.update_impl(position, window, cx);
             self.update_auto_scroll(position, window, cx);
         }
     }
@@ -2869,24 +2849,10 @@ impl WindowSelectionState {
             .get(&participant.entity_id())?
             .registration
             .clone();
-        let content_key_resolver = participant.read(cx).content_key_resolver.clone();
-        let to_endpoint = |point: Point<Pixels>| {
-            let content_point = point - registration.bounds.origin - registration.scroll_offset;
-            SelectionEndpoint {
-                participant: Some(participant.downgrade()),
-                point: content_point,
-                inside: true,
-                inside_text: true,
-                content_key: None,
-                content_key_resolver: content_key_resolver
-                    .clone()
-                    .map(|resolver| (resolver, content_point)),
-            }
-        };
         Some(SelectionUnit {
             click_count,
-            start: to_endpoint(start.origin),
-            end: to_endpoint(end.origin),
+            start: endpoint_at(participant, &registration, start.origin, cx),
+            end: endpoint_at(participant, &registration, end.origin, cx),
             row_heights: (start.size.height, end.size.height),
         })
     }
@@ -2982,8 +2948,7 @@ impl WindowSelectionState {
         &mut self,
         position: Point<Pixels>,
         extend: bool,
-        already_prepared: bool,
-        window: Option<&mut Window>,
+        window: &mut Window,
         cx: &mut App,
     ) {
         GlobalState::init(cx);
@@ -2999,10 +2964,7 @@ impl WindowSelectionState {
             })
             .flatten()
             .filter(|anchor| anchor.resolve(&self.participants.borrow()).is_some());
-        if !extend && !already_prepared {
-            self.clear(cx);
-        }
-        let (endpoint, containment) = self.press_endpoint(position, window.as_deref(), cx);
+        let (endpoint, containment) = self.press_endpoint(position, window, cx);
         let focus_participant = endpoint
             .inside
             .then(|| endpoint.participant.clone())
@@ -3028,14 +2990,12 @@ impl WindowSelectionState {
             self.extend_unit(&unit, position, endpoint, cx);
         }
         if let Some(participant) = focus_participant.and_then(|participant| participant.upgrade()) {
-            if let Some(window) = window {
-                participant.update(cx, |state, cx| state.focus(window, cx));
-            }
+            participant.update(cx, |state, cx| state.focus(window, cx));
         }
         self.publish_snapshots(cx);
     }
 
-    fn update_impl(&mut self, position: Point<Pixels>, window: Option<&Window>, cx: &mut App) {
+    fn update_impl(&mut self, position: Point<Pixels>, window: &Window, cx: &mut App) {
         if !self.is_selecting {
             return;
         }
@@ -3044,16 +3004,13 @@ impl WindowSelectionState {
                 .as_ref()
                 .and_then(|anchor| self.containment_of(anchor))
         });
-        let endpoint = self.endpoint(position, window, containment.as_ref(), cx);
+        let endpoint = self.endpoint(position, Some(window), containment.as_ref(), cx);
         match self.unit.clone() {
             Some(unit) => self.extend_unit(&unit, position, endpoint, cx),
             None => {
                 self.did_hit_text |= endpoint.inside_text;
                 self.cursor = Some(endpoint);
             }
-        }
-        if window.is_none() {
-            self.update_participant_auto_scroll(position, cx);
         }
         self.publish_snapshots(cx);
     }
@@ -3444,10 +3401,10 @@ impl WindowSelectionState {
     fn press_endpoint(
         &mut self,
         position: Point<Pixels>,
-        window: Option<&Window>,
+        window: &Window,
         cx: &App,
     ) -> (SelectionEndpoint, Containment) {
-        let hit = self.endpoint(position, window, None, cx);
+        let hit = self.endpoint(position, Some(window), None, cx);
         if self.containment_regions.is_empty() {
             return (hit, None);
         }
@@ -3457,14 +3414,14 @@ impl WindowSelectionState {
             return (hit, containment);
         }
         let containment = self.containment_at(position, window);
-        let endpoint = self.endpoint(position, window, Some(&containment), cx);
+        let endpoint = self.endpoint(position, Some(window), Some(&containment), cx);
         (endpoint, containment)
     }
 
     /// The innermost element marked with
     /// [`crate::ElementExt::contain_text_selection`] at `position`, `None`
     /// outside every one. Without a window, by bounds alone (tests).
-    fn containment_at(&self, position: Point<Pixels>, window: Option<&Window>) -> Containment {
+    fn containment_at(&self, position: Point<Pixels>, window: &Window) -> Containment {
         if self.containment_regions.is_empty() {
             return None;
         }
@@ -3472,7 +3429,7 @@ impl WindowSelectionState {
             .iter()
             .filter(|(_, region)| {
                 region.hitbox.bounds.contains(&position)
-                    && window.is_none_or(|window| region.hitbox.is_hovered_at(position, window))
+                    && region.hitbox.is_hovered_at(position, window)
             })
             .max_by_key(|(_, region)| (region.depth, region.drawn))
             .map(|(id, _)| id.clone())
@@ -3643,7 +3600,7 @@ impl TextSelection {
     /// elements marked with [`crate::ElementExt::keep_text_selection`] do not
     /// match.
     pub fn is_selectable_at(position: Point<Pixels>, window: &Window, cx: &mut App) -> bool {
-        live_text_selection_state(window, cx).is_some_and(|state| {
+        WindowSelectionState::existing(window, cx).is_some_and(|state| {
             state.update(cx, |state, cx| {
                 !state.keeps_selection_at(position, window)
                     && state.endpoint(position, Some(window), None, cx).inside_text
@@ -3685,7 +3642,7 @@ impl TextSelection {
 
     /// Returns the currently selected text in logical document order.
     pub fn selected_text(window: &mut Window, cx: &mut App) -> String {
-        let Some(state) = live_text_selection_state(window, cx) else {
+        let Some(state) = WindowSelectionState::existing(window, cx) else {
             return String::new();
         };
         let items = state.read(cx).copy_items(cx);
@@ -3695,12 +3652,13 @@ impl TextSelection {
     /// Returns whether the window has a geometry selection or any participant
     /// has an active participant-local selection such as select-all.
     pub fn has_selection(window: &mut Window, cx: &mut App) -> bool {
-        live_text_selection_state(window, cx).is_some_and(|state| state.read(cx).has_selection(cx))
+        WindowSelectionState::existing(window, cx)
+            .is_some_and(|state| state.read(cx).has_selection(cx))
     }
 
     /// Clears window selection and every participant's local selection.
     pub fn clear(window: &mut Window, cx: &mut App) {
-        if let Some(state) = live_text_selection_state(window, cx) {
+        if let Some(state) = WindowSelectionState::existing(window, cx) {
             let handlers = state.update(cx, |state, cx| state.clear_state(cx));
             dispatch_clear_handlers(handlers, cx);
         }
@@ -3711,12 +3669,24 @@ impl TextSelection {
     /// Prefer [`Self::clear`] when a window reference is available. This
     /// narrow entry point supports hosts retiring deprecated window wrappers.
     pub fn clear_for_window(window_id: gpui::WindowId, cx: &mut App) {
-        clear_window_text_selection(window_id, cx);
+        if !cx.has_global::<SelectionStateRegistry>() {
+            return;
+        }
+        let Some(state) = cx
+            .global::<SelectionStateRegistry>()
+            .0
+            .get(&window_id)
+            .and_then(WeakEntity::upgrade)
+        else {
+            return;
+        };
+        let handlers = state.update(cx, |state, cx| state.clear_state(cx));
+        dispatch_clear_handlers(handlers, cx);
     }
 
     /// Ends the current drag while leaving its selection visible.
     pub fn end(window: &mut Window, cx: &mut App) {
-        if let Some(state) = live_text_selection_state(window, cx) {
+        if let Some(state) = WindowSelectionState::existing(window, cx) {
             state.update(cx, |state, cx| state.end(cx));
         }
     }
@@ -3752,7 +3722,7 @@ impl TextSelection {
 
     /// Closes the edit menu and keeps the selection with its handles.
     pub fn close_edit_menu(window: &mut Window, cx: &mut App) {
-        if let Some(state) = live_text_selection_state(window, cx) {
+        if let Some(state) = WindowSelectionState::existing(window, cx) {
             state.update(cx, |state, cx| state.close_edit_menu(cx));
         }
     }
@@ -3760,7 +3730,7 @@ impl TextSelection {
     /// Selects all of the text the touch selection started in, keeping the
     /// handles and the edit menu over the result.
     pub fn select_all(window: &mut Window, cx: &mut App) {
-        if let Some(state) = live_text_selection_state(window, cx) {
+        if let Some(state) = WindowSelectionState::existing(window, cx) {
             state.update(cx, |state, cx| state.select_all_touched(cx));
         }
     }
@@ -3773,7 +3743,7 @@ impl TextSelection {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(state) = live_text_selection_state(window, cx) {
+        if let Some(state) = WindowSelectionState::existing(window, cx) {
             state.update(cx, |state, cx| {
                 state.begin_edge_drag(edge, finger, window, cx)
             });
@@ -3783,7 +3753,7 @@ impl TextSelection {
 
     /// Moves the dragged end to the text under `finger`.
     pub fn update_edge_drag(finger: Point<Pixels>, window: &mut Window, cx: &mut App) {
-        if let Some(state) = live_text_selection_state(window, cx) {
+        if let Some(state) = WindowSelectionState::existing(window, cx) {
             state.update(cx, |state, cx| state.update_edge_drag(finger, window, cx));
             WindowSelectionState::resolve_content_keys(&state, cx);
         }
@@ -3791,7 +3761,7 @@ impl TextSelection {
 
     /// Ends the handle drag and reopens the edit menu over the result.
     pub fn end_edge_drag(window: &mut Window, cx: &mut App) {
-        if let Some(state) = live_text_selection_state(window, cx) {
+        if let Some(state) = WindowSelectionState::existing(window, cx) {
             state.update(cx, |state, cx| state.end_edge_drag(cx));
         }
     }
@@ -4325,7 +4295,7 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
             }
             state.update(cx, |state, cx| {
                 if !state.is_selecting {
-                    state.begin_in_window(event.position, event.modifiers.shift, window, cx)
+                    state.begin_impl(event.position, event.modifiers.shift, window, cx)
                 }
             });
             WindowSelectionState::resolve_content_keys(&state, cx);
@@ -4460,7 +4430,10 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
         if phase.capture() && event.pressed_button != Some(MouseButton::Left) {
             if let Some(state) = mouse_move_state.upgrade() {
-                state.update(cx, |state, cx| state.end(cx));
+                state.update(cx, |state, cx| {
+                    state.end_edge_drag(cx);
+                    state.end(cx);
+                });
             }
             return;
         }
@@ -4487,7 +4460,10 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
         if phase.capture()
             && let Some(state) = mouse_exit_state.upgrade()
         {
-            state.update(cx, |state, cx| state.end(cx));
+            state.update(cx, |state, cx| {
+                state.end_edge_drag(cx);
+                state.end(cx);
+            });
         }
     });
 
@@ -4499,7 +4475,10 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
         if phase.capture()
             && let Some(state) = mouse_up_state.upgrade()
         {
-            state.update(cx, |state, cx| state.end(cx));
+            state.update(cx, |state, cx| {
+                state.end_edge_drag(cx);
+                state.end(cx);
+            });
         }
     });
 
@@ -4533,27 +4512,4 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
             WindowSelectionState::resolve_content_keys(&state, cx);
         }
     });
-}
-
-fn live_text_selection_state(
-    window: &Window,
-    cx: &mut App,
-) -> Option<Entity<WindowSelectionState>> {
-    WindowSelectionState::existing(window, cx)
-}
-
-pub(crate) fn clear_window_text_selection(window_id: gpui::WindowId, cx: &mut App) {
-    if !cx.has_global::<SelectionStateRegistry>() {
-        return;
-    }
-    let Some(state) = cx
-        .global::<SelectionStateRegistry>()
-        .0
-        .get(&window_id)
-        .and_then(WeakEntity::upgrade)
-    else {
-        return;
-    };
-    let handlers = state.update(cx, |state, cx| state.clear_state(cx));
-    dispatch_clear_handlers(handlers, cx);
 }

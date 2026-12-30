@@ -92,7 +92,7 @@ const FLAGS: [Flag; 9] = [
     ),
     (
         "granular-chats",
-        "Granular chats",
+        "Orchestration",
         |s| s.granular_chats,
         |s, on| s.granular_chats = on,
     ),
@@ -140,6 +140,16 @@ pub fn sections(
             agent.push(row);
         }
     }
+    let window_section = Section::new("Window").child(switch_row(
+        "close-to-tray",
+        "Close to systray",
+        s.close_to_tray,
+        |d, on, cx| {
+            d.update(|s| s.close_to_tray = on, cx);
+            crate::sync_close_to_tray(on, cx);
+        },
+        cx,
+    ));
     let new_chats =
         Section::new("New chats")
             .children(default)
@@ -251,6 +261,7 @@ pub fn sections(
             cx,
         )));
     vec![
+        window_section.into_any_element(),
         new_chats.into_any_element(),
         composer.into_any_element(),
         Section::new("Transcript")

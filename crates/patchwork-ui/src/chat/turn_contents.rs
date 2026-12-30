@@ -66,8 +66,13 @@ pub fn patchwork_tool(tool: &ToolCall) -> Option<&str> {
     tool.name.strip_prefix("patchwork_")
 }
 
-/// Whether a call's result is drawn as a card: a Patchwork tool that shows one, an MCP app's
-/// view, or OpenCode's code (`Execute`) when what it returned is a Patchwork tool's card.
+/// Whether `tool` came from an external MCP server call (as opposed to local shell or file tools).
+fn is_mcp_call(tool: &ToolCall) -> bool {
+    tool.name == "MCP" || tool.name.starts_with("mcp__")
+}
+
+/// Whether a call's result is drawn as a card: a Patchwork tool that shows one, or an MCP app's
+/// view.
 fn shows_card(tool: &ToolCall) -> bool {
     let output = tool.output.as_deref();
     patchwork_tool(tool).is_some_and(patchwork_domain::chats::shows_card)
@@ -78,9 +83,8 @@ fn shows_card(tool: &ToolCall) -> bool {
             || tool.name == "call_patchwork_tool"
             || patchwork_tool(tool) == Some("call_patchwork_tool"))
             && output.is_some_and(|o| patchwork_domain::chats::ToolCard::parse(o).is_some()))
-        || output.is_some_and(|o| patchwork_domain::chats::app_view(o).is_some())
-        || (tool.name == "Execute"
-            && output.is_some_and(|o| patchwork_domain::chats::ToolCard::parse(o).is_some()))
+        || (is_mcp_call(tool)
+            && output.is_some_and(|o| patchwork_domain::chats::app_view(o).is_some()))
 }
 
 /// Whether `call` is a message to the person still on its way, its words not yet known.

@@ -12,7 +12,7 @@ use patchwork_ui::logos::{agent_label, api_provider_name};
 use patchwork_client::AppState;
 
 use super::effort_name;
-use super::rows::{ModelRow, picker_agents, provider_of, row_key};
+use super::rows::{ModelRow, provider_of, row_key};
 use crate::chat::composer::Composer;
 use crate::chat::composer::menus::Pick;
 
@@ -27,7 +27,7 @@ impl Composer {
         cx: &Context<Self>,
     ) -> Vec<Choice> {
         let (agent, model, effort) = current;
-        let agents = picker_agents(agents, agent);
+        let agents = agents.to_vec();
         let pick = |pick: Pick| {
             let selection = selection.cloned();
             let composer = cx.entity().downgrade();
@@ -285,8 +285,7 @@ impl Composer {
         let core = std::sync::Arc::clone(AppState::get(cx).core());
         let saved = core.update_settings(|s| {
             if make {
-                s.agents.retain(|k| *k != agent);
-                s.agents.insert(0, agent);
+                s.set_default_agent(agent);
             }
             match model {
                 Some(model) => {

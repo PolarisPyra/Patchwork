@@ -158,6 +158,27 @@ pub(super) fn clip_tool_output(output: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{}\u{2026}", &trimmed[..end]))
 }
 
+/// Whether the latest non-queued turn is an in-progress `/compact`.
+pub(in crate::screens::chat) fn is_compacting_now(messages: &[Message], running: bool) -> bool {
+    let mut non_queued = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.status != MessageStatus::Queued);
+    let Some((last_ix, last)) = non_queued.next_back() else {
+        return false;
+    };
+    if is_compact_message(last) {
+        return compaction_state(next_non_queued(messages, last_ix), running)
+            == Compaction::Compacting;
+    }
+    non_queued
+        .next_back()
+        .filter(|(_, m)| is_compact_message(m))
+        .is_some_and(|(ix, _)| {
+            compaction_state(next_non_queued(messages, ix), running) == Compaction::Compacting
+        })
+}
+
 /// Whether file `name` is a picture, by its extension.
 pub(in crate::screens::chat) fn is_image_name(name: &str) -> bool {
     let Some((_, ext)) = name.rsplit_once('.') else {

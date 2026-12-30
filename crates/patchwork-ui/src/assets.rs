@@ -55,10 +55,6 @@ struct Logos;
 
 /// The asset at `path`, as views ask for it.
 #[must_use]
-pub fn asset(path: impl Into<SharedString>) -> SharedString {
-    path.into()
-}
-
 /// Serves `fonts/…` and `icons/…` from this app's assets, and from the shared ones `logos/…`, the
 /// provider marks, and `app-icons/…`, the app icons in `assets/logos/`.
 #[derive(Debug)]

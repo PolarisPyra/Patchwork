@@ -310,7 +310,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         let tab_len = tab_indent.len();
 
         // Non-collapsed selections and explicit block operations indent whole lines.
-        let has_non_collapsed = self.selections.iter().any(|sel| !sel.is_collapsed());
+        let has_non_collapsed = self.selections.iter().any(|sel| !sel.is_empty());
         let use_block = has_non_collapsed || block;
 
         let before: Vec<CursorSelection> = self.selections.iter().copied().collect();

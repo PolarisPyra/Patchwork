@@ -65,7 +65,9 @@ impl Range {
                     // How often the group is checked while it is given time to exit.
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                signal_process_group(pid, SIGKILL);
+                if group_alive(pid) {
+                    signal_process_group(pid, SIGKILL);
+                }
             });
         }
         #[cfg(windows)]

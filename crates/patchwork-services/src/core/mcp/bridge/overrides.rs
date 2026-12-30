@@ -186,6 +186,8 @@ fn shared_relays(agent: AgentKind, root: &str) -> BTreeMap<String, Vec<String>> 
         id: String::new(),
         name: String::new(),
         path: root.to_string(),
+        pinned: false,
+        archived_at: None,
     };
     let found = match agent {
         AgentKind::Claude => claude_servers(

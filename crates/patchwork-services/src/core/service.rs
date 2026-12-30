@@ -142,16 +142,18 @@ impl Chats<'_> {
 
     #[allow(clippy::missing_errors_doc, reason = "forwards store save error")]
     pub fn set_unread(self, chat_id: &str, unread: bool) -> Result<(), Error> {
-        self.core.set_chat_unread(chat_id, unread)?;
-        self.announce(chat_id, ChatEvent::OptionsChanged);
+        if self.core.set_chat_unread(chat_id, unread)? {
+            self.announce(chat_id, ChatEvent::OptionsChanged);
+        }
         Ok(())
     }
 
-    /// Archives a chat, which stops its turn, or brings it back to the list.
+    /// Archives an idle chat, or brings an archived chat back to the list.
     ///
     /// # Errors
     ///
-    /// Returns an error when the chat is unknown or the change cannot be saved.
+    /// Returns an error when the chat is unknown, is currently working, or the change cannot be
+    /// saved.
     pub fn archive(self, chat_id: &str, archived: bool) -> Result<(), Error> {
         self.core.set_chat_archived(chat_id, archived)?;
         self.announce(chat_id, ChatEvent::OptionsChanged);
@@ -173,13 +175,23 @@ impl Chats<'_> {
         agent: AgentKind,
         model: Option<String>,
     ) -> Result<(), Error> {
-        let before = self.core.chat(chat_id)?;
+        let before_agent = self
+            .core
+            .store
+            .with_chat_as_held(chat_id, |t| t.agent)
+            .ok_or(crate::core::chats::NOT_FOUND)?;
+        let failed = before_agent != agent
+            && self
+                .core
+                .store
+                .with_chat(chat_id, |t| {
+                    t.resumable_reply()
+                        .is_some_and(|m| m.status == MessageStatus::Error)
+                })
+                .unwrap_or(false);
         self.core.set_chat_model(chat_id, agent, model)?;
         self.announce(chat_id, ChatEvent::OptionsChanged);
-        let failed = before
-            .resumable_reply()
-            .is_some_and(|m| m.status == MessageStatus::Error);
-        if before.agent != agent && failed {
+        if failed {
             self.core.resume_turn(chat_id)?;
         }
         Ok(())
@@ -245,8 +257,11 @@ impl Chats<'_> {
     }
 
     /// Stops a chat's running turn, as the person's stop button does. A goal the chat is
-    /// pursuing is paused with it.
+    /// pursuing is paused with it. Ignored while the chat is compacting context.
     pub fn stop(self, chat_id: &str) {
+        if self.core.compacting(chat_id) {
+            return;
+        }
         self.core.pause_goal(chat_id);
         self.core
             .send_goal(chat_id, crate::core::provider::GoalRequest::Pause);
@@ -257,9 +272,15 @@ impl Chats<'_> {
     ///
     /// # Errors
     ///
-    /// Returns an error when the goal's dismissal cannot be saved.
+    /// Returns an error when the chat is currently compacting or when the goal's dismissal
+    /// cannot be saved.
     pub fn stop_with_goal(self, chat_id: &str) -> Result<(), Error> {
         let core = self.core;
+        if core.compacting(chat_id) {
+            return Err(
+                "Cannot stop while compacting context; wait for compaction to finish".into(),
+            );
+        }
         core.pause_goal(chat_id);
         core.cancel_turn(chat_id);
         core.stop_goal(chat_id)?;

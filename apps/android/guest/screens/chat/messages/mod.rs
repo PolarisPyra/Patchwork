@@ -20,6 +20,7 @@ use crate::ui::{Ui as _, col, scroll, text};
 use body::{message_row};
 pub(super) use text::single_line;
 pub(super) use text::tool_label;
+pub(super) use text::is_compacting_now;
 pub(super) use text::is_image_name;
 
 /// The most of a tool's output shown.

@@ -1,13 +1,14 @@
 //! The handoff box above the composer: the brief each `#chat` in the draft is sent as.
 //!
 //! Picking a chat starts its brief at once. The box shows it being written, then the brief itself,
-//! which can be read in full and edited, or why it could not be written, with Retry. A send while a
-//! brief is being written waits for it and goes out by itself when every brief is ready; editing
-//! the draft, Escape or the send button gives the message back. A failed brief keeps the message.
+//! which can be read in full and edited, or why it could not be written, with Retry. Once a brief
+//! is ready, sending goes out right away with it. A send while a brief is still being written waits
+//! for it and goes out by itself when every brief is ready; editing the draft, Escape or the send
+//! button gives the message back. A failed brief keeps the message.
 
 // Rust guideline compliant 2026-10-09
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -38,14 +39,12 @@ const SETTING_PAGE: &str = "models";
 /// One chat's brief.
 pub(super) enum Handoff {
     /// A model is writing it.
-    Writing { since: Instant },
-    /// It is written. `editor` holds the text while it is being edited, and `edited` says the
-    /// user changed it, which makes it theirs: it is sent as they left it, never checked again.
+    Writing { since: Instant, generation: u64 },
+    /// It is written. `editor` holds the text while it is being edited.
     Ready {
         brief: Brief,
         expanded: bool,
         editor: Option<Entity<TextArea>>,
-        edited: bool,
     },
     /// It could not be written, for the reason given.
     Failed(String),
@@ -59,11 +58,8 @@ pub(super) struct Handoffs {
     held: Option<bool>,
     /// Redraws the elapsed seconds while a brief is being written.
     ticker: Option<Task<()>>,
-    /// Chats whose brief is being checked for the held send, or written anew after a check
-    /// found it no longer holds.
-    checking: HashSet<String>,
-    /// Chats whose brief was found to hold for the held send.
-    checked: HashSet<String>,
+    /// Monotonic counter so an older in-flight brief cannot overwrite a newer retry or re-pick.
+    next_generation: u64,
 }
 
 impl Handoffs {
@@ -76,12 +72,6 @@ impl Handoffs {
         self.by_chat
             .values()
             .any(|h| matches!(h, Handoff::Writing { .. }))
-    }
-
-    /// Forgets the checks made for a send, once it went out or was given back.
-    fn forget_checks(&mut self) {
-        self.checking.clear();
-        self.checked.clear();
     }
 }
 
@@ -135,10 +125,13 @@ impl Composer {
         ) {
             return;
         }
+        self.handoffs.next_generation = self.handoffs.next_generation.wrapping_add(1);
+        let generation = self.handoffs.next_generation;
         self.handoffs.by_chat.insert(
             id.clone(),
             Handoff::Writing {
                 since: Instant::now(),
+                generation,
             },
         );
         self.tick(cx);
@@ -149,25 +142,27 @@ impl Composer {
                 .background_spawn(async move { core.handoff_brief(&chat) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // A brief written because a check found the last one no longer held is as new
-                // as the send waiting on it.
-                let checked = this.handoffs.checking.remove(&id) && written.is_ok();
+                // A mention taken out or restarted while its brief was written leaves nothing for
+                // this completion to fill.
+                let is_current = matches!(
+                    this.handoffs.by_chat.get(&id),
+                    Some(Handoff::Writing {
+                        generation: current,
+                        ..
+                    }) if *current == generation
+                );
+                if !is_current {
+                    return;
+                }
                 let state = match written {
                     Ok(brief) => Handoff::Ready {
                         brief,
                         expanded: false,
                         editor: None,
-                        edited: false,
                     },
                     Err(e) => Handoff::Failed(e.to_string()),
                 };
-                // A mention taken out while its brief was written leaves nothing to fill.
-                if this.handoffs.by_chat.contains_key(&id) {
-                    if checked {
-                        this.handoffs.checked.insert(id.clone());
-                    }
-                    this.handoffs.by_chat.insert(id, state);
-                }
+                this.handoffs.by_chat.insert(id, state);
                 this.resume_held(window, cx);
                 cx.notify();
             });
@@ -201,8 +196,9 @@ impl Composer {
         }));
     }
 
-    /// Whether the send must wait for briefs. It starts any brief the draft names that is not
-    /// being written, and holds the send while one is; a failed brief keeps the message back.
+    /// Whether the send must wait for briefs. Ready briefs go out immediately; it starts any
+    /// brief the draft names that is not being written, and holds the send while one is; a failed
+    /// brief keeps the message back.
     pub(super) fn hold_for_handoffs(
         &mut self,
         alternate: bool,
@@ -210,10 +206,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> bool {
         let chats = self.handoff_chats(cx);
-        // A send the user starts checks its briefs afresh; one going out after waiting keeps the
-        // checks made while it waited.
-        if self.handoffs.held.is_none() {
-            self.handoffs.forget_checks();
+        if chats.is_empty() {
+            self.handoffs.held = None;
+            return false;
         }
         for (id, _) in &chats {
             if !self.handoffs.by_chat.contains_key(id) {
@@ -221,117 +216,54 @@ impl Composer {
             }
         }
         let mut waiting = false;
-        let mut check = Vec::new();
         for (id, _) in &chats {
             match self.handoffs.by_chat.get(id) {
                 Some(Handoff::Failed(_)) => {
                     self.handoffs.held = None;
-                    self.handoffs.forget_checks();
                     cx.notify();
                     return true;
                 }
-                Some(Handoff::Writing { .. }) => waiting = true,
-                // A brief written a while ago may no longer hold, so it is checked before it
-                // goes; one the user edited or is editing is theirs and goes as it is.
-                Some(Handoff::Ready { editor, edited, .. })
-                    if !edited && editor.is_none() && !self.handoffs.checked.contains(id) =>
-                {
-                    if !self.handoffs.checking.contains(id) {
-                        check.push(id.clone());
-                    }
-                    waiting = true;
-                }
-                None | Some(Handoff::Ready { .. }) => {}
+                Some(Handoff::Writing { .. }) | None => waiting = true,
+                Some(Handoff::Ready { .. }) => {}
             }
         }
-        for id in check {
-            self.check_handoff(id, window, cx);
-        }
         self.handoffs.held = waiting.then_some(alternate);
-        cx.notify();
+        if waiting {
+            cx.notify();
+        }
         waiting
     }
 
-    /// Checks, for the held send, that chat `id`'s written brief still holds: the chat has not
-    /// moved on and the settings choose the same writer. When it does not, a new one is
-    /// written, and the box shows it being written.
-    fn check_handoff(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.handoffs.checking.insert(id.clone());
-        let core = Arc::clone(AppState::get(cx).core());
-        cx.spawn_in(window, async move |this, cx| {
-            let chat = id.clone();
-            let kept = cx
-                .background_spawn(async move { core.kept_handoff(&chat) })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let handoffs = &mut this.handoffs;
-                // A send given back, or a chat taken out or edited meanwhile, wants no check.
-                let wanted = handoffs.checking.contains(&id);
-                let Some(Handoff::Ready {
-                    brief,
-                    edited,
-                    editor,
-                    ..
-                }) = handoffs.by_chat.get_mut(&id)
-                else {
-                    handoffs.checking.remove(&id);
-                    return;
-                };
-                if !wanted || *edited || editor.is_some() {
-                    handoffs.checking.remove(&id);
-                    if wanted {
-                        handoffs.checked.insert(id);
-                    }
-                    this.resume_held(window, cx);
-                    return;
-                }
-                match kept {
-                    Ok(Some(kept)) => {
-                        *brief = kept;
-                        handoffs.checking.remove(&id);
-                        handoffs.checked.insert(id);
-                    }
-                    // The check stays open, so the brief written now counts as checked.
-                    Ok(None) => {
-                        handoffs.by_chat.remove(&id);
-                        this.start_handoff(id, window, cx);
-                    }
-                    Err(e) => {
-                        handoffs.checking.remove(&id);
-                        handoffs.by_chat.insert(id, Handoff::Failed(e.to_string()));
-                    }
-                }
-                this.resume_held(window, cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Sends the held message once no brief it needs is being written.
+    /// Sends the held message once no brief it needs is being written, or releases it if one failed.
     fn resume_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(alternate) = self.handoffs.held else {
             return;
         };
         let chats = self.handoff_chats(cx);
+        let failed = chats
+            .iter()
+            .any(|(id, _)| matches!(self.handoffs.by_chat.get(id), Some(Handoff::Failed(_))));
+        if failed {
+            self.handoffs.held = None;
+            cx.notify();
+            return;
+        }
         let pending = chats.iter().any(|(id, _)| {
-            self.handoffs.checking.contains(id)
-                || matches!(
-                    self.handoffs.by_chat.get(id),
-                    Some(Handoff::Writing { .. }) | None
-                )
+            matches!(
+                self.handoffs.by_chat.get(id),
+                Some(Handoff::Writing { .. }) | None
+            )
         });
         if pending {
             return;
         }
-        // Still held, so the send keeps the checks made while it waited.
+        self.handoffs.held = None;
         self.send(alternate, window, cx);
     }
 
     /// Gives a held message back to edit. False when none was held.
     pub(super) fn release_held(&mut self, cx: &mut Context<Self>) -> bool {
         let held = self.handoffs.held.take().is_some();
-        self.handoffs.forget_checks();
         if held {
             cx.notify();
         }
@@ -358,7 +290,6 @@ impl Composer {
     pub(super) fn clear_handoffs(&mut self) {
         self.handoffs.by_chat.clear();
         self.handoffs.held = None;
-        self.handoffs.forget_checks();
     }
 
     /// Takes chat `id` out of the draft, its `#name` and its brief.
@@ -372,8 +303,6 @@ impl Composer {
             .collect();
         self.sigil.picked_chats.retain(|(_, i)| i != id);
         self.handoffs.by_chat.remove(id);
-        self.handoffs.checking.remove(id);
-        self.handoffs.checked.remove(id);
         let mut text = self.editor.read(cx).content.clone();
         for name in &names {
             text = text
@@ -397,20 +326,13 @@ impl Composer {
 
     /// Opens chat `id`'s brief to edit, or closes the editor and keeps what it holds.
     fn toggle_edit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Handoff::Ready {
-            brief,
-            editor,
-            edited,
-            ..
-        }) = self.handoffs.by_chat.get_mut(id)
-        else {
+        let Some(Handoff::Ready { brief, editor, .. }) = self.handoffs.by_chat.get_mut(id) else {
             return;
         };
         if let Some(open) = editor.take() {
             let body = open.read(cx).value().trim().to_string();
             if body != brief.body.trim() {
                 brief.body = body;
-                *edited = true;
             }
         } else {
             let text = brief.body.clone();
@@ -489,7 +411,7 @@ impl Composer {
                 .text_color(t.text_muted),
         );
         match state {
-            Handoff::Writing { since } => {
+            Handoff::Writing { since, .. } => {
                 let label = format!("Generating handoff from {title}");
                 let shimmer = ShimmerText::new(label)
                     .id(key("shimmer"))

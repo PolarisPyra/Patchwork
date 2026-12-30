@@ -14,9 +14,9 @@ mod manager;
 mod release;
 mod status;
 
-pub(crate) use install::restart_path as install_path;
-pub use crate::lifecycle::restart::{RestartResult, restart_path};
+pub use crate::lifecycle::restart::RestartResult;
+pub use install::restart_path;
 pub use patchwork_domain::update_channel::UpdateChannel;
 pub use manager::Updates;
 pub use release::{RELEASES_URL, helper as release_helper, notes};
-pub use status::{ReleaseNotes, UpdateSettings, UpdateState, UpdateStatus};
+pub use status::{ChannelNotes, ReleaseNotes, UpdateSettings, UpdateState, UpdateStatus};

@@ -8,4 +8,4 @@ mod menus;
 mod layout;
 mod card;
 
-pub use card::{First, GranularDialog, GranularEvent, GranularScope};
+pub use card::{GranularDialog, GranularEvent, GranularScope};

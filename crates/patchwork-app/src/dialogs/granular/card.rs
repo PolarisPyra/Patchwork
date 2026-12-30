@@ -7,7 +7,7 @@ use std::sync::Arc;
 use quilt::overlay::DialogExt as _;
 use gpui::{App, Entity, EventEmitter, FocusHandle, SharedString, Window, prelude::*, px};
 use patchwork_client::local::core::Core;
-use patchwork_client::local::core::chats::{AgentPick, Attachment, Granular, Reserves};
+use patchwork_client::local::core::chats::{AgentPick, Granular, Reserves};
 use patchwork_domain::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::Settings;
 
@@ -60,19 +60,11 @@ pub(super) enum Part {
     Effort,
 }
 
-/// The message a chat starts with, held until its card is answered: the text, its attachments,
-/// and whether it waits in the chat's queue.
-pub type First = (String, Vec<Attachment>, bool);
-
 /// What the card tells the window.
 #[derive(Debug, Clone)]
 pub enum GranularEvent {
-    /// The card closed, `saved` or not, handing back the message its chat starts with.
-    Closed {
-        scope: GranularScope,
-        first: Option<First>,
-        saved: bool,
-    },
+    /// The card closed.
+    Closed { scope: GranularScope },
 }
 
 /// Granular settings of a chat or a project, in a card over the window.
@@ -87,7 +79,6 @@ pub struct GranularDialog {
     /// The chat's conversation has started, which belongs to one agent.
     pub(super) agent_fixed: bool,
     pub(super) focus: FocusHandle,
-    pub(super) first: Option<First>,
     /// Whether the dialog that holds the card is still open.
     pub(super) shown: bool,
     /// The project whose new chats the card can set what they start with: the card's own, or
@@ -147,33 +138,41 @@ pub(super) fn set_agent(value: &mut Granular, slot: Slot, pick: Option<AgentPick
     }
 }
 
-/// The agent new chats start on, with its model from Settings.
+/// The agent new chats start on, with its model and effort from Settings.
 fn default_pick(settings: &Settings, agent: Option<AgentKind>) -> AgentPick {
-    let agent = agent.unwrap_or_else(|| settings.default_agent());
-    AgentPick {
-        agent,
-        model: settings.tokens.default_models.get(&agent).cloned(),
-        effort: None,
+    match agent {
+        None => settings.global_default_pick(None),
+        Some(agent) => {
+            let model = settings.tokens.default_models.get(&agent).cloned();
+            let effort = settings
+                .tokens
+                .default_effort(agent, model.as_deref())
+                .map(String::from);
+            AgentPick {
+                agent,
+                model,
+                effort,
+            }
+        }
     }
 }
 
 impl GranularDialog {
-    /// Opens the granular settings of a chat or a project, focused. `first` is the message a new
-    /// chat starts with, sent once the card is saved. None for a subagent's chat, which runs with
-    /// what its parent gave it, or for a chat or project that is gone.
+    /// Opens the granular settings of a chat or a project, focused. None for a subagent's chat,
+    /// which runs with what its parent gave it, or for a chat or project that is gone.
     #[must_use]
     pub fn open(
         core: Arc<Core>,
         settings: Settings,
         models: HashMap<AgentKind, Vec<ModelOption>>,
         scope: GranularScope,
-        first: Option<First>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Entity<Self>> {
         let (title, value, agent_fixed, default_for) = match &scope {
             GranularScope::Chat(id) => {
-                let (Ok(chat), Ok(value)) = (core.chat(id), core.chat_granular(id)) else {
+                let (Some((chat, _)), Ok(value)) = (core.chat_as_held(id), core.chat_granular(id))
+                else {
                     return None;
                 };
                 if chat.parent.is_some() {
@@ -184,12 +183,7 @@ impl GranularDialog {
                 let default_for = chat
                     .project_id
                     .filter(|id| !started && core.project_granular(id).is_none());
-                (
-                    "Granular chat settings".to_string(),
-                    value,
-                    started,
-                    default_for,
-                )
+                ("Orchestration".to_string(), value, started, default_for)
             }
             GranularScope::Project(id) => {
                 let project = settings.projects.iter().find(|p| &p.id == id)?;
@@ -197,12 +191,12 @@ impl GranularDialog {
                     main: default_pick(&settings, None),
                     reserves: Reserves::default(),
                 });
-                (
-                    format!("Default {} settings", project.name),
-                    value,
-                    false,
-                    Some(id.clone()),
-                )
+                let title = if settings.granular_chats {
+                    format!("{} orchestration", project.name)
+                } else {
+                    format!("Default {} settings", project.name)
+                };
+                (title, value, false, Some(id.clone()))
             }
         };
         let default = default_for
@@ -219,7 +213,6 @@ impl GranularDialog {
                 value,
                 agent_fixed,
                 focus,
-                first,
                 shown: true,
                 default_for,
                 default,
@@ -237,7 +230,7 @@ impl GranularDialog {
                 .on_close(move |_, _, cx| {
                     closed.update(cx, |this, cx| {
                         this.shown = false;
-                        this.close(false, cx);
+                        this.close(cx);
                     });
                 })
         });
@@ -269,21 +262,25 @@ impl GranularDialog {
             return;
         }
         self.saving = true;
-        let (core, scope, value) = (
+        let (core, scope, value, granular_chats) = (
             Arc::clone(&self.core),
             self.scope.clone(),
             self.value.clone(),
+            self.settings.granular_chats,
         );
         let task = cx.background_spawn(async move {
             match &scope {
                 GranularScope::Chat(id) => core.set_chat_granular(id, value),
-                GranularScope::Project(id) => core.set_project_granular(id, value),
+                GranularScope::Project(id) if granular_chats => {
+                    core.set_project_granular(id, value)
+                }
+                GranularScope::Project(id) => core.set_project_granular_default(id, value),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
             let saved = task.await;
             let _ = this.update(cx, |this, cx| match saved {
-                Ok(()) => this.close(true, cx),
+                Ok(()) => this.close(cx),
                 Err(e) => {
                     this.saving = false;
                     this.error = Some(e.to_string().into());
@@ -322,13 +319,28 @@ impl GranularDialog {
         cx.notify();
     }
 
-    /// Closes the card, handing the window the first message to send when the settings were
-    /// saved, or to put back in the chat box when they were not.
-    pub(super) fn close(&mut self, saved: bool, cx: &mut Context<Self>) {
+    /// Clears a saved project override so the project inherits global defaults again, then closes.
+    pub(super) fn clear_project_default(&mut self, cx: &mut Context<Self>) {
+        let GranularScope::Project(id) = &self.scope else {
+            return;
+        };
+        match self.core.clear_project_granular_default(id) {
+            Ok(()) => {
+                self.default = None;
+                self.error = None;
+                self.close(cx);
+            }
+            Err(e) => {
+                self.error = Some(e.to_string().into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Closes the card.
+    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
         cx.emit(GranularEvent::Closed {
             scope: self.scope.clone(),
-            first: self.first.take(),
-            saved,
         });
     }
 

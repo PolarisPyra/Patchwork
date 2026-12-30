@@ -33,6 +33,23 @@ pub fn turn_args() -> Vec<String> {
     vec![crate::core::harness::BRIDGE_ARG.into()]
 }
 
+/// History stays below the system prompt. Tool pairs are historical observations,
+/// never runnable requests or provider-specific IDs.
+fn history_messages(history: &crate::core::chats::continuity::History) -> Vec<Value> {
+    let mut messages = vec![json!({"role":"user","content":history.header})];
+    for item in &history.entries {
+        if let Some(id) = &item.call {
+            messages.push(json!({"role":"assistant","content":null,"tool_calls":[{
+                "id":id, "type":"function","function":{"name":"historical_tool","arguments":"{}"}
+            }]}));
+            messages.push(json!({"role":"tool","tool_call_id":id,"content":item.content}));
+        } else {
+            messages.push(json!({"role":item.role,"content":item.content}));
+        }
+    }
+    messages
+}
+
 /// The first stdin line: the connection, the conversation's session, and the message. A turn
 /// that cannot run, such as one whose provider is gone, gets a line the agent reports as is.
 pub fn bridge_request(spec: &TurnSpec) -> String {
@@ -97,8 +114,11 @@ pub fn bridge_request(spec: &TurnSpec) -> String {
             .filter(|hook| crate::core::provider::hooks::runs(hook.event))
             .collect::<Vec<_>>(),
     });
-    if let (Some(request), Some(fields)) = (request.as_object_mut(), fields.as_object()) {
-        request.extend(fields.clone());
+    if let (Some(request), Value::Object(fields)) = (request.as_object_mut(), fields) {
+        request.extend(fields);
+        if let Some(history) = spec.history {
+            request.insert("history".into(), Value::Array(history_messages(history)));
+        }
     }
     request.to_string()
 }

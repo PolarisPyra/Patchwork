@@ -107,14 +107,6 @@ impl SettingsDialog {
             }
             let (own, older): (Vec<&ModelOption>, Vec<&ModelOption>) =
                 listed.into_iter().partition(|m| !m.is_legacy);
-            // Antigravity's orchestrators and other vendors' models each sit in a submenu, as in
-            // the composer's model menu.
-            let (own, rest): (Vec<&ModelOption>, Vec<&ModelOption>) = own
-                .into_iter()
-                .partition(|m| kind != AgentKind::Antigravity || m.label.starts_with("Gemini"));
-            let (orchestrators, other): (Vec<&ModelOption>, Vec<&ModelOption>) = rest
-                .into_iter()
-                .partition(|m| m.label.starts_with("Orchestrator"));
             let rows = |models: Vec<&ModelOption>| -> Vec<PopupMenuItem> {
                 models
                     .into_iter()
@@ -122,18 +114,18 @@ impl SettingsDialog {
                     .collect()
             };
             let mut items = rows(own);
-            for (label, icon, models) in [
-                ("Orchestrator", IconName::Robot, orchestrators),
-                ("Other models", IconName::Brain, other),
-                ("Older models", IconName::Clock, older),
-            ] {
-                let models = rows(models);
-                if let (false, Some(window)) = (models.is_empty(), window.as_deref_mut()) {
-                    if !items.is_empty() {
-                        items.push(PopupMenuItem::separator());
-                    }
-                    items.push(submenu(label, Some(icon), models, window, cx));
+            let older = rows(older);
+            if let (false, Some(window)) = (older.is_empty(), window.as_deref_mut()) {
+                if !items.is_empty() {
+                    items.push(PopupMenuItem::separator());
                 }
+                items.push(submenu(
+                    "Older models",
+                    Some(IconName::Clock),
+                    older,
+                    window,
+                    cx,
+                ));
             }
             if let (false, Some(window)) = (items.is_empty(), window.as_deref_mut()) {
                 groups.push(submenu(agent_label(kind), None, items, window, cx));
@@ -162,14 +154,15 @@ impl SettingsDialog {
                 || !matches!(self.providers.status.get(&kind), Some(Some(s)) if !s.signed_in))
     }
 
-    /// Which connected agent a new task starts with: the first of `agents`.
+    /// Which connected agent a new chat or task starts with.
     pub(in crate::settings) fn default_picker(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let connected = self.settings.agents.clone();
-        let current = connected.first().map_or("", |k| agent_label(*k));
+        let selected = (!connected.is_empty()).then(|| self.settings.default_agent());
+        let current = selected.map_or("", agent_label);
         let options = AGENT_KINDS
             .into_iter()
             .filter(|k| connected.contains(k))
@@ -177,20 +170,14 @@ impl SettingsDialog {
             .collect();
         let set = |d: &mut Self, kind: Option<AgentKind>, cx: &mut Context<Self>| {
             let Some(kind) = kind else { return };
-            d.update(
-                |s| {
-                    s.agents.retain(|k| *k != kind);
-                    s.agents.insert(0, kind);
-                },
-                cx,
-            );
+            d.update(|s| s.set_default_agent(kind), cx);
         };
         self.select(
             "default-agent",
-            "Default agent",
+            "Default provider",
             current,
             options,
-            &connected.first().copied(),
+            &selected,
             set,
             window,
             cx,

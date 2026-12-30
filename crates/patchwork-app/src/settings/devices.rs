@@ -154,6 +154,8 @@ pub struct DevicesState {
     qr: Option<Vec<Vec<bool>>>,
     /// A code is being made.
     pairing: bool,
+    /// Generation counter so a new pairing code supersedes its countdown loop.
+    code_gen: u64,
     /// The device whose Revoke was clicked once and now asks to be sure.
     confirm: Option<String>,
     error: Option<String>,
@@ -473,10 +475,15 @@ impl SettingsDialog {
     /// devices every few seconds so a device that pairs shows up, and drops the code once it has
     /// lapsed or been claimed.
     fn tick_code(&mut self, cx: &mut Context<Self>) {
+        self.devices.code_gen = self.devices.code_gen.wrapping_add(1);
+        let generation = self.devices.code_gen;
         cx.spawn(async move |this, cx| {
             for tick in 1_u32.. {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let alive = this.update(cx, |d, cx| {
+                    if d.devices.code_gen != generation {
+                        return false;
+                    }
                     if tick % RELOAD_EVERY == 0 {
                         d.load_devices(cx);
                     }
@@ -586,11 +593,7 @@ fn qr_code(modules: &[Vec<bool>], t: &Theme) -> Div {
             .left(px(pad + at(h.start) + module / 2.))
             .top(px(pad + at(h.start) + module / 2.))
             .size(px(at(h.len()) - module))
-            .child(
-                img(patchwork_ui::asset("logos/logo.svg"))
-                    .size_full()
-                    .flex_none(),
-            )
+            .child(img("logos/logo.svg").size_full().flex_none())
     });
     div()
         .relative()
@@ -885,21 +888,22 @@ pub fn render(
             .text_color(t.text_subtle)
             .child("Network");
 
-        let mut items: Vec<RadioItem> = info
-            .interfaces
-            .iter()
-            .enumerate()
-            .map(|(i, iface)| {
-                let checked = selected_id.as_deref() == Some(iface.id.as_str());
-                let pick_id = iface.id.clone();
-                let copy_url = iface.url.clone();
-                let name = iface.name.clone();
-                let url_label = iface.url.clone();
-                let choice = radio(
-                    SharedString::from(format!("devices-net-{i}")),
-                    format!("{name} {url_label}"),
-                    checked,
-                )
+        let select_row = |key: gpui::SharedString,
+                          label: String,
+                          name: String,
+                          url: String,
+                          name_max: Option<f32>,
+                          pick_id: String,
+                          checked: bool| {
+            let name_box = div()
+                .flex_none()
+                .text_size(px(fs_sm()))
+                .text_color(if checked { t.text } else { t.text_muted });
+            let name_box = match name_max {
+                Some(width) => name_box.max_w(px(width)),
+                None => name_box,
+            };
+            radio(key, label, checked)
                 .w_full()
                 .min_w_0()
                 .flex()
@@ -920,15 +924,7 @@ pub fn render(
                         .text_color(t.text)
                         .when(checked, |slot| slot.child(icon(IconName::Check, 13.))),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(px(150.))
-                        .truncate()
-                        .text_size(px(fs_sm()))
-                        .text_color(if checked { t.text } else { t.text_muted })
-                        .child(name),
-                )
+                .child(name_box.truncate().child(name))
                 .child(
                     div()
                         .flex_1()
@@ -938,11 +934,31 @@ pub fn render(
                         .font_family(font_mono())
                         .text_size(px(fs_xs()))
                         .text_color(if checked { t.text_muted } else { t.text_subtle })
-                        .child(url_label),
+                        .child(url),
                 )
                 .on_click(cx.listener(move |d, _, _, cx| {
                     d.select_interface(&pick_id, cx);
-                }));
+                }))
+        };
+        let mut items: Vec<RadioItem> = info
+            .interfaces
+            .iter()
+            .enumerate()
+            .map(|(i, iface)| {
+                let checked = selected_id.as_deref() == Some(iface.id.as_str());
+                let pick_id = iface.id.clone();
+                let copy_url = iface.url.clone();
+                let name = iface.name.clone();
+                let url_label = iface.url.clone();
+                let choice = select_row(
+                    SharedString::from(format!("devices-net-{i}")),
+                    format!("{name} {url_label}"),
+                    name,
+                    url_label,
+                    Some(150.),
+                    pick_id,
+                    checked,
+                );
                 RadioItem::from(choice)
                     .wrap(move |r| r.context_menu(copy_url_menu(copy_url)).into_any_element())
             })
@@ -955,52 +971,15 @@ pub fn render(
             let copy_url = url.clone();
             let remove_url = url.clone();
             let dialog = dialog_handle.clone();
-            let choice = radio(
+            let choice = select_row(
                 SharedString::from(format!("devices-custom-{i}")),
                 format!("Custom {url}"),
+                "Custom".to_string(),
+                url.clone(),
+                None,
+                pick_id,
                 checked,
-            )
-            .w_full()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1p5()
-            .rounded(px(radius()))
-            .when(checked, |r| r.bg(t.bg_selected_muted))
-            .when(!checked, |r| r.hover(move |s| s.bg(t.bg_hover)))
-            .child(
-                div()
-                    .w(px(14.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(t.text)
-                    .when(checked, |slot| slot.child(icon(IconName::Check, 13.))),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(fs_sm()))
-                    .text_color(if checked { t.text } else { t.text_muted })
-                    .child("Custom"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_right()
-                    .font_family(font_mono())
-                    .text_size(px(fs_xs()))
-                    .text_color(if checked { t.text_muted } else { t.text_subtle })
-                    .child(url.clone()),
-            )
-            .on_click(cx.listener(move |d, _, _, cx| {
-                d.select_interface(&pick_id, cx);
-            }));
+            );
             items.push(RadioItem::from(choice).wrap(move |r| {
                 let copy_url = copy_url.clone();
                 let remove_url = remove_url.clone();

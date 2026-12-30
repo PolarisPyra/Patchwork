@@ -315,18 +315,41 @@ fn check(host: &str) -> (bool, Option<u32>) {
     (out.status.success(), pid)
 }
 
+/// How long to wait for `ssh -O exit` before abandoning it on app quit.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Asks `host`'s master to end.
 fn exit(host: &str) {
     let mut cmd = crate::platform::host_command("ssh");
     options(&mut cmd, false);
-    let ended = cmd
+    let mut child = match cmd
         .args(["-O", "exit", "--", host])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
-    if let Err(e) = ended {
-        log::warn!(host:% = host, error:% = e; "could not end the connection to {{host}}: {{error}}");
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => {
+            log::warn!(host:% = host, error:% = e; "could not end the connection to {{host}}: {{error}}");
+            return;
+        }
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) if started.elapsed() >= EXIT_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(e) => {
+                log::warn!(host:% = host, error:% = e; "could not end the connection to {{host}}: {{error}}");
+                return;
+            }
+        }
     }
 }
 
@@ -387,9 +410,11 @@ pub fn close_all() {
             .map(|(host, _)| host)
             .collect()
     });
-    for host in started {
-        exit(&host);
-    }
+    std::thread::scope(|s| {
+        for host in &started {
+            s.spawn(move || exit(host));
+        }
+    });
 }
 
 /// `host` as a file name.

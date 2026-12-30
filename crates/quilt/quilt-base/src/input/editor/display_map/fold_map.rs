@@ -179,6 +179,7 @@ impl FoldMap {
         });
         if self.folded.len() != folded {
             self.version = self.version.wrapping_add(1);
+            self.needs_rebuild = true;
         }
     }
 

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::providers::core::ModelOption;
+use crate::harness::error_text;
 use crate::platform::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,29 +12,6 @@ use patchwork_domain::provider::api::{ApiModel, ApiProvider, Header, blank};
 use super::secrets::{key, with_headers};
 use super::store::{check_url, provider, providers};
 
-/// An error an API provider answered with, as one readable line.
-#[must_use]
-pub fn error_text(status: u16, body: &Value, raw: &str) -> String {
-    let error = &body["error"];
-    let message = error["message"]
-        .as_str()
-        .or_else(|| error.as_str())
-        .or_else(|| body["message"].as_str())
-        .or_else(|| body["detail"].as_str())
-        .map_or_else(|| raw.trim().chars().take(300).collect(), String::from);
-    let hint = match status {
-        401 | 403 => " Check the API key in Settings → API Providers.",
-        402 => " The account may be out of credit.",
-        404 => " Check the base URL and the model id.",
-        _ => "",
-    };
-    match status {
-        0 => message,
-        _ if message.is_empty() => format!("The provider answered {status}.{hint}"),
-        _ => format!("{message} ({status}).{hint}"),
-    }
-}
-
 /// Models of every enabled provider, as `provider/model` ids.
 #[must_use]
 pub fn models() -> Vec<ModelOption> {
@@ -41,11 +19,14 @@ pub fn models() -> Vec<ModelOption> {
         .into_iter()
         .filter(|p| p.enabled)
         .flat_map(|p| {
-            p.models.into_iter().map(move |m| {
-                ModelOption::listed(
-                    format!("{}/{}", p.id, m.id),
-                    m.name.clone().unwrap_or_else(|| m.id.clone()),
-                )
+            p.models.into_iter().map(move |m| ModelOption {
+                id: Some(format!("{}/{}", p.id, m.id)),
+                label: m.name.clone().unwrap_or_else(|| m.id.clone()),
+                default_model: None,
+                is_legacy: false,
+                efforts: m.efforts,
+                context_window: m.context_window,
+                needs_cli: None,
             })
         })
         .collect()
@@ -143,13 +124,100 @@ pub fn fetch_models(query: ModelsQuery) -> Result<Vec<ApiModel>, Error> {
     };
     let mut models: Vec<ApiModel> = list
         .iter()
+        .filter(|m| {
+            match m
+                .pointer("/architecture/output_modalities")
+                .and_then(Value::as_array)
+            {
+                Some(modalities) if !modalities.is_empty() => {
+                    modalities.iter().any(|v| v == "text")
+                }
+                _ => true,
+            }
+        })
         .filter_map(|m| {
             let id = m["id"].as_str().or_else(|| m["name"].as_str())?.to_string();
-            Some(ApiModel { id, name: None })
+            let name = m["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|n| !n.is_empty() && *n != id)
+                .map(String::from);
+            Some(ApiModel {
+                efforts: parse_api_efforts(m),
+                context_window: parse_api_context_window(m),
+                id,
+                name,
+            })
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(models)
+}
+
+fn parse_api_efforts(model: &Value) -> Option<Vec<String>> {
+    let raw = [
+        model.get("variants"),
+        model.get("reasoning_efforts"),
+        model.get("supported_reasoning_levels"),
+        model.get("supported_effort_levels"),
+        model.get("reasoning_effort_options"),
+        model.pointer("/thinking/effort_options"),
+    ]
+    .into_iter()
+    .flatten()
+    .next()?;
+    let mut out = Vec::new();
+    match raw {
+        Value::Array(items) => {
+            for item in items {
+                let level = item
+                    .as_str()
+                    .or_else(|| item["effort"].as_str())
+                    .or_else(|| item["id"].as_str())
+                    .or_else(|| item["value"].as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(level) = level
+                    && crate::providers::core::AgentKind::Api.allows_effort(level)
+                    && !out.iter().any(|seen| seen == level)
+                {
+                    out.push(level.to_string());
+                }
+            }
+            Some(out)
+        }
+        Value::Object(map) => {
+            for key in map.keys() {
+                let level = key.trim();
+                if !level.is_empty()
+                    && crate::providers::core::AgentKind::Api.allows_effort(level)
+                    && !out.iter().any(|seen| seen == level)
+                {
+                    out.push(level.to_string());
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+fn parse_api_context_window(model: &Value) -> Option<u64> {
+    [
+        model.get("context_length"),
+        model.get("context_window"),
+        model.get("max_model_len"),
+        model.get("n_ctx"),
+        model.get("max_context_length"),
+        model.pointer("/limit/context"),
+        model.pointer("/meta/n_ctx"),
+        model.pointer("/meta/context"),
+        model.pointer("/top_provider/context_length"),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(Value::as_u64)
+    .filter(|&n| n > 0)
 }
 
 /// The request line the API bridge reads first: everything a turn needs, key included, so
@@ -176,6 +244,16 @@ pub fn connection(model: Option<&str>) -> Result<Value, Error> {
         let var = provider.key_env.as_deref().unwrap_or_default();
         return Err(format!("{var} is not set, so {} has no key", provider.name).into());
     }
+    let model_context_window = (!provider.local)
+        .then(|| {
+            provider
+                .models
+                .iter()
+                .find(|m| m.id == model_id)
+                .and_then(|m| m.context_window)
+                .filter(|&n| n > 0)
+        })
+        .flatten();
     let headers: serde_json::Map<String, Value> = provider
         .headers
         .iter()
@@ -189,6 +267,7 @@ pub fn connection(model: Option<&str>) -> Result<Value, Error> {
         "provider": provider.name,
         "local": provider.local,
         "preset": provider.preset,
+        "modelContextWindow": model_context_window,
         "systemPrompt": provider.system_prompt,
     }))
 }

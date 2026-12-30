@@ -1,10 +1,11 @@
 //! The helper's side of [`patchwork_runtime::platform::ssh::op`]: answering a request about this machine's folders.
 
-use patchwork_runtime::platform::Error;
+use patchwork_runtime::platform::{Error, Locked};
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -298,9 +299,39 @@ fn survey(dir: &str, names: &[String], programs: &[String], read: &[String], max
     found
 }
 
-/// `git` with `args` in `dir`, found where the user's shell would find it.
-fn git(dir: &str, args: &[&str], index: Option<&Path>) -> Result<String, Error> {
-    let program = patchwork_runtime::platform::find_program("git").ok_or("git is not installed")?;
+/// Resolved paths of programs on this host's `PATH`, kept so repeated `git` and `Run` calls
+/// do not rescan `PATH` on every invocation.
+static PROGRAMS: Mutex<BTreeMap<String, PathBuf>> = Mutex::new(BTreeMap::new());
+
+/// The program `name` on this host's `PATH`, cached after its first successful lookup.
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    if let Some(path) = PROGRAMS.locked().get(name) {
+        return Some(path.clone());
+    }
+    refresh_program(name)
+}
+
+/// Resolves `name` anew on this host's `PATH` and updates the cache.
+fn refresh_program(name: &str) -> Option<PathBuf> {
+    let found = patchwork_runtime::platform::find_program(name);
+    let mut cache = PROGRAMS.locked();
+    match &found {
+        Some(path) => {
+            cache.insert(name.to_string(), path.clone());
+        }
+        None => {
+            cache.remove(name);
+        }
+    }
+    found
+}
+
+fn git_command(
+    program: &Path,
+    dir: &str,
+    args: &[&str],
+    index: Option<&Path>,
+) -> std::process::Command {
     let mut cmd = patchwork_runtime::platform::host_command(program);
     // Paths past Windows' 260 characters, as deep `node_modules` folders have, work on a
     // Windows host too. Git elsewhere has no such limit, and ignores it.
@@ -311,9 +342,25 @@ fn git(dir: &str, args: &[&str], index: Option<&Path>) -> Result<String, Error> 
         cmd.env("GIT_INDEX_FILE", index)
             .env("GIT_LITERAL_PATHSPECS", "1");
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Could not run git: {e}"))?;
+    cmd
+}
+
+/// `git` with `args` in `dir`, found where the user's shell would find it.
+fn git(dir: &str, args: &[&str], index: Option<&Path>) -> Result<String, Error> {
+    let program = find_program("git").ok_or("git is not installed")?;
+    let out = match git_command(&program, dir, args, index).output() {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let refreshed = refresh_program("git").ok_or("git is not installed")?;
+            if refreshed == program {
+                return Err(format!("Could not run git: {e}").into());
+            }
+            git_command(&refreshed, dir, args, index)
+                .output()
+                .map_err(|e| format!("Could not run git: {e}"))?
+        }
+        Err(e) => return Err(format!("Could not run git: {e}").into()),
+    };
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr);
         return Err(said.trim().to_string().into());
@@ -391,16 +438,38 @@ fn run(spec: &Spec, input: Option<&str>) -> Result<Ran, Error> {
         .map(|text| engine.decode(text))
         .transpose()
         .map_err(|e| format!("Unreadable input: {e}"))?;
-    cmd.stdin(if input.is_some() {
-        Stdio::piped()
-    } else {
-        Stdio::null()
-    })
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
-    let mut child = cmd
+    let has_input = input.is_some();
+    let spawn = |cmd: &mut std::process::Command| {
+        cmd.stdin(if has_input {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Could not run {}: {e}", spec.program))?;
+    };
+    let mut child = match spawn(&mut cmd) {
+        Ok(child) => child,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound && !spec.program.contains(['/', '\\']) =>
+        {
+            let Some(refreshed) = refresh_program(&spec.program) else {
+                return Ok(Ran {
+                    code: Some(127),
+                    stderr: engine
+                        .encode(format!("{} is not installed on this machine", spec.program)),
+                    ..Ran::default()
+                });
+            };
+            if refreshed.as_os_str() == cmd.get_program() {
+                return Err(format!("Could not run {}: {e}", spec.program).into());
+            }
+            let mut retry = crate::serve::command_with(spec, refreshed);
+            spawn(&mut retry).map_err(|e| format!("Could not run {}: {e}", spec.program))?
+        }
+        Err(e) => return Err(format!("Could not run {}: {e}", spec.program).into()),
+    };
     // Written while the output is read: a command answers a long input as it reads it, and
     // with both pipes full each side would wait on the other.
     let out = std::thread::scope(|scope| {

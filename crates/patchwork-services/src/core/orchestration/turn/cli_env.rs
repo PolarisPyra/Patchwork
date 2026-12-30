@@ -97,6 +97,7 @@ impl Core {
     /// Restarts `agent`'s CLI: stops its idle processes, and has those replying stop once the
     /// reply ends, so every chat's next message starts it with the variables as set now.
     pub fn restart_cli(&self, agent: AgentKind) -> Restarted {
+        crate::core::provider::invalidate_models(Some(agent));
         let mut out = Restarted::default();
         for (chat_id, idle) in self.runner.agent_chats(agent) {
             if idle {

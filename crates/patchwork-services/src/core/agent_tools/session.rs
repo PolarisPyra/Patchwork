@@ -27,8 +27,8 @@ pub(super) const AUTO_MERGE: &str = "set_auto_merge";
 pub(super) const HANDOFF: &str = "handoff_thread";
 pub(super) const HANDBACK: &str = "subagent_handback";
 
-/// The efforts an agent can be set to.
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// The known effort names accepted when a provider's model catalog is not loaded.
+const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 pub(super) fn tools() -> Vec<Value> {
     vec![
@@ -45,7 +45,7 @@ pub(super) fn tools() -> Vec<Value> {
             EFFORT,
             "Set this chat's reasoning effort.",
             json!({
-                "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max", "default"]},
+                "effort": {"type": "string", "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "default"]},
             }),
             &["effort"],
         ),
@@ -186,13 +186,32 @@ fn set_model(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
 }
 
 fn set_effort(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
-    let effort = required(args, "effort")?.to_lowercase();
-    let chosen = match effort.as_str() {
-        "default" => None,
-        e if EFFORTS.contains(&e) => Some(e),
-        other => {
+    let effort = required(args, "effort")?.trim().to_lowercase();
+    let chosen = if effort == "default" {
+        None
+    } else {
+        let models = crate::core::provider::list_models(cx.chat.agent);
+        let official = cx
+            .chat
+            .agent
+            .model_efforts(cx.chat.model.as_deref(), Some(&models));
+        if !official.is_empty() {
+            if !official
+                .iter()
+                .any(|level| level.eq_ignore_ascii_case(&effort))
+            {
+                return Err(format!(
+                    "{effort} is not supported by this model; use one of {}",
+                    official.join(", ")
+                )
+                .into());
+            }
+            Some(effort.as_str())
+        } else if EFFORTS.contains(&effort.as_str()) {
+            Some(effort.as_str())
+        } else {
             return Err(format!(
-                "{other} is not an effort; use one of {}",
+                "{effort} is not an effort; use one of {}",
                 EFFORTS.join(", ")
             )
             .into());
@@ -353,6 +372,7 @@ pub(super) fn start_chat(cx: &Cx<'_>, prompt: String) -> Result<String, Error> {
         access_mode: cx.chat.access_mode,
         effort: cx.chat.effort.clone(),
         compact_window: None,
+        overrides_project: true,
     };
     let core: &Arc<Core> = cx.core;
     let caller = cx.chat.id.clone();
@@ -401,7 +421,15 @@ fn try_drafts(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
 }
 
 fn auto_merge(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
-    let pr = required(args, "pr")?.to_string();
+    let pr = required(args, "pr")?.trim_start_matches('#').to_string();
+    let valid_pr = !pr.is_empty()
+        && !pr.starts_with('-')
+        && !pr.chars().any(|c| c.is_whitespace() || c.is_control())
+        && (pr.bytes().all(|b| b.is_ascii_digit())
+            || url::Url::parse(&pr).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some()));
+    if !valid_pr {
+        return Err(format!("Pull request must be a number or https:// URL, not {pr}").into());
+    }
     let on = args["enabled"].as_bool().unwrap_or(true);
     let method = match text(args, "method") {
         "merge" => "--merge",

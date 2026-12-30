@@ -26,6 +26,7 @@ globset = { workspace = true, default-features = true }
 ignore = { workspace = true, default-features = true }
 libc = { workspace = true, default-features = true }
 log = { workspace = true, default-features = true }
+memchr = { workspace = true, default-features = true }
 tracing = { workspace = true, features = ["std", "log"] }
 regex = { workspace = true, default-features = true }
 # Release versions, nightly prereleases among them, in the order the updater follows.
@@ -66,6 +67,8 @@ windows = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+async-io = { workspace = true }
+futures = { workspace = true, default-features = true }
 zbus = { workspace = true, default-features = true }
 # Wayland compositors that offer data control serve the clipboard without the window in focus.
 arboard = { workspace = true, features = ["wayland-data-control"] }

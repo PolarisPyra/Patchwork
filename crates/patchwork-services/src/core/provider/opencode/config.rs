@@ -4,9 +4,9 @@
 use serde_json::{Value, json};
 
 use crate::core::chats::AccessMode;
-use crate::core::provider::TurnSpec;
+use crate::core::provider::{AgentKind, TurnSpec};
 
-use super::{action, models};
+use super::action;
 
 /// The tool kinds OpenCode 1.x checks before running; the read-only tools always run.
 const GUARDED: [&str; 6] = [
@@ -126,7 +126,7 @@ pub fn skills_config(spec: &TurnSpec) -> Option<Value> {
 pub fn agents_config(spec: &TurnSpec) -> Option<Value> {
     // Listing the models runs OpenCode, so only when an agent names one.
     let models = if spec.agents.iter().any(|a| a.model.is_some()) {
-        models()
+        crate::core::provider::list_models(AgentKind::OpenCode)
     } else {
         Vec::new()
     };

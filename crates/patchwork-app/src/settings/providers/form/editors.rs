@@ -195,11 +195,12 @@ impl SettingsDialog {
                 .map(|m| {
                     let on = chosen.contains(&m.id);
                     let id = m.id.clone();
+                    let label = m.id.clone();
                     let dialog = dialog.clone();
                     Checkbox::new(SharedString::from(format!("model-{id}")))
                         .cursor_pointer()
                         .checked(on)
-                        .label(m.id)
+                        .label(label)
                         .w_full()
                         .px_2()
                         .py_1()
@@ -208,10 +209,10 @@ impl SettingsDialog {
                         .on_click(move |_, _, cx| {
                             let _ = dialog.update(cx, |d, cx| {
                                 if let Some(f) = d.form_mut() {
-                                    if f.draft.models.iter().any(|m| m.id == id) {
-                                        f.draft.models.retain(|m| m.id != id);
+                                    if f.draft.models.iter().any(|existing| existing.id == id) {
+                                        f.draft.models.retain(|existing| existing.id != id);
                                     } else {
-                                        f.add_model(&id);
+                                        f.add_api_model(m.clone());
                                     }
                                 }
                                 cx.notify();

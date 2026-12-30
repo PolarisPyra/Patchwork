@@ -160,12 +160,11 @@ fn monitor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         "" => cx.workdir(),
         d => cx.resolve(d),
     };
-    if cx.chat.access_mode == crate::core::chats::AccessMode::Supervised {
-        cx.confirm(
-            "Run and watch a command?",
-            &format!("{command}\nin {}", dir.display()),
-        )?;
-    }
+    cx.authorize_command(
+        command,
+        "Run and watch a command?",
+        &format!("{command}\nin {}", dir.display()),
+    )?;
     let limit = Duration::from_secs(number(args, "timeout_seconds", 120).clamp(1, 600));
     // The model wrote the command, so it runs in the shell the bash tool uses, which the agent is
     // told about; Windows has no `sh`.
@@ -240,20 +239,7 @@ fn monitor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         None
     };
     if outcome != "ended" {
-        #[cfg(unix)]
-        if let Ok(pid) = i32::try_from(child.id()) {
-            let _ = crate::platform::command("kill")
-                .args(["-TERM", &format!("-{pid}")])
-                .status();
-        }
-        // The shell's job holds what the command started, which would otherwise keep running.
-        #[cfg(windows)]
-        crate::platform::processes::running::signal_process_group(
-            child.id(),
-            crate::platform::processes::running::SIGKILL,
-        );
-        let _ = child.kill();
-        let _ = child.wait();
+        super::preview::kill_group(&mut child);
     }
     let head = match (outcome, &matched, &status) {
         ("matched", Some(line), _) => {
@@ -317,6 +303,10 @@ fn workflow(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     if steps.len() > WORKFLOW_STEPS {
         return Err(format!("A workflow runs at most {WORKFLOW_STEPS} chats at once").into());
     }
+    let prompts: Vec<String> = steps
+        .iter()
+        .map(|step| required(step, "prompt").map(str::to_string))
+        .collect::<Result<_, _>>()?;
     let list: Vec<String> = steps
         .iter()
         .map(|s| {
@@ -342,7 +332,7 @@ fn workflow(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     );
     let mut ids = Vec::new();
     for (n, step) in steps.iter().enumerate() {
-        let prompt = required(step, "prompt")?.to_string();
+        let prompt = prompts[n].clone();
         let label = match text(step, "label") {
             "" => format!("Step {}", n + 1),
             l => l.to_string(),

@@ -178,16 +178,17 @@ pub struct Wanted<'a> {
 #[must_use]
 pub fn configure(session_id: &str, wanted: Wanted<'_>, config: &Value) -> Vec<String> {
     let option = |category: &str| {
-        config
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|opt| opt["id"] == category || opt["category"] == category)
+        config.as_array().into_iter().flatten().find(|opt| {
+            opt["id"] == category
+                || opt["category"] == category
+                || (category == "thought_level"
+                    && matches!(opt["id"].as_str(), Some("reasoning_effort" | "effort")))
+        })
     };
     let current = |category: &str| option(category).and_then(|opt| opt["currentValue"].as_str());
     let values = |category: &str| -> Vec<&str> {
         option(category)
-            .and_then(|opt| opt["options"].as_array())
+            .map(|opt| acp::flatten_config_options(&opt["options"]))
             .into_iter()
             .flatten()
             .filter_map(|opt| opt["value"].as_str())
@@ -313,6 +314,17 @@ pub(super) fn begin(spec: &TurnSpec, session_id: &str, session_result: &Value) -
         session_id,
         &prompt_blocks(&text, spec.attachments, spec.images),
     );
+    let line = if let Some(host) = spec.host {
+        match crate::core::system::ssh::mirrored(host, &line) {
+            Ok(mirrored) => mirrored,
+            Err(error) => {
+                log::warn!(error:% = error; "failed to mirror SSH attachments for ACP prompt: {{error}}");
+                line
+            }
+        }
+    } else {
+        line
+    };
     // `agy` runs a slash command sent before it lists its commands as plain chat, so a
     // `/compact` that starts a resumed session waits for that list.
     lines.push(

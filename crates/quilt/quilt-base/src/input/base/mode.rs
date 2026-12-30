@@ -64,7 +64,6 @@ impl Default for LayoutMode {
     }
 }
 
-#[allow(unused)]
 impl LayoutMode {
     /// Create a plain input mode with default settings.
     pub(super) fn plain_text() -> Self {
@@ -97,6 +96,7 @@ impl LayoutMode {
 
     /// Create an auto grow input mode with given min and max rows.
     pub(super) fn auto_grow(min_rows: usize, max_rows: usize) -> Self {
+        let max_rows = max_rows.max(min_rows);
         LayoutMode::AutoGrow {
             rows: min_rows,
             min_rows,
@@ -229,7 +229,7 @@ impl LayoutMode {
                 min_rows,
                 max_rows,
             } => {
-                *rows = new_rows.clamp(*min_rows, *max_rows);
+                *rows = new_rows.clamp(*min_rows, (*max_rows).max(*min_rows));
             }
         }
     }
@@ -257,17 +257,6 @@ impl LayoutMode {
         .max(1)
     }
 
-    /// At least 1 row be return.
-    #[allow(unused)]
-    pub(super) fn min_rows(&self) -> usize {
-        match self {
-            LayoutMode::AutoGrow { min_rows, .. } => *min_rows,
-            _ => 1,
-        }
-        .max(1)
-    }
-
-    #[allow(unused)]
     pub(super) fn max_rows(&self) -> usize {
         match self {
             LayoutMode::AutoGrow { max_rows, .. } => *max_rows,
@@ -345,7 +334,6 @@ impl LayoutMode {
         M::drive_highlighter_batch(highlighter, edits, *folding, window, cx);
     }
 
-    #[allow(unused)]
     pub(super) fn diagnostics(&self) -> Option<&DiagnosticSet> {
         match self {
             LayoutMode::CodeEditor { diagnostics, .. } => Some(diagnostics),

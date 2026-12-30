@@ -8,7 +8,7 @@ use patchwork_domain::chats::{Message, TurnTrees};
 use patchwork_client::local::core::projects::{FileMedia, PreviewKind};
 use patchwork_ui::editor::{InputEvent, TextArea};
 use patchwork_ui::text::{highlight::MAX_HIGHLIGHT_LINES, highlight::Run, highlight::highlight_file};
-use crate::canvas::host::{CanvasEvent, CanvasHost};
+use crate::canvas::host::CanvasHost;
 use super::diff;
 use std::rc::Rc;
 
@@ -435,10 +435,6 @@ impl Canvas {
             let path = std::path::Path::new(path);
             path.is_absolute() && !path.starts_with(&self.root)
         })
-    }
-
-    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
-        cx.emit(CanvasEvent::Close);
     }
 }
 

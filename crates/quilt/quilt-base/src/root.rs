@@ -11,16 +11,19 @@ use std::{any::TypeId, rc::Rc};
 actions!(root, [Tab, TabPrev]);
 const CONTEXT: &str = "Root";
 
-/// Scan at most one cycle of the rendered tab order, preserving containment
+/// Moves focus with `advance`, round again to stay inside `container` when it holds focus.
+///
+/// Scans at most one cycle of the rendered tab order, preserving containment
 /// regardless of how many controls exist behind a modal. GPUI exposes traversal
 /// but not candidate enumeration. This scan is synchronous: only the final
 /// focus path is published at the next draw, not the background candidates.
-fn advance_focus(window: &mut Window, cx: &mut App, advance: fn(&mut Window, &mut App)) {
-    let Some(container) = crate::active_focus_trap(window, cx) else {
-        advance(window, cx);
-        return;
-    };
-
+#[doc(hidden)]
+pub fn advance_within(
+    container: &gpui::FocusHandle,
+    advance: fn(&mut Window, &mut App),
+    window: &mut Window,
+    cx: &mut App,
+) {
     advance(window, cx);
     // GPUI's tab order can cycle short of the whole window (a stop whose
     // previous stop is itself), so the walk ends at the first repeated stop,
@@ -37,6 +40,14 @@ fn advance_focus(window: &mut Window, cx: &mut App, advance: fn(&mut Window, &mu
         visited.push(focused);
         advance(window, cx);
     }
+}
+
+fn advance_focus(window: &mut Window, cx: &mut App, advance: fn(&mut Window, &mut App)) {
+    let Some(container) = crate::active_focus_trap(window, cx) else {
+        advance(window, cx);
+        return;
+    };
+    advance_within(&container, advance, window, cx);
 }
 
 pub(crate) fn init(cx: &mut App) {

@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use crate::lifecycle::updates::{
-    RELEASES_URL, ReleaseNotes, RestartResult, UpdateChannel, UpdateSettings, UpdateState,
-    UpdateStatus, Updates, notes, release_helper, restart_path,
+    ChannelNotes, RELEASES_URL, ReleaseNotes, RestartResult, UpdateChannel, UpdateSettings,
+    UpdateState, UpdateStatus, Updates, notes, release_helper, restart_path,
 };
 
 use crate::core::events::WindowCommand;
@@ -132,7 +132,7 @@ impl Core {
     pub fn start_update_checks(self: &Arc<Self>) {
         let core = Arc::clone(self);
         self.updates
-            .start_background_checks(move || core.store.settings().updates.check_every_minutes);
+            .start_background_checks(move || core.store.update_check_every_minutes());
     }
 
     /// The version whose update card the user closed, so each version's card shows once.

@@ -59,6 +59,67 @@ pub struct Cached {
     pub messages: Vec<(String, Vec<Message>)>,
 }
 
+/// A pre-serialized cache mutation ready to run inside one SQLite transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PreparedWrite {
+    Chats {
+        pairing: String,
+        body: String,
+    },
+    Projects {
+        pairing: String,
+        body: String,
+    },
+    Messages {
+        pairing: String,
+        chat_id: String,
+        body: String,
+        at: u64,
+    },
+    Forget {
+        pairing: String,
+    },
+}
+
+impl PreparedWrite {
+    /// Serializes `chats` for `pairing` outside any database transaction.
+    pub(crate) fn chats(pairing: String, chats: &[Chat]) -> Result<Self, CacheError> {
+        Ok(Self::Chats {
+            pairing,
+            body: serde_json::to_string(chats)?,
+        })
+    }
+
+    /// Serializes `projects` for `pairing` outside any database transaction.
+    pub(crate) fn projects(pairing: String, projects: &[ProjectInfo]) -> Result<Self, CacheError> {
+        Ok(Self::Projects {
+            pairing,
+            body: serde_json::to_string(projects)?,
+        })
+    }
+
+    /// Serializes the newest [`KEPT_MESSAGES`] of `messages` outside any database transaction.
+    pub(crate) fn messages(
+        pairing: String,
+        chat_id: String,
+        messages: &[Message],
+        at: u64,
+    ) -> Result<Self, CacheError> {
+        let newest = &messages[messages.len().saturating_sub(KEPT_MESSAGES)..];
+        Ok(Self::Messages {
+            pairing,
+            chat_id,
+            body: serde_json::to_string(newest)?,
+            at,
+        })
+    }
+
+    /// Prepares a forget operation for `pairing`.
+    pub(crate) fn forget(pairing: String) -> Self {
+        Self::Forget { pairing }
+    }
+}
+
 /// A cache file, which keeps each Patchwork apart by its address.
 #[derive(Debug)]
 pub struct Cache {
@@ -128,21 +189,15 @@ impl Cache {
             .optional()?)
     }
 
-    fn keep_list(&self, pairing: &str, kind: &str, body: &str) -> Result<(), CacheError> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO lists (pairing, kind, body) VALUES (?1, ?2, ?3)",
-            params![pairing, kind, body],
-        )?;
-        Ok(())
-    }
-
     /// Keeps `chats` as the chat list of the Patchwork at `pairing`.
     ///
     /// # Errors
     ///
     /// Returns why the cache could not be written.
     pub fn keep_chats(&self, pairing: &str, chats: &[Chat]) -> Result<(), CacheError> {
-        self.keep_list(pairing, CHATS, &serde_json::to_string(chats)?)
+        let body = serde_json::to_string(chats)?;
+        write_list(&self.db, pairing, CHATS, &body)?;
+        Ok(())
     }
 
     /// Keeps `projects` as the projects of the Patchwork at `pairing`.
@@ -151,7 +206,9 @@ impl Cache {
     ///
     /// Returns why the cache could not be written.
     pub fn keep_projects(&self, pairing: &str, projects: &[ProjectInfo]) -> Result<(), CacheError> {
-        self.keep_list(pairing, PROJECTS, &serde_json::to_string(projects)?)
+        let body = serde_json::to_string(projects)?;
+        write_list(&self.db, pairing, PROJECTS, &body)?;
+        Ok(())
     }
 
     /// Keeps the newest [`KEPT_MESSAGES`] of `messages`, oldest first, as chat `chat_id`'s,
@@ -169,17 +226,11 @@ impl Cache {
         at: u64,
     ) -> Result<(), CacheError> {
         let newest = &messages[messages.len().saturating_sub(KEPT_MESSAGES)..];
-        let at = i64::try_from(at).unwrap_or(i64::MAX);
-        self.db.execute(
-            "INSERT OR REPLACE INTO messages (pairing, chat_id, at, body) VALUES (?1, ?2, ?3, ?4)",
-            params![pairing, chat_id, at, serde_json::to_string(newest)?],
-        )?;
-        self.db.execute(
-            "DELETE FROM messages WHERE pairing = ?1 AND chat_id NOT IN (
-                SELECT chat_id FROM messages WHERE pairing = ?1 ORDER BY at DESC LIMIT ?2
-            )",
-            params![pairing, i64::try_from(KEPT_CHATS).unwrap_or(i64::MAX)],
-        )?;
+        let body = serde_json::to_string(newest)?;
+        let tx = self.db.unchecked_transaction()?;
+        write_messages(&tx, pairing, chat_id, &body, at)?;
+        trim_messages(&tx, pairing)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -189,10 +240,96 @@ impl Cache {
     ///
     /// Returns why the cache could not be written.
     pub fn forget(&self, pairing: &str) -> Result<(), CacheError> {
-        self.db
-            .execute("DELETE FROM lists WHERE pairing = ?1", params![pairing])?;
-        self.db
-            .execute("DELETE FROM messages WHERE pairing = ?1", params![pairing])?;
+        let tx = self.db.unchecked_transaction()?;
+        delete_pairing(&tx, pairing)?;
+        tx.commit()?;
         Ok(())
     }
+
+    /// Applies every pre-serialized write in `batch` inside one SQLite transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the cache could not be written.
+    pub(crate) fn apply_batch(&self, batch: &[PreparedWrite]) -> Result<(), CacheError> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let tx = self.db.unchecked_transaction()?;
+        let mut pairings_to_trim = Vec::new();
+        for write in batch {
+            match write {
+                PreparedWrite::Chats { pairing, body } => {
+                    write_list(&tx, pairing, CHATS, body)?;
+                }
+                PreparedWrite::Projects { pairing, body } => {
+                    write_list(&tx, pairing, PROJECTS, body)?;
+                }
+                PreparedWrite::Messages {
+                    pairing,
+                    chat_id,
+                    body,
+                    at,
+                } => {
+                    write_messages(&tx, pairing, chat_id, body, *at)?;
+                    if !pairings_to_trim.contains(&pairing.as_str()) {
+                        pairings_to_trim.push(pairing.as_str());
+                    }
+                }
+                PreparedWrite::Forget { pairing } => {
+                    delete_pairing(&tx, pairing)?;
+                    pairings_to_trim.retain(|p| *p != pairing.as_str());
+                }
+            }
+        }
+        for pairing in pairings_to_trim {
+            trim_messages(&tx, pairing)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn write_list(
+    conn: &Connection,
+    pairing: &str,
+    kind: &str,
+    body: &str,
+) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR REPLACE INTO lists (pairing, kind, body) VALUES (?1, ?2, ?3)",
+        params![pairing, kind, body],
+    )?;
+    Ok(())
+}
+
+fn write_messages(
+    conn: &Connection,
+    pairing: &str,
+    chat_id: &str,
+    body: &str,
+    at: u64,
+) -> Result<(), rusqlite::Error> {
+    let at = i64::try_from(at).unwrap_or(i64::MAX);
+    conn.execute(
+        "INSERT OR REPLACE INTO messages (pairing, chat_id, at, body) VALUES (?1, ?2, ?3, ?4)",
+        params![pairing, chat_id, at, body],
+    )?;
+    Ok(())
+}
+
+fn trim_messages(conn: &Connection, pairing: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "DELETE FROM messages WHERE pairing = ?1 AND chat_id NOT IN (
+            SELECT chat_id FROM messages WHERE pairing = ?1 ORDER BY at DESC LIMIT ?2
+        )",
+        params![pairing, i64::try_from(KEPT_CHATS).unwrap_or(i64::MAX)],
+    )?;
+    Ok(())
+}
+
+fn delete_pairing(conn: &Connection, pairing: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("DELETE FROM lists WHERE pairing = ?1", params![pairing])?;
+    conn.execute("DELETE FROM messages WHERE pairing = ?1", params![pairing])?;
+    Ok(())
 }

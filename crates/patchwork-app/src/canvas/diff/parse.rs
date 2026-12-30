@@ -24,15 +24,9 @@ pub(crate) struct Parsed {
     pub(crate) hunks: Vec<String>,
 }
 
-/// Reads `diff` into its rows and its changes.
-pub(crate) fn parse(diff: &str) -> Parsed {
-    let (rows, hunks) = parse_diff(diff);
-    Parsed { rows, hunks }
-}
-
 /// Parses a single-file unified diff into its rows, and each change's text from its `@@` line on,
 /// as git takes it back. Header lines are dropped.
-pub(super) fn parse_diff(diff: &str) -> (Vec<Row>, Vec<String>) {
+pub(crate) fn parse(diff: &str) -> Parsed {
     let mut rows = Vec::new();
     let mut hunks: Vec<String> = Vec::new();
     // The lines of the change being read; None in a file's header.
@@ -89,7 +83,7 @@ pub(super) fn parse_diff(diff: &str) -> (Vec<Row>, Vec<String>) {
         current.push(line);
     }
     end(&mut lines, &mut hunks);
-    (rows, hunks)
+    Parsed { rows, hunks }
 }
 
 /// `@@ -old[,n] +new[,n] @@`'s two starting lines.

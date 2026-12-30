@@ -37,27 +37,56 @@ static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Serializes changes to the config files.
 static WRITE: Mutex<()> = Mutex::new(());
 
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub args: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub env: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub headers: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub disabled: bool,
-    /// Tools left out of API turns, by name.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub disabled_tools: Vec<String>,
-    /// Claude Code and Codex turns use Patchwork's copy instead of starting their own, for a
-    /// server that cannot run twice.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub share: bool,
 }
 
@@ -163,7 +192,10 @@ fn read_config_in(folder: &Path) -> Config {
             .file_name()
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_suffix(".json"))
-            .filter(|n| crate::core::system::files::paths::is_plain_file_name(n))
+            .filter(|n| {
+                *n != crate::core::mcp::OWN_SERVER
+                    && crate::core::system::files::paths::is_plain_file_name(n)
+            })
         else {
             continue;
         };
@@ -180,11 +212,18 @@ fn read_config_in(folder: &Path) -> Config {
 pub fn list() -> Vec<ServerView> {
     let servers = read_config().mcp_servers;
     let pool = pool();
-    // A server added to the file by hand has not been started yet.
-    if servers
-        .iter()
-        .any(|(name, s)| super::oauth::runs_here(name, s) && !pool.contains_key(name))
-    {
+    let needs_sync = servers.iter().any(|(name, s)| {
+        if !super::oauth::runs_here(name, s) {
+            return false;
+        }
+        let config = resolved(name, s);
+        !pool.get(name).is_some_and(|e| e.config == config)
+    }) || pool.keys().any(|name| {
+        !servers
+            .get(name)
+            .is_some_and(|s| super::oauth::runs_here(name, s))
+    });
+    if needs_sync {
         restart_changed();
     }
     servers
@@ -249,6 +288,13 @@ pub fn save(name: &str, previous: Option<String>, server: McpServer) -> Result<(
     }
     if !crate::core::system::files::paths::is_plain_file_name(&name) {
         return Err("The name cannot start with a dot or have any of / \\ : * ? \" < > |".into());
+    }
+    if name == crate::core::mcp::OWN_SERVER {
+        return Err(format!(
+            "The name {} is reserved for Patchwork",
+            crate::core::mcp::OWN_SERVER
+        )
+        .into());
     }
     match (&server.command, &server.url) {
         (Some(c), None) if !c.trim().is_empty() => {}

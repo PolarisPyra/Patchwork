@@ -14,7 +14,7 @@ use gpui::{
 use quilt::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use patchwork_client::local::core::chats::{ApprovalStatus, Chat};
+use patchwork_client::local::core::chats::Chat;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_sm, radius};
 use patchwork_ui::text::display_title;
@@ -23,7 +23,6 @@ use patchwork_ui::icons::icon;
 use crate::chat::panes::{PaneId, TabDrag, Zone};
 use crate::chat::window::MenuTarget as Target;
 use patchwork_ui::chat::chat_drag::TAB_WIDTH;
-use crate::chat::window::is_working;
 
 /// The strip's height. Its tabs are 16px shorter, inset in it.
 pub const STRIP_HEIGHT: f32 = 48.;
@@ -213,7 +212,7 @@ pub(crate) fn panel_strip(
     _: &mut Window,
     cx: &mut Context<Workspace>,
 ) -> AnyElement {
-    let pane = w.shown_layout(cx).focused;
+    let pane = w.layout_mut().focused;
     let scheme = super::backdrop::chat_scheme(w, cx);
     let _scope = scheme.map(patchwork_ui::InScheme::enter);
     let t = *patchwork_ui::theme(cx);
@@ -345,18 +344,16 @@ pub fn tab_strip(
         .child(bar);
     let this = cx.weak_entity();
     let strip = strip.context_menu(move |menu, window, cx| {
-        let target = strip_target(pane, pressed.borrow_mut().take());
+        let target = pressed
+            .borrow_mut()
+            .take()
+            .map_or(Target::Pane(pane), Target::Chat);
         match this.upgrade() {
-            Some(this) => Workspace::context_menu(&this, target, menu, window, cx),
+            Some(this) => Workspace::fill_menu(&this, target.into(), true, menu, window, cx),
             None => menu,
         }
     });
     Some(strip.into_any_element())
-}
-
-/// What a right-click on pane `pane`'s strip is about: the tab it pressed, else the pane.
-fn strip_target(pane: PaneId, tab: Option<String>) -> Target {
-    tab.map_or(Target::Pane(pane), Target::Chat)
 }
 
 /// A menu builder that fills the kit's menu with `target`'s items from window `W`.
@@ -366,7 +363,7 @@ fn menu_of(
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     let this = cx.weak_entity();
     move |menu, window, cx| match this.upgrade() {
-        Some(this) => Workspace::context_menu(&this, target.clone(), menu, window, cx),
+        Some(this) => Workspace::fill_menu(&this, target.clone().into(), true, menu, window, cx),
         None => menu,
     }
 }
@@ -468,11 +465,7 @@ fn tab(
     let strip_bounds = Rc::clone(strip_bounds);
     let last = i + 1 == count;
     let (onto, hover_id, accent) = (chat.id.clone(), chat.id.clone(), t.accent_text);
-    let waiting = chat.messages.last().is_some_and(|m| {
-        m.approvals
-            .iter()
-            .any(|a| a.status == ApprovalStatus::Pending)
-    });
+    let waiting = chat.ask().is_some();
     let mark = if waiting {
         div()
             .id("tab-waiting")
@@ -480,7 +473,7 @@ fn tab(
             .aria_label("Waiting for you")
             .child(icon(IconName::ShieldWarning, 13.).text_color(t.warning))
             .into_any_element()
-    } else if is_working(chat) {
+    } else if chat.is_replying() {
         div()
             .id("tab-busy")
             .role(Role::Status)

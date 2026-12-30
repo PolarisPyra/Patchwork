@@ -10,9 +10,7 @@ use futures::channel::mpsc;
 use gpui::{Task, AnyElement, Entity, Focusable, Subscription, WeakEntity, Window, div, prelude::*};
 use quilt::split::ResizableState;
 use patchwork_services::core::Core;
-use patchwork_services::core::permissions::PermissionKind;
-use patchwork_services::core::projects::Project;
-use patchwork_services::core::chats::{Chat, Message};
+use patchwork_services::core::chats::Chat;
 use patchwork_services::core::vault::{Method, Status};
 use patchwork_services::core::projects::ProjectChanged;
 use crate::canvas::Canvas;
@@ -294,12 +292,16 @@ impl Workspace {
 
     /// Follows the window: its focus, its appearance, and its coming back to the front.
     fn watch_window(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.observe_window_bounds(window, |this, _, _| this.core.put_window_first())
-            .detach();
+        cx.observe_window_bounds(window, |this, _, cx| {
+            this.core.put_window_first();
+            this.toolbar_region.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         // A branch merged or a worktree changed outside the app shows once the window is back,
         // and within a minute while it waits. Source Control reads git again too, for changes
         // the file watcher missed, such as on a network drive or past the system's watch limit.
         cx.observe_window_activation(window, |this, window, cx| {
+            this.toolbar_region.update(cx, |_, cx| cx.notify());
             if window.is_window_active() {
                 this.reload_worktree_marks(cx);
                 this.read_git(false, cx);
@@ -408,10 +410,6 @@ impl std::ops::DerefMut for Workspace {
 }
 
 impl Workspace {
-    pub(crate) fn chat_view(&self) -> &Entity<ChatView> {
-        &self.chat_view
-    }
-
     pub(crate) fn is_chat_visible(&self, id: &str) -> bool {
         self.page == Page::Chats
             && (self.chat.as_ref().is_some_and(|t| t.id == id) || self.pane_chat(id).is_some())
@@ -420,25 +418,6 @@ impl Workspace {
     pub(crate) fn show_chats_page(&mut self, cx: &mut Context<Self>) {
         self.page = Page::Chats;
         self.mark_visible_chats_read(cx);
-    }
-
-    pub(crate) fn show_changes_view(&mut self) {
-        self.view = Some(View::Changes);
-    }
-
-    pub(crate) fn permission_label(kind: PermissionKind) -> &'static str {
-        crate::settings::kind_label(kind)
-    }
-
-    pub(crate) fn scope_name(
-        scope: &patchwork_services::core::permissions::PermissionScope,
-        projects: &[Project],
-    ) -> String {
-        crate::settings::scope_name(scope, projects)
-    }
-
-    pub(crate) fn restart_to_update(&mut self, cx: &mut Context<Self>) {
-        crate::updates::restart(cx);
     }
 
     pub(crate) fn reopen_settings(
@@ -465,49 +444,6 @@ impl Workspace {
         if let Some(dialog) = self.settings_dialog(cx) {
             dialog.update(cx, crate::settings::SettingsDialog::refresh_costs);
         }
-    }
-
-    pub(crate) fn ask_granular(
-        &mut self,
-        chat_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scope = crate::dialogs::granular::GranularScope::Chat(chat_id);
-        self.open_granular_dialog(scope, None, window, cx);
-    }
-
-    pub(crate) fn context_menu(
-        this: &Entity<Self>,
-        target: crate::chat::MenuTarget,
-        menu: quilt::menu::PopupMenu,
-        window: &mut Window,
-        cx: &mut Context<quilt::menu::PopupMenu>,
-    ) -> quilt::menu::PopupMenu {
-        Workspace::fill_menu(this, target.into(), true, menu, window, cx)
-    }
-
-    pub(crate) fn open_file(
-        &mut self,
-        path: &str,
-        message: Option<Message>,
-        diff: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_canvas(path, message, canvas_tab(diff), window, cx);
-    }
-
-    pub(crate) fn open_file_at(
-        &mut self,
-        path: &str,
-        root: String,
-        message: Option<Message>,
-        diff: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_canvas_at(path, root, message, canvas_tab(diff), window, cx);
     }
 
     /// How the open chat's replies are cut into steps.
@@ -543,15 +479,6 @@ impl Workspace {
 fn step_view_of(chat: &Chat, cx: &gpui::App) -> patchwork_ui::chat::turn_contents::StepView {
     patchwork_ui::chat::turn_contents::StepView {
         notes: AppState::get(cx).chat_apps.dispatchers.contains(&chat.id),
-        thoughts: chat.agent.narrates_in_thoughts(),
-    }
-}
-
-/// The file panel's tab for a file opened as its diff or as its code.
-fn canvas_tab(diff: bool) -> crate::canvas::CanvasTab {
-    if diff {
-        crate::canvas::CanvasTab::Diff
-    } else {
-        crate::canvas::CanvasTab::Code
+        thoughts: false,
     }
 }

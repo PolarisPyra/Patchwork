@@ -54,28 +54,16 @@ impl AgentKind {
         self != AgentKind::Antigravity
     }
 
-    /// Whether the agent talks to the user in its thoughts rather than in text between calls.
+    /// The thinking levels the agent falls back to when a model does not report its own.
     ///
-    /// None currently do: Antigravity streams its internal thoughts via `agent_thought_chunk`
-    /// separately from conversational text in `agent_message_chunk`, so its thoughts stay in
-    /// collapsible thinking blocks like every other agent.
-    #[must_use]
-    pub fn narrates_in_thoughts(self) -> bool {
-        let _ = self;
-        false
-    }
-
-    /// The thinking levels the agent's CLI takes on every model, for a model whose own it does
-    /// not report.
+    /// CLI and ACP agents report per-model efforts from their official catalogs and session
+    /// options, so Patchwork does not guess them. OpenAI-compatible `/models` endpoints often
+    /// omit reasoning metadata, so API models without endpoint-reported efforts offer the
+    /// standard reasoning effort range up through `xhigh` and `max`.
     #[must_use]
     pub fn efforts(self) -> &'static [&'static str] {
         match self {
-            AgentKind::Claude | AgentKind::Antigravity => {
-                &["low", "medium", "high", "xhigh", "max"]
-            }
-            AgentKind::Codex => &["low", "medium", "high", "xhigh"],
-            AgentKind::OpenCode | AgentKind::Api => &["low", "medium", "high"],
-            // The ACP agents offer a thinking level only as a session option, when a model has one.
+            AgentKind::Api => &["low", "medium", "high", "xhigh", "max"],
             _ => &[],
         }
     }
@@ -88,11 +76,12 @@ impl AgentKind {
                 .any(|level| level.eq_ignore_ascii_case(effort.trim()))
     }
 
-    /// The thinking levels `model` takes: its own, as `models` lists them, else the agent's.
+    /// The thinking levels `model` takes: its own, as `models` lists them (including the
+    /// `"Default"` entry when `model` is `None`), else the agent's fallback.
     #[must_use]
     pub fn model_efforts(self, model: Option<&str>, models: Option<&[ModelOption]>) -> Vec<String> {
-        model
-            .and_then(|id| models?.iter().find(|m| m.id.as_deref() == Some(id)))
+        models
+            .and_then(|list| list.iter().find(|m| m.id.as_deref() == model))
             .and_then(|m| m.efforts.clone())
             .unwrap_or_else(|| {
                 self.efforts()

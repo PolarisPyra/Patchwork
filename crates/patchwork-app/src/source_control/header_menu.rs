@@ -297,9 +297,10 @@ impl ChangesView {
     /// Does `action` in the repository off the main thread, showing `busy` meanwhile and what it
     /// did after, then reads the changes, the branch and the graph again.
     pub fn act(&mut self, busy: &'static str, action: RepoAction, cx: &mut Context<Self>) {
-        let (Some(core), Some(id)) = (self.core(cx), self.project_id.clone()) else {
+        let Some(id) = self.project_id.clone() else {
             return;
         };
+        let core = self.core(cx);
         let chat = self.chat_id(cx);
         let shown = self.root.clone();
         self.error = None;

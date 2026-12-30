@@ -236,7 +236,7 @@ pub(super) const CHATS: &[Capability] = &[
     Capability {
         id: "archive_chat",
         area: "chats",
-        about: "Move a chat out of the chat list into the archive, which stops it if it is replying, or bring an archived chat back with archived false and its chat_id.",
+        about: "Move an idle chat out of the chat list into the archive, or bring an archived chat back with archived false and its chat_id. A working chat cannot be archived.",
         args: &[
             text(
                 "chat_id",

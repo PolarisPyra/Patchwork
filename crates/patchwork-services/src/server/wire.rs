@@ -28,9 +28,10 @@ pub(super) fn client_chat(core: &Core, chat: &Chat) -> client::Chat {
 
 /// `chat` with its unsent composer text and the chats that text brings in.
 pub(super) fn with_draft(core: &Core, chat: client::Chat) -> client::Chat {
+    let (draft, draft_mentions) = core.chat_draft_and_mentions(&chat.id);
     client::Chat {
-        draft: core.chat_draft(&chat.id),
-        draft_mentions: core.chat_draft_mentions(&chat.id),
+        draft,
+        draft_mentions,
         ..chat
     }
 }
@@ -53,9 +54,6 @@ pub(super) fn client_chat_as(chat: &Chat, running: bool) -> client::Chat {
         updated_at: crate::core::chats::tools::last_active(chat),
         archived_at: chat.archived_at,
         pinned: chat.pinned,
-        worktree_path: None,
-        branch: None,
-        checkpoint_ref: None,
         goal_running: chat
             .goal
             .as_ref()

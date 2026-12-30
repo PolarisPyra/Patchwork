@@ -75,7 +75,6 @@ pub(super) enum InlineFlowItem {
     Image {
         source: ImageSource,
         link: Option<LinkMark>,
-        title: String,
         /// Shown, after a broken image icon, when the image cannot be loaded.
         alt: SharedString,
         width: Option<DefiniteLength>,
@@ -373,7 +372,6 @@ impl InlineFlow {
         ix: usize,
         source: &ImageSource,
         link: &Option<LinkMark>,
-        _title: &str,
         alt: &SharedString,
         text_style: &TextStyle,
         rem_size: Pixels,
@@ -807,7 +805,6 @@ impl Element for InlineFlow {
                     let InlineFlowItem::Image {
                         source,
                         link,
-                        title,
                         alt,
                         span,
                         ..
@@ -822,7 +819,6 @@ impl Element for InlineFlow {
                         elements.len(),
                         source,
                         link,
-                        title.as_str(),
                         alt,
                         text_style,
                         window.rem_size(),
@@ -1111,11 +1107,6 @@ fn layout_flow(
         window,
         cx,
     )
-}
-
-/// Counts `units` of line work for the tests (`LINE_WORK`).
-fn count_line_work(units: usize) {
-    let _ = units;
 }
 
 fn layout_measured_flow(
@@ -1590,7 +1581,6 @@ impl<'a> FlowItems<'a> {
         (first..items.len())
             .map(move |ix| (ix, &items[ix], self.starts[ix]..self.starts[ix + 1]))
             .take_while(move |(_, _, item)| item.start < end)
-            .inspect(|_| count_line_work(1))
     }
 }
 
@@ -1646,9 +1636,7 @@ impl<'a, T> Ranges<'a, T> {
 
     /// The ranges `range` can overlap, in order.
     fn overlapping(&self, range: Range<usize>) -> &'a [(Range<usize>, T)] {
-        let ranges = overlapping(self.ranges, self.sorted, &range, |(range, _)| range);
-        count_line_work(ranges.len());
-        ranges
+        overlapping(self.ranges, self.sorted, &range, |(range, _)| range)
     }
 }
 
@@ -1811,10 +1799,6 @@ fn line_ranges(
             }
             ranges.push(start..end);
             start = end;
-        }
-
-        if hard_line.is_empty() {
-            ranges.push(hard_line.clone());
         }
     }
 
@@ -2036,7 +2020,6 @@ impl<'a> WrapFragments<'a> {
                 });
                 offset += len;
             }
-            count_line_work(self.input.len());
             if let Some(boundary) = wrapper
                 .wrap_line(&self.input, wrap_width, gpui::IndentAdjustment::SameIndent)
                 .next()
@@ -2252,7 +2235,6 @@ impl ShapedSpans {
     /// spans it covers, plus the fixed spans that lie inside it.
     fn width(&self, range: Range<usize>) -> Pixels {
         let spans = overlapping(&self.spans, self.sorted, &range, ShapedSpan::range);
-        count_line_work(spans.len());
         spans.iter().map(|span| span.width_in(&range)).sum()
     }
 
@@ -2261,7 +2243,6 @@ impl ShapedSpans {
     fn fit(&self, range: Range<usize>, width: Pixels) -> bool {
         let mut sum = Pixels::ZERO;
         for span in overlapping(&self.spans, self.sorted, &range, ShapedSpan::range) {
-            count_line_work(1);
             sum += span.width_in(&range);
             if self.nonnegative && sum > width {
                 return false;

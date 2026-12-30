@@ -14,6 +14,7 @@ use crate::dialogs::add_project::{AddProject, Closed as AddProjectClosed};
 
 use crate::machines::{DevicesView, OpenDevice};
 use crate::nav::View;
+use crate::source_control::Refresh;
 use crate::window::Workspace;
 
 impl Workspace {
@@ -54,8 +55,19 @@ impl Workspace {
                 git.git_root = None;
                 git.changes_generation += 1;
             });
-            self.changes_view
-                .update(cx, |v, cx| v.refresh(None, None, true, cx));
+            let visible = self.sidebar_view() == Some(View::Changes);
+            self.changes_view.update(cx, |v, cx| {
+                v.refresh(
+                    None,
+                    None,
+                    Refresh {
+                        sync: true,
+                        log: true,
+                        visible,
+                    },
+                    cx,
+                );
+            });
             return;
         };
         let id = project.id.clone();
@@ -112,8 +124,18 @@ impl Workspace {
                     git.changes_generation += 1;
                     moved
                 });
+                let visible = this.sidebar_view() == Some(View::Changes);
                 this.changes_view.update(cx, |v, cx| {
-                    v.refresh(Some(id), Some(root), sync || moved, cx);
+                    v.refresh(
+                        Some(id),
+                        Some(root),
+                        Refresh {
+                            sync: sync || moved,
+                            log: true,
+                            visible,
+                        },
+                        cx,
+                    );
                 });
                 cx.notify();
             },
@@ -136,7 +158,7 @@ impl Workspace {
         let Some(files) = changed.changes else {
             return;
         };
-        let (git, counted) = GitModel::update(cx, |model, _| {
+        let (git, counted, reload_log) = GitModel::update(cx, |model, _| {
             let had_changes = !model.changes.is_empty();
             let in_git = changed.paths.iter().any(|p| p.starts_with(".git/"));
             // Another tool's `git status` rewrites the index, and that alone changes nothing.
@@ -147,6 +169,9 @@ impl Workspace {
             let branch_moved = changed.branch != model.branch;
             let git = branch_moved || had_changes == files.is_empty() || in_git;
             let counted = files.len() != model.changes.len();
+            // `git log` reads refs and commit history, never working-tree files or `.git/index`;
+            // an empty path list means the watcher overflowed and rescanned.
+            let reload_log = changed.paths.is_empty() || branch_moved || refs_moved;
             // Replies reread their files when this moves, so it moves only when the files or
             // git's state did: an edit to a file already listed changes no status line.
             let files_touched = changed.paths.iter().any(|p| !p.starts_with(".git/"));
@@ -155,16 +180,27 @@ impl Workspace {
             }
             model.branch = changed.branch;
             model.changes = files;
-            (git, counted)
+            (git, counted, reload_log)
         });
         // The composer's worktree status counts the same commits and files, and otherwise reads
         // them only when a message arrives.
         if git || counted {
             self.reload_worktree(cx);
         }
+        let visible = self.sidebar_view() == Some(View::Changes);
         let (id, root) = (changed.project_id, changed.root);
-        self.changes_view
-            .update(cx, |v, cx| v.refresh(Some(id), Some(root), git, cx));
+        self.changes_view.update(cx, |v, cx| {
+            v.refresh(
+                Some(id),
+                Some(root),
+                Refresh {
+                    sync: git,
+                    log: reload_log,
+                    visible,
+                },
+                cx,
+            );
+        });
         cx.notify();
     }
 }

@@ -1,5 +1,6 @@
 //! Finding the agent CLIs and building the commands that start turns.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -8,9 +9,34 @@ use crate::core::Error;
 use super::{AgentKind, ProviderKind};
 
 #[doc(inline)]
-pub use crate::providers::core::{set_agent_paths, user_command};
-pub(crate) use crate::providers::core::find_binary;
-pub(super) use crate::providers::core::{command_at, located, located_or};
+pub use crate::providers::core::user_command;
+pub(crate) use crate::providers::core::{command_at, find_binary, launch_command};
+pub(super) use crate::providers::core::{located, located_or};
+
+pub fn set_agent_paths(paths: &HashMap<AgentKind, String>) {
+    let prev_codex = located(AgentKind::Codex);
+    let prev_opencode = located(AgentKind::OpenCode);
+    let prev_antigravity = located(AgentKind::Antigravity);
+    let prev_acp: Vec<(AgentKind, Option<PathBuf>)> = crate::providers::acp::SPECS
+        .iter()
+        .map(|spec| (spec.kind, located(spec.kind)))
+        .collect();
+    crate::providers::core::set_agent_paths(paths);
+    if located(AgentKind::Codex) != prev_codex {
+        super::invalidate_models(Some(AgentKind::Codex));
+    }
+    if located(AgentKind::OpenCode) != prev_opencode {
+        super::invalidate_models(Some(AgentKind::OpenCode));
+    }
+    if located(AgentKind::Antigravity) != prev_antigravity {
+        super::invalidate_models(Some(AgentKind::Antigravity));
+    }
+    for (kind, prev) in prev_acp {
+        if located(kind) != prev {
+            super::invalidate_models(Some(kind));
+        }
+    }
+}
 
 /// Where `kind`'s CLI is: the path the user chose, else the one found on PATH or in its usual
 /// install folder.
@@ -34,7 +60,11 @@ pub(crate) fn agent_command(kind: AgentKind) -> Result<Command, Error> {
         agent_binary(kind)?
     };
     let mut cmd = command_at(&bin);
-    // Turns, probes and one-off calls all start here; the in-app terminal does not.
+    for (k, v) in crate::core::system::login_env().iter() {
+        if !k.eq_ignore_ascii_case("PATH") {
+            cmd.env(k, v);
+        }
+    }
     cmd.envs(kind.provider().command_env(false));
     Ok(cmd)
 }

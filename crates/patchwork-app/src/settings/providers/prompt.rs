@@ -123,6 +123,9 @@ impl SettingsDialog {
                     .iter()
                     .find(|p| p.provider.id == id)
                 else {
+                    if let Some(prompt) = &mut self.providers.prompt {
+                        prompt.busy = false;
+                    }
                     return;
                 };
                 let provider = ApiProvider {

@@ -30,8 +30,10 @@ from the titles and the start of each PR's description.
 
 ## Setup
 
-Build with `cargo build -p patchwork`. Before you open a PR, run `just fmt-check` and
-`just clippy`.
+Use `just check-crate patchwork-app` for a quick check while editing the desktop UI.
+Before opening a PR, run `just verify` for formatting and workspace Clippy. If you also
+need a desktop build, `just verify-desktop` runs both checks before linking the app.
+To build on its own, run `cargo build -p patchwork`.
 
 `Cargo.toml` temporarily pins `gpui`, `gpui_macros`, `gpui_platform`, and `sum-tree` to Zed's
 `zed-industries/gpui` commit (`ae35287678`) so Windows gets the upstream title bar fixes that

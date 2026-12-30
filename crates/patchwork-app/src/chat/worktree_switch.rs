@@ -133,12 +133,13 @@ pub fn worktree_pick_chip(w: &Workspace, t: &Theme, cx: &mut Context<Workspace>)
     let chip = patchwork_ui::button("worktree-pick")
         .custom(ButtonCustomVariant::new(cx).foreground(t.text))
         .toggled(on)
-        .h_auto()
+        .h_full()
         .px_0()
         .line_height(px(16.))
         .text_color(t.text_muted)
         .child(
             div()
+                .size_full()
                 .flex()
                 .items_center()
                 .gap_1p5()
@@ -208,7 +209,7 @@ pub fn worktree_told_line(
                 d.child(
                     strip_action("worktree-told-open", "Open folder", t).on_click(cx.listener(
                         move |w, _, _, cx| {
-                            cx.open_with_system(std::path::Path::new(&folder));
+                            patchwork_ui::open_with_system(std::path::Path::new(&folder), cx);
                             w.dismiss_worktree_told(id_open.clone(), false, cx);
                         },
                     )),

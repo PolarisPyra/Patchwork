@@ -333,7 +333,7 @@ impl Terminals {
     }
 
     fn terms(&self) -> Vec<Arc<Term>> {
-        terms(&self.open)
+        self.open.locked().values().cloned().collect()
     }
 }
 
@@ -437,10 +437,6 @@ impl State {
         }
         self.send(&TerminalFrame::Output { data });
     }
-}
-
-fn terms(open: &Mutex<HashMap<u32, Arc<Term>>>) -> Vec<Arc<Term>> {
-    open.locked().values().cloned().collect()
 }
 
 fn close(open: &Mutex<HashMap<u32, Arc<Term>>>, id: u32) -> Result<(), Error> {

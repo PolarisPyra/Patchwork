@@ -222,7 +222,16 @@ fn collect_items(cx: &App) -> Vec<AttentionItem> {
         .collect();
     let mut items = Vec::new();
     for chat in state.chats.iter() {
-        if chat.archived_at.is_some() || chat.parent.is_some() {
+        if chat.archived_at.is_some() {
+            continue;
+        }
+        let pending_approval = chat.messages.iter().find_map(|m| {
+            let streaming = m.is_streaming();
+            m.approvals
+                .iter()
+                .find(|a| a.status == ApprovalStatus::Pending && (streaming || a.by_message))
+        });
+        if pending_approval.is_none() && chat.parent.is_some() {
             continue;
         }
         let project = chat
@@ -235,12 +244,6 @@ fn collect_items(cx: &App) -> Vec<AttentionItem> {
             .messages
             .last()
             .map_or(chat.created_at, |m| m.created_at);
-
-        let pending_approval = chat.messages.last().and_then(|m| {
-            m.approvals
-                .iter()
-                .find(|a| a.status == ApprovalStatus::Pending)
-        });
 
         if let Some(approval) = pending_approval {
             if !approval.questions.is_empty() || approval.secret.is_some() {

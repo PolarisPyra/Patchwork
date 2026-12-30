@@ -23,6 +23,7 @@ impl Reading {
     /// Records the turn's end once the agent's output has closed.
     pub(super) fn end(mut self, mut child: Child, stderr_tail: JoinHandle<String>) {
         // The stream has closed, whether the turn finished, failed, or was cancelled.
+        self.flush_deltas();
         self.turn.save_text(&mut self.unsaved);
         self.turn.core.store.write_chat_now(&self.turn.chat_id);
         // An idle agent changes files only through shell commands it left running; other changes
@@ -43,7 +44,7 @@ impl Reading {
             }
         }
         let Self {
-            turn,
+            mut turn,
             pid,
             mut children,
             mut requests,
@@ -115,6 +116,9 @@ impl Reading {
             cancelled = true;
             status = turn.core.runner.stopped_status();
             error = None;
+        }
+        if status == MessageStatus::Complete && !session_lost && completed < segments.len() {
+            turn.commit_session();
         }
         // Subagents end with the agent that ran them.
         for (_, child) in children.drain() {

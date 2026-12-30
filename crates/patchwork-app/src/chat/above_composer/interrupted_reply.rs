@@ -28,12 +28,10 @@ use patchwork_client::local::core::chats::{Message, Chat};
 use patchwork_ui::{Theme, fs_sm};
 use patchwork_ui::text::resets_in;
 
-use crate::chat::window::{is_working};
-
 impl Workspace {
     /// Resumes the turn of the open chat's cut-off reply.
     pub(crate) fn resume_turn(&mut self, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat.as_ref().filter(|t| !is_working(t)) else {
+        let Some(chat) = self.chat.as_ref().filter(|t| !t.is_replying()) else {
             return;
         };
         let (core, chat) = (Arc::clone(&self.core), chat.id.clone());
@@ -72,7 +70,7 @@ impl Workspace {
         model: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat) = self.chat.as_ref().filter(|t| !is_working(t)) else {
+        let Some(chat) = self.chat.as_ref().filter(|t| !t.is_replying()) else {
             return;
         };
         let model = model.or_else(|| {
@@ -110,7 +108,7 @@ pub fn resume_row(
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
     chat.resumable_reply()
-        .filter(|last| last.id == m.id && !is_working(chat))?;
+        .filter(|last| last.id == m.id && !chat.is_replying())?;
     let limited = core.limit_failed(chat);
     let now = now_ms();
     let waiting = core.limit_resume_at(&chat.id);

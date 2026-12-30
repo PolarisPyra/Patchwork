@@ -87,8 +87,7 @@ impl StdioServer {
                     let Ok(v) = serde_json::from_str::<Value>(&line) else {
                         continue;
                     };
-                    match (v.get("id"), v.get("method")) {
-                        // A request from the server: answer pings, refuse the rest.
+                    match (v.get("id").filter(|id| !id.is_null()), v.get("method")) {
                         (Some(id), Some(method)) => {
                             let reply = if method == "ping" {
                                 json!({"jsonrpc": "2.0", "id": id, "result": {}})
@@ -122,7 +121,7 @@ impl StdioServer {
     }
 
     pub(super) fn alive(&self) -> bool {
-        matches!(self.child.locked().try_wait(), Ok(None))
+        !self.closed.load(Ordering::SeqCst) && matches!(self.child.locked().try_wait(), Ok(None))
     }
 
     pub(super) fn send(&self, message: &Value) -> Result<(), Error> {

@@ -13,6 +13,8 @@ A desktop and phone app for running coding agents, written in Rust on GPUI.
 
 - For now, never write, add, regenerate, or restore tests anywhere in this repository. Use build, lint, formatting, and manual checks until the user lifts this rule.
 - **GPUI git pin:** `gpui`, `gpui_macros`, `gpui_platform`, and `sum-tree` in `Cargo.toml` are temporarily pinned to Zed's `zed-industries/gpui` commit (`ae352876787d0f3ec39592b7ba8fc6186eb4700e`) to pick up post-`0.3.0` Windows title bar fixes (`gpui_platform_windows` #349, #481, #483, #601, #603, #607 and `reuse_paint` window control hitboxes). Once a crates.io release after `0.3.0` ships these fixes, switch back to crates.io versions in `Cargo.toml` and remove the temporary `allow-git` entries from `deny.toml`.
+- While editing, use `just check-crate <crate>` for fast feedback. Before a PR, run `just verify` once for formatting and workspace Clippy. Use `just verify-desktop` instead when you also need a runnable app.
+- Cargo commands sharing a target directory wait on the same build lock. Run them in order and share one final verification pass across agents working on the same revision. Keep the warm target directory. If memory is tight, limit parallel compilation for that invocation, for example `CARGO_BUILD_JOBS=4 just verify-desktop`.
 - Standard checks (see `justfile`):
   - `just fmt-check` (`cargo fmt --all -- --check`)
   - `just clippy` (`cargo clippy --workspace --exclude patchwork-android --all-targets -- -D warnings`)
@@ -32,7 +34,7 @@ Run all Git commands from the repository root.
 
 ## Releases
 
-Builds move Nightly → Preview → Stable as a weekly release train. Nightly builds automatically on every merge to `main`. Every Monday (03:13 UTC) Preview is cut from the commit Nightly is on: it takes the next version, ships as `YY.M.N-pre.1` and opens a frozen `preview/YY.M.N` branch. That branch only takes backported fixes, and each one ships as the next `-pre.K`. Stable is run by hand and promotes the newest Preview under the version it was cut as. The release workflow (`.github/workflows/release.yml`) handles Stable, Preview, Nightly, post-stable hotfixes, and withdrawals, and `.github/workflows/hotfix.yml` backports merged fixes on `main` to a hotfix or preview branch:
+Builds move Nightly → Preview → Stable as a weekly release train. Nightly builds automatically once a day (01:13 UTC) from `main` when shipping changes have landed. Every Monday (03:13 UTC) Preview is cut from the commit Nightly is on: it takes the next version, ships as `YY.M.N-pre.1` and opens a frozen `preview/YY.M.N` branch. That branch only takes backported fixes, and each one ships as the next `-pre.K`. Stable is run by hand and promotes the newest Preview under the version it was cut as. The release workflow (`.github/workflows/release.yml`) handles Stable, Preview, Nightly, post-stable hotfixes, and withdrawals, and `.github/workflows/hotfix.yml` backports merged fixes on `main` to a hotfix or preview branch:
 
 - Cut a Preview now, from Nightly's commit: `gh workflow run release.yml -f mode=preview`
 - Backport a fix to the current Preview: `gh workflow run hotfix.yml -f to=preview -f commits=<pr-or-sha>`

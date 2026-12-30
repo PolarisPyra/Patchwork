@@ -26,7 +26,6 @@ use patchwork_ui::text::{compact_elapsed, full_elapsed};
 use patchwork_ui::icons::icon;
 use crate::chat::transcript::message_list::plan_in;
 use crate::chat::transcript::view_state::TranscriptView;
-use crate::chat::window::{is_working};
 
 /// How long a row is hovered before its details card opens.
 const HOVER_DELAY_MS: u64 = 200;
@@ -401,7 +400,7 @@ fn review_actions(chat: &Chat, agents: &[&ToolCall], cx: &Context<Workspace>) ->
         threads.push(Choice::new(title_of(tool), move |_, cx| {
             let _ = this.update(cx, |w, cx| {
                 if w.chat.as_ref().is_some_and(|current| current.id == parent) {
-                    let layout = w.shown_layout(cx);
+                    let layout = w.layout_mut();
                     layout.maximized = None;
                     let target = layout.focused;
                     w.dock_tab(&child, target, crate::chat::panes::Zone::Right, cx);
@@ -476,7 +475,7 @@ pub fn lineage_card(
     }
     let ticking = subagents.iter().any(|c| is_active(c));
     let now = now_ms();
-    let working = is_working(chat);
+    let working = chat.is_replying();
     let (active, previous): (Vec<&ToolCall>, Vec<&ToolCall>) =
         subagents.iter().partition(|c| is_active(c));
     let running = subagents
@@ -520,7 +519,7 @@ pub fn lineage_card(
                 });
             })
             .icon(IconName::Plugs)
-            .disabled(!working),
+            .disabled(!working || chat.is_compacting()),
             Choice::new("Close lineage", move |_, cx| {
                 let _ = this.update(cx, |w, cx| {
                     w.lineage.closed_at.insert(chat_id.clone(), newest.clone());

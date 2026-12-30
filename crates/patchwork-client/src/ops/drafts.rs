@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Task};
 use patchwork_protocol::Features;
-use patchwork_protocol::chats::{Chat, ChatMention, NewChatParams, UpdateChatParams};
+use patchwork_protocol::chats::{Chat, ChatMention, UpdateChatParams};
 use patchwork_protocol::methods::{CreateChat, UpdateChat};
+use patchwork_protocol::turns::Upload;
 
 use crate::session::Session;
 use crate::stores::Draft;
@@ -20,11 +21,35 @@ const TYPED_LASTS: Duration = Duration::from_secs(3);
 /// A composer's text and the chats it brings in.
 type Written = (String, Vec<ChatMention>);
 
+/// The callback a failed send runs.
+pub(crate) type SendFailure = Box<dyn FnOnce(String, &mut App)>;
+
+/// A send waiting for the chat its draft is creating to exist.
+pub(crate) struct PendingSend {
+    pub(crate) text: String,
+    pub(crate) uploads: Vec<Upload>,
+    pub(crate) queue: bool,
+    pub(crate) on_fail: SendFailure,
+}
+
+impl std::fmt::Debug for PendingSend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingSend")
+            .field("text", &self.text)
+            .field("queue", &self.queue)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Composer text not yet sent to the Patchwork.
 #[derive(Debug, Default)]
 pub(crate) struct DraftSync {
     /// The chat, `None` while it is being made, and what is written in it.
     pending: Option<(Option<String>, Written)>,
+    /// The draft whose chat creation is in flight.
+    pub(crate) creating: Option<Draft>,
+    /// A send held until the chat being created is ready.
+    pub(crate) pending_send: Option<PendingSend>,
     timer: Option<Task<()>>,
     /// What was last typed in each chat, `None` once cleared, and when.
     typed: HashMap<String, (Option<Written>, Instant)>,
@@ -105,7 +130,9 @@ impl Session {
                 session.chats.update(id, |c| put(c, Some(written.clone())));
             }
             let begin = if open.is_none() && !making {
-                session.chats.draft.take()
+                let draft = session.chats.draft.take();
+                session.drafts.creating.clone_from(&draft);
+                draft
             } else {
                 None
             };
@@ -150,32 +177,38 @@ impl Session {
     /// it the text typed meanwhile. When the Patchwork can't make it, the draft stays.
     fn make_drafted_chat(draft: Draft, cx: &mut App) {
         let Some(transport) = Self::get(cx).connection.transport.clone() else {
-            cx.update_global::<Self, _>(|session, _| {
+            let pending = cx.update_global::<Self, _>(|session, _| {
                 session.drafts.pending = None;
+                session.drafts.creating = None;
                 session.chats.draft.get_or_insert(draft);
+                session.drafts.pending_send.take()
             });
+            if let Some(pending) = pending {
+                (pending.on_fail)("Not connected".into(), cx);
+            }
             return;
         };
-        let params = NewChatParams {
-            project_id: draft.project_id.clone(),
-            folder_id: draft.folder_id.clone(),
-            agent: draft.agent.clone(),
-            model: draft.model.clone(),
-            effort: draft.effort.clone(),
-            ..NewChatParams::default()
-        };
+        let params = draft.new_chat_params();
         let source = Arc::downgrade(&transport);
         let task = cx.background_spawn(async move { transport.call::<CreateChat>(&params) });
         cx.spawn(async move |cx| {
             let answer = task.await;
             cx.update(|cx| {
                 if !Self::get(cx).connection.is_through(&source) {
+                    let pending = cx.update_global::<Self, _>(|session, _| {
+                        session.drafts.creating = None;
+                        session.drafts.pending_send.take()
+                    });
+                    if let Some(pending) = pending {
+                        (pending.on_fail)("Connection changed".into(), cx);
+                    }
                     return;
                 }
                 match answer {
                     Ok(chat) => {
                         let chat_id = chat.id.clone();
                         cx.update_global::<Self, _>(|session, _| {
+                            session.drafts.creating = None;
                             session.made_from_draft(chat);
                             if let Some((made @ None, written)) = &mut session.drafts.pending {
                                 *made = Some(chat_id.clone());
@@ -185,15 +218,34 @@ impl Session {
                             }
                         });
                         Self::flush_draft(cx);
+                        let pending = cx.update_global::<Self, _>(|session, _| {
+                            session.drafts.pending_send.take()
+                        });
+                        if let Some(pending) = pending {
+                            Self::send_in_chat(
+                                chat_id,
+                                pending.text,
+                                pending.uploads,
+                                pending.queue,
+                                cx,
+                                pending.on_fail,
+                            );
+                        }
                     }
                     Err(e) => {
-                        cx.update_global::<Self, _>(|session, _| {
-                            session.connection.error = Some(e.to_string());
+                        let message = e.to_string();
+                        let pending = cx.update_global::<Self, _>(|session, _| {
+                            session.connection.error = Some(message.clone());
                             session.drafts.pending = None;
+                            session.drafts.creating = None;
                             if session.chats.open.is_none() {
                                 session.chats.draft.get_or_insert(draft);
                             }
+                            session.drafts.pending_send.take()
                         });
+                        if let Some(pending) = pending {
+                            (pending.on_fail)(message, cx);
+                        }
                     }
                 }
             });

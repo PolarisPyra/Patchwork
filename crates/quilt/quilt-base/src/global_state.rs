@@ -7,7 +7,7 @@ use std::{
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 
-use gpui::{App, Bounds, Entity, Global, Menu, Pixels, Point};
+use gpui::{App, Bounds, Entity, Global, Pixels, Point};
 
 use crate::text::TextViewState;
 
@@ -20,7 +20,6 @@ pub struct DeferredPopover(#[expect(dead_code, reason = "held only for its liven
 
 /// Application-wide state shared by Base behaviors.
 pub struct GlobalState {
-    app_menus: Vec<Menu>,
     deferred_popovers: Vec<Weak<()>>,
     suppress_text_selection: bool,
     /// The text views being prepainted or painted, innermost last. Kept
@@ -39,7 +38,6 @@ impl Global for GlobalState {}
 impl GlobalState {
     fn new() -> Self {
         Self {
-            app_menus: Vec::new(),
             deferred_popovers: Vec::new(),
             suppress_text_selection: false,
             text_view_state_stack: RefCell::new(Vec::new()),
@@ -124,20 +122,6 @@ impl GlobalState {
     /// The table cell being prepainted or painted, if any.
     pub(crate) fn table_cell(&self) -> Option<Bounds<Pixels>> {
         self.table_cell_stack.borrow().last().copied()
-    }
-
-    #[doc(hidden)]
-    // Kept for compatibility; automatic order now belongs to the window's selection state.
-    pub fn begin_selection_frame(&self) {}
-
-    /// Returns the application menus.
-    pub fn app_menus(&self) -> &[Menu] {
-        &self.app_menus
-    }
-
-    /// Replaces the application menus.
-    pub fn set_app_menus(&mut self, menus: Vec<Menu>) {
-        self.app_menus = menus;
     }
 
     /// Returns whether any deferred popup currently owns an open interaction

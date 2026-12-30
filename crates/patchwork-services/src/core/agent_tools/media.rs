@@ -329,26 +329,11 @@ pub(super) fn chart_svg(
 }
 
 /// Loads `page` in a tab of its own at `width` by `height` and saves a PNG of it to `png`.
-fn photograph(
-    cx: &Cx<'_>,
-    page: &Path,
-    png: &Path,
-    width: u32,
-    height: u32,
-    wait_for: Option<&str>,
-) -> Result<(), Error> {
+fn photograph(cx: &Cx<'_>, page: &Path, png: &Path, width: u32, height: u32) -> Result<(), Error> {
     let bytes = with_session(cx, |s| {
         let tab = s.tab("media")?;
         tab.resize(width, height)?;
         tab.navigate(&format!("file://{}", page.display()))?;
-        if let Some(check) = wait_for {
-            for _ in 0..50 {
-                if tab.eval(check)?.as_bool().unwrap_or(false) {
-                    break;
-                }
-                tab.pump(std::time::Duration::from_millis(200))?;
-            }
-        }
         tab.png(true)
     })?;
     std::fs::write(png, bytes).map_err(|e| format!("Could not save the picture: {e}").into())
@@ -401,7 +386,6 @@ fn visualize(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         &png,
         u32::try_from(width).unwrap_or(760),
         u32::try_from(height).unwrap_or(440),
-        None,
     )?;
     let _ = std::fs::remove_file(&page_path);
     Ok(image_card(
@@ -428,11 +412,25 @@ fn compiler() -> Option<(&'static str, Vec<&'static str>)> {
         ("tectonic", vec!["--keep-logs", "doc.tex"]),
         (
             "latexmk",
-            vec!["-pdf", "-interaction=nonstopmode", "doc.tex"],
+            vec![
+                "-pdf",
+                "-no-shell-escape",
+                "-interaction=nonstopmode",
+                "doc.tex",
+            ],
         ),
-        ("pdflatex", vec!["-interaction=nonstopmode", "doc.tex"]),
-        ("lualatex", vec!["-interaction=nonstopmode", "doc.tex"]),
-        ("xelatex", vec!["-interaction=nonstopmode", "doc.tex"]),
+        (
+            "pdflatex",
+            vec!["-no-shell-escape", "-interaction=nonstopmode", "doc.tex"],
+        ),
+        (
+            "lualatex",
+            vec!["-no-shell-escape", "-interaction=nonstopmode", "doc.tex"],
+        ),
+        (
+            "xelatex",
+            vec!["-no-shell-escape", "-interaction=nonstopmode", "doc.tex"],
+        ),
     ]
     .into_iter()
     .find(|(p, _)| on_path(p))
@@ -445,7 +443,7 @@ fn latex(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         .join(format!("tex-{}", crate::core::system::now_ms()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if source.contains("\\documentclass") {
-        return latex_document(&dir, source);
+        return latex_document(cx, &dir, source);
     }
     // An equation is typeset by KaTeX in the chat's browser, which needs no TeX install.
     let display = args["display"].as_bool().unwrap_or(true);
@@ -515,12 +513,20 @@ catch (e) {{ document.getElementById('m').textContent = e.message; window.__done
 }
 
 /// Compiles a whole document to a PDF, with a picture of its first page when `pdftoppm` is there.
-fn latex_document(dir: &Path, source: &str) -> Result<String, Error> {
+fn latex_document(cx: &Cx<'_>, dir: &Path, source: &str) -> Result<String, Error> {
     let (program, args) = compiler().ok_or("Typesetting a whole document needs a TeX compiler: install tectonic (pacman -S tectonic, brew install tectonic or apt install tectonic) or TeX Live")?;
+    cx.authorize_command(
+        program,
+        "Compile LaTeX document?",
+        &format!("Run {program} on doc.tex in {}", dir.display()),
+    )?;
     std::fs::write(dir.join("doc.tex"), source).map_err(|e| e.to_string())?;
     let out = crate::platform::command(program)
         .args(&args)
         .current_dir(dir)
+        // Paranoid TeX file I/O: restrict \input / \openin / \openout to the temp folder.
+        .env("openin_any", "p")
+        .env("openout_any", "p")
         .output()
         .map_err(|e| format!("Could not run {program}: {e}"))?;
     let pdf = dir.join("doc.pdf");

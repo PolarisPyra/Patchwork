@@ -35,6 +35,31 @@ pub(super) fn unshipped(worktree: &Worktree, project_head: &str) -> Result<usize
     branch_unshipped(&worktree.top, "HEAD", &worktree.branch, project_head)
 }
 
+/// The repository top, HEAD, and default branch refs of one project, read once per project
+/// during a [`Core::worktree_marks`] sweep.
+struct ProjectBase {
+    top: String,
+    head: String,
+    base: Option<String>,
+    local_base: Option<String>,
+}
+
+/// The remote and local default branch refs for `repo`, fetching the remote first when `fetch` is
+/// set.
+fn base_refs(repo: &str, fetch: bool) -> (Option<String>, Option<String>) {
+    let base = if fetch {
+        source_control::fetch_base_ref(repo)
+    } else {
+        source_control::base_ref(repo)
+    };
+    let local = base
+        .as_deref()
+        .and_then(|base| base.split_once('/'))
+        .map(|(_, name)| format!("refs/heads/{name}"))
+        .filter(|name| git(repo, &["rev-parse", "--verify", "-q", name]).is_ok());
+    (base, local)
+}
+
 /// [`unshipped`] for commit `rev` of `branch`, in the repository at `repo`, which may be the
 /// project's own folder when the branch's worktree has none.
 pub(super) fn branch_unshipped(
@@ -43,17 +68,31 @@ pub(super) fn branch_unshipped(
     branch: &str,
     project_head: &str,
 ) -> Result<usize, Error> {
-    let base = source_control::fetch_base_ref(repo);
-    let local = base
-        .as_deref()
-        .and_then(|base| base.split_once('/'))
-        .map(|(_, name)| format!("refs/heads/{name}"))
-        .filter(|name| git(repo, &["rev-parse", "--verify", "-q", name]).is_ok());
+    let (base, local) = base_refs(repo, true);
+    branch_unshipped_with_base(
+        repo,
+        rev,
+        branch,
+        project_head,
+        base.as_deref(),
+        local.as_deref(),
+    )
+}
+
+/// [`branch_unshipped`] with the project's default branch refs already resolved.
+fn branch_unshipped_with_base(
+    repo: &str,
+    rev: &str,
+    branch: &str,
+    project_head: &str,
+    base: Option<&str>,
+    local: Option<&str>,
+) -> Result<usize, Error> {
     let mut args = vec!["rev-list", "--count", rev, "--not", project_head];
-    args.extend(base.as_deref());
-    args.extend(local.as_deref());
+    args.extend(base);
+    args.extend(local);
     let count = git(repo, &args)?.trim().parse().unwrap_or(0);
-    if count > 0 && landed_branch(repo, rev, branch, base.as_deref()) {
+    if count > 0 && landed_branch(repo, rev, branch, base) {
         return Ok(0);
     }
     Ok(count)
@@ -137,8 +176,21 @@ impl Core {
     /// worktree, so it belongs off the UI thread.
     #[must_use]
     pub fn worktree_marks(&self) -> HashMap<String, WorktreeMark> {
+        self.read_worktree_marks(true)
+    }
+
+    /// Like [`Self::worktree_marks`], comparing against locally cached remote-tracking refs
+    /// without running `git fetch`. Used by frequent polls while a turn is running so remote
+    /// fetches wait for focus, turn changes, or the periodic refresh.
+    #[must_use]
+    pub fn worktree_marks_local(&self) -> HashMap<String, WorktreeMark> {
+        self.read_worktree_marks(false)
+    }
+
+    fn read_worktree_marks(&self, fetch: bool) -> HashMap<String, WorktreeMark> {
         let mut marks = HashMap::new();
         let mut seen = HashSet::new();
+        let mut projects: HashMap<String, Option<ProjectBase>> = HashMap::new();
         for stored in self.store.state_keys("worktree:") {
             let Some(id) = stored.strip_prefix("worktree:") else {
                 continue;
@@ -153,22 +205,63 @@ impl Core {
                 continue;
             };
             let mark = if record.parked {
-                self.parked_mark(&owner, &record)
+                self.parked_mark(&owner, &record, &mut projects, fetch)
             } else {
                 self.chat_worktree(id)
                     .filter(|w| Path::new(&w.top).is_dir())
-                    .and_then(|worktree| self.live_mark(&owner, &worktree))
+                    .and_then(|worktree| self.live_mark(&owner, &worktree, &mut projects, fetch))
             };
             if let Some(mark) = mark {
                 marks.insert(owner, mark);
             }
         }
-        self.mark_unstarted(&mut marks);
+        self.mark_unstarted(&mut marks, &projects);
         marks
     }
 
+    /// Resolves and caches the repository top, HEAD, and default branch refs of task `owner`'s
+    /// project once per project during a marks sweep.
+    fn project_base<'a>(
+        &self,
+        owner: &str,
+        projects: &'a mut HashMap<String, Option<ProjectBase>>,
+        fetch: bool,
+    ) -> Option<&'a ProjectBase> {
+        let project_id = self
+            .store
+            .with_chat_as_held(owner, |c| c.project_id.clone())
+            .flatten()?;
+        projects
+            .entry(project_id)
+            .or_insert_with_key(|id| {
+                let project = self.project_root(id).ok()?;
+                if ssh::is_remote(&project) {
+                    return None;
+                }
+                let top = git(&project, &["rev-parse", "--show-toplevel"])
+                    .ok()?
+                    .trim()
+                    .to_owned();
+                let head = git(&top, &["rev-parse", "HEAD"]).ok()?.trim().to_owned();
+                let (base, local_base) = base_refs(&top, fetch);
+                Some(ProjectBase {
+                    top,
+                    head,
+                    base,
+                    local_base,
+                })
+            })
+            .as_ref()
+    }
+
     /// The mark of `worktree`, whose folder is there, as task `owner`'s.
-    fn live_mark(&self, owner: &str, worktree: &Worktree) -> Option<WorktreeMark> {
+    fn live_mark(
+        &self,
+        owner: &str,
+        worktree: &Worktree,
+        projects: &mut HashMap<String, Option<ProjectBase>>,
+        fetch: bool,
+    ) -> Option<WorktreeMark> {
         if off_branch(worktree).is_some() {
             return Some(WorktreeMark::OffBranch);
         }
@@ -177,26 +270,49 @@ impl Core {
         if dirty {
             return Some(WorktreeMark::Unmerged);
         }
-        let head = git(&self.project_top(owner).ok()?, &["rev-parse", "HEAD"]).ok()?;
-        Some(mark_for(unshipped(worktree, head.trim()).ok()?))
+        let project = self.project_base(owner, projects, fetch)?;
+        let count = branch_unshipped_with_base(
+            &worktree.top,
+            "HEAD",
+            &worktree.branch,
+            &project.head,
+            project.base.as_deref(),
+            project.local_base.as_deref(),
+        )
+        .ok()?;
+        Some(mark_for(count))
     }
 
     /// The mark of `worktree`, whose folder a cleanup removed, from its branch in task `owner`'s
     /// project. None for a project on another machine.
-    fn parked_mark(&self, owner: &str, worktree: &Worktree) -> Option<WorktreeMark> {
-        let repo = self.project_top(owner).ok()?;
-        if ssh::is_remote(&repo) {
-            return None;
-        }
+    fn parked_mark(
+        &self,
+        owner: &str,
+        worktree: &Worktree,
+        projects: &mut HashMap<String, Option<ProjectBase>>,
+        fetch: bool,
+    ) -> Option<WorktreeMark> {
+        let project = self.project_base(owner, projects, fetch)?;
         let branch = format!("refs/heads/{}", worktree.branch);
-        let head = git(&repo, &["rev-parse", "HEAD"]).ok()?;
-        let count = branch_unshipped(&repo, &branch, &worktree.branch, head.trim()).ok()?;
+        let count = branch_unshipped_with_base(
+            &project.top,
+            &branch,
+            &worktree.branch,
+            &project.head,
+            project.base.as_deref(),
+            project.local_base.as_deref(),
+        )
+        .ok()?;
         Some(mark_for(count))
     }
 
     /// Marks clean each task whose first turn hasn't run yet and will make its worktree, so it
     /// shows the mark before it has one.
-    fn mark_unstarted(&self, marks: &mut HashMap<String, WorktreeMark>) {
+    fn mark_unstarted(
+        &self,
+        marks: &mut HashMap<String, WorktreeMark>,
+        project_bases: &HashMap<String, Option<ProjectBase>>,
+    ) {
         let projects = self.store.settings().projects;
         let mut repos: HashMap<String, bool> = HashMap::new();
         for chat in self.list_chats() {
@@ -225,7 +341,10 @@ impl Core {
             let repo = *repos.entry(path.clone()).or_insert_with(|| {
                 !ssh::is_remote(path)
                     && !self.is_worktree_project(path)
-                    && git(path, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok()
+                    && match project_bases.get(project_id) {
+                        Some(cached) => cached.is_some(),
+                        None => git(path, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok(),
+                    }
             });
             if repo {
                 marks.insert(chat.id.clone(), WorktreeMark::Clean);

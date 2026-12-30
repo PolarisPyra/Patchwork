@@ -421,12 +421,35 @@ pub(super) fn pr_card(pr: &Value, bound: bool) -> ToolCard {
     card.data(json!({"number": number, "state": state, "failed": failed}))
 }
 
+/// Validates a GitHub pull request reference: either a positive PR number or an `https://` URL.
+fn validate_pr_ref(pr: &str) -> Result<(), Error> {
+    if pr.is_empty()
+        || pr.starts_with('-')
+        || pr.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!("Invalid pull request reference: {pr}").into());
+    }
+    if pr.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(());
+    }
+    if let Ok(parsed) = url::Url::parse(pr)
+        && parsed.scheme() == "https"
+        && parsed.host_str().is_some()
+    {
+        return Ok(());
+    }
+    Err(format!("Pull request must be a number or https:// URL, not {pr}").into())
+}
+
 fn pr_status(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let bound = bound_pr(cx);
     let pr = match text(args, "pr") {
         "" => bound.clone(),
-        pr => pr.to_string(),
+        pr => pr.trim_start_matches('#').to_string(),
     };
+    if !pr.is_empty() {
+        validate_pr_ref(&pr)?;
+    }
     let mut gh_args = vec!["pr", "view"];
     if !pr.is_empty() {
         gh_args.push(&pr);
@@ -442,6 +465,7 @@ fn pr_status(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
 
 fn bind(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let pr = required(args, "pr")?.trim_start_matches('#').to_string();
+    validate_pr_ref(&pr)?;
     cx.core.store.set_state(&cx.key("pr"), &pr)?;
     let shown = pr
         .rsplit_once("/pull/")
@@ -469,9 +493,16 @@ fn unbind(cx: &Cx<'_>) -> Result<String, Error> {
     ))
 }
 
-/// The path `args` names, which must exist.
+/// The path `args` names, which must exist and must not be a UNC/network path.
 fn existing(cx: &Cx<'_>, args: &Value) -> Result<PathBuf, Error> {
-    let path = cx.resolve(required(args, "path")?);
+    let raw = required(args, "path")?;
+    if raw.starts_with(r"\\") || raw.starts_with("//") {
+        return Err("Network/UNC paths are not allowed".into());
+    }
+    let path = cx.resolve(raw);
+    if super::is_unc_path(&path) {
+        return Err("Network/UNC paths are not allowed".into());
+    }
     if !path.exists() {
         return Err(format!("{} does not exist", path.display()).into());
     }
@@ -499,6 +530,12 @@ fn file_row(path: &Path) -> CardRow {
 
 fn open_editor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let path = existing(cx, args)?;
+    cx.authorize_path(
+        crate::core::permissions::PermissionKind::Folder,
+        &path,
+        "Open file in external editor?",
+        &path.display().to_string(),
+    )?;
     let root = path.parent().unwrap_or_else(|| Path::new("/"));
     let name = base_name(&path);
     patchwork_runtime::platform::open_in_editor(&root.to_string_lossy(), &name, None)
@@ -510,39 +547,16 @@ fn open_editor(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     )
 }
 
-/// The command that shows `path` in the system's file manager.
-fn file_manager(path: &Path) -> std::process::Command {
-    if cfg!(target_os = "macos") {
-        let mut cmd = patchwork_runtime::platform::host_command("open");
-        cmd.arg("-R").arg(path);
-        cmd
-    } else if cfg!(windows) {
-        let mut cmd = patchwork_runtime::platform::host_command("explorer");
-        cmd.arg(format!("/select,{}", path.display()));
-        cmd
-    } else {
-        let folder = if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        };
-        let mut cmd = patchwork_runtime::platform::host_command("xdg-open");
-        cmd.arg(folder);
-        cmd
-    }
-}
-
 fn reveal(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let path = existing(cx, args)?;
-    let mut child = file_manager(&path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+    cx.authorize_path(
+        crate::core::permissions::PermissionKind::Folder,
+        &path,
+        "Reveal path in file manager?",
+        &path.display().to_string(),
+    )?;
+    patchwork_runtime::platform::reveal_path_blocking(&path)
         .map_err(|e| format!("Could not open the file manager: {e}"))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
     Ok(ToolCard::new(CardKind::File, "Shown in the file manager")
         .row(file_row(&path))
         .to_json())
@@ -553,8 +567,9 @@ fn set_title(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     cx.core.rename_chat(&cx.chat.id, title)?;
     let now = cx
         .core
-        .chat(&cx.chat.id)
-        .map_or_else(|_| title.to_string(), |c| c.title);
+        .store()
+        .with_chat_as_held(&cx.chat.id, |c| c.title.clone())
+        .unwrap_or_else(|| title.to_string());
     Ok(notice(
         CardKind::Session,
         format!("Chat renamed to {now}"),
@@ -609,7 +624,19 @@ fn export(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         "" => cx
             .out_dir("exports")?
             .join(format!("{}.md", slug(&chat.title))),
-        given => cx.resolve(given),
+        given => {
+            if given.starts_with(r"\\") || given.starts_with("//") {
+                return Err("Network/UNC paths are not allowed".into());
+            }
+            let resolved = cx.resolve(given);
+            cx.authorize_path(
+                crate::core::permissions::PermissionKind::Edit,
+                &resolved,
+                "Export transcript to file?",
+                &resolved.display().to_string(),
+            )?;
+            resolved
+        }
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)

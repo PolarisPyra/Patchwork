@@ -54,6 +54,16 @@ pub struct UpdateStatus {
     pub state: UpdateState,
     /// The notes of the newer release the last check found, from its section of CHANGELOG.md.
     pub notes: Option<ReleaseNotes>,
+    /// The latest release notes fetched from the active update channel's manifest, even when
+    /// this copy is already up to date.
+    pub channel_notes: Option<ChannelNotes>,
+}
+
+/// Release notes for the latest build published on the active update channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelNotes {
+    pub version: String,
+    pub notes: ReleaseNotes,
 }
 
 /// A release's notes as the app shows them: its highlights, then its changes.

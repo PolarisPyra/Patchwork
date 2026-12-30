@@ -1,15 +1,15 @@
 //! Settings → Usage: ways to spend fewer tokens. What is shown, and when to flag or compact a
 //! long context. The models themselves are picked on the Models page (`models.rs`).
 
-use patchwork_ui::logos::{AGENT_KINDS, agent_label};
+use patchwork_ui::logos::agent_label;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{AnyElement, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::{Settings, TokenSettings};
 
-use crate::settings::SettingsDialog;
-use crate::settings::controls::{Section, segmented, switch_row, token_row};
+use crate::settings::{SettingsDialog, connected_agents, token_switch};
+use crate::settings::controls::{Section, segmented, token_row};
 use patchwork_ui::{Theme, theme};
 use patchwork_ui::text::format_tokens;
 
@@ -120,29 +120,72 @@ impl SettingsDialog {
         .w(px(200.))
         .into_any_element()
     }
+
+    /// Official effort levels for `kind`'s selected `model`, or `None` when the model offers none.
+    pub(in crate::settings) fn default_effort(
+        &mut self,
+        kind: AgentKind,
+        model: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.load_models(kind, cx);
+        let list = self.tokens.models.get(&kind).map(Vec::as_slice);
+        let runs_on = model.map(str::to_string).or_else(|| {
+            list.and_then(|models| {
+                models
+                    .iter()
+                    .find(|m| m.id.is_none())
+                    .and_then(|m| m.default_model.clone())
+            })
+        })?;
+        let levels = kind.model_efforts(model, list);
+        if levels.is_empty() {
+            return None;
+        }
+        let value = self
+            .settings
+            .tokens
+            .default_effort(kind, Some(runs_on.as_str()))
+            .filter(|level| levels.iter().any(|l| l == level))
+            .map(str::to_string);
+        let current = match value.as_deref() {
+            None => "Auto".to_string(),
+            Some(level) => patchwork_ui::text::effort_label(level),
+        };
+        let options = std::iter::once((None, SharedString::new_static("Auto")))
+            .chain(levels.into_iter().map(|level| {
+                (
+                    Some(level.clone()),
+                    patchwork_ui::text::effort_label(&level).into(),
+                )
+            }))
+            .collect();
+        let target_model = runs_on;
+        Some(
+            self.select(
+                format!("effort-{kind:?}"),
+                "Default effort",
+                current,
+                options,
+                &value,
+                move |d, pick, cx| {
+                    let target = target_model.clone();
+                    d.update(|s| s.tokens.set_default_effort(kind, &target, pick), cx);
+                },
+                window,
+                cx,
+            )
+            .w(px(200.))
+            .into_any_element(),
+        )
+    }
 }
 
 pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyElement {
     let t = *theme(cx);
     let tokens = d.settings.tokens.clone();
-    let connected: Vec<AgentKind> = AGENT_KINDS
-        .into_iter()
-        .filter(|k| d.settings.agents.contains(k))
-        .collect();
-
-    let token_switch = |id: &'static str,
-                        title: &'static str,
-                        on: bool,
-                        flip: fn(&mut TokenSettings, bool),
-                        cx: &mut Context<SettingsDialog>| {
-        switch_row(
-            id,
-            title,
-            on,
-            move |d, on, cx| d.update(|s| flip(&mut s.tokens, on), cx),
-            cx,
-        )
-    };
+    let connected = connected_agents(d);
 
     let rows: Vec<AnyElement> = vec![
         token_switch(

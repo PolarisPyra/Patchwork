@@ -343,23 +343,142 @@ fn holds_goal(session_id: &str, account: Option<&ClaudeAccount>) -> bool {
         .is_some_and(|status| status["met"] == false && status["failed"].as_bool() != Some(true))
 }
 
+const GOAL_STATUS_CHUNK: usize = 64 * 1024;
+const GOAL_STATUS_NEEDLE: &[u8] = b"\"goal_status\"";
+
 fn goal_status(session_id: &str, account: Option<&ClaudeAccount>) -> Option<serde_json::Value> {
     let file = format!("{session_id}.jsonl");
     let home = account.map_or_else(super::home, |account| Some(account.config_dir.clone()));
     let projects = home.map(|h| h.join("projects"))?;
-    let text = std::fs::read_dir(projects)
+    let (file, len) = std::fs::read_dir(projects)
         .into_iter()
         .flatten()
         .flatten()
-        .find_map(|dir| std::fs::read_to_string(dir.path().join(&file)).ok())?;
-    text.lines()
-        .rev()
-        .filter(|line| line.contains("\"goal_status\""))
-        .find_map(|line| {
-            let mut v: serde_json::Value = serde_json::from_str(line).ok()?;
-            let status = v["attachment"].take();
-            (status["type"] == "goal_status").then_some(status)
-        })
+        .find_map(|dir| {
+            let file = std::fs::File::open(dir.path().join(&file)).ok()?;
+            let meta = file.metadata().ok()?;
+            meta.is_file().then_some((file, meta.len()))
+        })?;
+    last_goal_status(file, len)
+}
+
+/// Scans a Claude session transcript backwards from EOF in 64 KiB chunks for the latest
+/// `goal_status` attachment, avoiding loading multi-megabyte transcripts into memory.
+fn last_goal_status(mut file: std::fs::File, len: u64) -> Option<serde_json::Value> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
+    let mut offset = len;
+    if offset == 0 {
+        return None;
+    }
+
+    let finder = memchr::memmem::Finder::new(GOAL_STATUS_NEEDLE);
+    let buf_len = usize::try_from(len.min(GOAL_STATUS_CHUNK as u64)).unwrap_or(GOAL_STATUS_CHUNK);
+    let mut buf = vec![0u8; buf_len];
+    // Segments of a line spanning backwards across chunk boundaries, stored right-to-left.
+    let mut tail_parts = Vec::new();
+
+    while offset > 0 {
+        let read_len =
+            usize::try_from(offset.min(GOAL_STATUS_CHUNK as u64)).unwrap_or(GOAL_STATUS_CHUNK);
+        offset -= read_len as u64;
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        file.read_exact(&mut buf[..read_len]).ok()?;
+        let chunk = &buf[..read_len];
+
+        let mut end = read_len;
+        while let Some(pos) = memchr::memrchr(b'\n', &chunk[..end]) {
+            if let Some(status) =
+                check_goal_status_line(&chunk[pos + 1..end], &mut tail_parts, &finder)
+            {
+                return Some(status);
+            }
+            end = pos;
+        }
+
+        if end > 0 {
+            if offset == 0 {
+                return check_goal_status_line(&chunk[..end], &mut tail_parts, &finder);
+            }
+            tail_parts.push(chunk[..end].to_vec());
+        }
+    }
+
+    None
+}
+
+fn check_goal_status_line(
+    prefix: &[u8],
+    tail_parts: &mut Vec<Vec<u8>>,
+    finder: &memchr::memmem::Finder<'_>,
+) -> Option<serde_json::Value> {
+    if tail_parts.is_empty() {
+        if prefix.len() < GOAL_STATUS_NEEDLE.len() || finder.find(prefix).is_none() {
+            return None;
+        }
+        return parse_goal_status(prefix);
+    }
+
+    if !slices_contain(prefix, tail_parts, finder) {
+        tail_parts.clear();
+        return None;
+    }
+
+    let total_len = prefix.len() + tail_parts.iter().map(Vec::len).sum::<usize>();
+    let mut line = Vec::with_capacity(total_len);
+    line.extend_from_slice(prefix);
+    for part in tail_parts.drain(..).rev() {
+        line.extend_from_slice(&part);
+    }
+    parse_goal_status(&line)
+}
+
+fn slices_contain(
+    prefix: &[u8],
+    tail_parts: &[Vec<u8>],
+    finder: &memchr::memmem::Finder<'_>,
+) -> bool {
+    const OVERLAP: usize = GOAL_STATUS_NEEDLE.len() - 1;
+    let mut carry = [0u8; OVERLAP];
+    let mut carry_len = 0;
+    let mut junction = [0u8; OVERLAP * 2];
+
+    for slice in std::iter::once(prefix).chain(tail_parts.iter().rev().map(Vec::as_slice)) {
+        if slice.is_empty() {
+            continue;
+        }
+        if carry_len > 0 {
+            let take = slice.len().min(OVERLAP);
+            junction[..carry_len].copy_from_slice(&carry[..carry_len]);
+            junction[carry_len..carry_len + take].copy_from_slice(&slice[..take]);
+            if finder.find(&junction[..carry_len + take]).is_some() {
+                return true;
+            }
+        }
+        if finder.find(slice).is_some() {
+            return true;
+        }
+        if slice.len() >= OVERLAP {
+            carry.copy_from_slice(&slice[slice.len() - OVERLAP..]);
+            carry_len = OVERLAP;
+        } else {
+            let keep = carry_len.min(OVERLAP - slice.len());
+            if keep > 0 {
+                carry.copy_within(carry_len - keep..carry_len, 0);
+            }
+            carry[keep..keep + slice.len()].copy_from_slice(slice);
+            carry_len = keep + slice.len();
+        }
+    }
+
+    false
+}
+
+fn parse_goal_status(line: &[u8]) -> Option<serde_json::Value> {
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let mut v: serde_json::Value = serde_json::from_slice(line).ok()?;
+    let status = v["attachment"].take();
+    (status["type"] == "goal_status").then_some(status)
 }
 
 const OWN_GOAL_SINCE: &str = "2.1.274";

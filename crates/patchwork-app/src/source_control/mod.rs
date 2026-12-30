@@ -16,5 +16,5 @@ mod warning;
 
 pub(crate) use warning::git_warning;
 
-pub use git_status::ChangesView;
+pub use git_status::{ChangesView, Refresh};
 pub use host::{SourceControlEvent, SourceControlHost};

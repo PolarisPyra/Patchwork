@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use notify::{RecommendedWatcher, RecursiveMode};
 
@@ -28,6 +29,42 @@ use crate::core::provider::{AgentKind, ProviderKind, SkillCall};
 use crate::core::settings::Settings;
 
 static CONFIG_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// How long a gathered skill listing is reused before re-reading the skills folders.
+///
+/// Watcher events and explicit mutations drop the cache immediately via [`invalidate_cache`]; this
+/// short TTL bounds staleness for symlink targets outside watched folders, nested directories
+/// created before a watcher arms, or environments where filesystem watching fails.
+const CACHE_TTL: Duration = Duration::from_secs(5);
+
+#[derive(Clone, PartialEq, Eq)]
+struct CacheKey {
+    dir: PathBuf,
+    home: Option<PathBuf>,
+}
+
+struct CachedSkills {
+    key: CacheKey,
+    fetched: Instant,
+    skills: Vec<Skill>,
+}
+
+struct SkillsCache {
+    generation: u64,
+    entry: Option<CachedSkills>,
+}
+
+static CACHE: Mutex<SkillsCache> = Mutex::new(SkillsCache {
+    generation: 0,
+    entry: None,
+});
+
+/// Drops any cached skill listing so the next read scans the skills folders fresh.
+pub fn invalidate_cache() {
+    let mut state = CACHE.locked();
+    state.generation = state.generation.wrapping_add(1);
+    state.entry = None;
+}
 
 /// Remembers the config folder, creates the default skills folder in it, and removes the folders
 /// an older version built for the CLIs.
@@ -44,6 +81,7 @@ pub fn init(config_dir: &Path) {
             _ => {}
         }
     }
+    invalidate_cache();
 }
 
 fn default_dir() -> PathBuf {
@@ -179,8 +217,8 @@ fn list_in(dir: &Path, source: Source) -> Vec<Skill> {
 }
 
 /// The skills in `dir`, then those in the CLIs' user folders under `home` that are not the same
-/// skill or named the same as one already found.
-fn gather(dir: &Path, home: Option<&Path>) -> Vec<Skill> {
+/// skill or named the same as one already found, sorted by name.
+fn gather_uncached(dir: &Path, home: Option<&Path>) -> Vec<Skill> {
     let mut skills = list_in(dir, Source::Patchwork);
     let mut paths = HashSet::new();
     let mut names = HashMap::<String, usize>::new();
@@ -196,26 +234,64 @@ fn gather(dir: &Path, home: Option<&Path>) -> Vec<Skill> {
             }
         }
     }
-    let Some(home) = home else {
-        return skills;
-    };
-    for source in Source::CLIS {
-        let Some(folder) = source.home_folder() else {
-            continue;
-        };
-        for skill in list_in(&home.join(folder), source) {
-            if !paths.insert(skill.path.clone()) {
+    if let Some(home) = home {
+        for source in Source::CLIS {
+            let Some(folder) = source.home_folder() else {
                 continue;
-            }
-            if let Some(&first) = names.get(&skill.name) {
-                skills[first].conflicts.push((source, skill.path));
-            } else {
-                names.insert(skill.name.clone(), skills.len());
-                skills.push(skill);
+            };
+            for skill in list_in(&home.join(folder), source) {
+                if !paths.insert(skill.path.clone()) {
+                    continue;
+                }
+                if let Some(&first) = names.get(&skill.name) {
+                    skills[first].conflicts.push((source, skill.path));
+                } else {
+                    names.insert(skill.name.clone(), skills.len());
+                    skills.push(skill);
+                }
             }
         }
     }
+    skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills
+}
+
+/// Runs `f` over the gathered skills for `(dir, home)`, reusing a recent cached scan when fresh.
+///
+/// Scanning runs outside `CACHE`'s lock; a generation check prevents a scan started before an
+/// [`invalidate_cache`] call from repopulating the cache with stale results.
+fn with_gathered<R>(dir: &Path, home: Option<&Path>, f: impl FnOnce(&[Skill]) -> R) -> R {
+    let generation = {
+        let state = CACHE.locked();
+        if let Some(cached) = &state.entry
+            && cached.key.dir == dir
+            && cached.key.home.as_deref() == home
+            && cached.fetched.elapsed() < CACHE_TTL
+        {
+            return f(&cached.skills);
+        }
+        state.generation
+    };
+
+    let skills = gather_uncached(dir, home);
+    let result = f(&skills);
+
+    let mut state = CACHE.locked();
+    if state.generation == generation {
+        state.entry = Some(CachedSkills {
+            key: CacheKey {
+                dir: dir.to_path_buf(),
+                home: home.map(Path::to_path_buf),
+            },
+            fetched: Instant::now(),
+            skills,
+        });
+    }
+    result
+}
+
+fn gather(dir: &Path, home: Option<&Path>) -> Vec<Skill> {
+    with_gathered(dir, home, <[Skill]>::to_vec)
 }
 
 fn home() -> Option<PathBuf> {
@@ -229,7 +305,6 @@ pub fn all(settings: &Settings) -> Vec<Skill> {
     for skill in &mut skills {
         skill.enabled = !settings.disabled_skills.contains(&skill.name);
     }
-    skills.sort_by(|a, b| a.name.cmp(&b.name));
     skills
 }
 
@@ -330,6 +405,7 @@ pub(crate) fn cli_dir(cli: &str) -> PathBuf {
 /// brought up to date on every launch, so switched-off skills stay out. They are copies rather
 /// than links, since Windows needs a privilege to make links.
 pub fn sync(settings: &Settings, cli: &str) -> Option<PathBuf> {
+    invalidate_cache();
     export(settings);
     let root = cli_dir(cli);
     let skills = root.join("skills");
@@ -411,22 +487,26 @@ const AGENT_SKILLS: [&str; 8] = [
 /// folders, and the real folder of each skill reached through a link.
 #[must_use]
 pub fn folders(settings: &Settings) -> Vec<PathBuf> {
-    let mut out = vec![dir(settings)];
+    let skills_dir = dir(settings);
+    let home = home();
+    let mut out = vec![skills_dir.clone()];
     out.extend(
         ["claude", "codex", "opencode"]
             .iter()
             .map(|cli| cli_dir(cli).join("skills")),
     );
-    if let Some(home) = home() {
+    if let Some(home) = &home {
         out.extend(AGENT_SKILLS.iter().map(|folder| home.join(folder)));
     }
-    for skill in all(settings) {
-        if let Some(folder) = Path::new(&skill.path).parent()
-            && !out.iter().any(|f| folder.starts_with(f))
-        {
-            out.push(folder.to_path_buf());
+    with_gathered(&skills_dir, home.as_deref(), |skills| {
+        for skill in skills {
+            if let Some(folder) = Path::new(&skill.path).parent()
+                && !out.iter().any(|f| folder.starts_with(f))
+            {
+                out.push(folder.to_path_buf());
+            }
         }
-    }
+    });
     out
 }
 
@@ -449,6 +529,7 @@ pub fn watched(settings: &Settings) -> Vec<PathBuf> {
 /// [`Settings::share_with_clis`] is on. Links it made for skills since switched off or deleted
 /// are removed, and all of them once sharing is off.
 pub fn export(settings: &Settings) {
+    invalidate_cache();
     let Some(home) = home() else {
         return;
     };
@@ -460,14 +541,18 @@ pub fn export(settings: &Settings) {
     } else {
         Vec::new()
     };
-    export_in(&dir(settings), &ours, &home);
+    if export_in(&dir(settings), &ours, &home) {
+        invalidate_cache();
+    }
 }
 
-/// Links `skills`, found in `dir`, into the CLIs' folders under `home`.
-fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
+/// Links `skills`, found in `dir`, into the CLIs' folders under `home`. Returns true if any
+/// folder or link was created or removed.
+fn export_in(dir: &Path, skills: &[Skill], home: &Path) -> bool {
+    let mut changed = false;
     // Without the `\\?\` prefix Windows gives a resolved path, as a junction reads back.
     let Ok(dir) = paths::canonicalize(dir) else {
-        return;
+        return false;
     };
     for folder in EXPORT_TO.iter().filter_map(|s| s.home_folder()) {
         let target = home.join(folder);
@@ -475,9 +560,12 @@ fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
         if skills.is_empty() && !target.is_dir() {
             continue;
         }
-        if let Err(e) = std::fs::create_dir_all(&target) {
-            log::warn!(folder:% = target.display(), error:% = e; "could not create {{folder}}: {{error}}");
-            continue;
+        if !target.is_dir() {
+            if let Err(e) = std::fs::create_dir_all(&target) {
+                log::warn!(folder:% = target.display(), error:% = e; "could not create {{folder}}: {{error}}");
+                continue;
+            }
+            changed = true;
         }
         // Patchwork's skills folder set to a CLI's own: the skills are there already.
         if paths::canonicalize(&target).is_ok_and(|t| t == dir) {
@@ -486,11 +574,13 @@ fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
         let wanted: Vec<&std::ffi::OsStr> = skills.iter().filter_map(Skill::folder_name).collect();
         for entry in std::fs::read_dir(&target).into_iter().flatten().flatten() {
             let path = entry.path();
-            if links_into(&path, &dir)
-                && !wanted.contains(&entry.file_name().as_os_str())
-                && let Err(e) = unlink(&path)
-            {
-                log::warn!(path:% = path.display(), error:% = e; "could not remove the skill link {{path}}: {{error}}");
+            if links_into(&path, &dir) && !wanted.contains(&entry.file_name().as_os_str()) {
+                match unlink(&path) {
+                    Ok(()) => changed = true,
+                    Err(e) => {
+                        log::warn!(path:% = path.display(), error:% = e; "could not remove the skill link {{path}}: {{error}}");
+                    }
+                }
             }
         }
         for skill in skills {
@@ -503,19 +593,26 @@ fn export_in(dir: &Path, skills: &[Skill], home: &Path) {
                 if link.exists() || !links_into(&link, &dir) {
                     continue;
                 }
-                if let Err(e) = unlink(&link) {
-                    log::warn!(path:% = link.display(), error:% = e; "could not remove the skill link {{path}}: {{error}}");
-                    continue;
+                match unlink(&link) {
+                    Ok(()) => changed = true,
+                    Err(e) => {
+                        log::warn!(path:% = link.display(), error:% = e; "could not remove the skill link {{path}}: {{error}}");
+                        continue;
+                    }
                 }
             }
-            if let Err(e) = link_dir(&dir.join(name), &link) {
-                log::warn!(
-                    skill:% = skill.name, folder:% = target.display(), error:% = e;
-                    "could not link the {{skill}} skill into {{folder}}: {{error}}"
-                );
+            match link_dir(&dir.join(name), &link) {
+                Ok(()) => changed = true,
+                Err(e) => {
+                    log::warn!(
+                        skill:% = skill.name, folder:% = target.display(), error:% = e;
+                        "could not link the {{skill}} skill into {{folder}}: {{error}}"
+                    );
+                }
             }
         }
     }
+    changed
 }
 
 /// Whether `path` is a link to somewhere inside `dir`. A Windows symbolic link made earlier may
@@ -580,6 +677,15 @@ pub fn watch(dirs: &[PathBuf], on_change: impl Fn() + Send + 'static) -> Result<
     Ok(Watcher { _watcher: slot })
 }
 
+/// The nearest existing directory for each path in `dirs`: the directory itself when present, or
+/// the closest existing ancestor above it. Tracking this lets the watcher re-arm step by step as
+/// nested missing directories (such as `~/.codex` and then `~/.codex/skills`) are created.
+fn watch_targets(dirs: &[PathBuf]) -> Vec<Option<PathBuf>> {
+    dirs.iter()
+        .map(|d| d.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf))
+        .collect()
+}
+
 fn arm(
     dirs: Arc<[PathBuf]>,
     on_change: Shared,
@@ -587,6 +693,7 @@ fn arm(
 ) -> Result<RecommendedWatcher, Error> {
     use notify::Watcher as _;
     let present: Vec<bool> = dirs.iter().map(|d| d.is_dir()).collect();
+    let targets = watch_targets(&dirs);
     let roots: Vec<PathBuf> = dirs.iter().filter(|d| d.is_dir()).cloned().collect();
     let mut parents: Vec<PathBuf> = dirs
         .iter()
@@ -629,14 +736,21 @@ fn arm(
                 while let Ok(more) = rx.recv_timeout(BURST) {
                     changed |= more;
                 }
-                let now: Vec<bool> = dirs.iter().map(|d| d.is_dir()).collect();
-                if now != present
+                let mut rearmed = false;
+                let now_present: Vec<bool> = dirs.iter().map(|d| d.is_dir()).collect();
+                let now_targets = watch_targets(&dirs);
+                if (now_present != present || now_targets != targets)
                     && let Some(slot) = slot.upgrade()
                 {
                     match arm(Arc::clone(&dirs), Arc::clone(&on_change), Arc::downgrade(&slot)) {
                         Ok(watcher) => {
                             *slot.locked() = Some(watcher);
-                            changed = true;
+                            rearmed = true;
+                            if now_present != present
+                                || dirs.iter().map(|d| d.is_dir()).collect::<Vec<_>>() != present
+                            {
+                                changed = true;
+                            }
                         }
                         Err(e) => {
                             log::warn!(error:% = e; "could not watch a new skills folder: {{error}}");
@@ -644,7 +758,11 @@ fn arm(
                     }
                 }
                 if changed {
+                    invalidate_cache();
                     (on_change.locked())();
+                }
+                if rearmed {
+                    break;
                 }
             }
         })

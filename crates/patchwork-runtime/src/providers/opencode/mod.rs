@@ -8,6 +8,6 @@ mod server;
 
 #[doc(inline)]
 pub use config::{
-    SHARED_DATABASE, V1_DATABASE, auth, data_dir, major_version, models, needs_own_database,
-    opencode_bin,
+    SHARED_DATABASE, V1_DATABASE, auth, catalog, data_dir, major_version, models,
+    needs_own_database, opencode_bin,
 };

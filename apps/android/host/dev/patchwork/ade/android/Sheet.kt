@@ -192,7 +192,7 @@ class Sheet(private val panel: Flex, private val id: Long) {
                 tracker.addMovement(event)
                 downX = x
                 downY = y
-                tracking = !scrollsUp(panel, event.x, event.y)
+                tracking = !scrollsTowardStart(panel, event.x, event.y, true)
                 dragging = false
                 return false
             }
@@ -268,27 +268,5 @@ class Sheet(private val panel: Flex, private val id: Long) {
         private const val MIN_LEFT = 0.1f
         private val EASE = PathInterpolator(0f, 0f, 0.2f, 1f)
         private val LEAVE = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
-
-        /** Whether a view under `x`, `y` in `group` can scroll back up. */
-        private fun scrollsUp(group: ViewGroup, x: Float, y: Float): Boolean {
-            for (i in group.childCount - 1 downTo 0) {
-                val child = group.getChildAt(i)
-                if (child.visibility != View.VISIBLE) {
-                    continue
-                }
-                val cx = x + group.scrollX - child.left - child.translationX
-                val cy = y + group.scrollY - child.top - child.translationY
-                if (cx < 0 || cy < 0 || cx >= child.width || cy >= child.height) {
-                    continue
-                }
-                if (child.canScrollVertically(-1)) {
-                    return true
-                }
-                if (child is ViewGroup && scrollsUp(child, cx, cy)) {
-                    return true
-                }
-            }
-            return false
-        }
     }
 }

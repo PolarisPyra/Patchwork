@@ -8,8 +8,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::core::events::ChatEvent;
 use crate::core::permissions::Target;
 use crate::core::provider::agent::{AgentProvider, Capabilities, Identity, Logo};
+use crate::core::provider::line_reader::{LineReader, Route};
 use crate::core::mcp::overrides::opencode_config;
 use crate::core::provider::turn::prompt_text;
 use crate::core::provider::{AgentKind, Parsed, Prompt, TurnSpec};
@@ -42,12 +44,12 @@ impl AgentProvider for OpenCode {
         Capabilities {
             streams_text: serve,
             closes_input: !serve,
+            subagent_chats: serve,
             keeps_provider_keys: true,
             patchwork_runs_hooks: true,
             custom_agents: true,
             skills_folder: Some("opencode"),
             checklist_tool: Some("todowrite tool"),
-            blocks_at_launch: !serve,
             runs_in_patchwork: serve,
             ..Capabilities::BASE
         }
@@ -70,7 +72,7 @@ impl AgentProvider for OpenCode {
     }
 
     fn models(&self) -> (Option<String>, Vec<crate::core::provider::ModelOption>) {
-        (None, super::models())
+        super::catalog()
     }
 
     fn cli_page(&self) -> Option<CliPage> {
@@ -157,6 +159,10 @@ impl AgentProvider for OpenCode {
         super::parse(value, spec, message_id)
     }
 
+    fn reader(&self) -> Box<dyn LineReader> {
+        Box::new(OpenCodeReader)
+    }
+
     // `opencode run` reads one message per run; later ones start the next turn.
     fn steer_input(
         &self,
@@ -193,5 +199,49 @@ impl AgentProvider for OpenCode {
 
     fn mode_asks(&self, spec: &TurnSpec, target: &Target) -> bool {
         super::mode_asks(spec.mode, target.kind)
+    }
+}
+
+#[derive(Debug)]
+struct OpenCodeReader;
+
+impl LineReader for OpenCodeReader {
+    fn route(&self, value: &Value, _session_id: Option<&str>) -> Route {
+        let Some(parent_tool_id) = value["patchworkParentToolId"].as_str() else {
+            return Route::Own;
+        };
+        if matches!(
+            value["type"].as_str(),
+            Some(
+                "permission.asked"
+                    | "permission.v2.asked"
+                    | "question.asked"
+                    | "question.v2.asked"
+                    | "form.created"
+                    | "session.execution.succeeded"
+                    | "session.execution.failed"
+                    | "session.execution.interrupted"
+            )
+        ) {
+            Route::Own
+        } else {
+            Route::Only(parent_tool_id.to_owned())
+        }
+    }
+
+    fn child_events(
+        &self,
+        value: &Value,
+        spec: &TurnSpec,
+        _root: &str,
+        message_id: &str,
+    ) -> Vec<ChatEvent> {
+        super::parse(value, spec, message_id)
+            .into_iter()
+            .filter_map(|p| match p {
+                Parsed::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
     }
 }

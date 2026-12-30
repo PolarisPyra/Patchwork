@@ -16,6 +16,8 @@ pub fn slug_file_name(title: &str, fallback: &str) -> String {
 #[must_use]
 pub fn effort_label(effort: &str) -> String {
     match effort {
+        "none" => "None".into(),
+        "minimal" => "Minimal".into(),
         "low" => "Low".into(),
         "medium" => "Medium".into(),
         "high" => "High".into(),

@@ -203,8 +203,7 @@ impl PopupMenu {
         let is_left_check = style.check_side == Side::Left && item.is_checked();
         let right_check =
             (style.check_side == Side::Right && item.is_checked()).then(|| glyph(&glyphs.check));
-        let toggled =
-            (item.is_checked() || self.checkable.contains(&ix)).then(|| item.is_checked());
+        let toggled = item.is_checked().then_some(true);
         let left_icon = |icon: Option<Icon>, checked: bool| {
             style
                 .has_left_icon
@@ -246,7 +245,7 @@ impl PopupMenu {
                 div()
                     .flex()
                     .items_center()
-                    .gap_x_1()
+                    .gap_x_2()
                     .children(left_icon(None, false))
                     .child(div().flex_1().child(label.clone())),
             ),
@@ -264,7 +263,7 @@ impl PopupMenu {
                             .flex_1()
                             .min_h(style.height)
                             .items_center()
-                            .gap_x_1()
+                            .gap_x_2()
                             .children(left_icon(icon.clone(), is_left_check))
                             .child(render(window, cx))
                             .children(right_check.map(|check| check.ml(rems(0.75)))),
@@ -313,7 +312,7 @@ impl PopupMenu {
                         .min_h(style.height)
                         .size_full()
                         .items_center()
-                        .gap_x_1()
+                        .gap_x_2()
                         .children(left_icon(icon.clone(), false))
                         .child(
                             div()
@@ -489,7 +488,14 @@ fn left_icon(icon: Option<Icon>, checked: bool, glyphs: &MenuGlyphs) -> AnyEleme
             .size_3p5()
             .flex_shrink_0()
             .into_any_element(),
-        None if checked => glyph(&glyphs.check).into_any_element(),
+        None if checked => div()
+            .size_3p5()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .child(glyph(&glyphs.check))
+            .into_any_element(),
         None => div().size_3p5().flex_shrink_0().into_any_element(),
     }
 }

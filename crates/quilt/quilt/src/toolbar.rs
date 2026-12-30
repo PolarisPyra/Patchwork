@@ -31,8 +31,7 @@ impl ToolbarItem {
                 .flex()
                 .items_center()
                 .map(|this| match size {
-                    Size::Large => this.h_11(),
-                    Size::Medium => this.h_8(),
+                    Size::Medium | Size::Large => this.h_8(),
                     Size::XSmall => this.h_5(),
                     Size::Small | Size::Size(_) => this.h_6(),
                 })

@@ -1,8 +1,10 @@
 //! A virtual tree. Visible indices map to stable positions in a pre-order traversal.
 use gpui::{
-    prelude::*, AnyElement, App, Entity, SharedString, UniformListScrollHandle, ScrollStrategy,
-    uniform_list, div, Role, KeyDownEvent,
+    AnyElement, App, Entity, KeyDownEvent, Role, ScrollStrategy, SharedString,
+    UniformListScrollHandle, div, prelude::*, uniform_list,
 };
+
+use crate::{ScrollWheel, ScrollableElement as _};
 
 #[derive(Debug)]
 pub struct TreeItem {
@@ -153,37 +155,45 @@ pub fn tree(
     cx: &App,
     render: impl Fn(usize, &Entry, bool) -> AnyElement + 'static,
 ) -> gpui::Stateful<gpui::Div> {
+    let id = state.entity_id();
     let model = state.read(cx);
     let keys = state.clone();
     let rows = state.clone();
-    let list = uniform_list("branches", model.visible.len(), move |range, _, cx| {
-        let model = rows.read(cx);
-        range
-            .filter_map(|i| {
-                let entry = model.entry(i)?;
-                let state = rows.clone();
-                let selected = model.selected == Some(i);
-                Some(
-                    div()
-                        .id(i)
-                        .role(Role::TreeItem)
-                        .aria_selected(selected)
-                        .when(entry.folder, |el| el.aria_expanded(entry.item.expanded))
-                        .cursor_pointer()
-                        .on_click(move |_, _, cx| state.update(cx, |s, cx| s.activate(i, cx)))
-                        .child(render(i, entry, selected)),
-                )
-            })
-            .collect::<Vec<_>>()
-    })
-    .track_scroll(&model.scroll)
+    let scroll = model.scroll.clone();
+    let list = uniform_list(
+        ("branches", id),
+        model.visible.len(),
+        move |range, _, cx| {
+            let model = rows.read(cx);
+            range
+                .filter_map(|i| {
+                    let entry = model.entry(i)?;
+                    let state = rows.clone();
+                    let selected = model.selected == Some(i);
+                    Some(
+                        div()
+                            .id(i)
+                            .role(Role::TreeItem)
+                            .aria_selected(selected)
+                            .when(entry.folder, |el| el.aria_expanded(entry.item.expanded))
+                            .cursor_pointer()
+                            .on_click(move |_, _, cx| state.update(cx, |s, cx| s.activate(i, cx)))
+                            .child(render(i, entry, selected)),
+                    )
+                })
+                .collect::<Vec<_>>()
+        },
+    )
+    .track_scroll(&scroll)
     .size_full();
     div()
-        .id("tree-list")
+        .id(("tree-list", id))
+        .relative()
         .tab_index(0)
         .w_full()
         .on_key_down(move |event: &KeyDownEvent, _, cx| {
             keys.update(cx, |s, cx| s.key(event.keystroke.key.as_str(), cx));
         })
-        .child(list)
+        .child(ScrollWheel::new(("tree-wheel", id), &scroll, list))
+        .vertical_scrollbar(&scroll)
 }

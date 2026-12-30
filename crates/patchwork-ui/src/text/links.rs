@@ -63,7 +63,9 @@ pub fn system_path(url: &str) -> Option<String> {
             i += 1;
         }
     }
-    String::from_utf8(bytes).ok().filter(|p| !p.is_empty())
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|p| !p.is_empty() && !p.starts_with(r"\\") && !p.starts_with("//"))
 }
 
 /// Sets what opens a file a link in the chat's text names, given its path without a line.
@@ -93,22 +95,41 @@ pub fn is_web(url: &str) -> bool {
 
 /// The path a link to a file names, without the line it points at.
 ///
-/// A file link reads as `src/main.rs`, `/home/me/app/main.rs` or
+/// A file link reads as `src/main.rs`, `/home/me/app/main.rs`, `C:\me\app\main.rs` or
 /// `file:///home/me/app/main.rs`, with a line as `#L12`, `:12` or `:12:4`. `None`
 /// for a web address, an anchor or any other kind of address.
 #[must_use]
 pub fn file_link(url: &str) -> Option<String> {
     let url = url.trim();
+    let from_file_url = url.starts_with("file://");
     let path = url.strip_prefix("file://").unwrap_or(url);
+    let path = if from_file_url {
+        path.strip_prefix("localhost").unwrap_or(path)
+    } else {
+        path
+    };
     let path = path.split_once('#').map_or(path, |(path, _)| path);
-    let path = strip_line(path).replace("%20", " ");
-    // Anything left with a colon names a scheme (`javascript:`, `vscode:`), and `www.` a site
-    // without its `https://`, not a file.
-    let file = !path.is_empty()
-        && !path.contains(':')
-        && !path.starts_with('?')
-        && !path.starts_with("www.");
+    let mut path = strip_line(path).replace("%20", " ");
+    if from_file_url && path.strip_prefix('/').is_some_and(has_windows_drive) {
+        path.remove(0);
+    }
+    // Anything left with a colon outside a leading Windows drive prefix (`C:\` or `C:/`) names a
+    // scheme (`javascript:`, `vscode:`), and `www.` a site without its `https://`, not a file.
+    let no_scheme = if has_windows_drive(&path) {
+        !path[2..].contains(':')
+    } else {
+        !path.contains(':')
+    };
+    let file = !path.is_empty() && no_scheme && !path.starts_with('?') && !path.starts_with("www.");
     file.then_some(path)
+}
+
+fn has_windows_drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
 }
 
 /// `path` without a trailing `:line` or `:line:column`.
@@ -125,25 +146,31 @@ fn strip_line(path: &str) -> &str {
     path
 }
 
-/// Whether a click on `url` can open something: a web or mail address, a file or a chat.
+/// Whether a click on `url` can open something, optionally permitting [`SYSTEM_SCHEME`] links
+/// for trusted internal user-attachment chips.
 #[must_use]
-pub fn clickable(url: &str) -> bool {
+pub fn clickable_with_system(url: &str, allow_system: bool) -> bool {
     is_web(url)
         || file_link(url).is_some()
         || chat_link(url).is_some()
-        || system_path(url).is_some()
+        || (allow_system && system_path(url).is_some())
+}
+
+/// Opens `url` in what shows that kind of address, disallowing [`SYSTEM_SCHEME`] links.
+pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
+    open_link_with_system(url, false, window, cx);
 }
 
 /// Opens `url` in what shows that kind of address.
 ///
 /// A web or mail address goes to the browser or mail client, a file to the window's file panel,
-/// a [`system_link`] to the system's own app and a chat to the window. Any other address does
-/// nothing.
-pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
+/// a [`system_link`] to the system's own app (only when `allow_system` is true) and a chat to
+/// the window. Any other address does nothing.
+pub fn open_link_with_system(url: &str, allow_system: bool, window: &mut Window, cx: &mut App) {
     if is_web(url) {
-        cx.open_url(url);
-    } else if let Some(path) = system_path(url) {
-        cx.open_with_system(std::path::Path::new(&path));
+        crate::open_url(url, cx);
+    } else if allow_system && let Some(path) = system_path(url) {
+        crate::open_with_system(std::path::Path::new(&path), cx);
     } else if let Some(id) = chat_link(url)
         && let Some(open) = cx.try_global::<ChatOpener>().map(|o| Rc::clone(&o.0))
     {

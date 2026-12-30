@@ -20,7 +20,6 @@ use patchwork_domain::chats::ModelChange;
 
 use patchwork_ui::{fs_xs, Theme};
 use patchwork_ui::text::format_tokens;
-use crate::chat::window::is_working;
 
 use crate::chat::panes::PaneId;
 use super::reply::{Cut, TextCuts, is_open, pieces_of, reply_piece};
@@ -491,7 +490,7 @@ pub fn transcript(
         .is_none()
         .then(|| turn_rail::turn_rail(w, &shown, t, window, cx))
         .flatten();
-    let busy = is_working(chat);
+    let busy = chat.is_replying();
     // The context size in force just before each row, for a compacted divider to compare against.
     let mut latest = None;
     let mut after_compact = false;

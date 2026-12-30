@@ -702,7 +702,6 @@ pub(crate) fn remove_legacy_pack(pack: LegacyPack) -> Result<()> {
 
 pub(super) fn recognizer(
     pause_ms: u16,
-    _stop: &AtomicBool,
     events: &std::sync::mpsc::Sender<Event>,
 ) -> Result<OnlineRecognizer> {
     let input = KROKO_ARCHIVE.installed_path("Speech recognition")?;
@@ -728,7 +727,6 @@ pub(super) fn recognizer(
 /// Loads Whisper to dictate in `language`, a Whisper code, or any language when it is `auto`.
 pub(super) fn whisper(
     language: &str,
-    _stop: &AtomicBool,
     events: &std::sync::mpsc::Sender<Event>,
 ) -> Result<OfflineRecognizer> {
     let input = WHISPER_ARCHIVE.installed_path("Dictation languages")?;
@@ -751,10 +749,7 @@ pub(super) fn whisper(
 }
 
 /// Loads Kokoro v1.0 (`kokoro-int8-multi-lang-v1_0`).
-pub(super) fn kokoro(
-    _stop: &AtomicBool,
-    events: &std::sync::mpsc::Sender<Event>,
-) -> Result<OfflineTts> {
+pub(super) fn kokoro(events: &std::sync::mpsc::Sender<Event>) -> Result<OfflineTts> {
     let output = KOKORO_ARCHIVE.installed_path("Kokoro v1.0")?;
     events.send(Event::Status(Phase::Synthesizing))?;
     let mut tts = OfflineTtsConfig {
@@ -790,7 +785,6 @@ pub(super) fn kokoro(
 /// reference audio clip for `voice`.
 pub(super) fn pocket(
     voice: &ReplyVoice,
-    _stop: &AtomicBool,
     events: &std::sync::mpsc::Sender<Event>,
 ) -> Result<(OfflineTts, Vec<f32>, i32)> {
     let output = POCKET_ARCHIVE.installed_path("Pocket TTS")?;

@@ -2,6 +2,7 @@
 
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use minisign_verify::{PublicKey, Signature};
@@ -27,7 +28,12 @@ const MAX_CHANGES: usize = 10;
 /// Notes without highlights are the full list alone, which stops after [`MAX_CHANGES`] entries.
 #[must_use]
 pub fn notes(version: &str, body: &str) -> ReleaseNotes {
-    let page = format!("https://github.com/PolarisPyra/Patchwork/releases/tag/{version}");
+    let tag = if channel_of(version) == UpdateChannel::Nightly {
+        "nightly"
+    } else {
+        version
+    };
+    let page = format!("https://github.com/PolarisPyra/Patchwork/releases/tag/{tag}");
     if let Some((summary, _)) = body.split_once("<details>") {
         return ReleaseNotes {
             text: summary.trim().to_string(),
@@ -63,6 +69,7 @@ const SIGNING_KEY: &str = "RWRXprrQ+eDX1VTXegp1CNjQ85EUGvB2gw6QQR/8pzPzVHjoIsayr
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const MANIFEST_ATTEMPTS: u32 = 4;
 
 /// The latest release, in the shape of GitHub's release API. The Release workflow publishes it.
 #[derive(Debug, Deserialize)]
@@ -148,19 +155,20 @@ impl Release {
         self.tag_name.trim_start_matches('v')
     }
 
-    /// Whether a copy running `current` should move to this release: it is newer, `current` was
-    /// built for a less steady channel than this manifest's, or `current` was withdrawn.
+    /// Whether a copy running `current` should move to this release: it is newer on the same
+    /// channel, `current` was built for a different channel than this manifest's, or `current`
+    /// was withdrawn.
     ///
-    /// A nightly can be ahead of the latest Preview or Stable release, so a copy switched to one of
-    /// those channels takes its latest release even though its version is lower.
+    /// Switching channels moves to the chosen channel's latest build even when its version is
+    /// lower than the running one.
     pub(super) fn replaces(&self, current: &str) -> bool {
         let (latest, running) = (parse(self.version()), parse(current));
         let newer =
             matches!((&latest, &running), (Some(latest), Some(running)) if latest > running);
-        let to_steadier = latest.is_some()
-            && running.is_some_and(|running| UpdateChannel::of_version(&running) > self.channel);
+        let switched_channel = latest.is_some()
+            && running.is_some_and(|running| UpdateChannel::of_version(&running) != self.channel);
         newer
-            || to_steadier
+            || switched_channel
             || self
                 .withdrawn
                 .iter()
@@ -205,9 +213,14 @@ fn agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+fn probe_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| agent(PROBE_TIMEOUT))
+}
+
 /// The latest release's tag, from a file the website serves and each release refreshes. Blocks.
 pub(super) fn latest_tag() -> Option<String> {
-    let body = agent(PROBE_TIMEOUT)
+    let body = probe_agent()
         .get(LATEST_TAG)
         .call()
         .ok()?
@@ -221,6 +234,57 @@ pub(super) fn latest_tag() -> Option<String> {
         .then(|| tag.to_string())
 }
 
+enum ManifestFetchError {
+    Retryable(Error),
+    Fatal(Error),
+}
+
+impl ManifestFetchError {
+    fn into_error(self) -> Error {
+        match self {
+            Self::Retryable(err) | Self::Fatal(err) => err,
+        }
+    }
+
+    fn map_err(self, f: impl FnOnce(Error) -> Error) -> Self {
+        match self {
+            Self::Retryable(err) => Self::Retryable(f(err)),
+            Self::Fatal(err) => Self::Fatal(f(err)),
+        }
+    }
+}
+
+fn is_manifest_retryable(err: &ureq::Error) -> bool {
+    match err {
+        ureq::Error::StatusCode(code) => *code == 404 || *code == 429 || (500..=599).contains(code),
+        _ => true,
+    }
+}
+
+fn fetch_manifest_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, ManifestFetchError> {
+    let mut response = agent.get(url).call().map_err(|e| {
+        let message = Error::from(crate::platform::unreachable("the update server", &e));
+        if is_manifest_retryable(&e) {
+            ManifestFetchError::Retryable(message)
+        } else {
+            ManifestFetchError::Fatal(message)
+        }
+    })?;
+    response
+        .body_mut()
+        .with_config()
+        .limit(MAX_MANIFEST)
+        .read_to_vec()
+        .map_err(|e| {
+            let message = Error::from(format!("The update server sent an unreadable release: {e}"));
+            if is_manifest_retryable(&e) {
+                ManifestFetchError::Retryable(message)
+            } else {
+                ManifestFetchError::Fatal(message)
+            }
+        })
+}
+
 /// Asks GitHub for the latest release, and checks it is signed with the release key. Blocks.
 ///
 /// The signature covers the whole of latest.json: its version, the versions it withdraws, and
@@ -228,38 +292,60 @@ pub(super) fn latest_tag() -> Option<String> {
 /// build as the newest, or withdraw the running one.
 pub(super) fn latest(channel: UpdateChannel) -> Result<Release, Error> {
     let agent = agent(CHECK_TIMEOUT);
-    let fetch = |url: &str| {
-        agent
-            .get(url)
-            .call()
-            .map_err(|e| crate::platform::unreachable("the update server", &e))?
-            .body_mut()
-            .with_config()
-            .limit(MAX_MANIFEST)
-            .read_to_vec()
-            .map_err(|e| format!("The update server sent an unreadable release: {e}"))
-    };
     let url = channel.manifest_url();
-    let manifest = fetch(url)?;
-    let signature = fetch(&format!("{url}.minisig"))
-        .map_err(|e| format!("Could not read the signature of the release's description: {e}"))?;
-    let release = read_signed(&manifest, &String::from_utf8_lossy(&signature), SIGNING_KEY)?;
-    if release.channel != channel {
+    let signature_url = format!("{url}.minisig");
+    let mut attempt = 0;
+    let release = loop {
+        attempt += 1;
+        let result = fetch_manifest_bytes(&agent, url).and_then(|manifest| {
+            let signature = fetch_manifest_bytes(&agent, &signature_url).map_err(|e| {
+                e.map_err(|err| {
+                    format!("Could not read the signature of the release's description: {err}")
+                        .into()
+                })
+            })?;
+            read_signed_checked(&manifest, &String::from_utf8_lossy(&signature), SIGNING_KEY)
+        });
+        match result {
+            Ok(release) => break release,
+            Err(ManifestFetchError::Retryable(_)) if attempt < MANIFEST_ATTEMPTS => {
+                std::thread::sleep(Duration::from_secs(u64::from(attempt)));
+            }
+            Err(err) => return Err(err.into_error()),
+        }
+    };
+    if release.channel != channel
+        || !parse(release.version()).is_some_and(|version| channel.matches_version(&version))
+    {
         return Err("Unexpected update channel.".into());
     }
     Ok(release)
 }
 
 /// The release `manifest` describes, once `signature` is found to be `key`'s over it.
-fn read_signed(manifest: &[u8], signature: &str, key: &str) -> Result<Release, Error> {
-    let key = PublicKey::from_base64(key).map_err(|e| e.to_string())?;
-    let signature = Signature::decode(signature)
-        .map_err(|e| format!("The release's description has an unreadable signature: {e}"))?;
-    key.verify(manifest, &signature, false).map_err(
-        |_mismatch| "The release's description is not signed with Patchwork's release key.",
-    )?;
-    serde_json::from_slice(manifest)
-        .map_err(|e| format!("The update server sent an unreadable release: {e}").into())
+fn read_signed_checked(
+    manifest: &[u8],
+    signature: &str,
+    key: &str,
+) -> Result<Release, ManifestFetchError> {
+    let key =
+        PublicKey::from_base64(key).map_err(|e| ManifestFetchError::Fatal(e.to_string().into()))?;
+    let signature = Signature::decode(signature).map_err(|e| {
+        ManifestFetchError::Fatal(
+            format!("The release's description has an unreadable signature: {e}").into(),
+        )
+    })?;
+    key.verify(manifest, &signature, false)
+        .map_err(|_mismatch| {
+            ManifestFetchError::Retryable(
+                "The release's description is not signed with Patchwork's release key.".into(),
+            )
+        })?;
+    serde_json::from_slice(manifest).map_err(|e| {
+        ManifestFetchError::Fatal(
+            format!("The update server sent an unreadable release: {e}").into(),
+        )
+    })
 }
 
 impl Download<'_> {
@@ -422,13 +508,42 @@ pub fn helper(name: &str) -> Result<Vec<u8>, Error> {
         }
         Err(e) => return Err(format!("Could not download {name}: {e}").into()),
     };
-    let signed = fetch_helper_bytes(
-        &agent,
-        &format!("{base}/{prefix}latest.json.minisig"),
-        MAX_MANIFEST,
-    )
-    .map_err(|e| format!("Could not download {name}: {e}"))?;
-    let described = read_signed(&manifest, &String::from_utf8_lossy(&signed), SIGNING_KEY)?;
+    let manifest_url = format!("{base}/{prefix}latest.json");
+    let signature_url = format!("{base}/{prefix}latest.json.minisig");
+    let mut attempt = 0;
+    let mut pending_manifest = Some(manifest);
+    let described = loop {
+        attempt += 1;
+        let manifest_result = match pending_manifest.take() {
+            Some(bytes) => Ok(bytes),
+            None => fetch_helper_bytes(&agent, &manifest_url, MAX_MANIFEST).map_err(|e| {
+                let message = Error::from(format!("Could not download {name}: {e}"));
+                if is_manifest_retryable(&e) {
+                    ManifestFetchError::Retryable(message)
+                } else {
+                    ManifestFetchError::Fatal(message)
+                }
+            }),
+        };
+        let result = manifest_result.and_then(|manifest| {
+            let signed = fetch_helper_bytes(&agent, &signature_url, MAX_MANIFEST).map_err(|e| {
+                let message = Error::from(format!("Could not download {name}: {e}"));
+                if is_manifest_retryable(&e) {
+                    ManifestFetchError::Retryable(message)
+                } else {
+                    ManifestFetchError::Fatal(message)
+                }
+            })?;
+            read_signed_checked(&manifest, &String::from_utf8_lossy(&signed), SIGNING_KEY)
+        });
+        match result {
+            Ok(described) => break described,
+            Err(ManifestFetchError::Retryable(_)) if attempt < MANIFEST_ATTEMPTS => {
+                std::thread::sleep(Duration::from_secs(u64::from(attempt)));
+            }
+            Err(err) => return Err(err.into_error()),
+        }
+    };
     if strict_version && described.version() != version {
         return Err(format!(
             "The release holds {name} for {}, not {version}. Update Patchwork to get it.",

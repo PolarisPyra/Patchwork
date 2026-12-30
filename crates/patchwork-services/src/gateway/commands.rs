@@ -89,6 +89,9 @@ impl Core {
                 }
             }
             "stop" => match chat {
+                Some(id) if self.compacting(id) => {
+                    "Compacting context right now; wait for it to finish.".to_string()
+                }
                 Some(id) if self.turn_running(id) => {
                     self.cancel_turn(id);
                     "Stopped.".to_string()

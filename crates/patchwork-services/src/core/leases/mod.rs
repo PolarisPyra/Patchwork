@@ -134,7 +134,7 @@ pub(crate) fn place(root: &Path, named: &str) -> PathBuf {
             break found;
         }
         let (Some(parent), Some(name)) = (at.parent(), at.file_name()) else {
-            break full.clone();
+            break at.to_path_buf();
         };
         rest.push(name.to_owned());
         at = parent;

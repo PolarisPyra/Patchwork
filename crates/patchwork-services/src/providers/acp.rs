@@ -137,6 +137,8 @@ const MODELS_CACHE_FILE: &str = "acp-models.json";
 struct StoredModel {
     id: String,
     label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    efforts: Option<Vec<String>>,
 }
 
 /// The models each agent's last session offered, which it lists only inside a session.
@@ -168,7 +170,15 @@ fn offered() -> std::sync::MutexGuard<'static, BTreeMap<String, Vec<ModelOption>
                 .map(|(k, list)| {
                     let models = list
                         .into_iter()
-                        .map(|m| ModelOption::listed(m.id, m.label))
+                        .map(|m| ModelOption {
+                            id: Some(m.id),
+                            label: m.label,
+                            default_model: None,
+                            is_legacy: false,
+                            efforts: m.efforts,
+                            context_window: None,
+                            needs_cli: None,
+                        })
                         .collect();
                     (k, models)
                 })
@@ -188,6 +198,7 @@ fn save_offered(map: &BTreeMap<String, Vec<ModelOption>>) {
                     m.id.as_ref().map(|id| StoredModel {
                         id: id.clone(),
                         label: m.label.clone(),
+                        efforts: m.efforts.clone(),
                     })
                 })
                 .collect();
@@ -324,7 +335,42 @@ pub fn config_options(result: &Value) -> Value {
     Value::Array(options)
 }
 
-/// Remembers the models `config` offers, for the picker until the agent's next session.
+#[must_use]
+pub fn flatten_config_options(options: &Value) -> Vec<&Value> {
+    let mut out = Vec::new();
+    for entry in options.as_array().into_iter().flatten() {
+        if let Some(group) = entry.get("options").and_then(Value::as_array) {
+            out.extend(group.iter());
+        } else {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+#[must_use]
+pub fn config_efforts(config: &Value) -> Option<Vec<String>> {
+    let option = config.as_array()?.iter().find(|o| {
+        o["category"].as_str() == Some("thought_level")
+            || matches!(
+                o["id"].as_str(),
+                Some("thought_level" | "reasoning_effort" | "effort")
+            )
+    })?;
+    let mut levels = Vec::new();
+    for choice in flatten_config_options(&option["options"]) {
+        if let Some(value) = choice["value"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !levels.iter().any(|seen| seen == value)
+        {
+            levels.push(value.to_string());
+        }
+    }
+    Some(levels)
+}
+
 pub fn remember_models(kind: AgentKind, config: &Value) {
     let Some(model) = config
         .as_array()
@@ -334,10 +380,9 @@ pub fn remember_models(kind: AgentKind, config: &Value) {
     else {
         return;
     };
-    let models: Vec<ModelOption> = model["options"]
-        .as_array()
+    let efforts = config_efforts(config);
+    let models: Vec<ModelOption> = flatten_config_options(&model["options"])
         .into_iter()
-        .flatten()
         .filter_map(|choice| {
             let id = choice["value"].as_str()?.trim();
             (!id.is_empty()).then(|| ModelOption {
@@ -345,7 +390,7 @@ pub fn remember_models(kind: AgentKind, config: &Value) {
                 label: choice["name"].as_str().unwrap_or(id).trim().to_string(),
                 default_model: None,
                 is_legacy: false,
-                efforts: None,
+                efforts: efforts.clone(),
                 context_window: None,
                 needs_cli: None,
             })
@@ -365,7 +410,25 @@ pub fn remember_models(kind: AgentKind, config: &Value) {
     save_offered(&map);
 }
 
-/// The models `kind`'s last session offered.
+pub fn invalidate_models(kind: Option<AgentKind>) {
+    let mut map = offered();
+    match kind {
+        Some(target) => {
+            if let Some(key) = cache_key(target)
+                && map.remove(key).is_some()
+            {
+                save_offered(&map);
+            }
+        }
+        None => {
+            if !map.is_empty() {
+                map.clear();
+                save_offered(&map);
+            }
+        }
+    }
+}
+
 #[must_use]
 pub fn models(kind: AgentKind) -> Vec<ModelOption> {
     let Some(key) = cache_key(kind) else {

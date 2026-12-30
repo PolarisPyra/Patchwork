@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use quilt::Disableable as _;
 use quilt::Icon;
 use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
@@ -50,6 +51,7 @@ pub(super) struct LiveReply {
     pub description: String,
     pub started_at: u64,
     pub waiting: bool,
+    pub compacting: bool,
 }
 
 fn single_line(text: &str) -> String {
@@ -68,7 +70,14 @@ impl LiveReply {
             writes |= message;
             runs && !message
         });
-        let (kind, description, waiting) = if let Some(approval) = reply
+        let compacting = chat.is_compacting();
+        let (kind, description, waiting) = if compacting {
+            (
+                "Compacting".to_string(),
+                "Compacting context…".to_string(),
+                false,
+            )
+        } else if let Some(approval) = reply
             .approvals
             .iter()
             .rfind(|a| a.status == ApprovalStatus::Pending)
@@ -125,6 +134,7 @@ impl LiveReply {
             description,
             started_at: reply.created_at,
             waiting,
+            compacting,
         })
     }
 }
@@ -412,21 +422,30 @@ impl Composer {
 
 fn reply_row(reply: &LiveReply, now: u64, t: &Theme, cx: &mut Context<Composer>) -> Div {
     let time = (reply.started_at > 0).then(|| elapsed(now.saturating_sub(reply.started_at)));
+    let compacting = reply.compacting;
+    let tip = if compacting {
+        "Compacting context. Wait for it to finish"
+    } else {
+        "Stop"
+    };
     let stop = patchwork_ui::button("stop-reply")
         .ghost()
         .small()
+        .disabled(compacting)
         .size(px(28.))
         .p_0()
         .child(
             Icon::from(IconName::StopCircle)
                 .size(px(18.))
-                .text_color(t.danger),
+                .text_color(if compacting { t.text_subtle } else { t.danger }),
         )
-        .accessibility_label("Stop the reply")
-        .tooltip("Stop")
+        .accessibility_label(if compacting { tip } else { "Stop the reply" })
+        .tooltip(tip)
         .flex_none()
-        .on_click(cx.listener(|_, _, _, cx| {
-            cx.emit(ChatEvent::Stop);
+        .on_click(cx.listener(move |_, _, _, cx| {
+            if !compacting {
+                cx.emit(ChatEvent::Stop);
+            }
         }));
     div()
         .flex()

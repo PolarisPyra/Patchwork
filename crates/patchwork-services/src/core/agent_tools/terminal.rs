@@ -356,7 +356,8 @@ fn run(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     };
     let log = own_log(cx, id)?;
     let shell_name = info(cx, id).map(|i| i.name).unwrap_or_default();
-    cx.confirm(
+    cx.authorize_command(
+        command,
         &format!("Run in terminal {id}"),
         &format!("The agent wants to type this into its terminal:\n{command}"),
     )?;
@@ -485,6 +486,13 @@ fn read(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         }
         Some(_) => return Err(format!("Terminal {id} belongs to another chat").into()),
         None => {
+            cx.confirm(
+                &format!("Read terminal {id}?"),
+                &format!(
+                    "The agent wants to read output from your terminal ({}).",
+                    info.name
+                ),
+            )?;
             // The person's terminal: read its screen and hand typing straight back.
             let attached = cx
                 .core
@@ -576,14 +584,8 @@ pub(super) fn stop_chat(core: &Core, chat_id: &str) {
     }
 }
 
-/// Closes every agent-opened terminal tab, for quitting the app.
-pub(super) fn stop_all(core: &Core) {
-    let owned: Vec<u32> = tabs().drain().map(|(id, _)| id).collect();
-    std::thread::scope(|s| {
-        for id in owned {
-            s.spawn(move || {
-                let _ = core.terminals.close(id);
-            });
-        }
-    });
+/// Clears tracked agent-opened terminal tabs on app quit; `terminals.kill_all()` ends the
+/// underlying PTYs without waiting for graceful per-tab shutdown.
+pub(super) fn stop_all() {
+    tabs().clear();
 }

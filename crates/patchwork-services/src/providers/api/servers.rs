@@ -10,8 +10,8 @@ use patchwork_domain::provider::api::ApiProvider;
 use super::secrets::{key, with_headers};
 use super::store::{move_to, provider};
 
-/// Ports well-known local servers listen on: Ollama, LM Studio, llama.cpp, vLLM, and others.
-const KNOWN_PORTS: &[u16] = &[11434, 1234, 8080, 8081, 8000, 5000];
+/// Ports well-known local servers listen on: Ollama, LM Studio, Strata, llama.cpp, vLLM, and others.
+const KNOWN_PORTS: &[u16] = &[11434, 1234, 47831, 8791, 8080, 8081, 8000, 5000];
 
 /// The most of this computer's listening ports tried when looking for a server that moved.
 const MAX_PORTS: usize = 48;
@@ -44,14 +44,21 @@ pub(super) fn on_this_computer(base: &str) -> bool {
     split(base).is_some_and(|(_, host, ..)| is_this_computer(host))
 }
 
-/// The model ids the server at `base` serves, when it answers its model list.
-fn served(agent: &ureq::Agent, provider: &ApiProvider, base: &str) -> Option<Vec<String>> {
+/// The entries of the model list at `base`, with `provider`'s key and headers when there is one,
+/// when the server answers its model list.
+pub(super) fn listed(
+    agent: &ureq::Agent,
+    provider: Option<&ApiProvider>,
+    base: &str,
+) -> Option<Vec<Value>> {
     let mut request = agent.get(format!("{base}/models"));
-    if let Some(key) = key(provider) {
-        request = request.header("Authorization", &format!("Bearer {key}"));
-    }
-    for h in &provider.headers {
-        request = request.header(h.name.trim(), h.value.trim());
+    if let Some(provider) = provider {
+        if let Some(key) = key(provider) {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        for h in &provider.headers {
+            request = request.header(h.name.trim(), h.value.trim());
+        }
     }
     let mut response = request.call().ok()?;
     if !response.status().is_success() {
@@ -61,6 +68,12 @@ fn served(agent: &ureq::Agent, provider: &ApiProvider, base: &str) -> Option<Vec
     let list = body["data"]
         .as_array()
         .or_else(|| body["models"].as_array())?;
+    Some(list.clone())
+}
+
+/// The model ids the server at `base` serves, when it answers its model list.
+fn served(agent: &ureq::Agent, provider: &ApiProvider, base: &str) -> Option<Vec<String>> {
+    let list = listed(agent, Some(provider), base)?;
     Some(
         list.iter()
             .filter_map(|m| m["id"].as_str().or_else(|| m["name"].as_str()))
@@ -160,10 +173,12 @@ pub fn relocate(id: &str) -> Result<String, Error> {
 }
 
 /// Which of `models` read images, by what the server's engine says: LM Studio's model list,
-/// llama.cpp's `/props`, or Ollama's `/api/show`. A model no engine answers for is left out.
+/// `/models` input modalities (Strata and OpenAI-style servers), llama.cpp's `/props`, Strata's
+/// `/health`, or Ollama's `/api/show`. A model no engine answers for is left out.
 pub(super) fn images(provider: &ApiProvider, models: &[String]) -> HashMap<String, bool> {
     let mut out = HashMap::new();
-    let Some((scheme, host, port, _)) = split(&provider.base_url) else {
+    let base = provider.base_url.trim().trim_end_matches('/');
+    let Some((scheme, host, port, _)) = split(base) else {
         return out;
     };
     let origin = match port {
@@ -171,15 +186,25 @@ pub(super) fn images(provider: &ApiProvider, models: &[String]) -> HashMap<Strin
         None => format!("{scheme}://{host}"),
     };
     let agent = agent(Duration::from_millis(1500));
-    let get = |path: &str| -> Option<Value> {
-        let mut response = agent.get(format!("{origin}{path}")).call().ok()?;
+    let auth_key = key(provider);
+    let get = |url: &str| -> Option<Value> {
+        let mut request = agent.get(url);
+        if let Some(key) = &auth_key {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        for h in &provider.headers {
+            request = request.header(h.name.trim(), h.value.trim());
+        }
+        let mut response = request.call().ok()?;
         if !response.status().is_success() {
             return None;
         }
         serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()
     };
     // LM Studio: every model with its type, `vlm` for one that reads images.
-    if let Some(list) = get("/api/v0/models").and_then(|b| b["data"].as_array().cloned()) {
+    if let Some(list) =
+        get(&format!("{origin}/api/v0/models")).and_then(|b| b["data"].as_array().cloned())
+    {
         for m in list {
             if let Some(id) = m["id"].as_str().filter(|id| models.iter().any(|m| m == id)) {
                 out.insert(id.to_string(), m["type"] == "vlm");
@@ -187,8 +212,37 @@ pub(super) fn images(provider: &ApiProvider, models: &[String]) -> HashMap<Strin
         }
         return out;
     }
-    // llama.cpp: one loaded model, and whether its projector reads images.
-    if let Some(vision) = get("/props").and_then(|b| b["modalities"]["vision"].as_bool()) {
+    // Strata (desktop app and terminal server) and other servers that report per-model input
+    // modalities in `/v1/models`.
+    if let Some(list) = get(&format!("{base}/models")).and_then(|b| b["data"].as_array().cloned()) {
+        for m in list {
+            if let Some(id) = m["id"].as_str().filter(|id| models.iter().any(|m| m == id))
+                && let Some(modalities) = m
+                    .pointer("/architecture/input_modalities")
+                    .and_then(Value::as_array)
+            {
+                out.insert(id.to_string(), modalities.iter().any(|v| v == "image"));
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    // llama.cpp (and Strata's terminal server): one loaded model, and whether its projector reads
+    // images.
+    if let Some(vision) =
+        get(&format!("{origin}/props")).and_then(|b| b["modalities"]["vision"].as_bool())
+    {
+        for m in models {
+            out.insert(m.clone(), vision);
+        }
+        return out;
+    }
+    // Strata's terminal server also reports image support in `/health`.
+    if let Some(vision) = get(&format!("{origin}/health"))
+        .filter(|b| b["service"] == "strata")
+        .and_then(|b| b["images"].as_bool())
+    {
         for m in models {
             out.insert(m.clone(), vision);
         }
@@ -196,9 +250,16 @@ pub(super) fn images(provider: &ApiProvider, models: &[String]) -> HashMap<Strin
     }
     // Ollama: each model's capabilities.
     for m in models {
-        let shown = agent
+        let mut request = agent
             .post(format!("{origin}/api/show"))
-            .header("Content-Type", "application/json")
+            .header("Content-Type", "application/json");
+        if let Some(key) = &auth_key {
+            request = request.header("Authorization", &format!("Bearer {key}"));
+        }
+        for h in &provider.headers {
+            request = request.header(h.name.trim(), h.value.trim());
+        }
+        let shown = request
             .send(json!({ "model": m }).to_string())
             .ok()
             .filter(|r| r.status().is_success())

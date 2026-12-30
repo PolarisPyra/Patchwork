@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use chrono::{Local, TimeZone};
 use patchwork_domain::logging::LogLevel;
-use super::scrub::{MAX_TEXT_CHARS, cut, redact, scrubbed};
+use super::scrub::{MAX_STRING_CHARS, MAX_TEXT_CHARS, cut, is_secret, redact, scrubbed};
 use super::{Data, Json, Record, Source, may_report_error};
 
 /// `2026-10-26 12:17:29.562 [info] [pid 1234] [chat a1b2c3d4] out: {…}`, with the data
@@ -23,8 +23,8 @@ pub(super) fn render(record: Record) -> Option<String> {
             // Below Debug, only a line that reports an error is logged.
             _ if level == LogLevel::Error => return None,
             Ok(mut json @ (Json::Object(_) | Json::Array(_))) => {
-                outline(&mut json, false);
-                to_text(&scrubbed(json))
+                outline_and_scrub(&mut json, false, false);
+                to_text(&json)
             }
             _ => format!("<{} chars>", line.chars().count()),
         },
@@ -102,15 +102,20 @@ fn reports_error(json: &Json) -> bool {
     }
 }
 
-/// Replaces each string with its length, except the ones that say what a line is: its type,
-/// names, statuses and ids.
-pub(super) fn outline(json: &mut Json, keep: bool) {
+/// Replaces each string with its length, except the ones that say what a line is (which are
+/// still redacted and cut), and hides every string under a secret-looking key as `[REDACTED]`
+/// without revealing its length.
+pub(super) fn outline_and_scrub(json: &mut Json, keep: bool, secret: bool) {
     match json {
+        Json::String(s) if secret => *s = "[REDACTED]".into(),
         Json::String(s) if !keep => *s = format!("<{} chars>", s.chars().count()),
-        Json::Array(items) => items.iter_mut().for_each(|item| outline(item, keep)),
+        Json::String(s) => *s = cut(&redact(s), MAX_STRING_CHARS),
+        Json::Array(items) => items
+            .iter_mut()
+            .for_each(|item| outline_and_scrub(item, keep, secret)),
         Json::Object(fields) => {
             for (key, value) in fields.iter_mut() {
-                outline(value, names_the_line(key));
+                outline_and_scrub(value, names_the_line(key), secret || is_secret(key));
             }
         }
         _ => {}

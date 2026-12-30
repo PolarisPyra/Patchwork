@@ -132,7 +132,7 @@ fn matches_in(
     m: &Message,
     root: Option<&Path>,
     notes: patchwork_ui::chat::turn_contents::StepView,
-    _expanded: bool,
+    expanded: bool,
     needle: &str,
     cx: &mut App,
 ) -> (Vec<Match>, bool) {
@@ -154,8 +154,8 @@ fn matches_in(
             return (found, false);
         }
         let key = user_text_key(&m.id);
-        let text = shown_text(m, root, true, cx);
-        let ranges = found_in(&key, &text, true, needle, cx);
+        let text = shown_text(m, root, expanded, cx);
+        let ranges = found_in(&key, &text, expanded, needle, cx);
         add(key, ranges, cx);
         return (found, parsing);
     }
@@ -300,7 +300,7 @@ impl ChatView {
 impl Workspace {
     /// Opens the find field over the open chat, or focuses it when open.
     pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.chat_view()
+        self.chat_view
             .clone()
             .update(cx, |v, cx| v.open_find(window, cx));
     }
@@ -367,7 +367,7 @@ impl Workspace {
                     item_ix: item,
                     offset_in_item: px(0.),
                 });
-                this.chat_view()
+                this.chat_view
                     .clone()
                     .update(cx, |v, _| v.find.reveal = true);
             } else {
@@ -379,13 +379,13 @@ impl Workspace {
 
     /// Moves `delta` matches on in the open chat.
     pub(crate) fn step_find(&mut self, delta: isize, cx: &mut Context<Self>) {
-        self.chat_view()
+        self.chat_view
             .clone()
             .update(cx, |v, cx| v.step_find(delta, cx));
     }
 
     pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.chat_view()
+        self.chat_view
             .clone()
             .update(cx, |v, cx| v.close_find(window, cx));
     }

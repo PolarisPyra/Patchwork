@@ -17,7 +17,6 @@ use quilt::ScrollableElement as _;
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{Theme, fs_sm, fs_xs, radius_sm};
 use patchwork_ui::icons::icon;
-use crate::chat::window::{is_working};
 
 use super::labels::{no_worktree, queue_label, status_tag, summary};
 use super::{FILES_MAX_HEIGHT, Step};
@@ -31,7 +30,10 @@ pub fn worktree_strip(
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> (Option<Stateful<gpui::Div>>, Option<Stateful<gpui::Div>>) {
-    let working = w.chat.as_ref().is_some_and(is_working);
+    let working = w
+        .chat
+        .as_ref()
+        .is_some_and(patchwork_domain::chats::Chat::is_replying);
     let Some(strip) = w.worktree.as_ref() else {
         return (None, None);
     };
@@ -183,13 +185,13 @@ pub fn worktree_strip(
         // would replace with the bar's.
         .content(toggle)
         .content(more)
-        .when(can_queue && off_branch.is_none() && idle, |d| {
+        .when(pending && can_queue && off_branch.is_none() && idle, |d| {
             d.content(
                 strip_action("worktree-bar-merge", "Merge", t)
                     .on_click(cx.listener(|w, _, _, cx| w.worktree_step(Step::Merge, cx))),
             )
         })
-        .when(can_queue && off_branch.is_none(), |d| {
+        .when(pending && can_queue && off_branch.is_none(), |d| {
             d.content(
                 strip_action("worktree-bar-queue", "Queue merge", t)
                     .on_click(cx.listener(|w, _, _, cx| w.queue_worktree(true, cx))),
@@ -291,7 +293,14 @@ pub fn worktree_strip(
                             ),
                     )
                     .on_click(cx.listener(move |w, _, window, cx| {
-                        w.open_file_at(&path, root.clone(), None, true, window, cx);
+                        w.open_canvas_at(
+                            &path,
+                            root.clone(),
+                            None,
+                            crate::canvas::CanvasTab::Diff,
+                            window,
+                            cx,
+                        );
                     }))
             }))
     });
@@ -387,7 +396,7 @@ fn worktree_menu(root: &str, cx: &Context<Workspace>) -> Vec<Choice> {
         );
         items.push(
             Choice::new("Open in file manager", move |_, cx| {
-                cx.open_with_system(std::path::Path::new(&folder));
+                patchwork_ui::open_with_system(std::path::Path::new(&folder), cx);
             })
             .icon(IconName::FolderOpen),
         );

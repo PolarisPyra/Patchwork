@@ -100,7 +100,7 @@ pub(super) fn add_command_depth(
                 safe &= add_command_depth(&words[1 + own..], out, writes, depth + 1);
             }
             "flock" | "su" | "script" => {
-                if let Some(script) = flag_value(&words[1..=own], "-c", "--command") {
+                if let Some(script) = flag_value(&words[1..], "-c", "--command") {
                     safe = false;
                     let (inner, _, inner_writes) = split_writes_depth(script, depth + 1);
                     out.extend(inner);

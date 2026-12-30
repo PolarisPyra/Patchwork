@@ -5,7 +5,7 @@ use super::prompt::system_prompt;
 use super::request::{Failure, ReasoningField};
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,9 +52,17 @@ pub(super) struct Request {
     /// out mid-stream while generating or thinking.
     #[serde(default)]
     pub(super) local: bool,
+    /// The preset the provider was made from (`lmstudio`, `ollama`, `llamacpp`, `custom`, ...).
+    #[serde(default)]
+    pub(super) preset: String,
+    /// Saved context window in tokens for a non-local model, so turns skip probing `/models`.
+    #[serde(default)]
+    pub(super) model_context_window: Option<u64>,
     pub(super) root: String,
     pub(super) sessions_dir: String,
     pub(super) session_id: Option<String>,
+    #[serde(default)]
+    history: Vec<Value>,
     pub(super) text: String,
     #[serde(default)]
     pub(super) images: Vec<ImageIn>,
@@ -197,6 +205,14 @@ pub fn run() -> i32 {
     }
 }
 
+/// State of the model's context window lookup for this turn.
+pub(super) enum ModelWindow {
+    /// Already resolved, either from saved provider metadata or a completed probe.
+    Known(Option<u64>),
+    /// Endpoint probe running on a background thread, joined lazily on first use.
+    Pending(std::thread::JoinHandle<Option<u64>>),
+}
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is a separate state of the turn"
@@ -206,6 +222,7 @@ pub(super) struct Agent {
     pub(super) root: PathBuf,
     pub(super) session_id: String,
     pub(super) session_file: PathBuf,
+    session_lost: bool,
     pub(super) messages: Vec<Value>,
     /// How many of `messages` the session's file already holds, so a save adds only the rest.
     /// None makes the next save write the file whole, as after changing a message in it.
@@ -215,12 +232,10 @@ pub(super) struct Agent {
     pub(super) context: u64,
     /// Replies stream to Patchwork unless set, as while summarizing on the agent's own.
     pub(super) quiet: bool,
-    /// The model's context window as the endpoint reports it; None until asked, once a turn.
-    #[expect(
-        clippy::option_option,
-        reason = "None until asked, then the answer, which may be none"
-    )]
-    pub(super) model_window: Option<Option<u64>>,
+    /// The model's context window, from saved metadata or a background endpoint probe.
+    pub(super) model_window: ModelWindow,
+    /// Precomputed token estimate of `system` and `tools`, which never change during a turn.
+    pub(super) fixed_size: u64,
     pub(super) input: Receiver<Value>,
     review_sequence: u64,
     /// Steering messages, and `/compact` requests, that came in while the agent was busy.
@@ -247,6 +262,8 @@ pub(super) struct Agent {
     pub(super) seen: HashMap<PathBuf, (SystemTime, u64)>,
     /// Results of the step's reads, run together ahead of the step's calls, by call id.
     pub(super) prefetched: HashMap<String, Result<String, Error>>,
+    used_event_ids: HashSet<String>,
+    next_event_seq: u64,
     pub(super) http: ureq::Agent,
     pub(super) tools: Value,
     /// The user denied the last call that asked.
@@ -261,23 +278,16 @@ pub(super) struct Agent {
 }
 
 impl Agent {
-    fn new(request: Request, input: Receiver<Value>, stop: Arc<AtomicBool>) -> Self {
+    fn new(mut request: Request, input: Receiver<Value>, stop: Arc<AtomicBool>) -> Self {
         let root = PathBuf::from(&request.root);
         let (session_id, existing) = match &request.session_id {
             Some(id) => (id.clone(), true),
             None => (uuid::Uuid::new_v4().to_string(), false),
         };
         let session_file = Path::new(&request.sessions_dir).join(format!("{session_id}.json"));
-        let Saved {
-            messages,
-            context,
-            on_disk,
-        } = if existing {
-            load(&session_file).unwrap_or_default()
-        } else {
-            Saved::default()
-        };
-        let http = ureq::Agent::config_builder()
+        let saved = existing.then(|| load(&session_file)).flatten();
+        let session_lost = existing && saved.is_none();
+        let http: ureq::Agent = ureq::Agent::config_builder()
             // Generous for a remote endpoint; a slower connect means it is unreachable.
             .timeout_connect(Some(Duration::from_secs(30)))
             // A reasoning model can think for minutes before its first token. The body has no
@@ -286,6 +296,30 @@ impl Agent {
             .http_status_as_error(false)
             .build()
             .into();
+        // Reuse saved context windows for non-local providers; local servers can reload a model
+        // with a different context length, so probe them in the background instead.
+        let saved_window = (!request.local)
+            .then_some(request.model_context_window)
+            .flatten()
+            .filter(|&n| n > 0);
+        let model_window = if let Some(window) = saved_window {
+            ModelWindow::Known(Some(window))
+        } else if session_lost {
+            ModelWindow::Known(None)
+        } else {
+            ModelWindow::Pending(super::request::spawn_endpoint_window(
+                http.clone(),
+                &request,
+            ))
+        };
+        let Saved {
+            messages,
+            context,
+            on_disk,
+        } = saved.unwrap_or_else(|| Saved {
+            messages: std::mem::take(&mut request.history),
+            ..Saved::default()
+        });
         let mut tools = if request.dispatcher {
             json!([])
         } else {
@@ -293,16 +327,19 @@ impl Agent {
         };
         let (external_mcp_deferred, deferred_servers) = populate_mcp_tools(&request, &mut tools);
         let system = system_prompt(&request, &root, &deferred_servers);
+        let fixed_size = super::context::fixed_size(&system, &tools);
         Agent {
             request,
             root,
             session_id,
             session_file,
+            session_lost,
             messages,
             on_disk,
             context,
             quiet: false,
-            model_window: None,
+            model_window,
+            fixed_size,
             input,
             review_sequence: 0,
             steers: Vec::new(),
@@ -315,6 +352,8 @@ impl Agent {
             cut_off: false,
             seen: HashMap::new(),
             prefetched: HashMap::new(),
+            used_event_ids: HashSet::new(),
+            next_event_seq: 0,
             http,
             tools,
             denied: false,
@@ -325,7 +364,7 @@ impl Agent {
     }
 
     fn turn(&mut self) -> Result<(), Error> {
-        if self.request.session_id.is_some() && !self.session_file.is_file() {
+        if self.session_lost {
             emit(&json!({"type": "api.session_lost"}));
             return Ok(());
         }
@@ -339,8 +378,7 @@ impl Agent {
             return self.compact();
         }
         let content = self.user_content(&self.request.text, &self.request.images);
-        self.messages
-            .push(json!({"role": "user", "content": content}));
+        self.push_user_message(content);
         self.save()?;
 
         let (mut steps, mut spent) = (0, 0);
@@ -385,22 +423,33 @@ impl Agent {
             self.messages.push(message);
             self.save()?;
 
-            // Saved after each result, so a turn that ends midway, even by a crash, keeps
-            // what its calls did; `load` gives the calls it never ran a result.
             self.cut_off = reply.cut_off;
-            for (i, call) in reply.calls.iter().enumerate() {
+            self.prefetched.clear();
+            let event_ids: Vec<String> = reply
+                .calls
+                .iter()
+                .map(|c| self.next_event_id(&c.id))
+                .collect();
+            let step_calls: Vec<(&super::request::Call, &str)> = reply
+                .calls
+                .iter()
+                .zip(&event_ids)
+                .map(|(c, id)| (c, id.as_str()))
+                .collect();
+            for (i, &(call, event_id)) in step_calls.iter().enumerate() {
                 let result = if self.stopped() || self.loop_stopped.is_some() {
                     NOT_RUN.to_string()
                 } else {
-                    if !self.prefetched.contains_key(&call.id) {
-                        self.prefetch(&reply.calls[i..]);
+                    if !self.prefetched.contains_key(event_id) {
+                        self.prefetch(&step_calls[i..]);
                     }
-                    self.call(call)
+                    self.call(call, event_id)
                 };
                 self.messages
                     .push(json!({"role": "tool", "tool_call_id": call.id, "content": result}));
                 self.save()?;
             }
+            self.prefetched.clear();
             if let Some(reason) = self.loop_stopped.take() {
                 emit(&json!({"type": "api.text", "delta": format!("\n\n({reason})") }));
                 return Ok(());
@@ -408,8 +457,7 @@ impl Agent {
             if !self.read_images.is_empty() {
                 let images = std::mem::take(&mut self.read_images);
                 let content = self.user_content("The images read_file opened:", &images);
-                self.messages
-                    .push(json!({"role": "user", "content": content}));
+                self.push_user_message(content);
                 self.save()?;
             }
             self.take_input();
@@ -426,10 +474,8 @@ impl Agent {
                 self.loop_stopped = None;
                 continue;
             }
-            // A reply the output limit stopped mid-text continues from where it stopped.
             if reply.cut_off && reply.calls.is_empty() {
-                self.messages
-                    .push(json!({"role": "user", "content": CONTINUE}));
+                self.push_user_message(json!(CONTINUE));
                 self.save()?;
                 continue;
             }
@@ -483,8 +529,7 @@ impl Agent {
                 .collect();
             let text = steer["text"].as_str().unwrap_or_default();
             let content = self.user_content(text, &images);
-            self.messages
-                .push(json!({"role": "user", "content": content}));
+            self.push_user_message(content);
             emit(&json!({"type": "api.steered"}));
         }
         if steered {
@@ -545,6 +590,29 @@ impl Agent {
         }
         emit(&json!({"type": "api.goal_review", "result": result}));
         false
+    }
+
+    fn next_event_id(&mut self, call_id: &str) -> String {
+        if self.used_event_ids.insert(call_id.to_string()) {
+            return call_id.to_string();
+        }
+        loop {
+            self.next_event_seq = self.next_event_seq.saturating_add(1);
+            let candidate = format!("{call_id}#{}", self.next_event_seq);
+            if self.used_event_ids.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    }
+
+    fn push_user_message(&mut self, content: Value) {
+        if let Some(last) = self.messages.last_mut().filter(|m| m["role"] == "user") {
+            merge_user_content(&mut last["content"], content);
+            self.on_disk = None;
+        } else {
+            self.messages
+                .push(json!({"role": "user", "content": content}));
+        }
     }
 
     /// Whether the user stopped the turn.
@@ -847,4 +915,34 @@ fn populate_mcp_tools(request: &Request, tools: &mut Value) -> (bool, BTreeMap<S
         }
     }));
     (true, external_servers)
+}
+
+fn merge_user_content(existing: &mut Value, added: Value) {
+    match (existing, added) {
+        (Value::String(a), Value::String(b)) => {
+            if !a.is_empty() && !b.is_empty() {
+                a.push_str("\n\n");
+            }
+            a.push_str(&b);
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.extend(b);
+        }
+        (Value::Array(a), Value::String(b)) => {
+            if !b.is_empty() {
+                a.push(json!({"type": "text", "text": b}));
+            }
+        }
+        (slot @ Value::String(_), Value::Array(mut b)) => {
+            if let Value::String(a) = slot.take()
+                && !a.is_empty()
+            {
+                b.insert(0, json!({"type": "text", "text": a}));
+            }
+            *slot = Value::Array(b);
+        }
+        (slot, added) => {
+            *slot = added;
+        }
+    }
 }

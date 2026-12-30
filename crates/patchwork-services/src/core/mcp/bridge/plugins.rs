@@ -95,24 +95,22 @@ fn read(path: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// `value` with `${CLAUDE_PLUGIN_ROOT}`, `${VAR}` and `${VAR:-default}` filled in, in every
-/// string it holds.
-fn expand(value: Value, root: &Path, var: &dyn Fn(&str) -> Option<String>) -> Value {
+pub(super) fn expand_vars(value: Value, var: &dyn Fn(&str) -> Option<String>) -> Value {
     match value {
-        Value::String(text) => Value::String(expand_text(&text, root, var)),
+        Value::String(text) => Value::String(expand_vars_text(&text, var)),
         Value::Array(items) => {
-            Value::Array(items.into_iter().map(|v| expand(v, root, var)).collect())
+            Value::Array(items.into_iter().map(|v| expand_vars(v, var)).collect())
         }
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .map(|(k, v)| (k, expand(v, root, var)))
+                .map(|(k, v)| (k, expand_vars(v, var)))
                 .collect(),
         ),
         other => other,
     }
 }
 
-fn expand_text(text: &str, root: &Path, var: &dyn Fn(&str) -> Option<String>) -> String {
+fn expand_vars_text(text: &str, var: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("${") {
@@ -126,14 +124,20 @@ fn expand_text(text: &str, root: &Path, var: &dyn Fn(&str) -> Option<String>) ->
         let (name, default) = inner
             .split_once(":-")
             .map_or((inner, None), |(n, d)| (n, Some(d)));
-        let value = if name == "CLAUDE_PLUGIN_ROOT" {
-            Some(root.display().to_string())
-        } else {
-            var(name)
-        };
-        out.push_str(&value.or(default.map(String::from)).unwrap_or_default());
+        out.push_str(&var(name).or(default.map(String::from)).unwrap_or_default());
         rest = &after[end + 1..];
     }
     out.push_str(rest);
     out
+}
+
+fn expand(value: Value, root: &Path, var: &dyn Fn(&str) -> Option<String>) -> Value {
+    let with_root = |name: &str| {
+        if name == "CLAUDE_PLUGIN_ROOT" {
+            Some(root.display().to_string())
+        } else {
+            var(name)
+        }
+    };
+    expand_vars(value, &with_root)
 }

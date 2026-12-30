@@ -1,8 +1,33 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use patchwork_client::{Features, SendIntent, Session};
 use crate::shared::{Haptic, haptic};
 use crate::screens::chat::{Picked, commands, gate, mention, running, talk};
 use crate::shell::{Shell};
 use crate::ui::Cx;
+
+struct FailedSend {
+    draft: String,
+    files: Vec<Picked>,
+    picked_chats: Vec<(String, String)>,
+}
+
+fn restore_failed(shell: &mut Shell, failed: FailedSend) {
+    let state = &mut shell.screens.chat;
+    if state.draft.trim().is_empty() && !failed.draft.trim().is_empty() {
+        state.draft = failed.draft;
+        state.seq += 1;
+    }
+    if state.picked_chats.is_empty() {
+        state.picked_chats = failed.picked_chats;
+    }
+    if !failed.files.is_empty() {
+        let mut merged = failed.files;
+        merged.append(&mut state.files);
+        state.files = merged;
+    }
+}
 
 /// Sends the draft and the files that can be sent, queued when a turn runs, and shows the
 /// newest message. Files that can't be sent stay behind, so their rows say why.
@@ -66,35 +91,47 @@ pub(in crate::screens::chat) fn send(shell: &mut Shell, cx: &mut Cx<'_>) {
         .collect();
     files.extend(context);
     let restore_chats = std::mem::take(&mut state.picked_chats);
+    let failed = Rc::new(RefCell::new(Some(FailedSend {
+        draft: raw_draft,
+        files: restore_picked,
+        picked_chats: restore_chats,
+    })));
+    let handled = Rc::new(Cell::new(false));
+    let sync_error = Rc::new(RefCell::new(None));
     let weak = cx.entity().downgrade();
     // Typed during a call: the agent takes the turn, and the call goes on.
-    let in_call = (shell.screens.chat.talk.is_some() && !queuing)
-        .then(|| (talk::last_reply_id(cx), text.clone()));
+    let in_call = (shell.screens.chat.talk.is_some() && !queuing).then(|| talk::last_reply_id(cx));
+    let failed_on_fail = Rc::clone(&failed);
+    let handled_on_fail = Rc::clone(&handled);
+    let error_on_fail = Rc::clone(&sync_error);
     let sent = Session::send_checked(text, files, queuing, cx, move |err, cx| {
+        *error_on_fail.borrow_mut() = Some(err.clone());
         let _ = weak.update(cx, |shell, cx| {
-            let state = &mut shell.screens.chat;
-            if state.draft.trim().is_empty() && !raw_draft.trim().is_empty() {
-                state.draft = raw_draft;
-                state.seq += 1;
-            }
-            if state.picked_chats.is_empty() {
-                state.picked_chats = restore_chats;
-            }
-            if !restore_picked.is_empty() {
-                let mut merged = restore_picked;
-                merged.append(&mut state.files);
-                state.files = merged;
+            if let Some(failed) = failed_on_fail.borrow_mut().take() {
+                restore_failed(shell, failed);
+                handled_on_fail.set(true);
             }
             shell.toast(format!("Couldn't send: {err}"), None, cx);
             shell.refresh();
         });
     });
     if !sent {
+        if !handled.get()
+            && let Some(failed) = failed.borrow_mut().take()
+        {
+            restore_failed(shell, failed);
+            let err = sync_error
+                .borrow()
+                .clone()
+                .unwrap_or_else(|| "Could not send".to_string());
+            shell.toast(format!("Couldn't send: {err}"), None, cx);
+            shell.refresh();
+        }
         return;
     }
     let state = &mut shell.screens.chat;
-    if let Some((after, prompt)) = in_call {
-        talk::typed(state, after, prompt, cx);
+    if let Some(after) = in_call {
+        talk::typed(state, after, cx);
     }
     state.draft.clear();
     state.synced.clear();

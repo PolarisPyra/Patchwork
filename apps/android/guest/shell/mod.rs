@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 
 use gpui::{App, Subscription, WindowAppearance};
-use loom_android::{FrameTimes, HostEvent, Surface};
+use loom_android::{HostEvent, Surface};
 use loom_core::Element;
 use patchwork_client::{Features, Pairing, Session};
 use patchwork_ui::theme;
@@ -95,7 +95,8 @@ pub struct Shell {
     dirty: bool,
     bars: String,
     back: Option<bool>,
-    pub(crate) frames: FrameTimes,
+    /// When the activity last went into the background, until it comes back.
+    paused_at: Option<std::time::Instant>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -142,7 +143,7 @@ impl Shell {
             dirty: true,
             bars: String::new(),
             back: None,
-            frames: FrameTimes::default(),
+            paused_at: None,
             _subscriptions: subscriptions,
         };
         shell.session_changed(cx);
@@ -268,8 +269,15 @@ impl Shell {
                     }
                 }
                 HostEvent::Back => self.back(cx),
-                HostEvent::Resume => Session::reload_approvals(cx),
-                HostEvent::Pause | HostEvent::Swipe { .. } => {}
+                HostEvent::Resume => {
+                    let away = self
+                        .paused_at
+                        .take()
+                        .map_or(std::time::Duration::ZERO, |at| at.elapsed());
+                    Session::on_resume(away, cx);
+                }
+                HostEvent::Pause => self.paused_at = Some(std::time::Instant::now()),
+                HostEvent::Swipe { .. } => {}
                 HostEvent::Appearance { .. } => patchwork_ui::follow(appearance(), cx),
                 HostEvent::Attach => {
                     self.popup = None;
@@ -297,11 +305,9 @@ impl Shell {
             return;
         }
         self.dirty = false;
-        let started = std::time::Instant::now();
         let root = self.view(cx);
         if let Some(frame) = self.surface.render(&root) {
             loom_android::frame(&frame);
-            self.frames.record(started.elapsed());
         }
         self.sync(cx);
     }

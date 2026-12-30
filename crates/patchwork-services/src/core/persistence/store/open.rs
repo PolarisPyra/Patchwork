@@ -11,7 +11,7 @@ use crate::core::settings::Settings;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
 use super::db::{Database, Writer};
-use super::{Held, Inner, err, enc, stop_streaming, Store};
+use super::{DraftCache, Held, Inner, Store, enc, err, stop_streaming};
 use crate::core::system::Locked;
 
 impl Store {
@@ -37,7 +37,7 @@ impl Store {
         // that one, so the database is left alone and the reply is only shown as stopped here.
         if owner.is_some() {
             conn.execute(
-                "UPDATE messages SET status = ?1 WHERE status = ?2",
+                "UPDATE messages SET status = ?1 WHERE id IN (SELECT id FROM live_messages) AND status = ?2",
                 params![
                     enc(&MessageStatus::Interrupted),
                     enc(&MessageStatus::Streaming)
@@ -64,19 +64,30 @@ impl Store {
             {
                 let paused = crate::core::chats::GoalStatus::Paused;
                 t.goal = Some(goal.with_status(paused, crate::core::system::now_ms()));
-                save_chat_row(&tx, t).map_err(err)?;
+                save_chat_row(&tx, t, None).map_err(err)?;
                 goals_cut_off.push(t.id.clone());
             }
         }
         tx.commit().map_err(err)?;
         let folders = load_folders(&conn).map_err(err)?;
+        let scheduled_tasks = match super::super::scheduled::load(&conn) {
+            Ok(tasks) => tasks,
+            Err(e) => {
+                // A row that cannot be read would otherwise stop every schedule without a word,
+                // and the timer would look like it was working.
+                log::error!(error:% = e; "scheduled tasks could not be read: {{error}}");
+                Vec::new()
+            }
+        };
         let state = load_state(&conn).map_err(err)?;
         Ok(Self {
             inner: Mutex::new(Inner {
                 settings,
                 chats: chats.into_iter().map(Held::light).collect(),
                 folders,
+                scheduled_tasks,
                 state,
+                drafts: DraftCache::default(),
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,
                 rewrites: HashMap::new(),
@@ -113,8 +124,25 @@ impl Store {
         self.database.writer()
     }
 
+    /// A connection that only reads, and sees every write committed before its first query.
+    pub(in super::super) fn reader(&self) -> rusqlite::Result<Connection> {
+        self.database.reader()
+    }
+
     pub fn settings(&self) -> Settings {
         self.lock().settings.clone()
+    }
+
+    /// Runs `f` over the settings without copying them. The store lock is held while `f` runs, so
+    /// `f` takes what it needs and must not call back into [`Store`].
+    pub fn with_settings<R>(&self, f: impl FnOnce(&Settings) -> R) -> R {
+        f(&self.lock().settings)
+    }
+
+    /// Minutes between background update checks, without cloning the full settings.
+    #[must_use]
+    pub fn update_check_every_minutes(&self) -> u32 {
+        self.lock().settings.updates.check_every_minutes
     }
 
     /// Changes the settings with `f` and saves what `stored` makes of them, returning what `f`

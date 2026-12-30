@@ -24,7 +24,18 @@ const REVIEW_SCOPE: &str = " Judge only the work the goal asks for: messages the
      check that only the user can make, such as trying the change in an app the agent was told not \
      to run, is not work the agent can do: when everything else is verified and only such checks \
      remain, answer blocked and name them.";
-const REVIEW_SCHEMA: &str = r#"{"type":"object","properties":{"verdict":{"type":"string","enum":["done","continue","blocked","paused"]},"reason":{"type":"string","minLength":1}},"required":["verdict","reason"],"additionalProperties":false}"#;
+pub(super) const REVIEW_SCHEMA: &str = r#"{"type":"object","properties":{"verdict":{"type":"string","enum":["done","continue","blocked","paused"]},"reason":{"type":"string","minLength":1}},"required":["verdict","reason"],"additionalProperties":false}"#;
+
+/// The goal status and reason a review's `verdict` and `reason` name.
+pub(super) fn reviewed(value: &Value) -> (GoalStatus, Option<String>) {
+    let status = match value["verdict"].as_str() {
+        Some("done") => GoalStatus::Complete,
+        Some("continue") => GoalStatus::Active,
+        Some("blocked") => GoalStatus::Blocked,
+        _ => GoalStatus::Paused,
+    };
+    (status, value["reason"].as_str().map(String::from))
+}
 
 pub(super) type Review = (Goal, Option<String>, GoalStatus, Option<String>);
 pub(super) type Outcome = (Review, Option<TokenUsage>);
@@ -205,15 +216,7 @@ pub(in crate::core::orchestration) fn review(turn: &Turn, live_children: bool) -
     .unwrap_or_default();
     let (result, usage) = result;
     let (status, reason) = match result {
-        Some(value) => {
-            let status = match value["verdict"].as_str() {
-                Some("done") => GoalStatus::Complete,
-                Some("continue") => GoalStatus::Active,
-                Some("blocked") => GoalStatus::Blocked,
-                _ => GoalStatus::Paused,
-            };
-            (status, value["reason"].as_str().map(String::from))
-        }
+        Some(value) => reviewed(&value),
         None => (
             GoalStatus::Paused,
             Some("The Claude goal review could not be completed.".into()),

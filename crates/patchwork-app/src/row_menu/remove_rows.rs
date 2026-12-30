@@ -44,12 +44,22 @@ impl Workspace {
                 _ => None,
             })
             .filter(|t| t.project_id.as_ref().is_none_or(|p| !projects.contains(p)))
+            .filter(|t| !self.is_chat_working(&t.id, cx))
             .map(|t| t.id.clone())
             .collect();
+        let had_chat = targets.iter().any(|t| matches!(t, Target::Chat(_)));
         self.sidebar
             .update(cx, crate::sidebar::Sidebar::clear_picked);
         let (title, message) = match (projects.as_slice(), folders.as_slice()) {
             ([], []) => {
+                if chats.is_empty() && had_chat {
+                    patchwork_ui::push_toast(
+                        patchwork_ui::Toast::new("Stop the reply before archiving"),
+                        window,
+                        cx,
+                    );
+                    return;
+                }
                 for id in &chats {
                     self.archive(id, cx);
                 }

@@ -111,6 +111,7 @@ impl Core {
             access_mode: settings.gateway.access,
             effort: None,
             compact_window: None,
+            overrides_project: false,
         };
         self.chats().create_linked(new, |chat| {
             let id = &chat.id;

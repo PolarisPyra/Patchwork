@@ -52,7 +52,7 @@ use crate::input::{
     layout::{InputHit, InputHitArea, LastLayout},
 };
 use crate::overscroll::Overscroll;
-use crate::{AutoScroll, StepAction, TestSupportExt as _};
+use crate::{AutoScroll, StepAction};
 
 pub(super) const EDITOR_ELEMENT_ID: &str = "input-state";
 
@@ -1559,16 +1559,6 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
-    /// Set with disabled mode.
-    ///
-    /// See also: [`Self::set_disabled`].
-    #[allow(unused)]
-    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self.undo_manager.set_enabled(self.is_editable());
-        self
-    }
-
     /// Set disabled mode. Disabling the input clears its undo and redo history.
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         if self.disabled == disabled {
@@ -1582,20 +1572,6 @@ impl<M: InputModeKind> InputBaseState<M> {
             M::clear_inline_completion(self, cx);
         }
         cx.notify();
-    }
-
-    /// Set with read-only mode.
-    ///
-    /// Unlike [`Self::disabled`], a read-only input keeps the normal appearance,
-    /// focus, cursor, selection and copy behavior, it only rejects any change
-    /// of the text made by the user.
-    ///
-    /// See also: [`Self::set_readonly`].
-    #[allow(unused)]
-    pub(crate) fn readonly(mut self, readonly: bool) -> Self {
-        self.readonly = readonly;
-        self.undo_manager.set_enabled(self.is_editable());
-        self
     }
 
     /// Set read-only mode. Making the input read-only clears its undo and redo history.
@@ -1814,14 +1790,6 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn unmask_value(&self) -> SharedString {
         self.mask_pattern.unmask(&self.text.to_string()).into()
     }
-
-    /// Kept so existing render paths keep compiling.
-    ///
-    /// Configuration used to be collected by a facade and applied here; the
-    /// state now configures itself, so this does nothing and can be deleted at
-    /// the call site.
-    #[doc(hidden)]
-    pub fn prepare(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
     /// Return the text [`Rope`] of the input field.
     ///
@@ -2305,10 +2273,15 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.selections.replace_all(new_selections);
         self.undo_manager.set_pending_intent(intent);
 
+        let before_text = self.text.clone();
         let was_silent = self.silent_replace_text;
         self.silent_replace_text = silent;
         self.replace_text_in_range(None, "", window, cx);
         self.silent_replace_text = was_silent;
+        if self.text == before_text {
+            self.selections
+                .replace_all(cursors.iter().copied().collect());
+        }
         self.undo_manager
             .record_selections(cursors, self.selections.iter().copied().collect());
         self.undo_manager.commit_transaction();
@@ -2675,16 +2648,13 @@ impl<M: InputModeKind> InputBaseState<M> {
                                     }
                                     indent.push(c);
                                 }
-                                // Extra level only with smart indent enabled.
                                 let mut inner = indent.clone();
-                                if self.mode.is_smart_indent() {
-                                    let tab = self.mode.tab_size();
-                                    if tab.hard_tabs {
-                                        inner.push('\t');
-                                    } else {
-                                        for _ in 0..tab.tab_size {
-                                            inner.push(' ');
-                                        }
+                                let tab = self.mode.tab_size();
+                                if tab.hard_tabs {
+                                    inner.push('\t');
+                                } else {
+                                    for _ in 0..tab.tab_size {
+                                        inner.push(' ');
                                     }
                                 }
                                 let new_line_text = format!("\n{inner}\n{indent}");
@@ -2918,7 +2888,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             if sel.contains(offset) {
                 return;
             }
-            if sel.is_collapsed() && sel.cursor_offset() == offset {
+            if sel.is_empty() && sel.cursor_offset() == offset {
                 return;
             }
         }
@@ -3513,19 +3483,6 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
-    #[allow(dead_code)]
-    pub(super) fn update_scroll_offset(
-        &mut self,
-        offset: Option<Point<Pixels>>,
-        cx: &mut Context<Self>,
-    ) {
-        let (x, y_f64) = match offset {
-            Some(offset) => (offset.x, f64::from(f32::from(offset.y))),
-            None => (self.scroll_handle.offset().x, self.effective_scroll_y_f64()),
-        };
-        self.update_scroll_offset_parts(x, y_f64, cx);
-    }
-
     /// Scroll to make the given offset visible.
     ///
     /// If `direction` is Some, will keep edges at the same side.
@@ -3843,7 +3800,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         new_text: &str,
     ) -> bool {
         !self.silent_replace_text
-            && selection.is_collapsed()
+            && selection.is_empty()
             && selection.cursor_offset() == range.end
             && old_text.chars().count() == 1
             && !old_text.contains(['\n', '\r'])
@@ -5786,30 +5743,28 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         // separators or completing a leading dot.
         let mut mask_changed = false;
 
-        if self.is_single_line() {
-            let pending_text = self.text.to_string();
-            // Check if the new text is valid.
-            //
-            // Only reject the edit if the old text was valid, to avoid
-            // trapping a pre-existing invalid text (e.g. a `default_value`
-            // that does not conform), the user can still edit to fix it.
-            if !self.replaying_history
-                && !self.validated_token_edit
-                && !self.is_valid_input(&pending_text, cx)
-                && self.is_valid_input(&old_text.to_string(), cx)
-            {
-                self.text = old_text;
-                return;
-            }
+        let pending_text = self.text.to_string();
+        // Check if the new text is valid.
+        //
+        // Only reject the edit if the old text was valid, to avoid
+        // trapping a pre-existing invalid text (e.g. a `default_value`
+        // that does not conform), the user can still edit to fix it.
+        if !self.replaying_history
+            && !self.validated_token_edit
+            && !self.is_valid_input(&pending_text, cx)
+            && self.is_valid_input(&old_text.to_string(), cx)
+        {
+            self.text = old_text;
+            return;
+        }
 
-            if !self.replaying_history && !self.mask_pattern.is_none() {
-                let (mask_text, masked_offset) = self
-                    .mask_pattern
-                    .mask_with_cursor(&pending_text, new_offset);
-                mask_changed = mask_text.as_str() != pending_text;
-                self.text = Rope::from(mask_text.as_str());
-                new_offset = masked_offset;
-            }
+        if !self.replaying_history && !self.mask_pattern.is_none() {
+            let (mask_text, masked_offset) = self
+                .mask_pattern
+                .mask_with_cursor(&pending_text, new_offset);
+            mask_changed = mask_text.as_str() != pending_text;
+            self.text = Rope::from(mask_text.as_str());
+            new_offset = masked_offset;
         }
 
         if mask_changed {
@@ -5889,9 +5844,6 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         self.update_preferred_column();
         self.update_search(cx);
         self.dismiss_touch_selection(cx);
-        if self.is_multi_line() {
-            self.mode.update_auto_grow(&self.display_map);
-        }
         if !self.silent_replace_text {
             M::on_text_typed(self, &range, &new_text, window, cx);
         }
@@ -6388,9 +6340,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         // Actions only one mode handles are registered by that mode, where
         // `Self` is concrete enough to name its own entity type.
-        M::register_actions(element, &entity, window)
-            .test_support()
-            .track_focus(&self.focus_handle)
+        M::register_actions(element, &entity, window).track_focus(&self.focus_handle)
     }
 }
 

@@ -47,12 +47,12 @@ pub struct LocalState {
     repair_error: Option<String>,
 }
 
-/// The preset a found server is saved as, which picks its logo: only LM Studio has one.
+/// The preset a found server is saved as, which picks its logo.
 fn preset_of(d: &DiscoveredServer) -> &'static str {
-    if d.name == "LM Studio" {
-        "lmstudio"
-    } else {
-        "custom"
+    match d.name.as_str() {
+        "LM Studio" => "lmstudio",
+        "Strata" => "strata",
+        _ => "custom",
     }
 }
 
@@ -70,6 +70,8 @@ fn from_discovered(d: &DiscoveredServer) -> ApiProvider {
             .map(|id| ApiModel {
                 id: id.clone(),
                 name: None,
+                efforts: None,
+                context_window: None,
             })
             .collect(),
         ..form::blank("custom", "", "", &[])
@@ -143,6 +145,14 @@ impl SettingsDialog {
     fn close_address(&mut self) {
         self.providers.local.address = None;
         self.drop_fields(ADDRESS_FIELD);
+    }
+
+    pub(in crate::settings::providers) fn forget_local(&mut self, id: &str) {
+        if self.providers.local.selected.as_deref() == Some(id) {
+            self.providers.local.selected = None;
+            self.providers.local.repair_error = None;
+            self.close_address();
+        }
     }
 
     /// Runs a repair of the open server, then reloads and probes it again.

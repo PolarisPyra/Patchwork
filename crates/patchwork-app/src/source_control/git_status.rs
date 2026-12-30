@@ -25,6 +25,17 @@ const RESULT_FOR: Duration = Duration::from_secs(10);
 /// Commits read per page.
 const PAGE: usize = 50;
 
+/// What a Source Control refresh should read, and whether the view is currently shown.
+#[derive(Debug, Clone, Copy)]
+pub struct Refresh {
+    /// Whether to also read branch sync and remote state (which may query `gh`).
+    pub sync: bool,
+    /// Whether commit history or refs may have moved and `git log` should run again.
+    pub log: bool,
+    /// Whether Source Control is currently visible in the sidebar.
+    pub visible: bool,
+}
+
 /// What the Commit button and its menu offer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GitAction {
@@ -223,6 +234,11 @@ pub struct ChangesView {
     /// show.
     pub(super) compare: Option<BranchCompare>,
     pub(super) compare_open: bool,
+    /// Background loads deferred while Source Control is hidden, flushed on its next render.
+    pending_sync: bool,
+    pending_log: bool,
+    pending_compare: bool,
+    pending_missing: bool,
 }
 
 impl std::fmt::Debug for ChangesView {
@@ -339,18 +355,15 @@ impl ChangesView {
             detail: None,
             compare: None,
             compare_open: false,
+            pending_sync: false,
+            pending_log: false,
+            pending_compare: false,
+            pending_missing: false,
         }
     }
 
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "the callers stop early on None, as they did while the core was read from the window"
-    )]
-    pub(super) fn core(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<Arc<patchwork_client::local::core::Core>> {
-        Some(Arc::clone(AppState::get(cx).core()))
+    pub(super) fn core(&self, cx: &Context<Self>) -> Arc<patchwork_client::local::core::Core> {
+        Arc::clone(AppState::get(cx).core())
     }
 
     fn has_changes(&self, cx: &Context<Self>) -> bool {
@@ -382,13 +395,42 @@ impl ChangesView {
         }
     }
 
-    /// Reads git's state again for `project`, shown at `root`: the graph always, and where the
-    /// branch stands (which asks `gh` over the network) when `sync` is set or the folder changed.
+    fn clear_pending(&mut self) {
+        self.pending_sync = false;
+        self.pending_log = false;
+        self.pending_compare = false;
+        self.pending_missing = false;
+    }
+
+    /// Starts any background git loads deferred while Source Control was hidden.
+    pub(super) fn flush_pending(&mut self, cx: &mut Context<Self>) {
+        if self.project_id.is_none() {
+            self.clear_pending();
+            return;
+        }
+        if std::mem::take(&mut self.pending_sync) {
+            self.load_sync(cx);
+        }
+        if std::mem::take(&mut self.pending_log) {
+            self.load_log(cx);
+        }
+        if std::mem::take(&mut self.pending_compare) {
+            self.load_compare(cx);
+        }
+        if std::mem::take(&mut self.pending_missing) {
+            self.load_missing(cx);
+        }
+    }
+
+    /// Reads git's state again for `project`, shown at `root`: history when refs or history may
+    /// have moved, and where the branch stands (which asks `gh` over the network) when `sync` is
+    /// set or the folder changed. While Source Control is hidden, the background loads wait until
+    /// it renders again.
     pub fn refresh(
         &mut self,
         project: Option<String>,
         root: Option<String>,
-        sync: bool,
+        refresh: Refresh,
         cx: &mut Context<Self>,
     ) {
         let switched = root != self.root;
@@ -404,6 +446,7 @@ impl ChangesView {
         if switched {
             self.reviewed.clear();
             self.pages = 1;
+            self.log_seq += 1;
             self.sync = None;
             self.commits.clear();
             self.more = false;
@@ -427,19 +470,21 @@ impl ChangesView {
         }
         self.project_id = project;
         if self.project_id.is_none() {
+            self.clear_pending();
             return cx.notify();
         }
-        let sync = sync || switched;
+        self.pending_sync |= refresh.sync || switched;
+        self.pending_log |= switched || !self.log_loaded || refresh.log;
+        self.pending_compare = true;
+        self.pending_missing = true;
+        if !refresh.visible {
+            return;
+        }
         // The workspace calls this while it is being updated, so the loads, which read it, wait
         // for that to end.
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |this, cx| {
-                if sync {
-                    this.load_sync(cx);
-                }
-                this.load_log(cx);
-                this.load_compare(cx);
-                this.load_missing(cx);
+                this.flush_pending(cx);
             });
         })
         .detach();
@@ -495,13 +540,12 @@ impl ChangesView {
     }
 
     pub(super) fn load_log(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(id), Some(root)) =
-            (self.core(cx), self.project_id.clone(), self.root.clone())
-        else {
+        let (Some(id), Some(root)) = (self.project_id.clone(), self.root.clone()) else {
             // Nothing to read, so nothing is on its way.
             self.log_loaded = true;
             return;
         };
+        let core = self.core(cx);
         self.log_seq += 1;
         let seq = self.log_seq;
         let query = self.log_search.read(cx).value().trim().to_owned();
@@ -536,9 +580,10 @@ impl ChangesView {
     /// Reads what the open task's worktree changed since its branch left the project's branch,
     /// when Source Control shows that worktree.
     fn load_compare(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(root)) = (self.core(cx), self.root.clone()) else {
+        let Some(root) = self.root.clone() else {
             return;
         };
+        let core = self.core(cx);
         let Some(chat) = self.chat_id(cx) else {
             self.compare = None;
             return;
@@ -566,9 +611,7 @@ impl ChangesView {
     /// Which of the focused reply's files are gone from the folder its task works in
     /// (`useMissingFiles`).
     fn load_missing(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
+        let core = self.core(cx);
         let files = self.host.reply_files(cx);
         let focus = self.host.change_focus(cx);
         let Some((chat, _)) = focus.clone() else {

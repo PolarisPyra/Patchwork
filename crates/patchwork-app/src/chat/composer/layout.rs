@@ -91,7 +91,9 @@ impl Composer {
         let has_messages = chat.is_some_and(|chat| !chat.messages.is_empty());
         let goal_pending = chat
             .and_then(|chat| chat.goal.as_ref())
-            .is_some_and(|goal| goal_runs(goal.status));
+            .is_some_and(|goal| {
+                goal.status == patchwork_client::local::core::chats::GoalStatus::Active
+            });
         let agent = picks.agent;
         let (model_label, effort) =
             self.model_caption(agent, picks.model.as_deref(), picks.effort.as_deref());
@@ -151,9 +153,9 @@ impl Composer {
             })
             .unwrap_or_default();
         let compacting =
-            chat.is_some_and(patchwork_client::local::core::chats::Chat::is_compacting);
+            chat.is_some_and(|c| c.is_compacting() || AppState::get(cx).core().compacting(&c.id));
         let turn_plan = chat.and_then(TurnPlan::of);
-        let project = host.project(cx).map(|p| (p.name.clone(), p.path.clone()));
+        let project = host.project(cx).map(|p| p.name.clone());
         let (task_button, checklist) = self.plan_parts(turn_plan, &t, cx);
         let inner = quilt::window::window_inner_size(window);
         let (inner_w, inner_h) = (f32::from(inner.width), f32::from(inner.height));
@@ -163,16 +165,54 @@ impl Composer {
         } else {
             ComposerWidth::from_window(inner_w)
         };
-        let (composer_wide, composer_compact) = {
+        let (composer_wide, composer_compact, granular_on) = {
             let settings = &AppState::get(cx).settings;
-            (settings.composer_wide, settings.composer_compact)
+            (
+                settings.composer_wide,
+                settings.composer_compact,
+                settings.granular_chats,
+            )
         };
+        let granular = granular_on
+            .then(|| {
+                let state = AppState::get(cx);
+                let core = state.core();
+                let chat_id = host.chat(cx).map(|c| c.id.as_str());
+                let project_id = host.project(cx).map(|p| p.id.as_str());
+                let project_default = project_id.and_then(|id| core.project_granular(id));
+                let active = chat_id
+                    .and_then(|id| core.chat_granular(id).ok())
+                    .or_else(|| project_default.clone());
+                if chat_id.is_none() && project_id.is_none() {
+                    return None;
+                }
+                let exec = active.as_ref().and_then(|g| g.reserves.executor.as_ref());
+                let label = match exec {
+                    Some(pick) => format!("Exec: {}", patchwork_ui::logos::agent_label(pick.agent)),
+                    None => "Orchestration".to_string(),
+                };
+                let tip = match (exec, project_default.is_some()) {
+                    (Some(pick), true) => format!(
+                        "Orchestration (project default, executor: {})",
+                        patchwork_ui::logos::agent_label(pick.agent)
+                    ),
+                    (Some(pick), false) => format!(
+                        "Orchestration (executor: {})",
+                        patchwork_ui::logos::agent_label(pick.agent)
+                    ),
+                    (None, true) => "Orchestration (using project default)".to_string(),
+                    (None, false) => "Orchestration".to_string(),
+                };
+                Some((label, tip))
+            })
+            .flatten();
         let row = WorkspaceState {
             project,
             worktree_pick,
             worktree,
             goal_seconds,
             plan: task_button,
+            granular,
             tight: width.is_tight(),
             compact_layout: composer_compact,
         };
@@ -241,6 +281,7 @@ impl Composer {
             compact: compact_label(effective),
             access,
             working,
+            compacting,
             answering,
             busy,
             goal_open: goal_pending,
@@ -492,12 +533,13 @@ impl Composer {
                         cx.notify();
                         return cx.stop_propagation();
                     }
-                    // Escape twice in the draft stops a running reply; the first press only says so,
-                    // since Escape also dismisses so much else.
-                    let running = this
-                        .host
-                        .chat(cx)
-                        .is_some_and(patchwork_client::local::core::chats::Chat::is_replying);
+                    // Escape twice in the draft stops a running reply (unless it is compacting);
+                    // the first press only says so, since Escape also dismisses so much else.
+                    let running = this.host.chat(cx).is_some_and(|chat| {
+                        chat.is_replying()
+                            && !chat.is_compacting()
+                            && !AppState::get(cx).core().compacting(&chat.id)
+                    });
                     if running && this.editor.focus_handle(cx).is_focused(window) {
                         let armed = this
                             .stop_armed
@@ -611,12 +653,6 @@ impl Composer {
             .child(frame)
             .into_any_element()
     }
-}
-
-/// Whether a goal is running, which the Stop button shows. A paused,
-/// stalled or blocked goal keeps only its frozen timer.
-fn goal_runs(status: patchwork_client::local::core::chats::GoalStatus) -> bool {
-    status == patchwork_client::local::core::chats::GoalStatus::Active
 }
 
 impl Composer {

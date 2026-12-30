@@ -22,7 +22,6 @@ pub use group::RadioGroup;
 use group::{RadioEntry, RadioRegistry};
 
 use crate::StyledExt as _;
-use crate::checkbox::A11yDisabled;
 
 /// What a radio runs when it is asked to be checked.
 type ChangeHandler = Rc<dyn Fn(bool, &ClickEvent, &mut Window, &mut App)>;
@@ -243,6 +242,6 @@ impl RenderOnce for Radio {
             )
             .children(self.children)
             .refine_style(&self.style);
-        A11yDisabled::new(root, disabled)
+        quilt_base::A11yDisabledExt::a11y_disabled(root, disabled)
     }
 }

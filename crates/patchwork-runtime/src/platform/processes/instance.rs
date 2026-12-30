@@ -39,8 +39,20 @@ pub fn identity() -> String {
     std::env::var("APPIMAGE")
         .ok()
         .filter(|path| !path.is_empty())
-        .or_else(|| Some(std::env::current_exe().ok()?.to_string_lossy().into_owned()))
+        .or_else(|| {
+            let exe = std::env::current_exe().ok()?;
+            let exe = crate::platform::files::paths::canonicalize(&exe).unwrap_or(exe);
+            Some(exe.to_string_lossy().into_owned())
+        })
         .unwrap_or_default()
+}
+
+fn same_identity(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
 }
 
 /// Removes the wake socket this Patchwork created, on clean shutdown.
@@ -122,7 +134,11 @@ pub fn raise_running(data_dir: &Path) -> bool {
     let note = std::fs::read_to_string(data_dir.join(INSTANCE_FILE))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    let Some(note) = note.filter(|note| note["app"].as_str() == Some(app.as_str())) else {
+    let Some(note) = note.filter(|note| {
+        note["app"]
+            .as_str()
+            .is_some_and(|stored| same_identity(stored, &app))
+    }) else {
         return false;
     };
     let Some(port) = note["port"].as_u64().and_then(|p| u16::try_from(p).ok()) else {

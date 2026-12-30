@@ -21,20 +21,25 @@ pub struct Server {
 
 impl Server {
     pub fn start(request: &Request) -> Result<Self, Error> {
+        Self::start_with(&request.bin, Some(&request.root), START_TIMEOUT)
+    }
+
+    pub fn start_with(bin: &str, root: Option<&str>, timeout: Duration) -> Result<Self, Error> {
         let password = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
             uuid::Uuid::new_v4().simple()
         );
-        let mut cmd = crate::platform::host_command(&request.bin);
+        let mut cmd = crate::platform::host_command(bin);
         cmd.args(["serve", "--hostname", "127.0.0.1", "--port", "0"])
-            .current_dir(&request.root)
-            .env("PWD", &request.root)
             .env("OPENCODE_PASSWORD", &password)
             .env_remove("OPENCODE_SERVER_PASSWORD")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(root) = root {
+            cmd.current_dir(root).env("PWD", root);
+        }
         let mut child = command_size::spawn(&mut cmd, "opencode serve")
             .map_err(|e| format!("Failed to start OpenCode: {e}"))?;
         let stdout = child
@@ -67,7 +72,7 @@ impl Server {
             password,
         };
         server.url = url
-            .recv_timeout(START_TIMEOUT)
+            .recv_timeout(timeout)
             .map_err(|_discarded| "OpenCode's server did not start".to_string())?;
         Ok(server)
     }

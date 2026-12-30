@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::core::accounts::ClaudeAccount;
 use crate::platform::Locked;
@@ -99,58 +99,200 @@ fn version_text(kind: AgentKind) -> Option<String> {
     version_output(&bin, || probe(kind, &["--version"]))
 }
 
+/// How long a slow CLI model listing is reused before asking the CLI again.
+const MODEL_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Shorter TTL when the CLI returned only the default entry, so signing in or starting a local
+/// server recovers promptly without repeatedly hammering a failing CLI.
+const MODEL_CACHE_FAILED_TTL: Duration = Duration::from_secs(5);
+
 /// A model listing under way, which callers asking for the same agent meanwhile wait for.
 type Listing = Arc<Mutex<Option<Vec<ModelOption>>>>;
 
-static LISTING: Mutex<Vec<(AgentKind, Listing)>> = Mutex::new(Vec::new());
+struct CachedModels {
+    fetched: Instant,
+    models: Vec<ModelOption>,
+}
+
+struct ModelState {
+    generations: Vec<(AgentKind, u64)>,
+    cache: Vec<(AgentKind, CachedModels)>,
+    in_flight: Vec<(AgentKind, Listing)>,
+}
+
+impl ModelState {
+    fn generation(&self, kind: AgentKind) -> u64 {
+        self.generations
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map_or(0, |(_, g)| *g)
+    }
+
+    fn bump(&mut self, kind: AgentKind) {
+        if let Some((_, g)) = self.generations.iter_mut().find(|(k, _)| *k == kind) {
+            *g = g.wrapping_add(1);
+        } else {
+            self.generations.push((kind, 1));
+        }
+    }
+}
+
+static MODELS: Mutex<ModelState> = Mutex::new(ModelState {
+    generations: Vec::new(),
+    cache: Vec::new(),
+    in_flight: Vec::new(),
+});
+
+/// Whether `kind` spawns a CLI subprocess to discover models and benefits from short-term caching.
+///
+/// API and Claude read fast local files; Antigravity and listed ACP agents maintain their own
+/// caches.
+const fn caches_models(kind: AgentKind) -> bool {
+    matches!(kind, AgentKind::Codex | AgentKind::OpenCode)
+}
+
+pub fn invalidate_models(kind: Option<AgentKind>) {
+    let mut state = MODELS.locked();
+    match kind {
+        Some(target) if caches_models(target) => {
+            state.bump(target);
+            state.cache.retain(|(k, _)| *k != target);
+            state.in_flight.retain(|(k, _)| *k != target);
+        }
+        Some(AgentKind::Antigravity) => {
+            drop(state);
+            crate::providers::antigravity::probe::invalidate_probe_cache();
+        }
+        Some(target) if target.is_listed_acp() => {
+            drop(state);
+            crate::providers::acp::invalidate_models(Some(target));
+        }
+        Some(_) => {}
+        None => {
+            for cached in [AgentKind::Codex, AgentKind::OpenCode] {
+                state.bump(cached);
+            }
+            state.cache.clear();
+            state.in_flight.retain(|(k, _)| !caches_models(*k));
+            drop(state);
+            crate::providers::antigravity::probe::invalidate_probe_cache();
+            crate::providers::acp::invalidate_models(None);
+        }
+    }
+}
+
+/// Drops any cached models for `kind` and reads them fresh from the provider.
+#[must_use]
+pub fn refresh_models(kind: AgentKind) -> Vec<ModelOption> {
+    invalidate_models(Some(kind));
+    list_models(kind)
+}
 
 /// Models offered for `kind`, starting with the CLI default.
 ///
 /// Callers asking for the same agent while a listing runs (the composer, Settings and the startup
-/// refresh often do) share that run instead of each starting the CLI.
+/// refresh often do) share that run instead of each starting the CLI. Slow CLI-spawning providers
+/// (`Codex` and `OpenCode`) reuse recent results until the cache expires or [`invalidate_models`]
+/// clears them.
 #[must_use]
 pub fn list_models(kind: AgentKind) -> Vec<ModelOption> {
-    let mut all = LISTING.locked();
-    if let Some((_, running)) = all.iter().find(|(k, _)| *k == kind) {
+    let mut state = MODELS.locked();
+    if caches_models(kind)
+        && let Some((_, entry)) = state.cache.iter().find(|(k, _)| *k == kind)
+    {
+        let ttl = if entry.models.len() > 1 {
+            MODEL_CACHE_TTL
+        } else {
+            MODEL_CACHE_FAILED_TTL
+        };
+        if entry.fetched.elapsed() < ttl {
+            return entry.models.clone();
+        }
+    }
+    if let Some((_, running)) = state.in_flight.iter().find(|(k, _)| *k == kind) {
         let running = Arc::clone(running);
-        drop(all);
+        drop(state);
         if let Some(models) = running.locked().as_ref() {
             return models.clone();
         }
         return read_models(kind);
     }
+    let start_gen = state.generation(kind);
     let running = Listing::default();
     let mut result = running.locked();
-    all.push((kind, Arc::clone(&running)));
-    drop(all);
+    state.in_flight.push((kind, Arc::clone(&running)));
+    drop(state);
+
     let models = read_models(kind);
     *result = Some(models.clone());
-    LISTING
-        .locked()
+    let mut state = MODELS.locked();
+    if caches_models(kind) && state.generation(kind) == start_gen {
+        state.cache.retain(|(k, _)| *k != kind);
+        state.cache.push((
+            kind,
+            CachedModels {
+                fetched: Instant::now(),
+                models: models.clone(),
+            },
+        ));
+    }
+    state
+        .in_flight
         .retain(|(_, listing)| !Arc::ptr_eq(listing, &running));
+    drop(state);
+    drop(result);
     models
 }
 
 fn read_models(kind: AgentKind) -> Vec<ModelOption> {
     let (default_model, models) = kind.provider().models();
     let default_model = default_model.filter(|m| !m.trim().is_empty());
-    // The default holds what the model it names holds, when that model is listed.
-    let context_window = default_model.as_deref().and_then(|id| {
-        models
-            .iter()
-            .find(|m| m.id.as_deref() == Some(id))?
-            .context_window
-    });
+    // The default inherits the official context window and efforts of the model it resolves to.
+    let resolved_default = default_model
+        .as_deref()
+        .and_then(|id| {
+            models
+                .iter()
+                .find(|m| m.id.as_deref() == Some(id))
+                .or_else(|| {
+                    let lower = id.to_ascii_lowercase();
+                    models.iter().find(|m| {
+                        !m.is_legacy
+                            && m.id
+                                .as_deref()
+                                .is_some_and(|mid| mid.to_ascii_lowercase().contains(&lower))
+                    })
+                })
+        })
+        .or_else(|| models.iter().find(|m| !m.is_legacy));
+    let context_window = resolved_default.and_then(|m| m.context_window);
+    let efforts = resolved_default.and_then(|m| m.efforts.clone());
     let mut out = vec![ModelOption {
         id: None,
         label: "Default".into(),
         default_model,
         is_legacy: false,
-        efforts: None,
+        efforts,
         context_window,
         needs_cli: None,
     }];
     out.extend(models);
     super::cli_update::mark_models_needing_update(kind, &mut out);
     out
+}
+
+/// Use a catalog already in memory. Starting a turn must never spawn another
+/// provider process just to estimate the space for a handoff.
+pub(crate) fn known_window(kind: AgentKind, model: Option<&str>) -> Option<u64> {
+    let window = |models: &[ModelOption]| {
+        models
+            .iter()
+            .find(|m| m.id.as_deref() == model)?
+            .context_window
+    };
+    if kind == AgentKind::Api {
+        return window(&super::api::models());
+    }
+    let state = MODELS.locked();
+    let (_, entry) = state.cache.iter().find(|(k, _)| *k == kind)?;
+    window(&entry.models)
 }

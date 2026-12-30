@@ -24,12 +24,30 @@ pub(super) const PLACEHOLDER: &str = "What are we working on?";
 /// What a new chat starts with, picked before its first message is sent.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Draft {
+    #[serde(default)]
+    pub(crate) agent: Option<AgentKind>,
+    #[serde(default)]
+    pub(crate) model: Option<String>,
+    #[serde(default)]
+    pub(crate) model_picked: bool,
     pub(crate) effort: Option<String>,
     #[serde(default)]
     pub(crate) effort_picked: bool,
     pub(crate) access: AccessMode,
     pub(crate) compact: Option<u64>,
     pub(crate) role: Option<String>,
+}
+
+impl Draft {
+    /// Clears one-off model and effort overrides after a draft is sent so the next draft
+    /// cleanly inherits `Global default -> Project override`.
+    pub(crate) fn clear_model_override(&mut self) {
+        self.agent = None;
+        self.model = None;
+        self.model_picked = false;
+        self.effort = None;
+        self.effort_picked = false;
+    }
 }
 
 /// The values the chips show: the open chat's, or the draft's before it starts.
@@ -365,6 +383,9 @@ impl Composer {
             clis: AppState::get(cx).clis,
             api_providers: AppState::get(cx).api_providers,
             draft: Draft {
+                agent: None,
+                model: None,
+                model_picked: false,
                 effort: None,
                 effort_picked: false,
                 access: AccessMode::FullAccess,
@@ -429,22 +450,15 @@ impl Composer {
 
     /// `choice` as the model chip names it: the model, then its thinking level when it takes one.
     pub fn choice_label(&self, choice: &ModelChoice) -> String {
-        let models = self.models_of(choice.agent);
-        let runs_on = self.runs_on(choice.agent, choice.model.as_deref());
-        let model = models
-            .and_then(|list| list.iter().find(|m| m.id.as_deref() == runs_on))
-            .map(|m| m.label.clone())
-            .or_else(|| choice.model.clone())
-            .unwrap_or_else(|| "Default".into());
-        let levels = choice.agent.model_efforts(choice.model.as_deref(), models);
-        if levels.is_empty() {
-            return model;
+        let (model, effort) = self.model_caption(
+            choice.agent,
+            choice.model.as_deref(),
+            choice.effort.as_deref(),
+        );
+        match effort {
+            Some(effort) => format!("{model} ({effort})"),
+            None => model,
         }
-        let effort = choice
-            .effort
-            .as_deref()
-            .filter(|e| levels.iter().any(|l| l == e));
-        format!("{model} ({})", super::model_picker::effort_name(effort))
     }
 
     /// Asks again for the models of each of `agents` that offered only its CLI default, and
@@ -462,7 +476,7 @@ impl Composer {
     }
 
     pub(super) fn picks(&self, cx: &App) -> Picks {
-        let default_agent = AppState::get(cx).settings.default_agent();
+        let state = AppState::get(cx);
         let (agent, model, effort, access, compact, role) = if let Some(t) = self.host.chat(cx) {
             (
                 t.agent,
@@ -473,15 +487,41 @@ impl Composer {
                 t.role.clone(),
             )
         } else {
-            let agent = default_agent;
-            let tokens = &AppState::get(cx).settings.tokens;
-            let model = tokens.default_models.get(&agent).cloned();
+            // Inheritance chain: Global default -> Project override -> Draft override.
+            let project_override = self
+                .host
+                .project(cx)
+                .and_then(|p| state.core().project_granular(&p.id));
+            let (base_agent, base_model, base_effort) = if let Some(project) = project_override {
+                (project.main.agent, project.main.model, project.main.effort)
+            } else {
+                let agent = state.settings.default_agent();
+                let model = state.settings.tokens.default_models.get(&agent).cloned();
+                let effort = state
+                    .settings
+                    .tokens
+                    .default_effort(agent, self.runs_on(agent, model.as_deref()))
+                    .map(String::from);
+                (agent, model, effort)
+            };
+            let (agent, model) = if self.draft.model_picked {
+                (
+                    self.draft.agent.unwrap_or(base_agent),
+                    self.draft.model.clone(),
+                )
+            } else {
+                (base_agent, base_model)
+            };
             let effort = if self.draft.effort_picked {
                 self.draft.effort.clone()
-            } else {
-                tokens
+            } else if self.draft.model_picked {
+                state
+                    .settings
+                    .tokens
                     .default_effort(agent, self.runs_on(agent, model.as_deref()))
                     .map(String::from)
+            } else {
+                base_effort
             };
             (
                 agent,
@@ -492,7 +532,6 @@ impl Composer {
                 self.draft.role.clone(),
             )
         };
-        let state = AppState::get(cx);
         let account = match self.host.chat(cx) {
             Some(t) => state.core().chat_account_id(&t.id),
             None => state.settings.claude_account.clone(),
@@ -503,30 +542,22 @@ impl Composer {
             effort: effort.filter(|level| agent.allows_effort(level)),
             access,
             compact,
-            fallback_window: AppState::get(cx).settings.tokens.compact_window(agent),
+            fallback_window: state.settings.tokens.compact_window(agent),
             role,
             account,
         }
     }
 
-    /// A new chat in `project` with the default agent and its default model, and the access,
-    /// effort and compact window last picked.
+    /// A new chat or task in `project` inheriting `Global default -> Project override` cleanly
+    /// without leaking one-off draft picks from another chat.
     #[must_use]
     pub fn new_chat(&self, project_id: Option<String>, settings: &Settings) -> NewChat {
         let agent = settings.default_agent();
         let model = settings.tokens.default_models.get(&agent).cloned();
-        let effort = if self.draft.effort_picked {
-            self.draft.effort.clone().filter(|e| {
-                agent
-                    .model_efforts(model.as_deref(), self.models_of(agent))
-                    .contains(e)
-            })
-        } else {
-            settings
-                .tokens
-                .default_effort(agent, self.runs_on(agent, model.as_deref()))
-                .map(String::from)
-        };
+        let effort = settings
+            .tokens
+            .default_effort(agent, self.runs_on(agent, model.as_deref()))
+            .map(String::from);
         NewChat {
             id: None,
             project_id,
@@ -535,6 +566,7 @@ impl Composer {
             access_mode: self.draft.access,
             effort,
             compact_window: self.draft.compact,
+            overrides_project: false,
         }
     }
 
@@ -597,6 +629,7 @@ impl Composer {
         self.inline.clear();
         self.adopt_inline(cx);
         self.recalled = None;
+        self.release_held(cx);
         self.draft_swapped(cx);
         cx.notify();
         (editor, attachments)
