@@ -67,6 +67,7 @@ class Drawer(context: Context) : FrameLayout(context) {
                 override fun onPrepare(animation: WindowInsetsAnimation) {
                     if (keyboardAnimation(animation)) {
                         sliding++
+                        Flex.onKeyboardPrepare()
                     }
                 }
 
@@ -75,6 +76,7 @@ class Drawer(context: Context) : FrameLayout(context) {
                     bounds: WindowInsetsAnimation.Bounds,
                 ): WindowInsetsAnimation.Bounds {
                     if (keyboardAnimation(animation)) {
+                        Flex.onKeyboardStart()
                         rootWindowInsets?.let { keyboardMoved(it) }
                     }
                     return bounds
@@ -84,6 +86,9 @@ class Drawer(context: Context) : FrameLayout(context) {
                     insets: WindowInsets,
                     running: MutableList<WindowInsetsAnimation>,
                 ): WindowInsets {
+                    running.firstOrNull { keyboardAnimation(it) }?.let {
+                        Flex.onKeyboardProgress(it.interpolatedFraction)
+                    }
                     fit(insets)
                     return insets
                 }
@@ -91,6 +96,9 @@ class Drawer(context: Context) : FrameLayout(context) {
                 override fun onEnd(animation: WindowInsetsAnimation) {
                     if (keyboardAnimation(animation)) {
                         sliding = max(0, sliding - 1)
+                        if (sliding == 0) {
+                            Flex.onKeyboardEnd()
+                        }
                         val now = rootWindowInsets
                         if (now != null) {
                             fit(now)
