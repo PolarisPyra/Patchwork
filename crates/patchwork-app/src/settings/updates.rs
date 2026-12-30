@@ -20,9 +20,14 @@ use crate::settings::controls::{Section, anchored, minutes_stepper, token_row};
 use crate::settings::{SettingsDialog, SettingsEvent};
 use patchwork_ui::{font_mono, fs_md, fs_sm, fs_xs, tabular_figures, theme};
 
+/// Reclaimable freelist threshold (16 MiB) at which Settings > About offers manual compaction.
+const SHOW_COMPACT_RECLAIMABLE: u64 = 16 << 20;
+
 #[derive(Clone, Debug)]
 struct HealthReport {
     db_bytes: Option<u64>,
+    db_reclaimable_bytes: u64,
+    db_incremental_vacuum: bool,
     projects_total: usize,
     projects_missing: usize,
     chats_total: usize,
@@ -37,6 +42,7 @@ pub struct UpdatesState {
     opened_channel_version: Option<String>,
     health: Option<HealthReport>,
     health_loading: bool,
+    compacting_db: bool,
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -55,12 +61,16 @@ fn collect_health(
     core: &patchwork_client::local::core::Core,
     projects: &[patchwork_client::local::core::projects::Project],
 ) -> HealthReport {
-    let db_bytes = core
-        .backgrounds_dir()
-        .parent()
-        .map(|dir| dir.join("patchwork.db"))
-        .and_then(|path| std::fs::metadata(path).ok())
-        .map(|meta| meta.len());
+    let storage = core.store().database_storage_stats();
+    let db_bytes = storage.map(|s| s.file_bytes).or_else(|| {
+        core.backgrounds_dir()
+            .parent()
+            .map(|dir| dir.join("patchwork.db"))
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+    });
+    let db_reclaimable_bytes = storage.map_or(0, |s| s.reclaimable_bytes);
+    let db_incremental_vacuum = storage.is_some_and(|s| s.incremental_vacuum);
     let projects_missing = projects
         .iter()
         .filter(|project| project.host().is_none() && !Path::new(&project.path).exists())
@@ -80,6 +90,8 @@ fn collect_health(
         .count();
     HealthReport {
         db_bytes,
+        db_reclaimable_bytes,
+        db_incremental_vacuum,
         projects_total: projects.len(),
         projects_missing,
         chats_total: chats.len(),
@@ -90,6 +102,31 @@ fn collect_health(
 }
 
 impl SettingsDialog {
+    fn compact_database(&mut self, cx: &mut Context<Self>) {
+        if self.updates.compacting_db {
+            return;
+        }
+        self.updates.compacting_db = true;
+        self.error = None;
+        let core = Arc::clone(&self.core);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { core.store().compact_database() })
+                .await;
+            let _ = this.update(cx, |d, cx| {
+                d.updates.compacting_db = false;
+                if let Err(error) = result {
+                    d.error = Some(error.to_string());
+                } else {
+                    d.refresh_health(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn refresh_health(&mut self, cx: &mut Context<Self>) {
         if self.updates.health_loading {
             return;
@@ -477,6 +514,37 @@ pub fn render(
             let db_summary = report
                 .db_bytes
                 .map_or_else(|| "Unavailable".to_string(), format_bytes);
+            let show_compact = report.db_reclaimable_bytes >= SHOW_COMPACT_RECLAIMABLE
+                || (!report.db_incremental_vacuum && report.db_reclaimable_bytes > 0);
+            let db_value =
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(mono(db_summary))
+                    .when(report.db_reclaimable_bytes >= 1 << 20, |el| {
+                        el.child(div().text_size(px(fs_sm())).text_color(t.text_muted).child(
+                            format!(
+                                "· {} reclaimable",
+                                format_bytes(report.db_reclaimable_bytes)
+                            ),
+                        ))
+                    })
+                    .when(show_compact, |el| {
+                        el.child(
+                            Button::new("compact-database")
+                                .xsmall()
+                                .ghost()
+                                .label(if d.updates.compacting_db {
+                                    "Compacting…"
+                                } else {
+                                    "Compact"
+                                })
+                                .disabled(d.updates.compacting_db)
+                                .on_click(cx.listener(|d, _, _, cx| d.compact_database(cx))),
+                        )
+                    })
+                    .into_any_element();
             let vault_summary = if report.vault_locked {
                 "Locked"
             } else {
@@ -486,11 +554,7 @@ pub fn render(
                 .columns(1)
                 .large()
                 .label_width(px(ABOUT_LABEL_W))
-                .item(
-                    about_label("Database"),
-                    mono(db_summary).into_any_element(),
-                    1,
-                )
+                .item(about_label("Database"), db_value, 1)
                 .item(
                     about_label("Projects"),
                     div()

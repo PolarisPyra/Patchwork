@@ -5,7 +5,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OpenFlags};
 
@@ -20,6 +20,18 @@ const LOG_MAX: u64 = 32 << 20;
 
 /// The shortest time between two looks at the log.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// Minimum free pages (~4 MiB at 4 KiB/page) before running an incremental vacuum slice.
+const INCREMENTAL_VACUUM_MIN_PAGES: i64 = 1024;
+
+/// Maximum pages (~1 MiB at 4 KiB/page) reclaimed in one background incremental vacuum slice.
+const INCREMENTAL_VACUUM_SLICE_PAGES: i64 = 256;
+
+/// Shortest interval between background incremental vacuum slices.
+const INCREMENTAL_VACUUM_EVERY: Duration = Duration::from_secs(60);
+
+/// SQLite's `PRAGMA auto_vacuum` numeric value for `INCREMENTAL`.
+pub(super) const AUTO_VACUUM_INCREMENTAL: i64 = 2;
 
 /// The most idle read-only connections kept ready to reuse.
 const MAX_READERS: usize = 4;
@@ -84,6 +96,11 @@ impl Database {
             conn: self.conn.locked(),
             written: &self.written,
         }
+    }
+
+    /// Drops idle pooled read-only connections (used before a one-time `VACUUM`).
+    pub(super) fn clear_readers(&self) {
+        self.readers.locked().clear();
     }
 
     /// A connection that only reads, and sees every write committed before its first query.
@@ -165,6 +182,11 @@ fn keep_log_short(path: &Path, writer: &Weak<Mutex<Connection>>, woken: &Receive
     if let Err(e) = conn.busy_timeout(Duration::from_secs(1)) {
         log::warn!(error:% = e; "could not set busy_timeout on log mover: {{error}}");
     }
+    let mut last_vacuum: Option<Instant> = None;
+    let mut incremental_enabled = conn
+        .query_row("PRAGMA auto_vacuum", [], |row| row.get::<_, i64>(0))
+        .unwrap_or(0)
+        == AUTO_VACUUM_INCREMENTAL;
     while woken.recv().is_ok() {
         if size() > LOG_KEPT {
             checkpoint(&conn, false);
@@ -176,7 +198,39 @@ fn keep_log_short(path: &Path, writer: &Weak<Mutex<Connection>>, woken: &Receive
             let _held = writer.locked();
             checkpoint(&conn, true);
         }
+        let vacuum_due = last_vacuum.is_none_or(|at| at.elapsed() >= INCREMENTAL_VACUUM_EVERY);
+        if vacuum_due {
+            if !incremental_enabled {
+                incremental_enabled = conn
+                    .query_row("PRAGMA auto_vacuum", [], |row| row.get::<_, i64>(0))
+                    .unwrap_or(0)
+                    == AUTO_VACUUM_INCREMENTAL;
+            }
+            if incremental_enabled {
+                incremental_vacuum_step(&conn);
+            }
+            last_vacuum = Some(Instant::now());
+        }
         std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// Reclaims a small slice of free pages when `auto_vacuum = INCREMENTAL` and the freelist has
+/// grown past `INCREMENTAL_VACUUM_MIN_PAGES`.
+fn incremental_vacuum_step(conn: &Connection) {
+    let freelist: i64 = match conn.query_row("PRAGMA freelist_count", [], |row| row.get(0)) {
+        Ok(pages) => pages,
+        Err(e) => {
+            log::debug!(error:% = e; "could not read database freelist_count: {{error}}");
+            return;
+        }
+    };
+    if freelist < INCREMENTAL_VACUUM_MIN_PAGES {
+        return;
+    }
+    let sql = format!("PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_SLICE_PAGES})");
+    if let Err(e) = conn.execute_batch(&sql) {
+        log::debug!(error:% = e; "incremental database vacuum skipped: {{error}}");
     }
 }
 

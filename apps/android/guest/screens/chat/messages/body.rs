@@ -2,6 +2,7 @@ use gpui::{App};
 use loom_core::{Element, ElementKind};
 use patchwork_client::{Session};
 use patchwork_ui::chat::image_markdown::{without_image_markdown};
+use patchwork_ui::media::{is_gif, is_video};
 use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius, radius_lg, theme};
 use crate::shared::TOUCH;
 use crate::shared::time::{needs_stamp, stamp_ms};
@@ -40,11 +41,131 @@ fn tile_size(width: Option<u32>, height: Option<u32>) -> (f32, f32) {
     }
 }
 
-fn sent_files(shell: &Shell, m: &Message, cx: &App) -> Element {
+fn sent_media(shell: &Shell, m: &Message, align_end: bool, cx: &App) -> Option<Element> {
     let t = theme(cx);
-    let mut files = col().gap(6.0);
+    let mut media = if align_end {
+        col().align("end").gap(6.0)
+    } else {
+        col().gap(6.0)
+    };
+    let mut any = false;
+    for (ix, name) in m.attachments.iter().enumerate() {
+        if name.ends_with(" chat.md") {
+            continue;
+        }
+        if is_image_name(name) {
+            any = true;
+            let gif = is_gif(name);
+            let key = (m.chat_id.clone(), m.id.clone(), ix);
+            if let Some(AttachmentImage::Ready {
+                key: preview_key,
+                width,
+                height,
+                ..
+            }) = shell.screens.chat.attachment_images.get(&key)
+            {
+                let (tile_w, tile_h) = tile_size(*width, *height);
+                let mut tile = Element::new(ElementKind::Image)
+                    .with_key(format!("file-img-{ix}"))
+                    .with_prop("src", format!("data:{preview_key}"))
+                    .with_prop("fit", "cover")
+                    .w(tile_w)
+                    .h(tile_h)
+                    .bg(t.bg_panel)
+                    .radius(radius())
+                    .clip();
+                if !gif {
+                    let chat_id = m.chat_id.clone();
+                    let message_id = m.id.clone();
+                    let preview_name = name.clone();
+                    tile = tile
+                        .press(t.bg_hover)
+                        .label(&format!("Preview {name}"))
+                        .tap(move |shell, cx| {
+                            super::super::open_attachment_image(
+                                shell,
+                                chat_id.clone(),
+                                message_id.clone(),
+                                ix,
+                                preview_name.clone(),
+                                cx,
+                            );
+                        });
+                }
+                media = media.with_child(tile);
+                continue;
+            }
+            let item = row()
+                .with_key(format!("file-{ix}"))
+                .gap(8.0)
+                .min_h(TOUCH)
+                .radius(radius())
+                .with_child(icon("image", 14.0, t.text_muted))
+                .with_child(
+                    text(name.clone())
+                        .size(fs_sm())
+                        .fg(t.text_muted)
+                        .lines(1)
+                        .grow(1.0),
+                );
+            if gif {
+                media = media.with_child(item);
+            } else {
+                let chat_id = m.chat_id.clone();
+                let message_id = m.id.clone();
+                let preview_name = name.clone();
+                media = media.with_child(
+                    item.press(t.bg_hover)
+                        .label(&format!("Preview {name}"))
+                        .tap(move |shell, cx| {
+                            super::super::open_attachment_image(
+                                shell,
+                                chat_id.clone(),
+                                message_id.clone(),
+                                ix,
+                                preview_name.clone(),
+                                cx,
+                            );
+                        }),
+                );
+            }
+            continue;
+        }
+        if is_video(name) {
+            any = true;
+            media = media.with_child(
+                row()
+                    .with_key(format!("file-video-{ix}"))
+                    .gap(8.0)
+                    .pad(10.0)
+                    .bg(t.bg_panel)
+                    .radius(radius())
+                    .with_child(icon("film-strip", 16.0, t.text_muted))
+                    .with_child(
+                        text(name.clone())
+                            .size(fs_sm())
+                            .fg(t.text)
+                            .lines(1)
+                            .grow(1.0),
+                    ),
+            );
+        }
+    }
+    any.then_some(media)
+}
+
+fn sent_files(shell: &Shell, m: &Message, align_end: bool, cx: &App) -> Option<Element> {
+    let _ = shell;
+    let t = theme(cx);
+    let mut files = if align_end {
+        col().align("end").gap(6.0)
+    } else {
+        col().gap(6.0)
+    };
+    let mut any = false;
     for (ix, name) in m.attachments.iter().enumerate() {
         if let Some(title) = name.strip_suffix(" chat.md") {
+            any = true;
             let name = name.clone();
             files = files.with_child(
                 text(format!("# {title}"))
@@ -71,115 +192,56 @@ fn sent_files(shell: &Shell, m: &Message, cx: &App) -> Element {
             );
             continue;
         }
-        if is_image_name(name) {
-            let key = (m.chat_id.clone(), m.id.clone(), ix);
-            if let Some(AttachmentImage::Ready {
-                key: preview_key,
-                width,
-                height,
-                ..
-            }) = shell.screens.chat.attachment_images.get(&key)
-            {
-                let (tile_w, tile_h) = tile_size(*width, *height);
-                let preview_key = preview_key.clone();
-                let chat_id = m.chat_id.clone();
-                let message_id = m.id.clone();
-                let preview_name = name.clone();
-                files = files.with_child(
-                    Element::new(ElementKind::Image)
-                        .with_key(format!("file-img-{ix}"))
-                        .with_prop("src", format!("data:{preview_key}"))
-                        .with_prop("fit", "cover")
-                        .w(tile_w)
-                        .h(tile_h)
-                        .bg(t.bg_panel)
-                        .radius(radius())
-                        .clip()
-                        .press(t.bg_hover)
-                        .label(&format!("Preview {name}"))
-                        .tap(move |shell, cx| {
-                            super::super::open_attachment_image(
-                                shell,
-                                chat_id.clone(),
-                                message_id.clone(),
-                                ix,
-                                preview_name.clone(),
-                                cx,
-                            );
-                        }),
-                );
-                continue;
-            }
-            let chat_id = m.chat_id.clone();
-            let message_id = m.id.clone();
-            let preview_name = name.clone();
-            files = files.with_child(
-                row()
-                    .with_key(format!("file-{ix}"))
-                    .gap(8.0)
-                    .min_h(TOUCH)
-                    .radius(radius())
-                    .press(t.bg_hover)
-                    .label(&format!("Preview {name}"))
-                    .with_child(icon("image", 14.0, t.text_muted))
-                    .with_child(
-                        text(name.clone())
-                            .size(fs_sm())
-                            .fg(t.text_muted)
-                            .lines(1)
-                            .grow(1.0),
-                    )
-                    .tap(move |shell, cx| {
-                        super::super::open_attachment_image(
-                            shell,
-                            chat_id.clone(),
-                            message_id.clone(),
-                            ix,
-                            preview_name.clone(),
-                            cx,
-                        );
-                    }),
-            );
+        if is_image_name(name) || is_video(name) {
             continue;
         }
+        any = true;
         files = files.with_child(
             row()
                 .with_key(format!("file-{ix}"))
                 .gap(8.0)
                 .with_child(icon("paperclip", 14.0, t.text_muted))
-                .with_child(
-                    text(name.clone())
-                        .size(fs_sm())
-                        .fg(t.text_muted)
-                        .lines(1)
-                        .grow(1.0),
-                ),
+                .with_child(text(name.clone()).size(fs_sm()).fg(t.text_muted).lines(1)),
         );
     }
-    files
+    any.then_some(files)
 }
 
-/// Message `m`'s body: the person's bubble, or the agent's blocks.
+/// Message `m`'s body: visual media, file/folder attachments, then the speech bubble or reply.
 fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
     let t = theme(cx);
     if m.role == Role::User {
         let shown = without_image_markdown(&message_text(m));
-        let mut bubble = col().bg(t.bubble).radius(radius_lg()).pad(12.0).gap(8.0);
         let shown = shown.trim();
+        let mut stack = col().align("end").pad_left(BUBBLE_INSET).gap(6.0);
+        if let Some(media) = sent_media(shell, m, true, cx) {
+            stack = stack.with_child(media);
+        }
+        if let Some(files) = sent_files(shell, m, true, cx) {
+            stack = stack.with_child(files);
+        }
         if !shown.is_empty() {
             let words = text(shown.to_string())
                 .size(fs_lg())
                 .fg(t.text)
                 .prop("selectable", true);
             let chats = sent_chats(m, cx);
-            bubble = bubble.with_child(with_chips(words, shown, &chats, cx));
+            let bubble = col()
+                .bg(t.bubble)
+                .radius(radius_lg())
+                .pad(12.0)
+                .with_child(with_chips(words, shown, &chats, cx));
+            stack = stack.with_child(bubble);
         }
-        if !m.attachments.is_empty() {
-            bubble = bubble.with_child(sent_files(shell, m, cx));
-        }
-        return col().align("end").pad_left(BUBBLE_INSET).with_child(bubble);
+        return stack;
     }
     let mut blocks = col().gap(12.0);
+    if let Some(media) = sent_media(shell, m, false, cx) {
+        blocks = blocks.with_child(media);
+    }
+    if let Some(files) = sent_files(shell, m, false, cx) {
+        blocks = blocks.with_child(files);
+    }
     // While the phone reads this reply aloud, its words show plain and light up as they are read.
     let mut reading = talk::reading(&shell.screens.chat, m).map(Vec::into_iter);
     // An agent that talks in its thoughts shows them as its words, as on the desktop.
@@ -236,9 +298,6 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
                 .fg(t.text_muted),
         };
         blocks = blocks.with_child(element.with_key(format!("block-{ix}")));
-    }
-    if !m.attachments.is_empty() {
-        blocks = blocks.with_child(sent_files(shell, m, cx));
     }
     blocks
 }
