@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use lru::LruCache;
-use quilt_base::text::{RangeHighlight, RenderedText, TextViewState};
+use quilt_base::text::{MarkdownExtensions, RangeHighlight, RenderedText, TextViewState};
 use gpui::{App, AppContext as _, Entity, Global, Hsla, SharedString};
 use crate::theme;
 
@@ -106,6 +106,7 @@ pub(super) fn state_for(
     key: &SharedString,
     source: &SharedString,
     chips: bool,
+    extensions: &Arc<MarkdownExtensions>,
     cx: &mut App,
 ) -> Entity<TextViewState> {
     let cached = {
@@ -146,7 +147,8 @@ pub(super) fn state_for(
         mark_all(key, cx);
         return state;
     }
-    let state = cx.new(|cx| TextViewState::markdown(raw, cx));
+    let extensions = Arc::clone(extensions);
+    let state = cx.new(|cx| TextViewState::markdown_with_extensions(raw, extensions, cx));
     let pending_find = {
         let texts = cx.default_global::<Texts>();
         texts.bytes += raw.len();

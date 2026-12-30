@@ -684,6 +684,12 @@ impl TextView {
         self
     }
 
+    /// Replace the Markdown extension registry with a shared registry, avoiding per-frame cloning.
+    pub fn shared_markdown_extensions(mut self, extensions: Arc<MarkdownExtensions>) -> Self {
+        self.markdown_extensions = extensions;
+        self
+    }
+
     /// Set the motion policy; see [`TextViewMotion`]. Without one, the
     /// state's own policy applies, which plays no motion by default.
     pub fn motion(mut self, motion: TextViewMotion) -> Self {
@@ -891,13 +897,18 @@ impl Element for TextView {
         } else {
             let default_format = self.format.unwrap_or(TextViewFormat::Markdown);
             let default_text = self.text.clone().unwrap_or_default();
+            let markdown_extensions = self.markdown_extensions.clone();
 
             let state = window.use_keyed_state(
                 SharedString::from(format!("{}/state", self.id)),
                 cx,
                 move |_, cx| {
                     if default_format == TextViewFormat::Markdown {
-                        TextViewState::markdown(default_text.as_str(), cx)
+                        TextViewState::markdown_with_extensions(
+                            default_text.as_str(),
+                            markdown_extensions,
+                            cx,
+                        )
                     } else {
                         TextViewState::html(default_text.as_str(), cx)
                     }
