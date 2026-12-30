@@ -1,13 +1,13 @@
 use quilt::Disableable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, SharedString, Task, Window, div, prelude::*, px};
-use patchwork_client::local::core::settings::{ReplyVoice, VoiceEngine, VoiceSettings};
+use patchwork_client::local::core::settings::{DictationAlias, ReplyVoice, VoiceEngine, VoiceSettings};
 use patchwork_ui::icons::IconName;
-use patchwork_ui::{Theme, button, fs_sm, theme};
+use patchwork_ui::{Theme, button, fs_sm, icon_button, theme};
 
 use super::SettingsDialog;
 use super::controls::{
-    Section, described_token_row, list_box, remove_button, segmented, switch_row, token_row,
+    Section, described_token_row, empty, list_box, remove_button, segmented, switch_row, token_row,
 };
 use crate::chat::composer::voice::{
     CADENCES, GENDERS, SAMPLE,
@@ -669,6 +669,179 @@ impl SettingsDialog {
             .into_any_element()
     }
 
+    fn clear_alias_fields(&mut self) {
+        self.fields
+            .retain(|key, _| !key.starts_with("voice-alias-"));
+    }
+
+    fn voice_aliases(
+        &mut self,
+        t: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let aliases = self.settings.voice.dictation_aliases.clone();
+        let projects: Vec<(String, String)> = self
+            .settings
+            .projects
+            .iter()
+            .filter(|p| p.archived_at.is_none())
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+
+        let body: AnyElement = if aliases.is_empty() {
+            empty(
+                "No aliases yet. Add words or phrases that dictation often misspells.",
+                t,
+            )
+            .into_any_element()
+        } else {
+            let mut rows = Vec::with_capacity(aliases.len());
+            for (index, alias) in aliases.into_iter().enumerate() {
+                let spoken_key = format!("voice-alias-spoken-{index}");
+                let written_key = format!("voice-alias-written-{index}");
+                let scope_key = format!("voice-alias-scope-{index}");
+                let spoken_field = self.text_field(
+                    spoken_key,
+                    "Spoken phrase",
+                    &alias.spoken,
+                    "Spoken (e.g. g p u i)",
+                    Some(156.),
+                    move |d, value, cx| {
+                        let trimmed = value.trim().to_owned();
+                        d.set_voice(
+                            |v| {
+                                if let Some(entry) = v.dictation_aliases.get_mut(index) {
+                                    entry.spoken = trimmed;
+                                }
+                            },
+                            cx,
+                        );
+                    },
+                    window,
+                    cx,
+                );
+                let written_field = self.text_field(
+                    written_key,
+                    "Replacement text",
+                    &alias.written,
+                    "Written (e.g. GPUI)",
+                    Some(156.),
+                    move |d, value, cx| {
+                        let trimmed = value.trim().to_owned();
+                        d.set_voice(
+                            |v| {
+                                if let Some(entry) = v.dictation_aliases.get_mut(index) {
+                                    entry.written = trimmed;
+                                }
+                            },
+                            cx,
+                        );
+                    },
+                    window,
+                    cx,
+                );
+
+                let mut scope_options: Vec<(Option<String>, SharedString)> =
+                    vec![(None, "All projects".into())];
+                scope_options.extend(
+                    projects
+                        .iter()
+                        .map(|(id, name)| (Some(id.clone()), name.clone().into())),
+                );
+                let current_scope = match &alias.project_id {
+                    None => "All projects".to_owned(),
+                    Some(id) => projects.iter().find(|(pid, _)| pid == id).map_or_else(
+                        || {
+                            scope_options.push((Some(id.clone()), "Removed project".into()));
+                            "Removed project".to_owned()
+                        },
+                        |(_, name)| name.clone(),
+                    ),
+                };
+                let scope_select = self
+                    .select(
+                        scope_key,
+                        "Alias scope",
+                        current_scope,
+                        scope_options,
+                        &alias.project_id,
+                        move |d, picked, cx| {
+                            d.set_voice(
+                                |v| {
+                                    if let Some(entry) = v.dictation_aliases.get_mut(index) {
+                                        entry.project_id = picked;
+                                    }
+                                },
+                                cx,
+                            );
+                        },
+                        window,
+                        cx,
+                    )
+                    .w(px(148.))
+                    .flex_none();
+
+                let remove = icon_button(
+                    SharedString::from(format!("voice-alias-remove-{index}")),
+                    IconName::Trash,
+                    "Remove alias",
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(move |d, _, _, cx| {
+                    d.clear_alias_fields();
+                    d.set_voice(
+                        |v| {
+                            if index < v.dictation_aliases.len() {
+                                v.dictation_aliases.remove(index);
+                            }
+                        },
+                        cx,
+                    );
+                }));
+
+                rows.push(
+                    div()
+                        .id(SharedString::from(format!("voice-alias-row-{index}")))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .child(spoken_field)
+                        .child(written_field)
+                        .child(div().flex_1())
+                        .child(scope_select)
+                        .child(remove)
+                        .into_any_element(),
+                );
+            }
+            list_box(rows, t).into_any_element()
+        };
+
+        Section::new("Dictation aliases")
+            .action(
+                button("voice-alias-add")
+                    .icon(IconName::Plus)
+                    .label("Add alias")
+                    .on_click(cx.listener(|d, _, _, cx| {
+                        d.set_voice(
+                            |v| {
+                                v.dictation_aliases.push(DictationAlias {
+                                    spoken: String::new(),
+                                    written: String::new(),
+                                    project_id: None,
+                                });
+                            },
+                            cx,
+                        );
+                    })),
+            )
+            .child(body)
+            .into_any_element()
+    }
+
     fn voice_models(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.voice.running.is_some();
         let enabled = self.settings.voice.enabled;
@@ -851,6 +1024,7 @@ pub(super) fn sections(
         out.push(d.voices(&t, window, cx));
         out.push(d.voice_playback(&t, window, cx));
         out.push(d.voice_conversation(&t, window, cx));
+        out.push(d.voice_aliases(&t, window, cx));
         out.push(d.voice_models(&t, cx));
     } else if PACKS.iter().any(|(pack, ..)| pack.installed()) || models::any_legacy_installed() {
         out.push(d.voice_models(&t, cx));

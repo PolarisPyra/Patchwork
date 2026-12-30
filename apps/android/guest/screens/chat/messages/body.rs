@@ -8,7 +8,7 @@ use crate::shared::TOUCH;
 use crate::shared::time::{needs_stamp, stamp_ms};
 use patchwork_protocol::messages::{Message, MessageStatus, Role};
 use crate::screens::chat::chips::{sent_chats, with_chips};
-use crate::screens::chat::{AttachmentImage, Sheet, mention, running, talk};
+use crate::screens::chat::{AttachmentImage, mention, running, talk};
 use crate::shell::{Shell};
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
 
@@ -61,6 +61,7 @@ fn sent_media(shell: &Shell, m: &Message, align_end: bool, cx: &App) -> Option<E
                 key: preview_key,
                 width,
                 height,
+                ..
             }) = shell.screens.chat.attachment_images.get(&key)
             {
                 let (tile_w, tile_h) = tile_size(*width, *height);
@@ -74,19 +75,23 @@ fn sent_media(shell: &Shell, m: &Message, align_end: bool, cx: &App) -> Option<E
                     .radius(radius())
                     .clip();
                 if !gif {
-                    let preview_key = preview_key.clone();
+                    let chat_id = m.chat_id.clone();
+                    let message_id = m.id.clone();
                     let preview_name = name.clone();
                     tile = tile
                         .press(t.bg_hover)
                         .label(&format!("Preview {name}"))
-                        .tap(move |shell, _| {
-                            loom_android::call("keyboard_hide", "");
-                            shell.screens.chat.sheet = Some(Sheet::Image {
-                                key: preview_key.clone(),
-                                name: preview_name.clone(),
-                            });
-                            shell.refresh();
+                        .tap(move |shell, cx| {
+                            super::super::open_attachment_image(
+                                shell,
+                                chat_id.clone(),
+                                message_id.clone(),
+                                ix,
+                                preview_name.clone(),
+                                cx,
+                            );
                         });
+
                 }
                 media = media.with_child(tile);
                 continue;

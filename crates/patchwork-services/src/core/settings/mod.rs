@@ -12,8 +12,9 @@ pub(crate) use seal::{forget, unseal};
 pub use crate::core::notifications::NotificationSettings;
 #[doc(inline)]
 pub use types::{
-    AgentVar, CheckSettings, CursorStyle, DetectLocale, Integrations, LoggingSettings, LogLevel,
-    LOG_LEVELS, ReplyVoice, ResumeAtLaunch, RightClickBehavior, Settings, TerminalSettings, Theme,
-    TokenSettings, UpdateSettings, VisionModel, VoiceCadence, VoiceEngine, VoiceGender,
-    VoiceSettings, KeepWorktrees, WorktreeCleanup, WorktreeSettings, WindowState,
+    AgentVar, CheckSettings, CursorStyle, DetectLocale, DictationAlias, Integrations,
+    LoggingSettings, LogLevel, LOG_LEVELS, ReplyVoice, ResumeAtLaunch, RightClickBehavior,
+    Settings, TerminalSettings, Theme, TokenSettings, UpdateSettings, VisionModel, VoiceCadence,
+    VoiceEngine, VoiceGender, VoiceSettings, KeepWorktrees, WorktreeCleanup, WorktreeSettings,
+    WindowState,
 };

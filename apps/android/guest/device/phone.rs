@@ -6,8 +6,9 @@ use crate::shared::install::{self, Installer, Progress};
 struct Android;
 
 impl Installer for Android {
-    fn install(&self, url: &str) {
-        call("install_update", url);
+    fn install(&self, url: &str, sha256: &str) {
+        let payload = format!("{sha256}\n{url}");
+        call("install_update", &payload);
     }
 }
 
