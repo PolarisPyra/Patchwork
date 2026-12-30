@@ -117,14 +117,28 @@ impl Workspace {
                     .update(cx, |c, cx| c.attach_paths(&[path], cx));
             }
             SourceControlEvent::AddDiffToDraft { path, side } => {
-                let Some(root) = GitModel::read(cx).git_root.clone() else {
-                    return;
+                let (root, renamed_from) = {
+                    let git = GitModel::read(cx);
+                    let Some(root) = git.git_root.clone() else {
+                        return;
+                    };
+                    let renamed_from = git
+                        .changes
+                        .iter()
+                        .find(|c| c.path == *path)
+                        .and_then(|c| c.renamed_from.clone());
+                    (root, renamed_from)
                 };
                 let path = path.clone();
                 let side = *side;
                 let task = cx.background_spawn(async move {
-                    patchwork_client::local::core::source_control::git_file_diff(&root, &path, side)
-                        .map(|diff| (path, diff))
+                    patchwork_client::local::core::source_control::git_file_diff(
+                        &root,
+                        &path,
+                        side,
+                        renamed_from.as_deref(),
+                    )
+                    .map(|diff| (path, diff))
                 });
                 cx.spawn(async move |this, cx| {
                     if let Ok((path, diff)) = task.await

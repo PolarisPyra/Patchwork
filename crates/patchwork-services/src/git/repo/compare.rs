@@ -43,7 +43,7 @@ pub fn changes_since(root: &str, base: &str) -> Result<Vec<FileChange>, Error> {
 /// Returns an error when `git` fails to run or to diff the file.
 pub fn diff_since(root: &str, rel: &str, base: &str) -> Result<String, Error> {
     if is_untracked(root, rel)? {
-        return git_file_diff(root, rel, DiffSide::All);
+        return git_file_diff(root, rel, DiffSide::All, None);
     }
     git(root, &["diff", "-M", base, "--", rel])
 }
