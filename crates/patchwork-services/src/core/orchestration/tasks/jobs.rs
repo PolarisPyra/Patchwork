@@ -248,13 +248,19 @@ impl Job {
 
     /// Stops the command and all it started. False when it had already exited.
     fn stop(&self) -> bool {
+        self.stop_with_grace(STOP_GRACE)
+    }
+
+    /// Stops the command and all it started, giving it `grace` before SIGKILL. False when it had
+    /// already exited.
+    fn stop_with_grace(&self, grace: Duration) -> bool {
         let mut state = self.lock();
         if state.exit.is_some() {
             return false;
         }
         state.stopped = true;
         drop(state);
-        self.range.stop();
+        self.range.stop_with_grace(grace);
         true
     }
 
@@ -325,17 +331,18 @@ impl Jobs {
             .cloned()
     }
 
-    /// Stops every job and what each left running, waiting up to [`STOP_GRACE`] for them, so
-    /// none outlives the app. A listed job still running is published as stopped.
+    /// Stops every job and what each left running, waiting past the quit grace so SIGKILL runs
+    /// before the app exits. A listed job still running is published as stopped.
     pub(in crate::core::orchestration) fn stop_all(&self, core: &Core) {
+        const QUIT_STOP_GRACE: Duration = Duration::from_millis(1500);
         let jobs: Vec<Arc<Job>> = self.lock().values().cloned().collect();
         for job in &jobs {
-            if !job.stop() && job.range.running() {
-                job.range.stop();
+            if !job.stop_with_grace(QUIT_STOP_GRACE) && job.range.running() {
+                job.range.stop_with_grace(QUIT_STOP_GRACE);
             }
         }
         // Past the grace, what is left has been sent SIGKILL.
-        let deadline = Instant::now() + STOP_GRACE + Duration::from_millis(200);
+        let deadline = Instant::now() + QUIT_STOP_GRACE + Duration::from_millis(200);
         while Instant::now() < deadline && jobs.iter().any(|job| job.lock().exit.is_none()) {
             std::thread::sleep(Duration::from_millis(50));
         }

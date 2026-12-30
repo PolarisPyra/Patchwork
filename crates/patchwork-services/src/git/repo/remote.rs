@@ -1,7 +1,8 @@
 //! The remote side of a repository: sync state, pushing, and pull requests through `gh`.
 
-use crate::platform::Locked;
 use crate::platform::Error;
+use crate::platform::Locked;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -9,7 +10,7 @@ use crate::git::model::{GitSyncState, PullRequest};
 
 use super::commits::truncated;
 use super::operation::{operation, prepared_message};
-use super::run::{NETWORK_LIMIT, git, git_branch, git_succeeds, has_head, output_within};
+use super::run::{NETWORK_LIMIT, git, git_branch, git_raw, git_succeeds, has_head, output_within};
 use super::sync::push_remotes;
 
 /// The remote to push to: `origin`, else the first one that takes pushes. None in a repository
@@ -191,64 +192,190 @@ fn remember_default_branch(root: &str, remote: &str) {
 /// `base`'s recent commits, since later commits may have changed the same lines again.
 #[must_use]
 pub fn landed(root: &str, base: &str, head: &str) -> bool {
-    merges_to_itself(root, base, head) || landed_earlier(root, base, head)
+    let Some((base_oid, head_oid, base_tree)) = resolve_landed_refs(root, base, head) else {
+        return false;
+    };
+    match merges_to_itself(root, &base_oid, &head_oid, Some(&base_tree)) {
+        Some(true) => true,
+        Some(false) => landed_earlier(root, &base_oid, &head_oid),
+        None => false,
+    }
 }
 
-/// Whether merging `head` into `base` would leave `base`'s files as they are.
-fn merges_to_itself(root: &str, base: &str, head: &str) -> bool {
-    let merged = git(
+/// Whether `s` is a full SHA-1 or SHA-256 git object ID.
+fn is_oid(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Resolves `base` and `head` to full commit OIDs plus `base`'s root tree OID in one `git
+/// rev-parse` call, returning `None` if either ref is invalid or git fails.
+fn resolve_landed_refs(root: &str, base: &str, head: &str) -> Option<(String, String, String)> {
+    if base.is_empty() || head.is_empty() || base.starts_with('-') || head.starts_with('-') {
+        return None;
+    }
+    let out = git(
         root,
-        &["merge-tree", "--write-tree", "--no-messages", base, head],
-    );
-    let tree = git(root, &["rev-parse", &format!("{base}^{{tree}}")]);
-    if let Err(e) = &merged
-        && e.to_string().contains("unknown option")
+        &[
+            "rev-parse",
+            &format!("{base}^{{commit}}"),
+            &format!("{head}^{{commit}}"),
+            &format!("{base}^{{tree}}"),
+            "--",
+        ],
+    )
+    .ok()?;
+    let mut lines = out.lines().map(str::trim);
+    let base_oid = lines.next().filter(|s| is_oid(s))?;
+    let head_oid = lines.next().filter(|s| is_oid(s))?;
+    let base_tree = lines.next().filter(|s| is_oid(s))?;
+    if lines.next() != Some("--") || lines.next().is_some() {
+        return None;
+    }
+    Some((
+        base_oid.to_owned(),
+        head_oid.to_owned(),
+        base_tree.to_owned(),
+    ))
+}
+
+/// One cached result for a `(root, base_oid, head_oid)` commit pair.
+type LandedAnswer = (PathBuf, String, String, bool);
+
+/// What [`merges_to_itself`] found, by repository root and resolved commit OIDs, so repeated
+/// polls do not re-run `git merge-tree` when neither commit moved.
+static MERGES_TO_ITSELF: Mutex<Vec<LandedAnswer>> = Mutex::new(Vec::new());
+
+/// Looks up a cached answer for `(root, base_oid, head_oid)`.
+fn cached_landed(
+    cache: &Mutex<Vec<LandedAnswer>>,
+    root: &str,
+    base_oid: &str,
+    head_oid: &str,
+) -> Option<bool> {
+    let root = Path::new(root);
+    cache
+        .locked()
+        .iter()
+        .find(|(r, b, h, _)| r.as_path() == root && b == base_oid && h == head_oid)
+        .map(|(_, _, _, found)| *found)
+}
+
+/// Stores a confirmed answer for `(root, base_oid, head_oid)` within the [`LANDED_KEPT`] cap.
+fn remember_landed(
+    cache: &Mutex<Vec<LandedAnswer>>,
+    root: &str,
+    base_oid: &str,
+    head_oid: &str,
+    found: bool,
+) {
+    let root = Path::new(root);
+    let mut entries = cache.locked();
+    if let Some((_, _, _, existing)) = entries
+        .iter_mut()
+        .find(|(r, b, h, _)| r.as_path() == root && b == base_oid && h == head_oid)
     {
-        // `merge-tree --write-tree` came in git 2.38; older git can't tell a squash-merge.
-        static TOLD: std::sync::Once = std::sync::Once::new();
-        TOLD.call_once(|| {
-            log::warn!(error:% = e; "this git is too old to tell squash-merged branches (it needs 2.38 or newer): {{error}}");
-        });
+        *existing = found;
+        return;
     }
-    match (merged, tree) {
-        (Ok(merged), Ok(tree)) => merged.lines().next().map(str::trim) == Some(tree.trim()),
-        _ => false,
+    if entries.len() >= LANDED_KEPT {
+        entries.clear();
     }
+    entries.push((
+        root.to_path_buf(),
+        base_oid.to_owned(),
+        head_oid.to_owned(),
+        found,
+    ));
+}
+
+/// Whether merging `head_oid` into `base_oid` would leave `base_oid`'s files as they are.
+///
+/// Returns `None` on any git error so transient failures or unsupported git versions are never
+/// cached.
+fn merges_to_itself(
+    root: &str,
+    base_oid: &str,
+    head_oid: &str,
+    base_tree: Option<&str>,
+) -> Option<bool> {
+    if let Some(found) = cached_landed(&MERGES_TO_ITSELF, root, base_oid, head_oid) {
+        return Some(found);
+    }
+    let out = git_raw(
+        root,
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            base_oid,
+            head_oid,
+        ],
+    )
+    .ok()?;
+    let found = match out.status.code() {
+        Some(0) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let merged_tree = stdout.lines().next().map(str::trim).filter(|s| is_oid(s))?;
+            if let Some(base_tree) = base_tree {
+                merged_tree == base_tree
+            } else {
+                let tree = git(root, &["rev-parse", &format!("{base_oid}^{{tree}}")]).ok()?;
+                let tree = tree.trim();
+                if !is_oid(tree) {
+                    return None;
+                }
+                merged_tree == tree
+            }
+        }
+        Some(1) => {
+            // `git merge-tree --write-tree` exits 1 for conflicts with the resulting tree OID on
+            // the first line of stdout; other exit-1 errors leave stdout empty and must not be
+            // cached.
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            stdout.lines().next().map(str::trim).filter(|s| is_oid(s))?;
+            false
+        }
+        _ => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if stderr.contains("unknown option") {
+                // `merge-tree --write-tree` came in git 2.38; older git can't tell a squash-merge.
+                static TOLD: std::sync::Once = std::sync::Once::new();
+                TOLD.call_once(|| {
+                    log::warn!(error:% = stderr.trim(); "this git is too old to tell squash-merged branches (it needs 2.38 or newer): {{error}}");
+                });
+            }
+            return None;
+        }
+    };
+    remember_landed(&MERGES_TO_ITSELF, root, base_oid, head_oid, found);
+    Some(found)
 }
 
 /// How many of `base`'s commits since `head` branched off, among those touching its files,
 /// [`landed_earlier`] tries, newest first.
 const LANDED_SCAN: usize = 30;
 
-/// What [`landed_earlier`] found, by `base` and `head` commit, since the sidebar asks often and
-/// commits never change.
-static LANDED_EARLIER: Mutex<Vec<(String, String, bool)>> = Mutex::new(Vec::new());
+/// What [`landed_earlier`] found, by repository root and resolved commit OIDs, since the sidebar
+/// asks often and commits never change.
+static LANDED_EARLIER: Mutex<Vec<LandedAnswer>> = Mutex::new(Vec::new());
 
-/// How many answers [`LANDED_EARLIER`] keeps.
+/// How many answers [`MERGES_TO_ITSELF`] and [`LANDED_EARLIER`] each keep.
 const LANDED_KEPT: usize = 256;
 
-/// Whether `head` had landed on one of `base`'s commits since it branched off that touch the
-/// files it changed.
-fn landed_earlier(root: &str, base: &str, head: &str) -> bool {
-    let (Ok(base), Ok(head)) = (
-        git(root, &["rev-parse", base]),
-        git(root, &["rev-parse", head]),
-    ) else {
-        return false;
-    };
-    let (base, head) = (base.trim().to_owned(), head.trim().to_owned());
-    let known = LANDED_EARLIER
-        .locked()
-        .iter()
-        .find(|(b, h, _)| *b == base && *h == head)
-        .map(|(_, _, found)| *found);
-    if let Some(found) = known {
+/// Whether `head_oid` had landed on one of `base_oid`'s commits since it branched off that touch
+/// the files it changed.
+fn landed_earlier(root: &str, base_oid: &str, head_oid: &str) -> bool {
+    if let Some(found) = cached_landed(&LANDED_EARLIER, root, base_oid, head_oid) {
         return found;
     }
-    let found = (|| {
-        let fork = git(root, &["merge-base", &base, &head]).ok()?;
-        let files = git(root, &["diff", "--name-only", fork.trim(), &head]).ok()?;
-        let range = format!("{}..{base}", fork.trim());
+    let Some(found) = (|| {
+        let fork = git(root, &["merge-base", base_oid, head_oid]).ok()?;
+        let fork = fork.trim();
+        if !is_oid(fork) {
+            return None;
+        }
+        let files = git(root, &["diff", "--name-only", fork, head_oid]).ok()?;
+        let range = format!("{fork}..{base_oid}");
         let max = LANDED_SCAN.to_string();
         let mut args = vec![
             "rev-list",
@@ -260,18 +387,26 @@ fn landed_earlier(root: &str, base: &str, head: &str) -> bool {
         ];
         args.extend(files.lines().filter(|f| !f.is_empty()));
         let candidates = git(root, &args).ok()?;
-        Some(
-            candidates
-                .lines()
-                .any(|c| merges_to_itself(root, c.trim(), &head)),
-        )
-    })()
-    .unwrap_or(false);
-    let mut cache = LANDED_EARLIER.locked();
-    if cache.len() >= LANDED_KEPT {
-        cache.clear();
-    }
-    cache.push((base, head, found));
+        let mut had_error = false;
+        for line in candidates.lines() {
+            let candidate = line.trim();
+            if candidate.is_empty() {
+                continue;
+            }
+            if !is_oid(candidate) {
+                return None;
+            }
+            match merges_to_itself(root, candidate, head_oid, None) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => had_error = true,
+            }
+        }
+        if had_error { None } else { Some(false) }
+    })() else {
+        return false;
+    };
+    remember_landed(&LANDED_EARLIER, root, base_oid, head_oid, found);
     found
 }
 

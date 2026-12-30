@@ -286,7 +286,7 @@ impl Shell {
                     self.back = None;
                 }
                 HostEvent::Speech(speech) => phone::heard(speech, cx),
-                HostEvent::File { name, data } => phone::picked(name, data, cx),
+                HostEvent::File { token, name, data } => phone::picked(token, name, data, cx),
                 HostEvent::Install(step) => phone::installing(step, cx),
                 HostEvent::Camera(picture) => screens::pairing::camera(self, picture, cx),
                 HostEvent::Drawer { open } => {

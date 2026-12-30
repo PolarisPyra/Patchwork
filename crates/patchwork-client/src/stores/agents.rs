@@ -45,6 +45,11 @@ impl AgentsStore {
         self.models.get(id).map(Vec::as_slice)
     }
 
+    /// Drops transient in-flight model loading markers while keeping cached models.
+    pub fn clear_loading(&mut self) {
+        self.loading.clear();
+    }
+
     /// The thinking level saved as model `model`'s default on agent `agent`, once loaded.
     #[must_use]
     pub fn default_effort(&self, agent: &str, model: Option<&str>) -> Option<&str> {
