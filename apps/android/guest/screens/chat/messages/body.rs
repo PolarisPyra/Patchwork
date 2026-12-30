@@ -184,11 +184,13 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
         .enumerate()
     {
         let element = match block {
-            Rich::Text(source) => match reading.as_mut().and_then(Iterator::next) {
+            Rich::Text { text: source, live } => match reading.as_mut().and_then(Iterator::next) {
                 Some((words, lit)) => talk::spoken_text(&words, lit, cx),
-                None => col().gap(8.0).with_children(formatted(source, cx)),
+                None => col().gap(8.0).with_children(formatted(source, live, cx)),
             },
-            Rich::Thought(source) => col().gap(8.0).with_children(formatted(source, cx)),
+            Rich::Thought { text: source, live } => {
+                col().gap(8.0).with_children(formatted(source, live, cx))
+            }
             Rich::Work(steps) => work(shell, &format!("{}:{ix}", m.id), &steps, cx),
             Rich::Approval {
                 id,
@@ -216,7 +218,14 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
             Rich::Error(message) => col()
                 .gap(4.0)
                 .with_child(text("Error").size(fs_sm()).bold().fg(t.danger))
-                .with_children(markdown::blocks(message, fs_lg(), t.danger, true, cx)),
+                .with_children(markdown::blocks(
+                    message,
+                    fs_lg(),
+                    t.danger,
+                    true,
+                    false,
+                    cx,
+                )),
             Rich::Unsupported => text("Unsupported content \u{b7} update Patchwork to view")
                 .size(fs_sm())
                 .fg(t.text_muted),

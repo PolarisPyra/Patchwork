@@ -5,11 +5,12 @@ mod links;
 mod render;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use gpui::{App, Hsla};
 use loom_core::Element;
+use lru::LruCache;
 use patchwork_ui::{fs_sm, fs_xs, radius_sm, theme};
 use pulldown_cmark::Alignment;
 
@@ -35,7 +36,8 @@ const H1_SCALE: u32 = 125;
 const H2_SCALE: u32 = 112;
 const GAP_SCALE: u32 = 45;
 const LIST_STEP_DP: u32 = 16;
-const CACHE_LIMIT: usize = 256;
+const CACHE_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(255);
+const LIVE_CACHE_LIMIT: NonZeroUsize = NonZeroUsize::MIN.saturating_add(7);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StyledRun {
@@ -95,38 +97,53 @@ struct DocAcc {
 }
 
 thread_local! {
-    static BLOCK_CACHE: RefCell<HashMap<String, Arc<Vec<Block>>>> = RefCell::new(HashMap::new());
-    static INLINE_CACHE: RefCell<HashMap<String, Arc<RichText>>> = RefCell::new(HashMap::new());
+    static BLOCK_CACHE: RefCell<LruCache<String, Arc<Vec<Block>>>> =
+        RefCell::new(LruCache::new(CACHE_LIMIT));
+    static LIVE_BLOCK_CACHE: RefCell<LruCache<String, Arc<Vec<Block>>>> =
+        RefCell::new(LruCache::new(LIVE_CACHE_LIMIT));
+    static INLINE_CACHE: RefCell<LruCache<String, Arc<RichText>>> =
+        RefCell::new(LruCache::new(CACHE_LIMIT));
 }
 
-fn cached_blocks(source: &str) -> Arc<Vec<Block>> {
-    BLOCK_CACHE.with(|cache| {
-        if let Some(hit) = cache.borrow().get(source) {
-            return Arc::clone(hit);
+fn cached_blocks(source: &str, live: bool) -> Arc<Vec<Block>> {
+    if live {
+        if let Some(hit) = LIVE_BLOCK_CACHE.with(|cache| cache.borrow_mut().get(source).cloned()) {
+            return hit;
         }
         let parsed = Arc::new(parse_blocks(source));
-        let mut map = cache.borrow_mut();
-        if map.len() >= CACHE_LIMIT {
-            map.clear();
-        }
-        map.insert(source.to_owned(), Arc::clone(&parsed));
-        parsed
-    })
+        LIVE_BLOCK_CACHE.with(|cache| {
+            cache
+                .borrow_mut()
+                .put(source.to_owned(), Arc::clone(&parsed));
+        });
+        return parsed;
+    }
+    if let Some(hit) = BLOCK_CACHE.with(|cache| cache.borrow_mut().get(source).cloned()) {
+        return hit;
+    }
+    // Reuse the final streaming snapshot if this block just finished streaming.
+    let parsed = LIVE_BLOCK_CACHE
+        .with(|cache| cache.borrow_mut().pop(source))
+        .unwrap_or_else(|| Arc::new(parse_blocks(source)));
+    BLOCK_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .put(source.to_owned(), Arc::clone(&parsed));
+    });
+    parsed
 }
 
 fn cached_inline(source: &str) -> Arc<RichText> {
+    if let Some(hit) = INLINE_CACHE.with(|cache| cache.borrow_mut().get(source).cloned()) {
+        return hit;
+    }
+    let parsed = Arc::new(parse_inline(source));
     INLINE_CACHE.with(|cache| {
-        if let Some(hit) = cache.borrow().get(source) {
-            return Arc::clone(hit);
-        }
-        let parsed = Arc::new(parse_inline(source));
-        let mut map = cache.borrow_mut();
-        if map.len() >= CACHE_LIMIT {
-            map.clear();
-        }
-        map.insert(source.to_owned(), Arc::clone(&parsed));
-        parsed
-    })
+        cache
+            .borrow_mut()
+            .put(source.to_owned(), Arc::clone(&parsed));
+    });
+    parsed
 }
 
 pub(crate) fn blocks(
@@ -134,10 +151,11 @@ pub(crate) fn blocks(
     size: f32,
     fg: Hsla,
     selectable: bool,
+    live: bool,
     cx: &App,
 ) -> Vec<Element> {
     let t = theme(cx);
-    cached_blocks(source)
+    cached_blocks(source, live)
         .iter()
         .map(|block| match block {
             Block::Document(doc) => rich_text_element(doc, size, fg, false, selectable, cx),
