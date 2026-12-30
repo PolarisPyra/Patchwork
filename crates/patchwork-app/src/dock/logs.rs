@@ -160,11 +160,23 @@ impl Dock {
     }
 
     fn take_output(&mut self, (ids, chunk): Read, cx: &mut Context<Self>) {
+        let mut channels_changed = false;
         if let Some(ids) = ids {
-            self.output.channels = sort_channels(ids);
+            let next = sort_channels(ids);
+            channels_changed = next.len() != self.output.channels.len()
+                || next
+                    .iter()
+                    .zip(&self.output.channels)
+                    .any(|(a, b)| a.id != b.id || a.name != b.name);
+            if channels_changed {
+                self.output.channels = next;
+            }
         }
         let Some((id, offset, chunk)) = chunk else {
-            return cx.notify();
+            if channels_changed {
+                cx.notify();
+            }
+            return;
         };
         let fresh = self
             .output
@@ -176,8 +188,13 @@ impl Dock {
         }
         // The log is not written yet; it is read again shortly.
         let Some(chunk) = chunk else {
-            self.output.reading = Some((id, offset));
-            return cx.notify();
+            let next_reading = Some((id, offset));
+            let reading_changed = self.output.reading != next_reading;
+            self.output.reading = next_reading;
+            if channels_changed || fresh || reading_changed {
+                cx.notify();
+            }
+            return;
         };
         if chunk.reset {
             self.output.lines.clear();
@@ -198,7 +215,8 @@ impl Dock {
         if over > 0 || chunk.reset || fresh {
             self.output.selection = None;
         }
-        if self.output.lines.len() != before
+        if channels_changed
+            || self.output.lines.len() != before
             || over > 0
             || chunk.reset
             || fresh

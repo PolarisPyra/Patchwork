@@ -78,6 +78,7 @@ pub struct Dock {
     /// When the cursor's blink last started over, as typing shows it at once.
     pub(crate) blink_from: std::time::Instant,
     pub(crate) blink_timer: Option<Task<()>>,
+    pub(crate) activation: Option<gpui::Subscription>,
     /// Focus moves into the terminal at the next draw, once the shell asked for is up.
     pub(crate) focus_terminal: bool,
     pub(crate) error: Option<String>,
@@ -143,6 +144,7 @@ impl Dock {
             mouse_cell: None,
             blink_from: std::time::Instant::now(),
             blink_timer: None,
+            activation: None,
             focus_terminal: false,
             error: None,
             shell_choices: Vec::new(),
