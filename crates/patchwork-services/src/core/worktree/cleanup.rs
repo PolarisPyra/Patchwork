@@ -4,6 +4,8 @@
 //! its branch too once the project has all of it.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 
 use crate::core::Core;
@@ -221,7 +223,91 @@ fn kept(worktree: &Worktree, keep: KeepWorktrees) -> Result<bool, crate::core::E
     if !git(&worktree.top, args)?.trim().is_empty() {
         return Ok(true);
     }
-    Ok(keep == KeepWorktrees::Uncommitted && !ignored_only_here(&worktree.top)?.is_empty())
+    Ok(keep == KeepWorktrees::Uncommitted && has_ignored_only_here(&worktree.top)?)
+}
+
+/// Chunk size for streaming file comparison (two stack buffers = 32 KiB total).
+const COMPARE_CHUNK: usize = 16 * 1024;
+
+fn read_chunk(file: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
+/// Returns `true` only when both paths resolve to readable regular files with identical bytes.
+/// Any open, metadata, or read error returns `false` so callers treat the file as unique and keep
+/// the worktree.
+fn files_equal(worktree_path: &Path, main_path: &Path) -> bool {
+    let Ok(mut main_file) = File::open(main_path) else {
+        return false;
+    };
+    let Ok(mut wt_file) = File::open(worktree_path) else {
+        return false;
+    };
+    let (Ok(main_meta), Ok(wt_meta)) = (main_file.metadata(), wt_file.metadata()) else {
+        return false;
+    };
+    if !main_meta.is_file() || !wt_meta.is_file() || main_meta.len() != wt_meta.len() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if main_meta.dev() == wt_meta.dev() && main_meta.ino() == wt_meta.ino() {
+            return true;
+        }
+    }
+    let mut wt_buf = [0u8; COMPARE_CHUNK];
+    let mut main_buf = [0u8; COMPARE_CHUNK];
+    loop {
+        let (Ok(wt_len), Ok(main_len)) = (
+            read_chunk(&mut wt_file, &mut wt_buf),
+            read_chunk(&mut main_file, &mut main_buf),
+        ) else {
+            return false;
+        };
+        if wt_len != main_len || wt_buf[..wt_len] != main_buf[..main_len] {
+            return false;
+        }
+        if wt_len == 0 {
+            return true;
+        }
+    }
+}
+
+fn ignored_only_here_iter<'a>(
+    top: &'a str,
+    main: &'a str,
+    listed: &'a str,
+) -> impl Iterator<Item = &'a str> {
+    let top = Path::new(top);
+    let main = Path::new(main);
+    listed
+        .split('\0')
+        .filter_map(|entry| entry.strip_prefix("!! "))
+        .filter(|path| !path.ends_with('/'))
+        .filter(move |path| !files_equal(&top.join(path), &main.join(path)))
+}
+
+/// Whether the worktree at `top` contains at least one ignored file absent from or differing from
+/// its repository's main folder, stopping on the first match.
+fn has_ignored_only_here(top: &str) -> Result<bool, crate::core::Error> {
+    if ssh::is_remote(top) {
+        return Ok(false);
+    }
+    let Some(main) = main_top(top) else {
+        return Ok(false);
+    };
+    let listed = git(top, &["status", "--porcelain", "--ignored", "-z"])?;
+    Ok(ignored_only_here_iter(top, &main, &listed).next().is_some())
 }
 
 /// The ignored files of the worktree at `top` that its repository's main folder doesn't have as
@@ -236,15 +322,7 @@ pub(crate) fn ignored_only_here(top: &str) -> Result<Vec<String>, crate::core::E
         return Ok(Vec::new());
     };
     let listed = git(top, &["status", "--porcelain", "--ignored", "-z"])?;
-    Ok(listed
-        .split('\0')
-        .filter_map(|entry| entry.strip_prefix("!! "))
-        .filter(|path| !path.ends_with('/'))
-        .filter(|path| {
-            let here = std::fs::read(Path::new(top).join(path));
-            let there = std::fs::read(Path::new(&main).join(path));
-            !matches!((here, there), (Ok(a), Ok(b)) if a == b)
-        })
+    Ok(ignored_only_here_iter(top, &main, &listed)
         .map(str::to_owned)
         .collect())
 }
