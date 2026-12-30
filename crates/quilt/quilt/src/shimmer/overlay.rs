@@ -75,12 +75,6 @@ impl ShimmerOverlay {
         let overlays = &mut cx.default_global::<Overlays>().0;
         overlays.retain(|_, slots| slots.strong_count() > 0);
         overlays.insert(window.window_handle().window_id(), Rc::downgrade(&slots));
-        cx.observe_window_activation(window, |_, window, cx| {
-            if window.is_window_active() {
-                cx.notify();
-            }
-        })
-        .detach();
         Self {
             slots,
             epoch: cx.background_executor().now(),
@@ -218,7 +212,7 @@ impl Element for Highlights {
                 lit.paint(phase(elapsed, *duration), &covers, window, cx);
             });
         }
-        if moving && window.is_window_active() {
+        if moving {
             window.request_animation_frame();
         }
     }
