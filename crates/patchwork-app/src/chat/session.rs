@@ -89,7 +89,9 @@ impl Workspace {
             self.load_worktree(cx);
             // A task known to have a worktree syncs the terminal once its worktree root loads,
             // so switching to it does not open a shell in the project folder first.
-            if self.chat_folder().is_some() || !self.worktree_marks.contains_key(id) {
+            if self.chat_folder().is_some()
+                || (!self.worktree_marks.contains_key(id) && !self.core.has_worktree_record(id))
+            {
                 self.sync_panel(cx);
             }
             if !whole {

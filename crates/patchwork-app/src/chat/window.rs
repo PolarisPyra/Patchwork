@@ -102,6 +102,9 @@ pub struct ChatUi {
     pub worktree_marks: HashMap<String, WorktreeMark>,
     /// The tasks as they were when the marks were last read, so a change reads them again.
     pub worktree_marks_key: Option<WorktreeMarksKey>,
+    /// Generation counters ensuring older background sweeps never overwrite newer worktree marks.
+    pub worktree_marks_full_gen: u64,
+    pub worktree_marks_partial_gen: u64,
     /// A redraw is due in a second, for the elapsed times on screen.
     pub ticking: bool,
     pub chat_drafts: ChatDrafts,
@@ -169,6 +172,8 @@ impl ChatUi {
             worktree_told: HashMap::new(),
             worktree_marks: HashMap::new(),
             worktree_marks_key: None,
+            worktree_marks_full_gen: 0,
+            worktree_marks_partial_gen: 0,
             ticking: false,
             chat_drafts: ChatDrafts::default(),
             lineage: Lineage::default(),
