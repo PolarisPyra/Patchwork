@@ -29,7 +29,7 @@ pub(in crate::settings) fn app_icon(
     s: &patchwork_client::local::core::settings::Settings,
 ) -> SharedString {
     let id = s.logo.clone().unwrap_or_else(|| logos().1.clone());
-    patchwork_ui::asset(format!("app-icons/{id}.svg"))
+    format!("app-icons/{id}.svg").into()
 }
 
 /// Puts the app icon picked in `s` in the desktop's launcher, title bar and taskbar, off the UI
@@ -130,7 +130,7 @@ pub(in crate::settings) fn app_icon_row(
                         .hover(move |s| s.bg(t.bg_hover))
                 }
             })
-            .child(img(patchwork_ui::asset(format!("app-icons/{}.svg", l.id))).size_16())
+            .child(img(format!("app-icons/{}.svg", l.id)).size_16())
             .on_click(cx.listener(move |d, _, _, cx| {
                 let id = id.clone();
                 d.update(|s| s.logo = Some(id), cx);

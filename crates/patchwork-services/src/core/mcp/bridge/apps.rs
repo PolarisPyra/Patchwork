@@ -26,17 +26,36 @@ pub(crate) fn init(data: &Path) {
     let _ = DIR.set(data.join("mcp-apps"));
 }
 
-/// Verifies that `page` is an `.html` file strictly inside Patchwork's `mcp-apps` directory.
 #[must_use]
 pub fn verified_app_view(page: &str) -> Option<PathBuf> {
     let dir = DIR.get()?;
-    let apps_dir = std::fs::canonicalize(dir).ok()?;
-    let canonical = std::fs::canonicalize(Path::new(page)).ok()?;
-    let is_html = canonical
+    let path = Path::new(page);
+    if path.parent() != Some(dir.as_path()) {
+        return None;
+    }
+    let mut comps = path.file_name().map(Path::new)?.components();
+    let name = match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(name)), None) => name.to_str()?,
+        _ => return None,
+    };
+    let is_html = Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("html"));
-    (is_html && canonical.is_file() && canonical.starts_with(&apps_dir)).then_some(canonical)
+    is_html.then(|| path.to_path_buf())
+}
+
+#[must_use]
+pub fn app_view_url(page: &str, theme: &str) -> Option<String> {
+    let path = verified_app_view(page)?;
+    let url_path = path
+        .to_str()
+        .and_then(|s| s.strip_prefix(r"\\?\"))
+        .map(PathBuf::from)
+        .unwrap_or(path);
+    let mut url = url::Url::from_file_path(&url_path).ok()?;
+    url.query_pairs_mut().append_pair("theme", theme);
+    Some(url.into())
 }
 
 /// The template a tool's or a result's \`_meta\` names, in any of the ways apps name it.
@@ -48,17 +67,20 @@ pub(crate) fn template_uri(meta: &Value) -> Option<&str> {
         .filter(|uri| !uri.is_empty())
 }
 
-/// Adds the app view of a finished \`tools/call\` to \`result\`, when the tool has one.
-///
-/// A template that cannot be read leaves the result as it was; the call itself worked.
-pub(crate) fn attach(conn: &Conn, server: &str, params: &Value, result: &mut Value) {
-    if result["isError"] == true {
+pub(crate) fn attach(
+    conn: &Conn,
+    server: &str,
+    params: &Value,
+    result: &mut Value,
+    stopped: &dyn Fn() -> bool,
+) {
+    if result["isError"] == true || stopped() {
         return;
     }
     let tool = params["name"].as_str().unwrap_or_default();
     let Some(uri) = template_uri(&result["_meta"])
-        .or_else(|| conn.ui_template(tool))
         .map(str::to_string)
+        .or_else(|| conn.ui_template(tool))
     else {
         return;
     };
@@ -69,7 +91,7 @@ pub(crate) fn attach(conn: &Conn, server: &str, params: &Value, result: &mut Val
         "resources/read",
         json!({"uri": uri}),
         REQUEST_TIMEOUT,
-        &|| false,
+        stopped,
     );
     let template = match read {
         Ok(read) => read["contents"]
@@ -114,8 +136,10 @@ pub(crate) fn host_page(template: &str, input: &Value, result: &Value) -> String
             .replace("<!--", "<\\!--")
     };
     let host = HOST
-        .replace("__INPUT__", &safe(input))
-        .replace("__RESULT__", &safe(result));
+        .replace("__INPUT__", "\u{0}")
+        .replace("__RESULT__", "\u{1}")
+        .replace('\u{0}', &safe(input))
+        .replace('\u{1}', &safe(result));
     let script = format!("<script>{host}</script>");
     match template.find("<head>") {
         Some(at) => {

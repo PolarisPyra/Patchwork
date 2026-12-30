@@ -197,9 +197,13 @@ impl Chat {
         let approval = self
             .messages
             .iter()
-            .filter(|m| m.is_streaming())
-            .flat_map(|m| m.approvals.iter())
-            .find(|a| a.status == ApprovalStatus::Pending)?;
+            .flat_map(|m| {
+                let streaming = m.is_streaming();
+                m.approvals.iter().filter(move |a| {
+                    a.status == ApprovalStatus::Pending && (streaming || a.by_message)
+                })
+            })
+            .next()?;
         let (title, kind) = match approval.questions.as_slice() {
             _ if approval.secret.is_some() => (approval.title.clone(), AskKind::InChat),
             [] => (approval.title.clone(), AskKind::Permission),
@@ -213,42 +217,6 @@ impl Chat {
             detail: one_line(&approval.detail).unwrap_or_default(),
             kind,
         })
-    }
-
-    /// One line on what the agent is doing or did: while it works, the step it is on or the last
-    /// line it wrote; once it is done, the first line of its reply, or its error.
-    #[must_use]
-    pub fn latest_line(&self) -> Option<String> {
-        let reply = self.last_reply()?;
-        if !reply.is_streaming() {
-            return reply
-                .error
-                .as_deref()
-                .filter(|_| reply.status == MessageStatus::Error)
-                .and_then(one_line)
-                .or_else(|| reply.text.lines().find_map(one_line))
-                .or_else(|| {
-                    reply
-                        .tools
-                        .iter()
-                        .find_map(|tool| tool.said())
-                        .and_then(|said| said.lines().find_map(one_line))
-                });
-        }
-        // A message to the person reads as a line it wrote, once its words are known.
-        let step = reply
-            .tools
-            .iter()
-            .rfind(|tool| tool.status == StepStatus::Running && tool.parent.is_none())
-            .and_then(|tool| {
-                if super::is_message_call(&tool.name, &tool.summary) {
-                    tool.said()
-                        .and_then(|said| said.lines().rev().find_map(one_line))
-                } else {
-                    one_line(&format!("{} {}", tool.name, tool.summary))
-                }
-            });
-        step.or_else(|| reply.text.lines().rev().find_map(one_line))
     }
 
     /// What a replying chat is doing now: its running tool step, else its running plan step,
@@ -283,16 +251,6 @@ impl Chat {
             .map(Arc::as_ref)
             .rfind(|m| !m.queued && m.role == Role::Assistant)
     }
-}
-
-/// What every chat's agent is waiting to be told, in the order the chats are given.
-#[must_use]
-pub fn asks(chats: &[Arc<Chat>]) -> Vec<Ask> {
-    chats
-        .iter()
-        .filter(|t| t.parent.is_none() && t.archived_at.is_none())
-        .filter_map(|t| t.ask())
-        .collect()
 }
 
 /// The longest line shown, in characters.

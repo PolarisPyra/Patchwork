@@ -8,9 +8,9 @@ use semver::Version;
 
 /// Where a copy takes its updates from.
 ///
-/// The variants are ordered from steadiest to newest, so `Stable < Preview < Nightly`. A copy
-/// that moves to a steadier channel takes that channel's latest build even when its version is
-/// lower than the one it runs.
+/// The variants are ordered from steadiest to newest, so `Stable < Preview < Nightly`. Each
+/// channel only serves builds published for that channel, and switching channels moves to the
+/// chosen channel's latest build even when its version is lower than the running one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UpdateChannel {
@@ -20,7 +20,7 @@ pub enum UpdateChannel {
     /// Release candidates for Stable, cut weekly from Nightly onto a frozen branch that only takes
     /// backported fixes, such as `26.12.67-pre.2`.
     Preview,
-    /// A build of every merge to `main`, such as `26.12.68-nightly.20261218.560`. Nightlies carry
+    /// A daily build of `main`, such as `26.12.68-nightly.20261218.560`. Nightlies carry
     /// the version after the newest preview's, so they stay ahead of Preview.
     Nightly,
 }
@@ -93,6 +93,18 @@ impl UpdateChannel {
             Some("pre") => Self::Preview,
             _ => Self::Nightly,
         }
+    }
+
+    /// Whether `version` was published specifically for this channel: bare `YY.M.N` for Stable,
+    /// `-pre.*` for Preview, and `-nightly.*` for Nightly.
+    #[must_use]
+    pub fn matches_version(self, version: &Version) -> bool {
+        matches!(
+            (self, version.pre.as_str().split('.').next()),
+            (Self::Stable, Some(""))
+                | (Self::Preview, Some("pre"))
+                | (Self::Nightly, Some("nightly"))
+        )
     }
 }
 

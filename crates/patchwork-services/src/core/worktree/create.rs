@@ -54,14 +54,14 @@ pub(super) fn build_dir(top: &Path) -> Option<PathBuf> {
 impl Core {
     /// The folder a turn of `chat`, in the project at `path`, runs in. A subagent works where
     /// the task that started it does. A task's first turn makes its worktree when its project
-    /// is a git repository on this computer, unless the project edits in place, the turn only
-    /// plans, or the task is a chat app's own chat; if making it fails, that turn runs in
-    /// `path` and the task keeps why.
+    /// is a git repository on this computer, unless the project edits in place or the task is a
+    /// chat app's own chat.
     ///
     /// # Errors
     ///
     /// Returns an error when the task has a worktree that can't be used or made again, so the
-    /// turn doesn't start rather than edit the project's own folder.
+    /// turn doesn't start rather than edit the project's own folder; why making one failed is
+    /// kept for [`Self::worktree_failure`].
     pub(crate) fn turn_root(
         &self,
         chat: &Chat,
@@ -243,7 +243,7 @@ impl Core {
             root: Path::new(&dir)
                 .join(prefix)
                 .to_string_lossy()
-                .trim_end_matches('/')
+                .trim_end_matches(['/', '\\'])
                 .to_owned(),
             top: dir.clone(),
             branch: branch.clone(),
@@ -351,6 +351,9 @@ impl Core {
     /// with the original: a new task then doesn't build from cold, and the copy takes no room
     /// until one of them changes. Elsewhere the worktree builds from cold.
     fn seed_build(&self, top: &str, worktree_top: &str) {
+        if cfg!(windows) {
+            return;
+        }
         let Some((_, target)) = self.worktree_env(worktree_top).into_iter().next() else {
             return;
         };

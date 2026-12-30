@@ -145,8 +145,8 @@ pub(crate) fn probe_acp_cached() -> AcpProbe {
             .as_ref()
             .filter(|(at, probe)| {
                 let ttl = match probe {
-                    AcpProbe::Unavailable(_) => PROBE_FAILED_TTL,
-                    _ => PROBE_CACHE_TTL,
+                    AcpProbe::AuthRequired | AcpProbe::Unavailable(_) => PROBE_FAILED_TTL,
+                    AcpProbe::SignedIn { .. } => PROBE_CACHE_TTL,
                 };
                 at.elapsed() < ttl
             })
@@ -233,7 +233,7 @@ fn run_acp_probe() -> AcpProbe {
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if v["id"] == 2 || v["id"] == 3 {
+            if v.get("method").is_none() && (v["id"] == 2 || v["id"] == 3) {
                 let _ = tx.send(v);
             }
         }
@@ -264,7 +264,7 @@ fn run_acp_probe() -> AcpProbe {
     let Some(response) = response else {
         return AcpProbe::Unavailable("Antigravity ACP server did not respond in time".into());
     };
-    if let Some(error) = response.get("error") {
+    if let Some(error) = response.get("error").filter(|e| !e.is_null()) {
         let message = error["message"]
             .as_str()
             .unwrap_or("Authentication required");
@@ -282,7 +282,13 @@ fn run_acp_probe() -> AcpProbe {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|opt| opt["id"].as_str() == Some("thought_level"))
+        .find(|opt| {
+            opt["category"].as_str() == Some("thought_level")
+                || matches!(
+                    opt["id"].as_str(),
+                    Some("thought_level" | "reasoning_effort" | "effort")
+                )
+        })
         .and_then(|opt| opt["currentValue"].as_str())
         .filter(|v| !v.is_empty())
         .map(String::from);

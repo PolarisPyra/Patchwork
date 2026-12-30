@@ -93,6 +93,7 @@ pub(super) fn limit_window(text: &str) -> Option<Parsed> {
         group: None,
         used_percent: 100.0,
         resets_at: Some(now_ms().saturating_add(delay)),
+        disabled: false,
     }]))
 }
 

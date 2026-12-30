@@ -274,19 +274,7 @@ impl Runner {
             if let Some(Some(sender)) = hook {
                 let _ = sender.send(HookDecision::Lapsed);
             }
-            publish(
-                core,
-                chat_id,
-                ChatEvent::ApprovalResolved {
-                    message_id: pending.message_id,
-                    approval_id: approval_id.into(),
-                    allowed: false,
-                    answers: HashMap::new(),
-                    rule: None,
-                    auto: true,
-                    expired: true,
-                },
-            );
+            publish_expired(core, chat_id, &pending.message_id, approval_id);
             return Err("This turn was stopped".into());
         }
         match hook {
@@ -298,36 +286,12 @@ impl Runner {
                 };
                 if sender.send(choice).is_err() {
                     super::diagnostics::note_write_failure();
-                    publish(
-                        core,
-                        chat_id,
-                        ChatEvent::ApprovalResolved {
-                            message_id: pending.message_id,
-                            approval_id: approval_id.into(),
-                            allowed: false,
-                            answers: HashMap::new(),
-                            rule: None,
-                            auto: true,
-                            expired: true,
-                        },
-                    );
+                    publish_expired(core, chat_id, &pending.message_id, approval_id);
                     return Err("This request is no longer waiting".into());
                 }
             }
             Some(None) => {
-                publish(
-                    core,
-                    chat_id,
-                    ChatEvent::ApprovalResolved {
-                        message_id: pending.message_id,
-                        approval_id: approval_id.into(),
-                        allowed: false,
-                        answers: HashMap::new(),
-                        rule: None,
-                        auto: true,
-                        expired: true,
-                    },
-                );
+                publish_expired(core, chat_id, &pending.message_id, approval_id);
                 return Err("This request is no longer waiting".into());
             }
             None => {
@@ -358,19 +322,7 @@ impl Runner {
                             auto,
                         );
                     }
-                    publish(
-                        core,
-                        chat_id,
-                        ChatEvent::ApprovalResolved {
-                            message_id: pending.message_id,
-                            approval_id: approval_id.into(),
-                            allowed: false,
-                            answers: HashMap::new(),
-                            rule: None,
-                            auto: true,
-                            expired: true,
-                        },
-                    );
+                    publish_expired(core, chat_id, &pending.message_id, approval_id);
                     return Err("The agent is no longer running".into());
                 }
             }
@@ -391,6 +343,23 @@ impl Runner {
         );
         Ok(())
     }
+}
+
+/// Tells the chat that the approval `approval_id` on `message_id` expired unanswered.
+fn publish_expired(core: &Arc<Core>, chat_id: &str, message_id: &str, approval_id: &str) {
+    publish(
+        core,
+        chat_id,
+        ChatEvent::ApprovalResolved {
+            message_id: message_id.to_string(),
+            approval_id: approval_id.to_string(),
+            allowed: false,
+            answers: HashMap::new(),
+            rule: None,
+            auto: true,
+            expired: true,
+        },
+    );
 }
 
 fn answer_in_new_turn(
@@ -423,19 +392,7 @@ fn answer_in_new_turn(
         return Err("This request was already answered".into());
     };
     if allow && questions.is_empty() {
-        publish(
-            core,
-            chat_id,
-            ChatEvent::ApprovalResolved {
-                message_id,
-                approval_id: approval_id.into(),
-                allowed: false,
-                answers: HashMap::new(),
-                rule: None,
-                auto: true,
-                expired: true,
-            },
-        );
+        publish_expired(core, chat_id, &message_id, approval_id);
         return Err("This request expired when its turn ended".into());
     }
     if allow

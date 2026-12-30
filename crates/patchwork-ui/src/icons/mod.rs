@@ -22,14 +22,6 @@ use std::borrow::Cow;
 
 include!(concat!(env!("OUT_DIR"), "/icon_data.rs"));
 
-impl IconName {
-    /// Whether this icon ships with a `.secondary.svg` duotone companion layer.
-    #[must_use]
-    pub const fn has_secondary(self) -> bool {
-        (ENTRIES[self.entry_index()].flags & FLAG_HAS_SECONDARY) != 0
-    }
-}
-
 /// Loads an icon's SVG bytes for an `AssetSource` path such as `"icons/check.svg"` (ignoring any
 /// `?generation` cache-busting query suffix).
 #[must_use]

@@ -31,6 +31,7 @@ const MAX_CALL_INDEX: u64 = 255;
 enum LocalEngine {
     LmStudio,
     LlamaCpp,
+    Strata,
     Ollama,
     OpenAiCompat,
 }
@@ -48,6 +49,7 @@ fn url_port(base_url: &str) -> Option<u16> {
 fn detect_local_engine(preset: &str, provider: &str, base_url: &str) -> Option<LocalEngine> {
     match preset.to_ascii_lowercase().as_str() {
         "lmstudio" | "lm-studio" | "lm_studio" => return Some(LocalEngine::LmStudio),
+        "strata" => return Some(LocalEngine::Strata),
         "ollama" => return Some(LocalEngine::Ollama),
         "llamacpp" | "llama-cpp" | "llama_cpp" | "llama.cpp" => return Some(LocalEngine::LlamaCpp),
         "vllm" => return Some(LocalEngine::OpenAiCompat),
@@ -56,6 +58,9 @@ fn detect_local_engine(preset: &str, provider: &str, base_url: &str) -> Option<L
     let name = provider.to_ascii_lowercase();
     if name.contains("lm studio") || name.contains("lmstudio") {
         return Some(LocalEngine::LmStudio);
+    }
+    if name.contains("strata") {
+        return Some(LocalEngine::Strata);
     }
     if name.contains("ollama") {
         return Some(LocalEngine::Ollama);
@@ -69,6 +74,7 @@ fn detect_local_engine(preset: &str, provider: &str, base_url: &str) -> Option<L
     match url_port(base_url) {
         Some(11434) => Some(LocalEngine::Ollama),
         Some(1234) => Some(LocalEngine::LmStudio),
+        Some(47831 | 8791) => Some(LocalEngine::Strata),
         Some(8080 | 8081) => Some(LocalEngine::LlamaCpp),
         Some(8000) => Some(LocalEngine::OpenAiCompat),
         _ => None,
@@ -103,8 +109,8 @@ pub(in crate::harness::agent) fn spawn_endpoint_window(
     std::thread::spawn(move || probe_endpoint_window(&http, &probe))
 }
 
-/// The model's context window as the endpoint reports it: the size LM Studio, llama.cpp, or
-/// Ollama loaded the model with (which can be far below its training maximum), or what `/models`
+/// The model's context window as the endpoint reports it: the size LM Studio, Strata, llama.cpp,
+/// or Ollama loaded the model with (which can be far below its training maximum), or what `/models`
 /// lists for it (vLLM's `max_model_len`, OpenRouter's `context_length`, Groq's `context_window`).
 /// None when the endpoint does not say.
 fn probe_endpoint_window(http: &ureq::Agent, probe: &WindowProbe) -> Option<u64> {
@@ -157,9 +163,16 @@ fn probe_endpoint_window(http: &ureq::Agent, probe: &WindowProbe) -> Option<u64>
             .filter(|&n| n > 0)
     };
     let probe_llama_cpp = || {
-        // llama.cpp reports the active context window in `/props`.
+        // llama.cpp and Strata's terminal server report the active context window in `/props`.
         get(&format!("{origin}/props"))
             .and_then(|v| v["default_generation_settings"]["n_ctx"].as_u64())
+            .filter(|&n| n > 0)
+    };
+    let probe_strata = || {
+        // Strata's terminal server also reports the active context window in `/health`.
+        get(&format!("{origin}/health"))
+            .filter(|v| v["service"] == "strata")
+            .and_then(|v| v["max_context"].as_u64())
             .filter(|&n| n > 0)
     };
     let probe_ollama = || {
@@ -216,6 +229,8 @@ fn probe_endpoint_window(http: &ureq::Agent, probe: &WindowProbe) -> Option<u64>
             entry.get("n_ctx"),
             entry.get("max_context_length"),
             entry.pointer("/limit/context"),
+            entry.pointer("/meta/n_ctx"),
+            entry.pointer("/meta/context"),
             entry.pointer("/top_provider/context_length"),
         ]
         .into_iter()
@@ -226,14 +241,23 @@ fn probe_endpoint_window(http: &ureq::Agent, probe: &WindowProbe) -> Option<u64>
 
     if probe.local {
         let order = match detect_local_engine(&probe.preset, &probe.provider, base) {
+            Some(LocalEngine::Strata) => [
+                LocalEngine::Strata,
+                LocalEngine::OpenAiCompat,
+                LocalEngine::LlamaCpp,
+                LocalEngine::LmStudio,
+                LocalEngine::Ollama,
+            ],
             Some(LocalEngine::Ollama) => [
                 LocalEngine::Ollama,
                 LocalEngine::LmStudio,
                 LocalEngine::LlamaCpp,
+                LocalEngine::Strata,
                 LocalEngine::OpenAiCompat,
             ],
             Some(LocalEngine::LlamaCpp) => [
                 LocalEngine::LlamaCpp,
+                LocalEngine::Strata,
                 LocalEngine::LmStudio,
                 LocalEngine::Ollama,
                 LocalEngine::OpenAiCompat,
@@ -242,11 +266,13 @@ fn probe_endpoint_window(http: &ureq::Agent, probe: &WindowProbe) -> Option<u64>
                 LocalEngine::OpenAiCompat,
                 LocalEngine::LmStudio,
                 LocalEngine::LlamaCpp,
+                LocalEngine::Strata,
                 LocalEngine::Ollama,
             ],
             Some(LocalEngine::LmStudio) | None => [
                 LocalEngine::LmStudio,
                 LocalEngine::LlamaCpp,
+                LocalEngine::Strata,
                 LocalEngine::Ollama,
                 LocalEngine::OpenAiCompat,
             ],
@@ -254,6 +280,7 @@ fn probe_endpoint_window(http: &ureq::Agent, probe: &WindowProbe) -> Option<u64>
         return order.into_iter().find_map(|engine| match engine {
             LocalEngine::LmStudio => probe_lm_studio(),
             LocalEngine::LlamaCpp => probe_llama_cpp(),
+            LocalEngine::Strata => probe_strata(),
             LocalEngine::Ollama => probe_ollama(),
             LocalEngine::OpenAiCompat => probe_models_list(),
         });
@@ -289,16 +316,21 @@ impl Agent {
         tools: Option<&Value>,
         last_user: Option<usize>,
     ) -> Result<Reply, Failure> {
-        let has_images = self.messages.iter().any(|m| {
+        let holds_images = self.messages.iter().any(|m| {
             m["content"]
                 .as_array()
                 .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
         });
-        let history: Cow<[Value]> = if self.request.images_ok || !has_images {
+        let history: Cow<[Value]> = if self.request.images_ok || !holds_images {
             Cow::Borrowed(&*self.messages)
         } else {
             Cow::Owned(self.without_images())
         };
+        let has_images = history.iter().any(|m| {
+            m["content"]
+                .as_array()
+                .is_some_and(|parts| parts.iter().any(|p| p["type"] == "image_url"))
+        });
         let sent_images = self.request.images_ok && has_images;
         let last_user = last_user.unwrap_or_else(|| {
             self.messages
@@ -504,6 +536,8 @@ impl Agent {
         reply: &mut Reply,
     ) -> Result<(), Error> {
         let mut calls: Vec<Call> = Vec::new();
+        let mut index_map: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
         let mut usage = Value::Null;
         let mut first_token: Option<Instant> = None;
         // Lines come through a thread so a stalled remote reply can be given up on.
@@ -599,22 +633,53 @@ impl Agent {
                 first_token = Some(Instant::now());
             }
             for part in delta["tool_calls"].as_array().into_iter().flatten() {
-                // Calls carry an index; without one, a new id starts a new call.
-                let index = match part["index"].as_u64() {
-                    // A reply holds a handful of calls; an index far past them is a server's
-                    // mistake, and is not given the memory it names.
+                let part_id = part["id"].as_str().filter(|id| !id.is_empty());
+                let slot = match part["index"].as_u64() {
                     Some(n) if n > MAX_CALL_INDEX => continue,
-                    Some(n) => n as usize,
-                    None => match part["id"].as_str() {
-                        Some(id) if calls.iter().all(|c| c.id != id) => calls.len(),
-                        _ => calls.len().saturating_sub(1),
-                    },
+                    Some(n) => {
+                        let raw = n as usize;
+                        if let Some(id) = part_id {
+                            if let Some(pos) = calls.iter().position(|c| c.id == id) {
+                                index_map.insert(raw, pos);
+                                pos
+                            } else if let Some(&existing) = index_map.get(&raw)
+                                && calls[existing].id.is_empty()
+                            {
+                                existing
+                            } else {
+                                let pos = calls.len();
+                                calls.push(Call::default());
+                                index_map.insert(raw, pos);
+                                pos
+                            }
+                        } else if let Some(&existing) = index_map.get(&raw) {
+                            existing
+                        } else {
+                            let pos = calls.len();
+                            calls.push(Call::default());
+                            index_map.insert(raw, pos);
+                            pos
+                        }
+                    }
+                    None => {
+                        if let Some(id) = part_id {
+                            if let Some(pos) = calls.iter().position(|c| c.id == id) {
+                                pos
+                            } else {
+                                let pos = calls.len();
+                                calls.push(Call::default());
+                                pos
+                            }
+                        } else {
+                            if calls.is_empty() {
+                                calls.push(Call::default());
+                            }
+                            calls.len() - 1
+                        }
+                    }
                 };
-                if calls.len() <= index {
-                    calls.resize(index + 1, Call::default());
-                }
-                let call = &mut calls[index];
-                if let Some(id) = part["id"].as_str().filter(|id| !id.is_empty()) {
+                let call = &mut calls[slot];
+                if let Some(id) = part_id {
                     call.id = id.into();
                 }
                 if let Some(name) = part["function"]["name"].as_str() {

@@ -171,7 +171,8 @@ impl GranularDialog {
     ) -> Option<Entity<Self>> {
         let (title, value, agent_fixed, default_for) = match &scope {
             GranularScope::Chat(id) => {
-                let (Ok(chat), Ok(value)) = (core.chat(id), core.chat_granular(id)) else {
+                let (Some((chat, _)), Ok(value)) = (core.chat_as_held(id), core.chat_granular(id))
+                else {
                     return None;
                 };
                 if chat.parent.is_some() {

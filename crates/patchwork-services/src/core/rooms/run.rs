@@ -91,12 +91,15 @@ impl Core {
     /// Returns an error when the chat is not a Claude chat a person started, is replying, has the
     /// account already, or the change cannot be saved.
     pub fn invite_account(&self, chat_id: &str, account: Option<&str>) -> Result<(), Error> {
-        let chat = self.chat(chat_id)?;
-        if chat.agent != AgentKind::Claude {
+        let (agent, has_parent) = self
+            .store
+            .with_chat_as_held(chat_id, |chat| (chat.agent, chat.parent.is_some()))
+            .ok_or(crate::core::chats::NOT_FOUND)?;
+        if agent != AgentKind::Claude {
             return Err("Only Claude chats can be shared between accounts".into());
         }
         // A chat without a project is an agent's run, so that alone refuses nothing.
-        if chat.parent.is_some() || self.is_dispatcher(chat_id) {
+        if has_parent || self.is_dispatcher(chat_id) {
             return Err("This chat can't be shared".into());
         }
         if self.turn_live(chat_id) {
@@ -202,13 +205,22 @@ impl Core {
         }
         // The idle Claude is the one before's.
         self.runner.retire_idle(chat_id);
-        let chat = self.chat(chat_id)?;
-        let last = chat.messages.iter().rfind(|m| !m.queued);
-        let session = room.hand_to(member, chat.session_id, last.map(|m| m.id.clone()));
+        let (current_session, last_id) = self
+            .store
+            .with_chat(chat_id, |chat| {
+                let last_id = chat
+                    .messages
+                    .iter()
+                    .rfind(|m| !m.queued)
+                    .map(|m| m.id.clone());
+                (chat.session_id.clone(), last_id)
+            })
+            .ok_or(crate::core::chats::NOT_FOUND)?;
+        let session = room.hand_to(member, current_session, last_id);
         let account = room.members[member].account.clone();
         self.set_resume_point(chat_id, None)?;
         self.put_account(chat_id, account.as_deref())?;
-        self.store.update_chat(chat_id, |t| {
+        self.store.try_update_chat_metadata(chat_id, |t| {
             t.session_id = session;
             t.context_pending = false;
         })?;

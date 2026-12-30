@@ -142,13 +142,24 @@ fn pick_chat(shell: &mut Shell, start: usize, id: String, title: &str, cx: &mut 
         return;
     }
     let state = &mut shell.screens.chat;
+    let already_picked = state
+        .picked_chats
+        .iter()
+        .any(|(_, existing)| existing == &id);
     let (next, name) = mentioned(&state.draft, start, title);
     state.draft = next;
     state.seq += 1;
     state.picked_chats.retain(|(n, _)| *n != name);
     state.picked_chats.push((name, id.clone()));
     super::share_draft(state, cx);
-    Session::load_handoff(id, cx);
+    if !already_picked
+        || !matches!(
+            Session::get(cx).handoffs.get(&id),
+            Some(HandoffState::Ready(_))
+        )
+    {
+        Session::load_handoff(id, cx);
+    }
     shell.refresh();
 }
 
@@ -232,8 +243,9 @@ fn brought(shell: &Shell) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether the send must wait. It asks for each brief the draft needs that was not asked for,
-/// and waits while one is being written; a failed brief keeps the message back and says why.
+/// Whether the send must wait. Ready briefs go out right away; it asks for each brief the draft
+/// needs that was not asked for, and waits while one is being written; a failed brief keeps the
+/// message back and says why.
 pub(super) fn hold(shell: &mut Shell, cx: &mut Cx<'_>) -> bool {
     let chats = brought(shell);
     if chats.is_empty() {
@@ -244,40 +256,24 @@ pub(super) fn hold(shell: &mut Shell, cx: &mut Cx<'_>) -> bool {
         shell.screens.chat.handoff_held = false;
         return true;
     }
-    // A send the user starts checks its briefs afresh; one going out after waiting keeps the
-    // checks made while it waited.
-    if !shell.screens.chat.handoff_held {
-        Session::forget_handoff_checks(cx);
-    }
     for (id, _) in &chats {
         if Session::get(cx).handoffs.get(id).is_none() {
             Session::load_handoff(id.clone(), cx);
         }
     }
     let mut waiting = false;
-    let mut check = Vec::new();
     for (id, title) in &chats {
-        let handoffs = &Session::get(cx).handoffs;
-        match handoffs.get(id) {
+        match Session::get(cx).handoffs.get(id) {
             Some(HandoffState::Failed(cause)) => {
                 let cause = cause.clone();
                 shell.screens.chat.handoff_held = false;
-                Session::forget_handoff_checks(cx);
                 shell.toast(format!("No handoff from {title}: {cause}"), None, cx);
                 shell.refresh();
                 return true;
             }
             Some(HandoffState::Writing { .. }) | None => waiting = true,
-            // A brief written a while ago may no longer hold, so it is checked before it goes.
-            Some(HandoffState::Ready(_)) if !handoffs.is_checked(id) => {
-                check.push(id.clone());
-                waiting = true;
-            }
             Some(HandoffState::Ready(_)) => {}
         }
-    }
-    for id in check {
-        Session::check_handoff(id, cx);
     }
     shell.screens.chat.handoff_held = waiting;
     if waiting {
@@ -298,22 +294,20 @@ pub(super) fn resume_held(shell: &mut Shell, cx: &mut Cx<'_>) {
         .iter()
         .any(|(id, _)| matches!(session.handoffs.get(id), Some(HandoffState::Failed(_))));
     let pending = chats.iter().any(|(id, _)| {
-        session.handoffs.is_checking(id)
-            || matches!(
-                session.handoffs.get(id),
-                Some(HandoffState::Writing { .. }) | None
-            )
+        matches!(
+            session.handoffs.get(id),
+            Some(HandoffState::Writing { .. }) | None
+        )
     });
-    if pending && !failed {
-        return;
-    }
-    // A failed brief is told by its row and by the toast the next send gives.
     if failed {
         shell.screens.chat.handoff_held = false;
         shell.refresh();
         return;
     }
-    // Still held, so the send keeps the checks made while it waited.
+    if pending {
+        return;
+    }
+    shell.screens.chat.handoff_held = false;
     super::composer::send::send(shell, cx);
 }
 
@@ -462,6 +456,7 @@ fn drop_chat(shell: &mut Shell, id: &str, cx: &mut Cx<'_>) {
             .replace(&format!("{name} "), "")
             .replace(name.as_str(), "");
     }
+    state.handoff_held = false;
     state.seq += 1;
     super::share_draft(state, cx);
     shell.refresh();

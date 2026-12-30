@@ -64,13 +64,13 @@ impl<'a> Iterator for RopeLines<'a> {
 
     #[inline]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.row = self.row.saturating_add(n);
+        self.row = self.row.saturating_add(n).min(self.end_row);
         self.next()
     }
 
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.end_row - self.row;
+        let len = self.end_row.saturating_sub(self.row);
         (len, Some(len))
     }
 }

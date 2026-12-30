@@ -113,7 +113,14 @@ pub(super) fn rows(cx: &App) -> Vec<Element> {
                 .pad_v(14.0),
         );
     }
-    for project in &session.projects.list {
+    let mut active_projects: Vec<_> = session
+        .projects
+        .list
+        .iter()
+        .filter(|p| p.archived_at.is_none())
+        .collect();
+    active_projects.sort_by_key(|p| !p.pinned);
+    for project in active_projects {
         let on_root =
             picked_project.as_deref() == Some(project.id.as_str()) && picked_folder.is_none();
         list = list.with_child(target_row(

@@ -10,8 +10,6 @@ use patchwork_client::local::core::merge_queue::MergeStage;
 use patchwork_client::local::core::worktree::WorktreeState;
 use patchwork_client::local::core::{Core, Error};
 
-use crate::chat::window::{is_working};
-
 /// The tallest the list of files grows before it scrolls.
 const FILES_MAX_HEIGHT: f32 = 140.;
 
@@ -94,7 +92,7 @@ enum Read {
 fn key_of(w: &Workspace) -> Option<(String, usize, bool)> {
     let chat = w.chat.as_ref()?;
     chat.project_id.as_ref()?;
-    Some((chat.id.clone(), chat.messages.len(), is_working(chat)))
+    Some((chat.id.clone(), chat.messages.len(), chat.is_replying()))
 }
 
 mod actions;

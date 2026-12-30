@@ -5,11 +5,11 @@ use loom_core::Element;
 use patchwork_client::{Features, Session};
 use patchwork_ui::{Theme, fs_md, fs_sm, theme};
 use crate::shared::time::now_ms;
-use crate::shared::{Haptic, haptic, install};
+use crate::shared::{Haptic, compat, haptic, install};
 use patchwork_protocol::devices::Device;
 
 use super::kit::{group, item, note, text_button};
-use super::status::{device_icon, device_lines, explain, gap};
+use super::status::{device_icon, device_lines, explain};
 use crate::shell::{Confirm, Menu, MenuItem, Shell};
 use crate::ui::{Cx, Ui as _, icon, row, text};
 
@@ -68,7 +68,7 @@ fn device_row(device: &Device, this: bool, now: u64, t: &Theme) -> Element {
 
 fn unpair(shell: &mut Shell, id: String, name: &str, cx: &mut Cx<'_>) {
     haptic(Haptic::VirtualKey, cx);
-    let Some(gap) = gap("unpair other devices", Features::DEVICES, cx) else {
+    let Some(gap) = compat::check("unpair other devices", Features::DEVICES, cx) else {
         shell.show_confirm(
             Confirm {
                 title: format!("Unpair {name}?"),

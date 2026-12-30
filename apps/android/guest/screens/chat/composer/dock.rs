@@ -47,10 +47,6 @@ fn working_bar(
 ) -> Element {
     let t = theme(cx);
     let open = shell.screens.chat.working_open && !items.is_empty();
-    let tint = match activity.tone {
-        Tone::Working => t.text_muted,
-        Tone::Waiting => t.warning,
-    };
     let mut bar = row()
         .with_key("working-bar")
         .min_h(TOUCH)
@@ -61,7 +57,7 @@ fn working_bar(
         text(activity.label)
             .with_key("working-label")
             .size(fs_sm())
-            .fg(tint)
+            .fg(t.warning)
             .lines(1)
             .grow(1.0)
     } else {

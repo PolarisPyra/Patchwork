@@ -85,28 +85,11 @@ impl Runner {
             checkpoint,
         ) = {
             let chat = core.chat(&chat_id)?;
-            // The message being sent is the newest user message; the transcript is what came before.
-            // A resumed turn whose agent kept no session is told the conversation instead.
-            // Claude picks its own session up from where an undo or a fork left it instead.
+            // A resume point belongs to the native Claude session. Room
+            // members have their own attributed history, separate from this chat.
             let point = (chat.agent.capabilities().resume_points && chat.session_id.is_some())
                 .then(|| core.resume_point(&chat_id))
                 .flatten();
-            // A shared chat's members are told who wrote what instead (`room_brief`).
-            let fresh = point.is_none()
-                && core.room(&chat_id).is_none()
-                && (chat.context_pending || (resumes && chat.session_id.is_none()));
-            let context = fresh.then(|| {
-                // A resumed turn sends no new message, so everything so far came before it.
-                let end = if resumes {
-                    chat.messages.len()
-                } else {
-                    chat.messages
-                        .iter()
-                        .rposition(|m| m.role == Role::User && !m.queued)
-                        .unwrap_or(chat.messages.len())
-                };
-                crate::core::import::transcript(&chat.messages[..end])
-            });
             let settings = core.store.settings();
             let root = if let Some(id) = &chat.project_id {
                 let project = settings
@@ -139,15 +122,39 @@ impl Runner {
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 dir.to_string_lossy().into_owned()
             };
+            let compact_window = chat
+                .compact_window
+                .unwrap_or_else(|| settings.tokens.compact_window(chat.agent));
+            let end = if resumes {
+                chat.messages.len()
+            } else {
+                chat.messages
+                    .iter()
+                    .rposition(|m| m.role == Role::User && !m.queued)
+                    .unwrap_or(chat.messages.len())
+            };
+            let fresh = point.is_none()
+                && (chat.context_pending || (end > 0 && chat.session_id.is_none()))
+                && core.room(&chat_id).is_none();
+            let context = fresh
+                .then(|| {
+                    crate::core::chats::continuity::reconstruct(
+                        &chat,
+                        end,
+                        crate::core::system::ssh::here(&root),
+                        compact_window,
+                        &text,
+                    )
+                })
+                .transpose()?;
             (
                 chat.agent,
                 root,
-                chat.session_id,
+                if fresh { None } else { chat.session_id },
                 chat.model,
                 chat.access_mode,
                 chat.effort.filter(|level| chat.agent.allows_effort(level)),
-                chat.compact_window
-                    .unwrap_or_else(|| settings.tokens.compact_window(chat.agent)),
+                compact_window,
                 context,
                 point,
                 chat.project_id.clone(),
@@ -239,19 +246,21 @@ impl Runner {
         } else {
             None
         };
-        let native_goal_paused = agent
+        let native_goal = agent
             .capabilities()
             .native_goals
-            .then(|| core.store.chat(&chat_id).and_then(|chat| chat.goal))
-            .flatten()
+            .then(|| {
+                core.store
+                    .with_chat_as_held(&chat_id, |chat| chat.goal.clone())
+                    .flatten()
+            })
+            .flatten();
+        let native_goal_paused = native_goal
+            .as_ref()
             .map(|goal| goal.status != crate::core::chats::GoalStatus::Active);
-        let native_goal_question_resume = core
-            .store
-            .chat(&chat_id)
-            .and_then(|chat| chat.goal)
+        let native_goal_question_resume = native_goal
             .filter(|goal| {
-                agent.capabilities().native_goals
-                    && goal.status == crate::core::chats::GoalStatus::Active
+                goal.status == crate::core::chats::GoalStatus::Active
                     && (session_id.is_none()
                         || crate::core::orchestration::goal::question_paused(
                             &core.store,
@@ -287,10 +296,6 @@ impl Runner {
         let text = core.worktree_brief(&chat_id, text, session_id.is_none());
         let text = core.room_brief(&chat_id, text, session_id.is_none(), resumes);
         let text = core.chat_app_context(&chat_id, text);
-        let text = match context {
-            Some(context) => format!("{context}{text}"),
-            None => text,
-        };
         let text = match own_text {
             Some(own) if !text.starts_with(own.as_str()) => {
                 crate::core::orchestration::goal::forget_own(&core.store, &chat_id);
@@ -343,6 +348,7 @@ impl Runner {
             model: model.as_deref(),
             vision_model: vision_model.as_ref(),
             text: &text,
+            history: context.as_ref(),
             native_goal_objective: native_goal_objective.as_deref(),
             native_goal_paused,
             native_goal_question_resume: native_goal_question_resume.as_deref(),
@@ -522,15 +528,6 @@ impl Runner {
         let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
             return abandon(&mut child, "Agent output is unavailable".into());
         };
-        // The agent has the transcript, or its session from the point, so later turns resume its
-        // session instead.
-        if (sends_context || point.is_some())
-            && let Err(error) = core
-                .store
-                .update_chat(&chat_id, |t| t.context_pending = false)
-        {
-            return abandon(&mut child, error);
-        }
         let source = Source::agent(agent, pid, &chat_id, None);
         let stderr_tail = std::thread::spawn(move || read_stderr_tail(stderr, &source));
         let stdin: Stdin = Arc::new(Mutex::new(AgentStdin::take(&mut child, agent, &chat_id)));
@@ -590,6 +587,7 @@ impl Runner {
             calls_open: Arc::new(AtomicBool::new(false)),
             stalled: Arc::new(AtomicBool::new(false)),
             root,
+            live_session_id: Arc::new(Mutex::new(session_id.clone())),
             session_id,
             model,
             vision_model,
@@ -598,7 +596,8 @@ impl Runner {
             native_goal_paused,
             native_goal_question_resume,
             resumes,
-            sent_context: sends_context,
+            history: context,
+            restoring: sends_context || point.is_some(),
             mode: Arc::clone(&live_mode),
             stale,
             effort,

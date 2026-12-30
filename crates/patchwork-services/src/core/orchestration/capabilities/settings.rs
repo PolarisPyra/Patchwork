@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use crate::core::orchestration::tasks::chats::text;
 use super::types::Ctx;
 use crate::core::Error;
-use crate::core::events::WindowCommand;
 use crate::core::settings::{Settings, Theme as ThemeSetting};
 use crate::core::themes::THEME_FORMAT;
 use patchwork_domain::themes::ThemeFile;
@@ -110,28 +109,34 @@ fn at<'a>(all: &'a Value, path: &str) -> Option<&'a Value> {
         .try_fold(all, |value, key| value.as_object()?.get(key))
 }
 
+/// The object holding the last key of `path` in `all`, and that key: the whole value for a key
+/// with no dot in its path.
+fn holder_mut<'a, 'p>(
+    all: &'a mut Value,
+    path: &'p str,
+) -> Option<(&'a mut serde_json::Map<String, Value>, &'p str)> {
+    let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
+    let value = if parent.is_empty() {
+        Some(&mut *all)
+    } else {
+        parent
+            .split('.')
+            .try_fold(all, |value, key| value.as_object_mut()?.get_mut(key))
+    };
+    value
+        .and_then(Value::as_object_mut)
+        .map(|holder| (holder, key))
+}
+
 /// The settings as a chat app may see them, without what holds secrets.
 fn visible(settings: &Settings) -> Result<Value, Error> {
     let mut all = serde_json::to_value(settings).map_err(|e| e.to_string())?;
     for hidden in HIDDEN {
-        let (parent, key) = hidden.rsplit_once('.').unwrap_or(("", hidden));
-        let holder = if parent.is_empty() {
-            Some(&mut all)
-        } else {
-            parent
-                .split('.')
-                .try_fold(&mut all, |value, key| value.as_object_mut()?.get_mut(key))
-        };
-        if let Some(holder) = holder.and_then(Value::as_object_mut) {
+        if let Some((holder, key)) = holder_mut(&mut all, hidden) {
             holder.remove(key);
         }
     }
     Ok(all)
-}
-
-/// Tells the window that the settings changed, so it draws them.
-fn changed(ctx: &Ctx<'_>) {
-    ctx.core.command(WindowCommand::ReloadSettings);
 }
 
 /// Reads the settings, or the one at a path.
@@ -166,46 +171,60 @@ pub(super) fn set(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
     if let Some((_, instead)) = LOCKED.iter().find(|(locked, _)| touches(path, locked)) {
         return Err(format!("{path} cannot be changed from a chat app: {instead}").into());
     }
-    let settings = core.settings();
-    let mut all = serde_json::to_value(&settings).map_err(|e| e.to_string())?;
-    let was = at(&all, path).cloned();
-    let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
-    let holder = if parent.is_empty() {
-        Some(&mut all)
-    } else {
-        parent
-            .split('.')
-            .try_fold(&mut all, |value, key| value.as_object_mut()?.get_mut(key))
-    };
-    let Some(holder) = holder.and_then(Value::as_object_mut) else {
+    let snapshot = core.settings();
+    let mut snapshot_all = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
+    let Some((holder, key)) = holder_mut(&mut snapshot_all, path) else {
         return Err(format!("Patchwork has no setting {path}; get_settings shows them").into());
     };
-    if parent.is_empty() && !holder.contains_key(key) {
+    if !path.contains('.') && !holder.contains_key(key) {
         return Err(format!("Patchwork has no setting {path}; get_settings shows them").into());
     }
     if ["gateway.projectId", "activeProjectId"].contains(&path)
         && let Some(id) = value.as_str()
-        && !settings.projects.iter().any(|p| p.id == id)
+        && !snapshot.projects.iter().any(|p| p.id == id)
     {
         return Err("No project has that id; list_projects names them".into());
     }
     if WIDENING.iter().any(|wide| touches(path, wide)) {
         ctx.escalate("Patchwork: change a setting", &format!("{path} to {value}"))?;
     }
-    holder.insert(key.to_string(), value.clone());
-    let next: Settings =
-        serde_json::from_value(all).map_err(|e| format!("That value does not fit {path}: {e}"))?;
-    // A value Patchwork does not keep as given was not a setting, or not one of its values.
-    let kept = serde_json::to_value(&next).map_err(|e| e.to_string())?;
-    if at(&kept, path).unwrap_or(&Value::Null) != value {
-        return Err(format!(
-            "Patchwork does not keep {value} at {path}; get_settings shows what it holds"
-        )
-        .into());
-    }
-    core.update_settings(|s| *s = next)?;
-    changed(ctx);
-    Ok(json!({"setting": path, "was": was, "now": value}).to_string())
+    let path_for_write = path.to_string();
+    let value_for_write = value.clone();
+    let outcome = core.update_settings(|s| -> Result<(Value, Value), String> {
+        let mut all = serde_json::to_value(&*s).map_err(|e| e.to_string())?;
+        let was = at(&all, &path_for_write).cloned();
+        let top_level = !path_for_write.contains('.');
+        let Some((holder, key)) = holder_mut(&mut all, &path_for_write) else {
+            return Err(format!(
+                "Patchwork has no setting {path_for_write}; get_settings shows them"
+            ));
+        };
+        if top_level && !holder.contains_key(key) {
+            return Err(format!(
+                "Patchwork has no setting {path_for_write}; get_settings shows them"
+            ));
+        }
+        if ["gateway.projectId", "activeProjectId"].contains(&path_for_write.as_str())
+            && let Some(id) = value_for_write.as_str()
+            && !s.projects.iter().any(|p| p.id == id)
+        {
+            return Err("No project has that id; list_projects names them".into());
+        }
+        holder.insert(key.to_string(), value_for_write.clone());
+        let next: Settings = serde_json::from_value(all)
+            .map_err(|e| format!("That value does not fit {path_for_write}: {e}"))?;
+        let kept = serde_json::to_value(&next).map_err(|e| e.to_string())?;
+        if at(&kept, &path_for_write).unwrap_or(&Value::Null) != &value_for_write {
+            return Err(format!(
+                "Patchwork does not keep {value_for_write} at {path_for_write}; get_settings shows what it holds"
+            ));
+        }
+        *s = next;
+        Ok((was.unwrap_or(Value::Null), value_for_write))
+    })?;
+    let (was, now) = outcome.map_err(Error::Message)?;
+    ctx.core.reload_window_settings();
+    Ok(json!({"setting": path, "was": was, "now": now}).to_string())
 }
 
 /// The color schemes, and which one is drawn.
@@ -269,7 +288,7 @@ pub(super) fn save_theme(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
         id => id.to_string(),
     };
     core.write_theme(&id, &file)?;
-    changed(ctx);
+    ctx.core.reload_window_settings();
     Ok(json!({"saved": id, "name": file.name, "next": "apply_theme draws it"}).to_string())
 }
 
@@ -332,29 +351,33 @@ pub(super) fn apply_theme(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> 
         "system" => Some(ThemeSetting::System),
         _ => None,
     };
-    let mut settings = core.settings();
-    // What it was drawn in, so the person can ask for it back.
-    let was = settings.theme_id.clone().unwrap_or_else(|| {
-        serde_json::to_value(settings.theme)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default()
-    });
-    let name = if let Some(theme) = built_in {
-        settings.theme_id = None;
-        settings.theme = theme;
-        id.to_string()
+    let (name, custom_id) = if built_in.is_some() {
+        (id.to_string(), None)
     } else {
         let themes = core.list_themes();
         let theme = themes
             .iter()
             .find(|t| t.id == id)
             .ok_or("No color scheme has that id; list_themes lists them")?;
-        settings.theme_id = Some(theme.id.clone());
-        theme.file.name.clone()
+        (theme.file.name.clone(), Some(theme.id.clone()))
     };
-    core.update_settings(|s| *s = settings)?;
-    changed(ctx);
+    let was = core.update_settings(|s| {
+        // What it was drawn in, so the person can ask for it back.
+        let was = s.theme_id.clone().unwrap_or_else(|| {
+            serde_json::to_value(s.theme)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default()
+        });
+        if let Some(theme) = built_in {
+            s.theme_id = None;
+            s.theme = theme;
+        } else {
+            s.theme_id.clone_from(&custom_id);
+        }
+        was
+    })?;
+    ctx.core.reload_window_settings();
     Ok(format!(
         "Patchwork is drawn in {name} now. Before, it was {was}; apply_theme with that id brings it back."
     ))
@@ -374,6 +397,6 @@ pub(super) fn delete_theme(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error>
     }
     core.remove_theme(id)?;
     core.update_settings(|s| s.drop_theme(id))?;
-    changed(ctx);
+    ctx.core.reload_window_settings();
     Ok(format!("Deleted the color scheme {}.", theme.file.name))
 }

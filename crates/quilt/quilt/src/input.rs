@@ -60,7 +60,7 @@ pub fn input_height(size: Size) -> Rems {
 }
 
 /// Sets `el`'s text to the size a field at `size` draws its text in.
-fn text_size_for<E: Styled>(el: E, size: Size) -> E {
+pub(crate) fn text_size_for<E: Styled>(el: E, size: Size) -> E {
     match size {
         Size::XSmall => el.text_xs(),
         Size::Small | Size::Medium => el.text_sm(),

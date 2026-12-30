@@ -21,16 +21,6 @@ fn share(part: f64, whole: f64) -> f64 {
     }
 }
 
-/// A share as the percent a progress bar fills to.
-#[must_use]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a percent from zero to a hundred fits an f32"
-)]
-fn percent(share: f64) -> f32 {
-    (share.clamp(0., 1.) * 100.) as f32
-}
-
 pub(super) fn hero(report: &CostReport, by_cost: bool, t: &Theme) -> Div {
     let range = &report.in_range;
     let (label, figure, under) = if by_cost {
@@ -91,7 +81,7 @@ pub(super) fn hero(report: &CostReport, by_cost: bool, t: &Theme) -> Div {
             )
             .child(
                 Progress::new(SharedString::from(format!("cost-share-{name}")))
-                    .value(percent(share))
+                    .value((share * 100.) as f32)
                     .color(color)
                     .xsmall()
                     .accessibility_label(format!("{name}'s share")),

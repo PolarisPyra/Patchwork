@@ -53,6 +53,7 @@ pub(super) fn handle_server_request(v: &Value, spec: &TurnSpec) -> Parsed {
             .find(move |o| o["kind"].as_str() == Some(kind))
     };
     let allow_option = kind("allow_once")
+        .or_else(|| kind("allow_always"))
         .or_else(|| {
             options
                 .iter()
@@ -60,6 +61,7 @@ pub(super) fn handle_server_request(v: &Value, spec: &TurnSpec) -> Parsed {
         })
         .and_then(|o| o["optionId"].as_str());
     let deny_option = kind("reject_once")
+        .or_else(|| kind("reject_always"))
         .or_else(|| {
             options
                 .iter()
@@ -219,14 +221,9 @@ fn mcp_tool(tool: &Value, name: &str, args: &Value) -> Option<(String, String)> 
             .or_else(|| title.trim().strip_prefix("Use "))
             .unwrap_or(title.trim())
             .trim_end_matches('?');
-        if let Some(pair) = parse_mcp_name(candidate) {
-            return Some(pair);
+        if let Some((server, tool)) = crate::core::mcp::naming::parse_cli_name(candidate) {
+            return Some((server.into(), tool.into()));
         }
     }
     None
-}
-
-fn parse_mcp_name(name: &str) -> Option<(String, String)> {
-    crate::core::mcp::naming::parse_cli_name(name)
-        .map(|(server, tool)| (server.into(), tool.into()))
 }

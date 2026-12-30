@@ -1,8 +1,8 @@
 //! The chats a client lists, and which one is open.
 
-use std::collections::HashSet;
+use std::cmp::Reverse;
 
-use patchwork_protocol::chats::{Chat, ChatStatus};
+use patchwork_protocol::chats::{Chat, NewChatParams};
 
 /// Every chat a person started, in the Patchwork's order, and the one whose messages are loaded.
 #[derive(Debug, Clone, Default)]
@@ -13,7 +13,6 @@ pub struct ChatsStore {
     pub open: Option<String>,
     /// A chat begun here that the Patchwork has not made yet; the first message makes it.
     pub draft: Option<Draft>,
-    local_unread: HashSet<String>,
 }
 
 /// A chat begun on this device and not made yet, so one left empty leaves nothing behind.
@@ -28,6 +27,21 @@ pub struct Draft {
     pub model: Option<String>,
     /// The thinking level the chat is made with; the model's default when `None`.
     pub effort: Option<String>,
+}
+
+impl Draft {
+    /// The parameters that make this draft's chat.
+    #[must_use]
+    pub(crate) fn new_chat_params(&self) -> NewChatParams {
+        NewChatParams {
+            project_id: self.project_id.clone(),
+            folder_id: self.folder_id.clone(),
+            agent: self.agent.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            ..NewChatParams::default()
+        }
+    }
 }
 
 impl ChatsStore {
@@ -50,64 +64,27 @@ impl ChatsStore {
         self.open.as_deref() == Some(id)
     }
 
-    /// Keeps `chat` in place of the one with its id, or first when it is new.
     pub fn upsert(&mut self, chat: Chat) {
         match self.list.iter_mut().find(|c| c.id == chat.id) {
             Some(kept) => *kept = chat,
             None => self.list.insert(0, chat),
         }
+        self.sort();
     }
 
-    /// Drops chat `id`, and closes it when it is open. Returns whether it was open.
     pub fn remove(&mut self, id: &str) -> bool {
-        self.local_unread.remove(id);
         self.list.retain(|c| c.id != id);
         self.close(id)
     }
 
-    pub(crate) fn clear_local_unread(&mut self, id: &str) -> bool {
-        self.local_unread.remove(id)
-    }
-
-    pub(crate) fn reconcile_unread(&mut self, chat: &mut Chat) {
-        if chat.unread || chat.status == ChatStatus::Running || chat.archived_at.is_some() {
-            self.local_unread.remove(&chat.id);
-            return;
-        }
-        let finished = self
-            .find(&chat.id)
-            .is_some_and(|prev| prev.status == ChatStatus::Running);
-        if finished {
-            self.local_unread.insert(chat.id.clone());
-        }
-        if self.local_unread.contains(&chat.id) {
-            chat.unread = true;
-        }
-    }
-
-    pub(crate) fn replace(&mut self, mut chats: Vec<Chat>) {
-        let was_running: HashSet<String> = self
-            .list
-            .iter()
-            .filter(|c| c.status == ChatStatus::Running)
-            .map(|c| c.id.clone())
-            .collect();
-        let mut keep = HashSet::new();
-        for chat in &mut chats {
-            if self.is_open(&chat.id) {
-                chat.unread = false;
-                continue;
-            }
-            if chat.unread || chat.status == ChatStatus::Running || chat.archived_at.is_some() {
-                continue;
-            }
-            if was_running.contains(&chat.id) || self.local_unread.contains(&chat.id) {
-                keep.insert(chat.id.clone());
-                chat.unread = true;
-            }
-        }
-        self.local_unread = keep;
+    pub(crate) fn replace(&mut self, chats: Vec<Chat>) {
         self.list = chats;
+        self.sort();
+    }
+
+    fn sort(&mut self) {
+        self.list
+            .sort_by_key(|c| (c.position, Reverse(c.created_at)));
     }
 
     /// Closes chat `id` when it is the open one. Returns whether it was.

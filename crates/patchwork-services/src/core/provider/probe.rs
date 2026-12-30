@@ -150,9 +150,6 @@ const fn caches_models(kind: AgentKind) -> bool {
     matches!(kind, AgentKind::Codex | AgentKind::OpenCode)
 }
 
-/// Drops cached model listings so the next [`list_models`] asks the CLI fresh.
-///
-/// Pass `Some(kind)` for one agent, or `None` for every cached agent.
 pub fn invalidate_models(kind: Option<AgentKind>) {
     let mut state = MODELS.locked();
     match kind {
@@ -161,6 +158,14 @@ pub fn invalidate_models(kind: Option<AgentKind>) {
             state.cache.retain(|(k, _)| *k != target);
             state.in_flight.retain(|(k, _)| *k != target);
         }
+        Some(AgentKind::Antigravity) => {
+            drop(state);
+            crate::providers::antigravity::probe::invalidate_probe_cache();
+        }
+        Some(target) if target.is_listed_acp() => {
+            drop(state);
+            crate::providers::acp::invalidate_models(Some(target));
+        }
         Some(_) => {}
         None => {
             for cached in [AgentKind::Codex, AgentKind::OpenCode] {
@@ -168,6 +173,9 @@ pub fn invalidate_models(kind: Option<AgentKind>) {
             }
             state.cache.clear();
             state.in_flight.retain(|(k, _)| !caches_models(*k));
+            drop(state);
+            crate::providers::antigravity::probe::invalidate_probe_cache();
+            crate::providers::acp::invalidate_models(None);
         }
     }
 }
@@ -270,4 +278,21 @@ fn read_models(kind: AgentKind) -> Vec<ModelOption> {
     out.extend(models);
     super::cli_update::mark_models_needing_update(kind, &mut out);
     out
+}
+
+/// Use a catalog already in memory. Starting a turn must never spawn another
+/// provider process just to estimate the space for a handoff.
+pub(crate) fn known_window(kind: AgentKind, model: Option<&str>) -> Option<u64> {
+    let window = |models: &[ModelOption]| {
+        models
+            .iter()
+            .find(|m| m.id.as_deref() == model)?
+            .context_window
+    };
+    if kind == AgentKind::Api {
+        return window(&super::api::models());
+    }
+    let state = MODELS.locked();
+    let (_, entry) = state.cache.iter().find(|(k, _)| *k == kind)?;
+    window(&entry.models)
 }

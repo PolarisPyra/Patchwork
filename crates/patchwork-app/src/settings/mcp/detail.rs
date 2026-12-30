@@ -13,7 +13,7 @@ use crate::settings::controls::{FieldKind, alert, letter_badge};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{font_mono, fs_lg, fs_sm, fs_xs, radius, radius_sm, Theme, theme};
 
-use crate::settings::mcp::{Card, Client, Draft, Own};
+use crate::settings::mcp::{Card, Client, Draft};
 use crate::settings::controls::tildify;
 use super::rows::logo_disc;
 
@@ -21,12 +21,28 @@ use super::rows::logo_disc;
 const TOOLS_FILTER: &str = "mcp-tools-filter";
 
 impl SettingsDialog {
-    /// Saves Patchwork's own server `own` as `change` leaves its config.
-    fn save_own(&mut self, own: &Own, change: impl FnOnce(&mut McpServer), cx: &mut Context<Self>) {
-        let mut server = own.server.clone();
-        change(&mut server);
-        let name = own.name.clone();
-        self.mcp_run(move || mcp::save(&name, Some(name.clone()), server), cx);
+    fn save_own(
+        &mut self,
+        name: &str,
+        change: impl FnOnce(&mut McpServer),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(servers) = self.mcp.servers.as_mut() else {
+            return;
+        };
+        let Some(view) = servers.iter_mut().find(|s| s.name == name) else {
+            return;
+        };
+        change(&mut view.server);
+        if view.server.disabled {
+            view.status = "off";
+        } else if view.status == "off" {
+            view.status = "starting";
+        }
+        let server = view.server.clone();
+        self.mcp.error = None;
+        self.enqueue_mcp_save(name.to_string(), server, cx);
+        cx.notify();
     }
 }
 
@@ -185,6 +201,7 @@ fn use_row(
             );
         }
         let edit = own.clone();
+        let toggle_name = own.name;
         row = row
             .child(
                 patchwork_ui::action_button(SharedString::from(format!("mcp-edit-{name}")))
@@ -207,7 +224,7 @@ fn use_row(
                     t,
                 )
                 .on_click(cx.listener(move |d, _, _, cx| {
-                    d.save_own(&own, |s| s.disabled = !s.disabled, cx);
+                    d.save_own(&toggle_name, |s| s.disabled = !s.disabled, cx);
                 })),
             );
     }
@@ -443,6 +460,7 @@ pub fn render(
                 }
             }
             let on = o.server.share;
+            let share_name = o.name;
             let label = format!("{} use Patchwork's copy", names.join(" and "));
             div()
                 .flex()
@@ -455,9 +473,9 @@ pub fn render(
                 .px_3()
                 .py_2p5()
                 .child(label.clone())
-                .child(switch("mcp-share", label, on, &t).on_click(
-                    cx.listener(move |d, _, _, cx| d.save_own(&o, |s| s.share = !s.share, cx)),
-                ))
+                .child(switch("mcp-share", label, on, &t).on_click(cx.listener(
+                    move |d, _, _, cx| d.save_own(&share_name, |s| s.share = !s.share, cx),
+                )))
         });
 
     let env = (!card.env.is_empty()).then(|| {
@@ -506,23 +524,27 @@ pub fn render(
             None => format!("{} tools", card.tools.len()),
         };
         let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
-        let turn = |on: bool, own: Own, off: Vec<String>, names: Vec<String>| {
+        let turn = |on: bool, server_name: String, names: Vec<String>| {
             move |d: &mut SettingsDialog,
                   _: &gpui::ClickEvent,
                   _: &mut Window,
                   cx: &mut Context<SettingsDialog>| {
-                let mut next = off.clone();
-                next.retain(|n| !names.contains(n));
-                if !on {
-                    next.extend(names.iter().cloned());
-                }
-                d.save_own(&own, |s| s.disabled_tools = next, cx);
+                d.save_own(
+                    &server_name,
+                    |s| {
+                        s.disabled_tools.retain(|n| !names.contains(n));
+                        if !on {
+                            s.disabled_tools.extend(names.iter().cloned());
+                        }
+                    },
+                    cx,
+                );
             }
         };
         let tiles = tools.iter().map(|tool| {
             let is_on = own.is_none() || !off.contains(&tool.name);
-            let toggle = own.clone().map(|o| {
-                let (name, off) = (tool.name.clone(), off.clone());
+            let toggle = own.as_ref().map(|o| {
+                let (server_name, tool_name) = (o.name.clone(), tool.name.clone());
                 switch(
                     SharedString::from(format!("mcp-tool-{}", tool.name)),
                     tool.name.clone(),
@@ -531,12 +553,18 @@ pub fn render(
                 )
                 .small()
                 .on_click(cx.listener(move |d, on: &bool, _, cx| {
-                    let mut next = off.clone();
-                    next.retain(|n| *n != name);
-                    if !*on {
-                        next.push(name.clone());
-                    }
-                    d.save_own(&o, |s| s.disabled_tools = next, cx);
+                    let on = *on;
+                    let tool_name = tool_name.clone();
+                    d.save_own(
+                        &server_name,
+                        move |s| {
+                            s.disabled_tools.retain(|n| *n != tool_name);
+                            if !on {
+                                s.disabled_tools.push(tool_name);
+                            }
+                        },
+                        cx,
+                    );
                 }))
             });
             div()
@@ -594,8 +622,7 @@ pub fn render(
                                     })
                                     .on_click(cx.listener(turn(
                                         true,
-                                        o.clone(),
-                                        off.clone(),
+                                        o.name.clone(),
                                         names.clone(),
                                     ))),
                             )
@@ -606,12 +633,7 @@ pub fn render(
                                     } else {
                                         "Shown off"
                                     })
-                                    .on_click(cx.listener(turn(
-                                        false,
-                                        o,
-                                        off.clone(),
-                                        names.clone(),
-                                    ))),
+                                    .on_click(cx.listener(turn(false, o.name, names.clone()))),
                             )
                     }))
                     .children(filter),

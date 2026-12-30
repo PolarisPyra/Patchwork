@@ -362,15 +362,8 @@ impl ChangesView {
         }
     }
 
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "the callers stop early on None, as they did while the core was read from the window"
-    )]
-    pub(super) fn core(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<Arc<patchwork_client::local::core::Core>> {
-        Some(Arc::clone(AppState::get(cx).core()))
+    pub(super) fn core(&self, cx: &Context<Self>) -> Arc<patchwork_client::local::core::Core> {
+        Arc::clone(AppState::get(cx).core())
     }
 
     fn has_changes(&self, cx: &Context<Self>) -> bool {
@@ -547,13 +540,12 @@ impl ChangesView {
     }
 
     pub(super) fn load_log(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(id), Some(root)) =
-            (self.core(cx), self.project_id.clone(), self.root.clone())
-        else {
+        let (Some(id), Some(root)) = (self.project_id.clone(), self.root.clone()) else {
             // Nothing to read, so nothing is on its way.
             self.log_loaded = true;
             return;
         };
+        let core = self.core(cx);
         self.log_seq += 1;
         let seq = self.log_seq;
         let query = self.log_search.read(cx).value().trim().to_owned();
@@ -588,9 +580,10 @@ impl ChangesView {
     /// Reads what the open task's worktree changed since its branch left the project's branch,
     /// when Source Control shows that worktree.
     fn load_compare(&mut self, cx: &mut Context<Self>) {
-        let (Some(core), Some(root)) = (self.core(cx), self.root.clone()) else {
+        let Some(root) = self.root.clone() else {
             return;
         };
+        let core = self.core(cx);
         let Some(chat) = self.chat_id(cx) else {
             self.compare = None;
             return;
@@ -618,9 +611,7 @@ impl ChangesView {
     /// Which of the focused reply's files are gone from the folder its task works in
     /// (`useMissingFiles`).
     fn load_missing(&mut self, cx: &mut Context<Self>) {
-        let Some(core) = self.core(cx) else {
-            return;
-        };
+        let core = self.core(cx);
         let files = self.host.reply_files(cx);
         let focus = self.host.change_focus(cx);
         let Some((chat, _)) = focus.clone() else {

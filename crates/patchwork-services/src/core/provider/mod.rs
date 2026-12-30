@@ -6,6 +6,7 @@ mod line_reader;
 mod locate;
 mod parsed;
 mod probe;
+pub(crate) use probe::known_window;
 mod turn;
 
 #[doc(inline)]
@@ -17,7 +18,9 @@ pub use agent::{
 pub use line_reader::{LineReader, Route};
 #[doc(inline)]
 pub use locate::{agent_shell, set_agent_paths, user_command};
-pub(crate) use locate::{agent_binary, agent_command, remote_turn_command, turn_command};
+pub(crate) use locate::{
+    agent_binary, agent_command, command_at, launch_command, remote_turn_command, turn_command,
+};
 use locate::located;
 #[doc(inline)]
 pub use parsed::{Parsed, TaskEvent};

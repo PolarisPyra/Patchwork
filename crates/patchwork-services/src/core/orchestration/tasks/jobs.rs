@@ -425,7 +425,11 @@ pub(in crate::core::orchestration) fn call(
             // A job that has ended and been read in full has nothing more to give, so its
             // output is not kept for the rest of the run.
             let state = job.lock();
-            if state.exit.is_some() && state.read >= state.cut + state.output.len() {
+            if state.exit.is_some()
+                && state.open == 0
+                && !job.range.running()
+                && state.read >= state.cut + state.output.len()
+            {
                 drop(state);
                 jobs.lock().remove(&job.id);
             }
@@ -558,7 +562,13 @@ fn bash(
 fn prune_ended(jobs: &mut HashMap<String, Arc<Job>>, chat_id: &str) {
     let mut ended: Vec<(u64, String)> = jobs
         .values()
-        .filter(|job| job.chat_id == chat_id && job.lock().exit.is_some())
+        .filter(|job| {
+            let state = job.lock();
+            job.chat_id == chat_id
+                && state.exit.is_some()
+                && state.open == 0
+                && !job.range.running()
+        })
         .map(|job| (job.started_at, job.id.clone()))
         .collect();
     if ended.len() <= KEPT_ENDED {

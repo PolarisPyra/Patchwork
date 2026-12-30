@@ -12,12 +12,6 @@ use crate::background_picker::{BackgroundPicker, PickerEvent};
 use crate::background::{BackgroundDialog, Closed};
 use patchwork_ui::text::display_title;
 
-/// Whose background the dialog picks.
-#[derive(Clone)]
-pub(crate) enum Owner {
-    Chat(String),
-}
-
 impl Workspace {
     /// Opens the background of the chat `id`; a subagent's chat has none of its own.
     pub fn open_background_dialog(
@@ -26,14 +20,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Ok(chat) = self.core.chat(id) else {
+        let Some((chat, _)) = self.core.chat_as_held(id) else {
             return;
         };
         if chat.parent.is_some() {
             return;
         }
         let name = display_title(&chat.title);
-        let owner = Owner::Chat(chat.id);
+        let owner = chat.id;
         self.open_picker(
             owner,
             name,
@@ -44,27 +38,23 @@ impl Workspace {
         );
     }
 
-    /// The background `owner` has of its own, read again.
-    fn own_background(&self, owner: &Owner) -> Option<ChatBackground> {
-        match owner {
-            Owner::Chat(id) => self.core.chat(id).ok().and_then(|t| t.background),
-        }
+    /// The background chat `id` has of its own, read again.
+    fn own_background(&self, id: &str) -> Option<ChatBackground> {
+        self.core.chat_as_held(id).and_then(|(t, _)| t.background)
     }
 
-    /// Saves `background` as `owner`'s own.
+    /// Saves `background` as chat `id`'s own.
     fn save_background(
         &self,
-        owner: &Owner,
+        id: &str,
         background: Option<ChatBackground>,
     ) -> Result<(), patchwork_services::core::Error> {
-        match owner {
-            Owner::Chat(id) => self.core.set_chat_background(id, background),
-        }
+        self.core.set_chat_background(id, background)
     }
 
     fn open_picker(
         &mut self,
-        owner: Owner,
+        owner: String,
         name: String,
         label: &'static str,
         value: Option<ChatBackground>,

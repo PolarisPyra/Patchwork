@@ -22,9 +22,10 @@ impl Session {
                             session.drafts.keep_typed(chat);
                         }
                         session.chats.replace(chats);
+                        session.prune_archived_approvals();
                     }
                 }
-                Err(e) => session.connection.error = Some(e.to_string()),
+                Err(e) => session.connection.error = Some(e.short()),
             },
         );
     }
@@ -40,7 +41,6 @@ impl Session {
             if !already_open {
                 session.messages.switch(was.as_deref(), Some(&chat_id));
             }
-            let was_local = session.chats.clear_local_unread(&chat_id);
             let was_unread = session
                 .chats
                 .list
@@ -51,7 +51,7 @@ impl Session {
             }
             (
                 !(had_kept && session.order.messages_at.contains_key(&chat_id)),
-                was_unread && !was_local,
+                was_unread,
             )
         });
         if was_unread {
@@ -132,6 +132,7 @@ impl Session {
     /// marks it archived at once; a failure loads the chats again, which brings it back.
     pub fn archive_chat(chat_id: String, cx: &mut App) {
         cx.update_global::<Self, _>(|session, _| {
+            session.approvals.forget_chat(&chat_id);
             session.messages.forget(&chat_id);
             if session.chats.close(&chat_id) {
                 session.messages.clear();

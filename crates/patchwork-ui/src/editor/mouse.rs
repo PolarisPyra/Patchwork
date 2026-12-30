@@ -266,29 +266,27 @@ impl TextArea {
     pub fn edit_menu(field: &Entity<Self>, menu: PopupMenu, cx: &App) -> PopupMenu {
         let area = field.read(cx);
         let focus = area.focus.clone();
-        edit_items(!area.selected.is_empty() && !area.masked)
-            .into_iter()
-            .fold(menu, |menu, entry| match entry {
-                EditItem::Separator => menu.separator(),
-                EditItem::Cut => {
-                    menu.item(edit_item("Cut", Box::new(Cut), &focus, IconName::Scissors))
-                }
-                EditItem::Copy => {
-                    menu.item(edit_item("Copy", Box::new(Copy), &focus, IconName::Copy))
-                }
-                EditItem::Paste => menu.item(edit_item(
-                    "Paste",
-                    Box::new(Paste),
-                    &focus,
-                    IconName::ClipboardText,
-                )),
-                EditItem::SelectAll => menu.item(edit_item(
-                    "Select all",
-                    Box::new(SelectAll),
-                    &focus,
-                    IconName::SelectionAll,
-                )),
-            })
+        // Cut and copy only when there is selected text that may leave the field (a masked
+        // field's text never does).
+        let menu = if area.selected.is_empty() || area.masked {
+            menu
+        } else {
+            menu.item(edit_item("Cut", Box::new(Cut), &focus, IconName::Scissors))
+                .item(edit_item("Copy", Box::new(Copy), &focus, IconName::Copy))
+        };
+        menu.item(edit_item(
+            "Paste",
+            Box::new(Paste),
+            &focus,
+            IconName::ClipboardText,
+        ))
+        .separator()
+        .item(edit_item(
+            "Select all",
+            Box::new(SelectAll),
+            &focus,
+            IconName::SelectionAll,
+        ))
     }
 
     /// The offset under a point in the window.
@@ -298,27 +296,6 @@ impl TextArea {
             None => self.content.len(),
         }
     }
-}
-
-/// One entry of the field's Edit menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EditItem {
-    Cut,
-    Copy,
-    Paste,
-    Separator,
-    SelectAll,
-}
-
-/// The Edit menu's entries: cut and copy only when there is selected text that may leave the
-/// field (a masked field's text never does).
-fn edit_items(can_copy: bool) -> Vec<EditItem> {
-    let mut items = Vec::with_capacity(5);
-    if can_copy {
-        items.extend([EditItem::Cut, EditItem::Copy]);
-    }
-    items.extend([EditItem::Paste, EditItem::Separator, EditItem::SelectAll]);
-    items
 }
 
 /// A menu item that focuses the field and dispatches `action` on it, showing its key.

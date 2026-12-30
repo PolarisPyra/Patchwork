@@ -1,7 +1,7 @@
 //! The client state every app reads, desktop and phone: how the connection stands, the projects,
 //! the chats, the open chat's messages, the approvals waiting, and the paired devices. Each store
 //! keeps its own part current
-//! from what a [`crate::Transport`] answers and pushes.
+//! from what a [`crate::RemoteTransport`] answers and pushes.
 
 mod agents;
 mod approvals;

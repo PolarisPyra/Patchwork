@@ -90,13 +90,18 @@ impl Canvas {
                 });
             }
         }
-        let Some(editor) = &self.markdown else {
-            return gpui::Empty.into_any_element();
-        };
+        let editor = self
+            .markdown
+            .as_ref()
+            .expect("the Markdown editor was made above");
         editor.state.update(cx, |s, cx| s.set_readonly(remote, cx));
+        let t = *patchwork_ui::theme(cx);
         gpui::div()
             .id("markdown-editor")
             .font_family(patchwork_ui::font_mono())
+            .text_size(gpui::px(patchwork_ui::fs_md()))
+            .line_height(relative(1.65))
+            .text_color(t.text)
             .child(Editor::new(&editor.state))
             .aria_label("Markdown source")
             .h(relative(1.))

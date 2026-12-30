@@ -6,7 +6,8 @@ use crate::core::system::files::paths::{home_dir, real, resolve};
 use crate::core::system::ssh;
 use super::{Effect, PermissionKind, PermissionRule};
 use super::command::{does_more, handed_code, may_run, split_writes};
-use super::{Target, opencode_name};
+use super::Target;
+use crate::core::mcp::naming::opencode_name;
 
 pub(super) fn is_remote(root: &Path) -> bool {
     root.to_str().is_some_and(ssh::is_remote)

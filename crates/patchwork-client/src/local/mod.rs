@@ -37,10 +37,6 @@ pub mod server {
     pub use patchwork_services::server::*;
 }
 
-pub mod gateway {
-    pub use patchwork_services::gateway::*;
-}
-
 /// The state every desktop screen reads, kept as a GPUI global.
 ///
 /// The screens draw from this and never keep their own copies. Each store is read again from the

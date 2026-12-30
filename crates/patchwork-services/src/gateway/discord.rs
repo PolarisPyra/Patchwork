@@ -44,9 +44,8 @@ const DELETE_TRIES: usize = 5;
 /// The longest one of those waits is.
 const DELETE_WAIT: Duration = Duration::from_secs(30);
 
-/// A command's one text option: its name, what it is, whether it is required, and the values to
-/// pick from, if it is a choice.
-type CommandOption = (&'static str, &'static str, bool, &'static [&'static str]);
+/// A command's one text option: its name, what it is, and whether it is required.
+type CommandOption = (&'static str, &'static str, bool);
 
 /// The commands Discord offers in its `/` menu, with what each does.
 const COMMANDS: [(&str, &str, Option<CommandOption>); 5] = [
@@ -54,12 +53,12 @@ const COMMANDS: [(&str, &str, Option<CommandOption>); 5] = [
     (
         "pair",
         "Pair with Patchwork",
-        Some(("code", "The pairing code from Settings", true, &[])),
+        Some(("code", "The pairing code from Settings", true)),
     ),
     (
         "new",
         "Start a new chat with the next message",
-        Some(("project", "The project to start it in", false, &[])),
+        Some(("project", "The project to start it in", false)),
     ),
     ("stop", "Stop the reply being written", None),
     ("clear", "Delete the messages here and start over", None),
@@ -235,19 +234,13 @@ impl Discord {
                     "contexts": [0, 1],
                     "integration_types": [0],
                 });
-                if let Some((option, about, required, choices)) = option {
-                    let mut option = json!({
+                if let Some((option, about, required)) = option {
+                    let option = json!({
                         "type": 3,
                         "name": option,
                         "description": about,
                         "required": required,
                     });
-                    if !choices.is_empty() {
-                        option["choices"] = choices
-                            .iter()
-                            .map(|c| json!({"name": c, "value": c}))
-                            .collect();
-                    }
                     command["options"] = json!([option]);
                 }
                 command

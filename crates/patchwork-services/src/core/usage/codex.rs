@@ -1,26 +1,288 @@
-//! Codex subscription limits. Codex records its latest rate limits in each
-//! session's rollout file (`token_count` events), so the newest one is used.
-
-use crate::core::Error;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::core::provider;
-use crate::core::system::time::parse_rfc3339_ms;
+use crate::core::Error;
+use crate::core::provider::{self, AgentKind, agent_command};
 use crate::core::system::now_ms;
-use crate::core::usage::{UsageWindow, ProviderUsage};
+use crate::core::system::time::parse_rfc3339_ms;
+use crate::core::usage::{ProviderUsage, UsageWindow};
+use crate::platform::files::paths::home_dir;
+use crate::platform::processes::running::{SIGKILL, signal_process_group};
+use crate::providers::core::command_size;
 
-/// How many of the most recently modified rollout files are searched.
+use super::types::SESSION_LABEL;
+
 const RECENT_FILES: usize = 30;
-
-/// Bytes read per step back from the end of a rollout; rollouts can be hundreds of MB.
 const TAIL_CHUNK: u64 = 256 * 1024;
+const APP_SERVER_TIMEOUT: Duration = Duration::from_secs(10);
+const USED_UP: f64 = 99.5;
 
-pub fn usage(mut out: ProviderUsage, since: Option<u64>) -> Result<ProviderUsage, Error> {
+enum LiveOutcome {
+    Loaded(ProviderUsage),
+    Unsupported,
+    Failed(Error),
+}
+
+pub fn usage(out: ProviderUsage, since: Option<u64>) -> Result<ProviderUsage, Error> {
+    match live_usage(out.clone()) {
+        LiveOutcome::Loaded(usage) => Ok(usage),
+        LiveOutcome::Unsupported => rollout_usage(out, since),
+        LiveOutcome::Failed(err) => Err(err),
+    }
+}
+
+fn live_usage(mut out: ProviderUsage) -> LiveOutcome {
+    let Ok(mut cmd) = agent_command(AgentKind::Codex) else {
+        return LiveOutcome::Failed("The Codex CLI is not installed".into());
+    };
+    let cwd = home_dir().unwrap_or_else(|| PathBuf::from("."));
+    cmd.arg("app-server")
+        .current_dir(&cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let Ok(mut child) = command_size::spawn(&mut cmd, "codex app-server") else {
+        return LiveOutcome::Unsupported;
+    };
+    let pid = child.id();
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        signal_process_group(pid, SIGKILL);
+        let _ = child.kill();
+        let _ = child.wait();
+        return LiveOutcome::Failed("Codex app-server stdio is unavailable".into());
+    };
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": {
+                "name": "patchwork",
+                "title": "Patchwork",
+                "version": crate::platform::VERSION,
+            },
+            "capabilities": {
+                "experimentalApi": true,
+            },
+        },
+    });
+    let initialized = json!({
+        "jsonrpc": "2.0",
+        "method": "initialized",
+        "params": {},
+    });
+    let read_limits = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "account/rateLimits/read",
+        "params": {
+            "excludeResetCreditDetails": true,
+        },
+    });
+    let wrote = writeln!(stdin, "{init}")
+        .and_then(|()| writeln!(stdin, "{initialized}"))
+        .and_then(|()| writeln!(stdin, "{read_limits}"))
+        .and_then(|()| stdin.flush())
+        .is_ok();
+    if !wrote {
+        drop(stdin);
+        signal_process_group(pid, SIGKILL);
+        let _ = child.kill();
+        let _ = child.wait();
+        return LiveOutcome::Failed("Could not query Codex usage limits".into());
+    }
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in crate::platform::lossy_lines(BufReader::new(stdout)) {
+            let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if v.get("method").is_none() && v["id"] == 2 {
+                let _ = tx.send(v);
+                break;
+            }
+        }
+    });
+    let response = rx.recv_timeout(APP_SERVER_TIMEOUT).ok();
+    drop(stdin);
+    signal_process_group(pid, SIGKILL);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    let Some(response) = response else {
+        return LiveOutcome::Failed("Codex did not report usage limits in time".into());
+    };
+    if let Some(error) = response.get("error").filter(|e| !e.is_null()) {
+        if error["code"].as_i64() == Some(-32601) {
+            return LiveOutcome::Unsupported;
+        }
+        let message = error["message"]
+            .as_str()
+            .unwrap_or("Could not read Codex usage limits");
+        return LiveOutcome::Failed(message.into());
+    }
+
+    let now = now_ms();
+    let result = &response["result"];
+    let blocked = result["ordinaryUsageAllowed"].as_bool() == Some(false)
+        || result["spendControlReached"].as_bool() == Some(true);
+    let mut snapshots: Vec<(&str, &Value)> = result["rateLimitsByLimitId"]
+        .as_object()
+        .map(|map| {
+            let mut items: Vec<(&str, &Value)> = map
+                .iter()
+                .map(|(k, v)| (k.as_str(), v))
+                .filter(|(_, v)| has_windows(v))
+                .collect();
+            items.sort_by_key(|(id, _)| (*id != "codex", *id));
+            items
+        })
+        .unwrap_or_default();
+    if snapshots.is_empty() && has_windows(&result["rateLimits"]) {
+        let id = result["rateLimits"]["limitId"].as_str().unwrap_or("codex");
+        snapshots.push((id, &result["rateLimits"]));
+    }
+
+    let multi = snapshots.len() > 1;
+    for (id, snapshot) in &snapshots {
+        if out.plan.is_none() {
+            out.plan = snapshot_plan(snapshot);
+        }
+        let group = snapshot_group(id, snapshot, multi);
+        out.windows.extend(parse_snapshot_windows(
+            snapshot,
+            group.as_deref(),
+            now,
+            blocked,
+        ));
+    }
+    if out.plan.is_none() {
+        out.plan = result["rateLimits"]
+            .as_object()
+            .and_then(|_| snapshot_plan(&result["rateLimits"]))
+            .or_else(stored_plan);
+    }
+    out.updated_at = Some(now);
+    LiveOutcome::Loaded(out)
+}
+
+pub(crate) fn windows_from_snapshot(snapshot: &Value) -> Vec<UsageWindow> {
+    if !has_windows(snapshot) {
+        return Vec::new();
+    }
+    let id = snapshot["limitId"]
+        .as_str()
+        .or_else(|| snapshot["limit_id"].as_str())
+        .unwrap_or("codex");
+    let group = snapshot_group(id, snapshot, false);
+    parse_snapshot_windows(snapshot, group.as_deref(), now_ms(), false)
+}
+
+fn has_windows(snapshot: &Value) -> bool {
+    snapshot["primary"].is_object() || snapshot["secondary"].is_object()
+}
+
+fn snapshot_plan(snapshot: &Value) -> Option<String> {
+    snapshot["planType"]
+        .as_str()
+        .or_else(|| snapshot["plan_type"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+fn snapshot_group(id: &str, snapshot: &Value, multi: bool) -> Option<String> {
+    let named = snapshot["limitName"]
+        .as_str()
+        .or_else(|| snapshot["limit_name"].as_str())
+        .or_else(|| snapshot["normalModelSlug"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    if named.is_some() {
+        return named;
+    }
+    if id != "codex" && !id.is_empty() {
+        return Some(id.to_string());
+    }
+    multi.then(|| "Codex".to_string())
+}
+
+fn parse_snapshot_windows(
+    snapshot: &Value,
+    group: Option<&str>,
+    now: u64,
+    blocked: bool,
+) -> Vec<UsageWindow> {
+    [("primary", SESSION_LABEL), ("secondary", "Weekly")]
+        .into_iter()
+        .filter_map(|(key, fallback)| {
+            snapshot_window(&snapshot[key], fallback, group, now, now, blocked)
+        })
+        .collect()
+}
+
+fn snapshot_window(
+    w: &Value,
+    fallback_label: &str,
+    group: Option<&str>,
+    reported_at: u64,
+    now: u64,
+    blocked: bool,
+) -> Option<UsageWindow> {
+    if !w.is_object() {
+        return None;
+    }
+    let used = w["usedPercent"]
+        .as_f64()
+        .or_else(|| w["used_percent"].as_f64())?;
+    let minutes = w["windowDurationMins"]
+        .as_u64()
+        .or_else(|| w["window_minutes"].as_u64());
+    let label = minutes.map_or_else(|| fallback_label.to_string(), super::window_label);
+    let resets_at = w["resetsAt"]
+        .as_i64()
+        .or_else(|| w["resets_at"].as_i64())
+        .and_then(|s| u64::try_from(s).ok())
+        .filter(|&s| s > 0)
+        .map(|s| if s > 1_000_000_000_000 { s } else { s * 1000 })
+        .or_else(|| {
+            w["resets_in_seconds"]
+                .as_u64()
+                .map(|s| reported_at + s * 1000)
+        });
+    let expired = resets_at.is_some_and(|r| r <= now);
+    let effective_used = if expired { 0.0 } else { used.clamp(0.0, 100.0) };
+    if blocked && effective_used < USED_UP {
+        return Some(UsageWindow {
+            label,
+            group: group.map(String::from),
+            used_percent: 0.0,
+            resets_at: None,
+            disabled: true,
+        });
+    }
+    Some(UsageWindow {
+        label,
+        group: group.map(String::from),
+        used_percent: effective_used,
+        resets_at: resets_at.filter(|_| !expired),
+        disabled: false,
+    })
+}
+
+fn rollout_usage(mut out: ProviderUsage, since: Option<u64>) -> Result<ProviderUsage, Error> {
     let sessions = provider::codex::home()
         .map(|h| h.join("sessions"))
         .ok_or("Codex home not found")?;
@@ -32,23 +294,27 @@ pub fn usage(mut out: ProviderUsage, since: Option<u64>) -> Result<ProviderUsage
         .take(RECENT_FILES)
         .find_map(|(_, path)| latest_limits(path).filter(|(at, _)| since.is_none_or(|s| *at >= s)))
     else {
-        out.plan = claims().and_then(|c| {
-            c["https://api.openai.com/auth"]["chatgpt_plan_type"]
-                .as_str()
-                .map(String::from)
-        });
+        out.plan = stored_plan();
         return Ok(out);
     };
-    out.plan = limits["plan_type"].as_str().map(String::from);
-    out.windows = ["primary", "secondary"]
-        .iter()
-        .filter_map(|key| window(&limits[*key], at))
+    let now = now_ms();
+    out.plan = snapshot_plan(&limits).or_else(stored_plan);
+    out.windows = [("primary", SESSION_LABEL), ("secondary", "Weekly")]
+        .into_iter()
+        .filter_map(|(key, fallback)| snapshot_window(&limits[key], fallback, None, at, now, false))
         .collect();
     out.updated_at = Some(at);
     Ok(out)
 }
 
-/// The account Codex is signed in to, from its `auth.json`.
+fn stored_plan() -> Option<String> {
+    claims().and_then(|c| {
+        c["https://api.openai.com/auth"]["chatgpt_plan_type"]
+            .as_str()
+            .map(String::from)
+    })
+}
+
 pub(super) fn account() -> Option<String> {
     auth()?["tokens"]["account_id"]
         .as_str()
@@ -56,12 +322,10 @@ pub(super) fn account() -> Option<String> {
         .map(str::to_owned)
 }
 
-/// When the account Codex is signed in to logged in, in ms, from its ID token's `auth_time`.
 fn signed_in_at() -> Option<u64> {
     claims()?["auth_time"].as_u64().map(|s| s * 1000)
 }
 
-/// What Codex's ID token says of the account signed in.
 fn claims() -> Option<Value> {
     let auth = auth()?;
     let payload = auth["tokens"]["id_token"].as_str()?.split('.').nth(1)?;
@@ -74,7 +338,6 @@ fn auth() -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
-/// The file Codex keeps its sign-in in.
 pub(super) fn account_files() -> Vec<PathBuf> {
     auth_file().into_iter().collect()
 }
@@ -83,12 +346,9 @@ fn auth_file() -> Option<PathBuf> {
     provider::codex::home().map(|h| h.join("auth.json"))
 }
 
-/// The last `rate_limits` with a primary window in one rollout file, with its timestamp.
-/// Reads backwards from the end in chunks, so a long rollout is never loaded whole.
 fn latest_limits(path: &Path) -> Option<(u64, Value)> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut end = file.metadata().ok()?.len();
-    // The unfinished line at the start of what has been read so far.
     let mut partial = Vec::new();
     while end > 0 {
         let start = end.saturating_sub(TAIL_CHUNK);
@@ -120,22 +380,4 @@ fn parse_limits(line: &[u8]) -> Option<(u64, Value)> {
     }
     let at = v["timestamp"].as_str().and_then(parse_rfc3339_ms)?;
     Some((at, limits.clone()))
-}
-
-/// One window; a window whose reset time has passed is shown as unused.
-fn window(w: &Value, reported_at: u64) -> Option<UsageWindow> {
-    let used = w["used_percent"].as_f64()?;
-    let minutes = w["window_minutes"].as_u64()?;
-    let resets_at = w["resets_at"].as_u64().map(|s| s * 1000).or_else(|| {
-        w["resets_in_seconds"]
-            .as_u64()
-            .map(|s| reported_at + s * 1000)
-    });
-    let expired = resets_at.is_some_and(|r| r <= now_ms());
-    Some(UsageWindow {
-        label: super::window_label(minutes),
-        group: None,
-        used_percent: if expired { 0.0 } else { used },
-        resets_at: resets_at.filter(|_| !expired),
-    })
 }

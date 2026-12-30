@@ -116,7 +116,7 @@ pub fn render(
                         match patchwork_client::local::core::logging::logs_folder() {
                             Ok(folder) => {
                                 d.logs.error = None;
-                                cx.open_with_system(&folder);
+                                patchwork_ui::open_with_system(&folder, cx);
                             }
                             Err(e) => {
                                 log::warn!(error:% = e; "could not open the logs folder: {{error}}");

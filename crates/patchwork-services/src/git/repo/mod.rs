@@ -30,8 +30,7 @@ pub use changes::{
 };
 #[doc(inline)]
 pub use commits::{
-    commit, commit_detail, committed_since, git_log, search_log, stage_for_commit, staged_summary,
-    truncated,
+    commit, commit_detail, committed_since, search_log, stage_for_commit, staged_summary, truncated,
 };
 #[doc(inline)]
 pub use compare::{changes_since, diff_since};

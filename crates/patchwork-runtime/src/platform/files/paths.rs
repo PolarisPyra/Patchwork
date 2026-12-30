@@ -18,9 +18,15 @@ pub fn home_dir() -> Option<PathBuf> {
 #[must_use]
 pub fn resolve(root: &Path, path: &str) -> PathBuf {
     let path = path.trim();
-    let expanded = match path.strip_prefix("~/") {
-        Some(rest) => home_dir().unwrap_or_default().join(rest),
-        None => PathBuf::from(path),
+    let expanded = if path == "~" {
+        home_dir().unwrap_or_default()
+    } else if let Some(rest) = path
+        .strip_prefix("~/")
+        .or_else(|| cfg!(windows).then(|| path.strip_prefix(r"~\")).flatten())
+    {
+        home_dir().unwrap_or_default().join(rest)
+    } else {
+        PathBuf::from(path)
     };
     let joined = if expanded.is_absolute() {
         expanded
@@ -35,7 +41,7 @@ pub fn resolve(root: &Path, path: &str) -> PathBuf {
                 // from where the link leads: `link/..` is the folder above the link's target,
                 // not the folder the link is in.
                 if out.is_symlink()
-                    && let Ok(target) = std::fs::canonicalize(&out)
+                    && let Ok(target) = canonicalize(&out)
                 {
                     out = target;
                 }
@@ -66,12 +72,11 @@ pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
 #[must_use]
 pub fn without_verbatim(path: &Path) -> Option<String> {
     let text = path.to_str()?;
-    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-        return Some(format!(r"\\{share}"));
+    let rest = text.strip_prefix(r"\\?\")?;
+    if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(r"UNC\") {
+        return Some(format!(r"\\{}", &rest[4..]));
     }
-    text.strip_prefix(r"\\?\")
-        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
-        .map(str::to_string)
+    (rest.as_bytes().get(1) == Some(&b':')).then(|| rest.to_string())
 }
 
 /// `path` with the links in it followed, as far as it exists. A path a link leads out of its
@@ -108,7 +113,7 @@ pub fn is_inside(root: &Path, path: &str) -> bool {
 /// Returns an error when `root` or the folder `rel` is in does not exist, or `rel` is outside
 /// `root` or names `root` itself.
 pub fn entry_inside(root: &Path, rel: &str) -> Result<PathBuf, Error> {
-    let rel = Path::new(rel.trim_start_matches('/'));
+    let rel = Path::new(rel.trim_start_matches(['/', '\\']));
     let Some(name) = rel.file_name() else {
         return Err(Error::OutsideProject);
     };
@@ -187,13 +192,62 @@ pub fn count_lines(path: &Path) -> u32 {
     u32::try_from(lines + usize::from(last != b'\n')).unwrap_or(u32::MAX)
 }
 
-/// Whether `name` can be a file's name as it is: not hidden, and without a path separator or a
-/// character Windows refuses.
+/// Whether `name` is a single safe file or folder name across platforms, rejecting path
+/// separators, ASCII control characters, trailing spaces or dots, and Windows reserved device
+/// names.
+#[must_use]
+pub fn is_valid_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.ends_with([' ', '.'])
+        && !name.bytes().any(|b| b < 0x20 || b == 0x7f)
+        && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !is_windows_reserved_name(name)
+}
+
+/// Whether `name` can be a file's name as it is: not hidden, and without a path separator, control
+/// character, or name Windows refuses.
 #[must_use]
 pub fn is_plain_file_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+    !name.starts_with('.') && is_valid_entry_name(name)
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Whether `error` is a transient Windows access, sharing, or lock refusal from antivirus or the
+/// search indexer briefly holding a file open.
+#[must_use]
+pub fn is_windows_busy(error: &std::io::Error) -> bool {
+    error.kind() == ErrorKind::PermissionDenied
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)))
 }
 
 /// Writes `text` through a temporary file, readable only by the user.
@@ -221,7 +275,7 @@ pub fn write_private(path: &Path, text: &str) -> Result<(), Error> {
     let Err(error) = moved else { return Ok(()) };
     let _ = std::fs::remove_file(&tmp);
     // Only a refusal: after a full disk, writing in place would cut the old file short.
-    if error.kind() == ErrorKind::PermissionDenied && write_new(path, text).is_ok() {
+    if is_windows_busy(&error) && write_new(path, text).is_ok() {
         return Ok(());
     }
     Err(format!("Could not write {}: {error}", path.display()).into())
@@ -260,12 +314,12 @@ fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Moves `tmp` over `path`, trying again for a third of a second while Windows refuses it.
-fn replace(tmp: &Path, path: &Path) -> std::io::Result<()> {
+pub fn replace(tmp: &Path, path: &Path) -> std::io::Result<()> {
     let tries = if cfg!(windows) { 6 } else { 1 };
     let mut wait = Duration::from_millis(10);
     for _ in 1..tries {
         match std::fs::rename(tmp, path) {
-            Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+            Err(e) if is_windows_busy(&e) => {
                 std::thread::sleep(wait);
                 wait *= 2;
             }

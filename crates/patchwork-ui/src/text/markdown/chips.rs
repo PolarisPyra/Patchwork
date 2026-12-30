@@ -63,6 +63,27 @@ pub fn plain_with_chips(source: &str, named: &[(String, Option<String>)]) -> Str
     out
 }
 
+/// Every whole-word occurrence of `name` in `line`, as byte ranges.
+#[must_use]
+pub fn word_spans(line: &str, name: &str) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    for (start, _) in line.match_indices(name) {
+        let end = start + name.len();
+        let before = line[..start]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+        let after = line[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || ".,!?;:)".contains(c));
+        if before && after {
+            spans.push(start..end);
+        }
+    }
+    spans
+}
+
 /// One line of a user message, escaped, with its chips, named chats and files, and web addresses.
 fn push_line(line: &str, named: &[(String, Option<String>)], out: &mut String) {
     let mut spans: Vec<(Range<usize>, Option<String>)> = Vec::new();
@@ -70,22 +91,13 @@ fn push_line(line: &str, named: &[(String, Option<String>)], out: &mut String) {
         if name.is_empty() || name.contains('`') {
             continue;
         }
-        for (start, _) in line.match_indices(name.as_str()) {
-            let end = start + name.len();
-            let before = line[..start]
-                .chars()
-                .next_back()
-                .is_none_or(char::is_whitespace);
-            let after = line[end..]
-                .chars()
-                .next()
-                .is_none_or(|c| c.is_whitespace() || ".,!?;:)".contains(c));
-            if before && after && free(&spans, &(start..end)) {
+        for range in word_spans(line, name) {
+            if free(&spans, &range) {
                 // A link with a space or bracket would end early in the Markdown.
                 let url = url
                     .as_deref()
                     .filter(|u| !u.contains(|c: char| c.is_whitespace() || "()<>[]`".contains(c)));
-                spans.push((start..end, Some(url.unwrap_or_default().to_owned())));
+                spans.push((range, Some(url.unwrap_or_default().to_owned())));
             }
         }
     }

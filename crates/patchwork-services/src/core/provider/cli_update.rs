@@ -18,7 +18,7 @@ use serde_json::Value;
 use super::{AgentKind, ModelOption, acp, agent_binary, claude, cli_version, probe_in};
 use crate::core::{Core, Error};
 use crate::core::system::Locked;
-use crate::core::system::files::paths::home_dir;
+use crate::core::system::files::paths::{canonicalize, home_dir};
 
 /// Longest a release lookup may take, so a slow server never holds up the Providers pane.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -215,55 +215,68 @@ impl Core {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Channel {
     Native,
+    CodexDesktop,
     Npm(String),
     Bun(String),
     Pnpm(String),
     Yarn(String),
     Homebrew { keg: String, cask: bool },
     Winget(String),
+    Scoop(String),
 }
 
 fn channel_of(bin: &Path) -> Channel {
-    let real = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
+    let real = canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
     channel(&real.to_string_lossy().replace('\\', "/"))
 }
 
 fn channel(path: &str) -> Channel {
-    for (folder, cask) in [("/Caskroom/", true), ("/Cellar/", false)] {
-        if let Some(keg) = segment_after(path, folder) {
+    let lower = path.to_ascii_lowercase();
+    for (folder, cask) in [("/caskroom/", true), ("/cellar/", false)] {
+        if let Some(keg) = segment_after_ci(path, &lower, folder) {
             return Channel::Homebrew {
                 keg: keg.to_string(),
                 cask,
             };
         }
     }
-    if let Some(id) = segment_after(path, "/WinGet/Packages/")
+    if let Some(id) = segment_after_ci(path, &lower, "/winget/packages/")
         .and_then(|s| s.split('_').next())
         .filter(|id| !id.is_empty())
     {
         return Channel::Winget(id.to_string());
     }
-    let Some(package) = npm_package(path) else {
+    if let Some(app) = segment_after_ci(path, &lower, "/scoop/apps/") {
+        return Channel::Scoop(app.to_string());
+    }
+    if (lower.contains("/openai/codex/bin/") && !lower.contains("/programs/openai/codex/bin/"))
+        || lower.contains("/codex.app/")
+    {
+        return Channel::CodexDesktop;
+    }
+    let Some(package) = npm_package(path, &lower) else {
         return Channel::Native;
     };
-    if path.contains("/.bun/install/global/") {
+    if lower.contains("/.bun/install/global/") {
         Channel::Bun(package)
-    } else if path.contains("/pnpm/") {
+    } else if lower.contains("/pnpm/") {
         Channel::Pnpm(package)
-    } else if path.contains("/yarn/global/") {
+    } else if lower.contains("/yarn/global/") {
         Channel::Yarn(package)
     } else {
         Channel::Npm(package)
     }
 }
 
-fn segment_after<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
-    let rest = &path[path.find(folder)? + folder.len()..];
+fn segment_after_ci<'a>(path: &'a str, lower: &str, folder_lower: &str) -> Option<&'a str> {
+    let start = lower.find(folder_lower)? + folder_lower.len();
+    let rest = &path[start..];
     rest.split('/').next().filter(|s| !s.is_empty())
 }
 
-fn npm_package(path: &str) -> Option<String> {
-    let rest = &path[path.rfind("/node_modules/")? + "/node_modules/".len()..];
+fn npm_package(path: &str, lower: &str) -> Option<String> {
+    let start = lower.rfind("/node_modules/")? + "/node_modules/".len();
+    let rest = &path[start..];
     let mut parts = rest.split('/').filter(|s| !s.is_empty());
     let first = parts.next()?;
     if first.starts_with('@') {
@@ -298,6 +311,15 @@ fn method(kind: AgentKind, channel: &Channel, installed: &str) -> UpdateMethod {
             return UpdateMethod::Manual(format!("brew upgrade{flag} {keg}"));
         }
         Channel::Winget(id) => return UpdateMethod::Manual(format!("winget upgrade {id}")),
+        Channel::Scoop(app) => return UpdateMethod::Manual(format!("scoop update {app}")),
+        Channel::CodexDesktop => {
+            let command = if cfg!(windows) {
+                "powershell -c \"irm https://chatgpt.com/codex/install.ps1 | iex\""
+            } else {
+                "curl -fsSL https://chatgpt.com/codex/install.sh | sh"
+            };
+            return UpdateMethod::Manual(command.into());
+        }
         Channel::Native => {}
     }
     if kind == AgentKind::Codex && is_older(installed, CODEX_UPDATE_SINCE) {
@@ -354,7 +376,9 @@ fn latest_version(kind: AgentKind, channel: &Channel, installed: &str) -> Result
                 value["versions"]["stable"].as_str().map(str::to_owned)
             },
         ),
-        Channel::Native | Channel::Winget(_) => vendor_latest(kind, installed),
+        Channel::Native | Channel::CodexDesktop | Channel::Winget(_) | Channel::Scoop(_) => {
+            vendor_latest(kind, installed)
+        }
     }
 }
 

@@ -32,7 +32,6 @@ pub use style::*;
 pub use text_view::*;
 
 pub(crate) fn init(cx: &mut App) {
-    inline::init(cx);
     state::init(cx);
 }
 
@@ -100,7 +99,7 @@ impl Text {
                 if let Some(state) = &view.state {
                     state.read(cx).source()
                 } else {
-                    SharedString::default()
+                    view.text.clone().unwrap_or_default()
                 }
             }
         }

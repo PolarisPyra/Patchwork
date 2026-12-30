@@ -49,7 +49,6 @@ pub fn tool_summary(tool: &Value, args: &Value, root: &str) -> String {
     }
 }
 
-/// Collects file paths referenced by a tool call.
 #[must_use]
 pub fn tool_paths(tool: &Value, args: &Value) -> Vec<String> {
     let mut paths: Vec<String> = tool["locations"]
@@ -58,6 +57,17 @@ pub fn tool_paths(tool: &Value, args: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|loc| loc["path"].as_str().map(String::from))
         .collect();
+    for path in tool["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["path"].as_str())
+        .filter(|p| !p.is_empty())
+    {
+        if !paths.iter().any(|existing| existing == path) {
+            paths.push(path.to_string());
+        }
+    }
     if paths.is_empty()
         && let Some(p) = arg_str(
             args,

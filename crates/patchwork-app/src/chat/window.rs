@@ -120,8 +120,8 @@ pub struct ChatUi {
     pub folder_check: Option<(String, Option<bool>)>,
     /// When the open chat was chosen, which its transcript waits on for at most `OPEN_HOLD`.
     pub opened_at: Instant,
-    /// The open chat while its tool outputs are read in off the UI thread.
-    pub outputs_loading: Option<String>,
+    /// Chats whose tool outputs are being read in off the UI thread.
+    pub outputs_loading: HashSet<String>,
     pub focus: FocusHandle,
     /// What the reload of the chats already on its way draws again, when there is one.
     pub reload_queued: Option<Redraw>,
@@ -181,7 +181,7 @@ impl ChatUi {
             secrets: SecretState::default(),
             folder_check: None,
             opened_at: Instant::now(),
-            outputs_loading: None,
+            outputs_loading: HashSet::new(),
             focus,
             reload_queued: None,
         }
@@ -228,7 +228,11 @@ impl Workspace {
 
     /// Keeps the time a running reply shows counting, in the chat now in place.
     pub(crate) fn count_reply_time(&mut self, cx: &mut Context<Self>) {
-        if self.chat.as_ref().is_some_and(is_working) {
+        if self
+            .chat
+            .as_ref()
+            .is_some_and(patchwork_domain::chats::Chat::is_replying)
+        {
             self.tick_each_second(cx);
         }
     }
@@ -249,10 +253,4 @@ pub fn end_thinking(parts: &mut Parts) {
     {
         *ended_at = Some(patchwork_services::platform::now_ms());
     }
-}
-
-/// A reply is streaming.
-#[must_use]
-pub fn is_working(chat: &Chat) -> bool {
-    chat.is_replying()
 }

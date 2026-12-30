@@ -22,12 +22,13 @@ const PLAN_FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 /// When the live plan was last read, and what it said (None if the read failed).
 static LIVE_PLAN: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
 
-/// Windows the endpoint reports, in display order.
-const WINDOWS: [(&str, &str); 4] = [
+const WINDOWS: [(&str, &str); 6] = [
     ("five_hour", SESSION_LABEL),
     ("seven_day", "Weekly"),
     ("seven_day_opus", "Weekly · Opus"),
     ("seven_day_sonnet", "Weekly · Sonnet"),
+    ("seven_day_oauth_apps", "Weekly · OAuth apps"),
+    ("seven_day_cowork", "Weekly · Cowork"),
 ];
 
 pub(super) fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Failure> {
@@ -36,29 +37,42 @@ pub(super) fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Failure> {
         refresh_sign_in();
         creds = credentials().ok_or("Not signed in with a Claude subscription")?;
     }
-    let oauth = &creds["claudeAiOauth"];
-    let token = oauth["accessToken"]
-        .as_str()
-        .ok_or("Not signed in with a Claude subscription")?;
     if expired(&creds) {
-        return Err("Sign-in expired — run `claude` to refresh it".into());
+        return Err("Sign-in expired, run `claude` to refresh it".into());
     }
-    out.plan = oauth["subscriptionType"].as_str().map(String::from);
+    let mut token = creds["claudeAiOauth"]["accessToken"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or("Not signed in with a Claude subscription")?
+        .to_owned();
+    out.plan = creds["claudeAiOauth"]["subscriptionType"]
+        .as_str()
+        .map(String::from);
 
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        // The usage panel can wait this long; past it, the usage is shown as unknown.
         .timeout_global(Some(Duration::from_secs(10)))
         .http_status_as_error(false)
         .build()
         .into();
-    let mut response = agent
-        .get(USAGE_URL)
-        .header("Authorization", &format!("Bearer {token}"))
-        .header("anthropic-beta", "oauth-2025-04-20")
-        .call()
-        .map_err(|e| format!("Couldn't load usage: {e}"))?;
+    let mut response = call_usage(&agent, &token)?;
+    if response.status().as_u16() == 401 {
+        refresh_sign_in();
+        if let Some(refreshed) = credentials()
+            && !expired(&refreshed)
+            && let Some(next_token) = refreshed["claudeAiOauth"]["accessToken"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+        {
+            if let Some(plan) = refreshed["claudeAiOauth"]["subscriptionType"].as_str() {
+                out.plan = Some(plan.to_owned());
+            }
+            next_token.clone_into(&mut token);
+            response = call_usage(&agent, &token)?;
+        }
+    }
     match response.status().as_u16() {
         200..=299 => {}
+        401 => return Err("Sign-in expired, run `claude` to refresh it".into()),
         429 => {
             let retry_after = response
                 .headers()
@@ -80,13 +94,25 @@ pub(super) fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Failure> {
         .body_mut()
         .read_json()
         .map_err(|e| format!("Couldn't load usage: {e}"))?;
-    out.windows = windows(&body);
-    out.updated_at = Some(now_ms());
-    // The stored plan is only set at sign-in, so it misses upgrades; prefer the live one.
-    if let Some(plan) = live_plan_for(&agent, token) {
+    let now = now_ms();
+    out.windows = windows(&body, now);
+    out.updated_at = Some(now);
+    if let Some(plan) = live_plan_for(&agent, &token) {
         out.plan = Some(plan);
     }
     Ok(out)
+}
+
+fn call_usage(
+    agent: &ureq::Agent,
+    token: &str,
+) -> Result<ureq::http::Response<ureq::Body>, Failure> {
+    agent
+        .get(USAGE_URL)
+        .header("Authorization", &format!("Bearer {token}"))
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .call()
+        .map_err(|e| Failure::from(format!("Couldn't load usage: {e}")))
 }
 
 /// Whether the access token in `creds` has expired. Claude Code refreshes it only when it runs.
@@ -163,40 +189,79 @@ pub fn stored_plan() -> Option<String> {
         .map(String::from)
 }
 
-/// The windows in a `rate_limit_event` Claude reports during a turn, which carry the
-/// same numbers as the usage endpoint (as fractions, with resets in seconds).
 #[must_use]
 pub fn windows_from_event(info: &Value) -> Vec<UsageWindow> {
+    let now = now_ms();
+    if let Some(kind) = info["rateLimitType"].as_str() {
+        let label = match kind {
+            "overage" => "Extra usage",
+            other => match WINDOWS.iter().find(|(k, _)| *k == other) {
+                Some((_, label)) => *label,
+                None => return Vec::new(),
+            },
+        };
+        let rejected = info["status"].as_str() == Some("rejected");
+        let used_percent = match info["utilization"].as_f64() {
+            Some(u) if rejected && u == 0.0 => 100.0,
+            Some(u) if u <= 1.0 => (u * 100.0).clamp(0.0, 100.0),
+            Some(u) => u.clamp(0.0, 100.0),
+            None if rejected => 100.0,
+            None => return Vec::new(),
+        };
+        let resets_at = info["resetsAt"]
+            .as_u64()
+            .filter(|&s| s > 0)
+            .map(|s| if s > 1_000_000_000_000 { s } else { s * 1000 });
+        let expired = resets_at.is_some_and(|at| at <= now);
+        return vec![UsageWindow {
+            label: label.into(),
+            group: None,
+            used_percent: if expired { 0.0 } else { used_percent },
+            resets_at: resets_at.filter(|_| !expired),
+            disabled: false,
+        }];
+    }
+
     let reported = &info["unifiedWindows"];
     WINDOWS
         .iter()
         .filter_map(|(key, label)| {
             let w = &reported[*key];
+            let raw = w["utilization"].as_f64()?;
+            let used = if raw <= 1.0 { raw * 100.0 } else { raw };
+            let resets_at = w["resetsAt"]
+                .as_u64()
+                .filter(|&s| s > 0)
+                .map(|s| if s > 1_000_000_000_000 { s } else { s * 1000 });
+            let expired = resets_at.is_some_and(|at| at <= now);
             Some(UsageWindow {
                 label: (*label).into(),
                 group: None,
-                used_percent: w["utilization"].as_f64()? * 100.0,
-                resets_at: w["resetsAt"].as_u64().map(|s| s * 1000),
+                used_percent: if expired { 0.0 } else { used.clamp(0.0, 100.0) },
+                resets_at: resets_at.filter(|_| !expired),
+                disabled: false,
             })
         })
         .collect()
 }
 
-fn windows(body: &Value) -> Vec<UsageWindow> {
+fn windows(body: &Value, now: u64) -> Vec<UsageWindow> {
     let mut out: Vec<UsageWindow> = WINDOWS
         .iter()
         .filter_map(|(key, label)| {
             let w = &body[*key];
+            let used = w["utilization"].as_f64()?;
+            let resets_at = w["resets_at"].as_str().and_then(parse_rfc3339_ms);
+            let expired = resets_at.is_some_and(|at| at <= now);
             Some(UsageWindow {
                 label: (*label).into(),
                 group: None,
-                used_percent: w["utilization"].as_f64()?,
-                resets_at: w["resets_at"].as_str().and_then(parse_rfc3339_ms),
+                used_percent: if expired { 0.0 } else { used.clamp(0.0, 100.0) },
+                resets_at: resets_at.filter(|_| !expired),
+                disabled: false,
             })
         })
         .collect();
-    // Newer models, such as Fable, have no key of their own: their weekly limit is a
-    // `weekly_scoped` entry in `limits`, named by the model it covers.
     for limit in body["limits"].as_array().into_iter().flatten() {
         if limit["kind"] != "weekly_scoped" {
             continue;
@@ -211,11 +276,37 @@ fn windows(body: &Value) -> Vec<UsageWindow> {
         if out.iter().any(|w| w.label == label) {
             continue;
         }
+        let resets_at = limit["resets_at"].as_str().and_then(parse_rfc3339_ms);
+        let expired = resets_at.is_some_and(|at| at <= now);
         out.push(UsageWindow {
             label,
             group: None,
-            used_percent,
-            resets_at: limit["resets_at"].as_str().and_then(parse_rfc3339_ms),
+            used_percent: if expired {
+                0.0
+            } else {
+                used_percent.clamp(0.0, 100.0)
+            },
+            resets_at: resets_at.filter(|_| !expired),
+            disabled: false,
+        });
+    }
+    let extra = &body["extra_usage"];
+    if extra["is_enabled"].as_bool() == Some(true)
+        && extra["monthly_limit"].as_f64().is_some_and(|l| l > 0.0)
+        && let Some(used_percent) = extra["utilization"].as_f64()
+    {
+        let resets_at = extra["resets_at"].as_str().and_then(parse_rfc3339_ms);
+        let expired = resets_at.is_some_and(|at| at <= now);
+        out.push(UsageWindow {
+            label: "Extra usage".into(),
+            group: None,
+            used_percent: if expired {
+                0.0
+            } else {
+                used_percent.clamp(0.0, 100.0)
+            },
+            resets_at: resets_at.filter(|_| !expired),
+            disabled: false,
         });
     }
     out

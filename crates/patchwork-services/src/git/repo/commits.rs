@@ -216,10 +216,6 @@ fn parse_refs(decoration: &str) -> Vec<GitRef> {
 /// # Errors
 ///
 /// Returns an error when `git log`, `git remote`, or `git rev-list` fails.
-pub fn git_log(root: &str, skip: usize, limit: usize) -> Result<Vec<GitCommit>, Error> {
-    search_log(root, skip, limit, "")
-}
-
 pub fn search_log(
     root: &str,
     skip: usize,

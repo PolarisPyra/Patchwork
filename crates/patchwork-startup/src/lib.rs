@@ -1,7 +1,7 @@
 //! First occurrence of each boot event. No formatting or I/O in timestamp capture.
 mod first_frame;
 
-pub use first_frame::{Color, FirstFrame, Look, SHADOWS, Shadow, assume_system_dark, system_was_dark};
+pub use first_frame::{Color, FirstFrame, Look, SHADOWS, Shadow};
 
 use std::io::Write as _;
 use std::sync::OnceLock;
@@ -55,16 +55,6 @@ events!(
     FontsWarm,
     Kit,
     OpenWindow,
-    Renderer,
-    Adapter,
-    Device,
-    Configured,
-    Surface,
-    GpuReady,
-    GpuJoined,
-    Pipelines,
-    Shaders,
-    PipelinesDone,
     Window,
     CoreStart,
     CoreReady,
@@ -72,8 +62,6 @@ events!(
     Workspace,
     Render,
     Draw,
-    Acquire,
-    Acquired,
     Submit,
     Present,
     WorkspaceRender,

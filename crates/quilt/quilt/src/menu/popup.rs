@@ -2,12 +2,10 @@
 //!
 //! Adapted from gpui-component 1.0 (Apache-2.0).
 
-use std::collections::HashSet;
-
 use gpui::{
     Action, App, AppContext as _, Bounds, ClickEvent, Context, DismissEvent, Entity, EventEmitter,
     FocusHandle, Focusable, Keystroke, MouseDownEvent, Pixels, ScrollHandle, SharedString,
-    Subscription, WeakEntity, Window, prelude::FluentBuilder as _,
+    WeakEntity, Window, prelude::FluentBuilder as _,
 };
 use quilt_seam::{MenuStep, step_menu};
 
@@ -44,8 +42,6 @@ pub struct PopupMenu {
     pub(super) bounds: Bounds<Pixels>,
     pub(super) size: Size,
     pub(super) check_side: Side,
-    /// Indexes of items that are options, so an unchecked one reports its state.
-    pub(super) checkable: HashSet<usize>,
     /// The menu this one opened from, when it is a submenu.
     pub(super) parent_menu: Option<WeakEntity<Self>>,
     pub(super) scrollable: bool,
@@ -58,7 +54,6 @@ pub struct PopupMenu {
     /// The paint priority of this menu's layer. Each submenu draws one above its parent, so a
     /// deeper level always covers a shallower one.
     pub(super) priority: usize,
-    _subscriptions: Vec<Subscription>,
 }
 
 impl std::fmt::Debug for PopupMenu {
@@ -88,14 +83,12 @@ impl PopupMenu {
             bounds: Bounds::default(),
             size: Size::default(),
             check_side: Side::Left,
-            checkable: HashSet::new(),
             parent_menu: None,
             scrollable: false,
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
             scroll_handle: ScrollHandle::default(),
             side: Side::Right,
             priority: MENU_PRIORITY,
-            _subscriptions: Vec::new(),
         }
     }
 
@@ -236,7 +229,6 @@ impl PopupMenu {
         let mut menu = std::mem::replace(self, Self::new(cx));
         menu.menu_items.clear();
         menu.selected_index = None;
-        menu.checkable.clear();
         // The measurements went with the old items: let the new checked one be scrolled to.
         menu.scroll_to_checked_frames = SCROLL_TO_CHECKED_FRAMES;
         *self = f(menu, window, cx);

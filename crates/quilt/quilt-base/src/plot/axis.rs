@@ -8,13 +8,6 @@ use super::{
     origin_point,
 };
 
-/// The x-axis gutter for labels at the default [`TEXT_SIZE`].
-#[deprecated(
-    since = "0.7.0",
-    note = "use `axis_gutter` with the label font size the chart draws"
-)]
-pub const AXIS_GAP: f32 = 18.;
-
 /// The space below (or above) an x-axis line that tick labels of `font_size`
 /// need: the gap [`PlotAxis`] leaves between the line and the labels, the
 /// labels themselves, and a trailing gap.

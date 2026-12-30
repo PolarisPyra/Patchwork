@@ -27,14 +27,10 @@ struct Seen {
     interval: Option<Duration>,
 }
 
-/// How often the caret blinks, or `None` when the settings keep it steady.
-pub(crate) fn interval(steady: bool) -> Option<Duration> {
-    (!steady).then_some(BLINK_INTERVAL)
-}
-
-/// The app's caret policy, read from the appearance settings last applied.
+/// The app's caret policy, read from the appearance settings last applied: how often the caret
+/// blinks, or `None` when the settings keep it steady.
 fn policy(cx: &App) -> Option<Duration> {
-    interval(quilt_swatch::applied(cx).steady_cursor)
+    (!quilt_swatch::applied(cx).steady_cursor).then_some(BLINK_INTERVAL)
 }
 
 impl std::fmt::Debug for Blink {

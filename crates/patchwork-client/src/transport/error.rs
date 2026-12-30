@@ -42,16 +42,41 @@ pub enum ClientError {
     #[error("{0}")]
     Rpc(String),
 
-    /// A frame was neither an answer nor a push.
-    #[error("unexpected frame: {0}")]
-    UnexpectedFrame(String),
-
     /// The connection closed, with the close code when the server gave one.
     #[error("connection closed (code: {0:?})")]
     Closed(Option<u16>),
 }
 
 impl ClientError {
+    /// Whether the failure means the connection was lost rather than that the Patchwork refused
+    /// or could not answer the call.
+    #[must_use]
+    pub fn is_disconnect(&self) -> bool {
+        match self {
+            Self::Closed(_) | Self::WebSocket(_) | Self::Io(_) => true,
+            Self::Http(error) => matches!(
+                error.as_ref(),
+                ureq::Error::ConnectionFailed | ureq::Error::Timeout(_) | ureq::Error::Io(_)
+            ),
+            Self::InvalidUrl(_)
+            | Self::HttpStatus { .. }
+            | Self::Json(_)
+            | Self::Unauthorized(_)
+            | Self::Rpc(_) => false,
+        }
+    }
+
+    /// The text a screen shows for this failure: a lost connection says it is reconnecting
+    /// instead of exposing the socket error.
+    #[must_use]
+    pub fn short(&self) -> String {
+        if self.is_disconnect() {
+            "Reconnecting".to_string()
+        } else {
+            self.to_string()
+        }
+    }
+
     /// Why reaching the Patchwork at `address` failed, in words for the person pairing.
     ///
     /// Names what to check: that Patchwork is open, that it lets devices on the network

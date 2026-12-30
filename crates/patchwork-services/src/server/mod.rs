@@ -24,9 +24,8 @@ mod sends;
 mod wire;
 
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex, Once, Weak};
+use std::sync::{Arc, LazyLock, Once};
 
-use crate::platform::Locked;
 use patchwork_protocol::pushes::Push;
 
 use listener::NEARBY_PORTS;
@@ -36,7 +35,6 @@ pub use rpc::Touched;
 pub use crate::core::persistence::{CodeGrant, Device, PairedDevice};
 use crate::core::Core;
 use crate::core::events::Signal;
-use crate::core::persistence::Store;
 use crate::platform::Error;
 
 /// Sentinel prefix for interface identifiers persisted when the user pairs via a custom base URL.
@@ -172,47 +170,16 @@ const PAIR_CUSTOM_URL_KEY: &str = "server-pair-custom-url";
 /// Saved list of custom pairing base URLs (JSON array of strings).
 const PAIR_CUSTOM_URLS_KEY: &str = "server-pair-custom-urls";
 
-/// What a local client is handed each push with: one that runs in this process, without a
-/// socket between it and the core.
-pub type PushSink = Box<dyn Fn(&Push) + Send + Sync>;
-
-/// The listener, with the local clients that take pushes in-process. Turns each chat event into
-/// pushes, without building them when nobody listens.
-#[derive(Default)]
+/// The listener. Turns each chat event into pushes, without building them when nobody listens.
+#[derive(Debug, Default)]
 struct Server {
     listener: listener::Server,
-    local: Mutex<Vec<PushSink>>,
-}
-
-impl std::fmt::Debug for Server {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Server")
-            .field("listener", &self.listener)
-            .field("local", &self.local.locked().len())
-            .finish()
-    }
 }
 
 impl Server {
-    fn start(&self, handler: Weak<Core>, options: Options) -> Result<u16, Error> {
-        self.listener.start(handler, options)
-    }
-
-    fn info(&self, saved_network: bool, owns_data: bool) -> ServerInfo {
-        self.listener.info(saved_network, owns_data)
-    }
-
-    fn pair_link(&self, code: &str, base_url: Option<&str>) -> String {
-        self.listener.pair_link(code, base_url)
-    }
-
-    fn revoke(&self, store: &Store, id: &str) -> Result<(), Error> {
-        self.listener.revoke(store, id)
-    }
-
-    /// Passes what the core signals on to the open sockets and the local clients: a chat event,
-    /// or a message the window saved without one.
-    fn observe(&self, core: &Core, signal: &Signal<'_>) {
+    /// Passes what the core signals on to the open sockets: a chat event, or a message the window
+    /// saved without one.
+    fn observe(&self, signal: &Signal<'_>) {
         let touched = match *signal {
             Signal::Event(envelope) => events::touched_by(&envelope.chat_id, &envelope.event),
             Signal::MessageAdded {
@@ -224,22 +191,12 @@ impl Server {
                 ..Touched::default()
             },
         };
-        self.push(core, touched);
+        self.push(touched);
     }
 
-    /// Sends what `touched` changed to the local clients now, and to the sockets through the
-    /// listener's pusher, which gathers changes that come close together.
-    fn push(&self, core: &Core, touched: Touched) {
-        {
-            let local = self.local.locked();
-            if !local.is_empty() {
-                for push in events::client_pushes(core, &touched) {
-                    for sink in local.iter() {
-                        sink(&push);
-                    }
-                }
-            }
-        }
+    /// Sends what `touched` changed to the sockets through the listener's pusher, which gathers
+    /// changes that come close together.
+    fn push(&self, touched: Touched) {
         if self.listener.has_sockets() {
             self.listener.touch(touched);
         }
@@ -255,7 +212,7 @@ static OBSERVING: Once = Once::new();
 /// Has `core` hand the server its signals, once.
 fn observe(core: &Core) {
     OBSERVING.call_once(|| {
-        core.observe(Box::new(|core, signal| SERVER.observe(core, signal)));
+        core.observe(Box::new(|_, signal| SERVER.observe(signal)));
     });
 }
 
@@ -266,6 +223,20 @@ impl Core {
         if SERVER.listener.has_sockets() {
             let update = requests::desktop_update(self.update_status());
             SERVER.listener.broadcast(&Push::UpdateChanged(update));
+        }
+    }
+
+    pub(crate) fn push_projects_changed() {
+        if SERVER.listener.has_sockets() {
+            SERVER.listener.broadcast(&Push::ProjectsChanged);
+        }
+    }
+
+    pub(crate) fn push_settings(&self) {
+        if SERVER.listener.has_sockets() {
+            SERVER
+                .listener
+                .broadcast(&Push::SettingsChanged(requests::client_settings(self)));
         }
     }
 
@@ -289,7 +260,7 @@ impl Core {
             web_dir: std::env::var_os(WEB_DIR_VAR).map(PathBuf::from),
         };
         // The error is kept for Settings → Devices to show, and logged where it happened.
-        let Ok(port) = SERVER.start(Arc::downgrade(self), options) else {
+        let Ok(port) = SERVER.listener.start(Arc::downgrade(self), options) else {
             return;
         };
         // A port the system chose is kept for the next launch, which tries it before letting the
@@ -305,7 +276,7 @@ impl Core {
     /// The running server's addresses and token.
     #[must_use]
     pub fn server_info(&self) -> ServerInfo {
-        let mut info = SERVER.info(
+        let mut info = SERVER.listener.info(
             self.store().settings().devices_on_network,
             self.store().owns_data(),
         );
@@ -407,7 +378,7 @@ impl Core {
             now_ms(),
         )?;
         Ok(PairCode {
-            link: SERVER.pair_link(&made.code, base_url),
+            link: SERVER.listener.pair_link(&made.code, base_url),
             code: made.code,
             expires_at_ms: made.expires_at_ms,
         })
@@ -426,7 +397,7 @@ impl Core {
 
     fn resolve_network_for_url(&self, base_url: &str) -> (String, String) {
         let clean = base_url.trim().trim_end_matches('/');
-        let info = SERVER.info(
+        let info = SERVER.listener.info(
             self.store().settings().devices_on_network,
             self.store().owns_data(),
         );
@@ -458,7 +429,7 @@ impl Core {
     /// # Errors
     /// When the database cannot be written.
     pub fn revoke_device(&self, id: &str) -> Result<(), Error> {
-        SERVER.revoke(self.store(), id)
+        SERVER.listener.revoke(self.store(), id)
     }
 
     /// Saves whether devices on the network may connect. Takes effect after a restart.

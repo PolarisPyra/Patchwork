@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use serde_json::{Value, json};
 
 use crate::core::Error;
-use crate::core::mcp::client::{PROTOCOL, TurnTool};
+use crate::core::mcp::client::{PROTOCOL, RpcError, TurnTool, normalize_schema};
 use crate::core::mcp::naming::OWN_SERVER;
 
 pub(crate) use registry::{BuiltinRegistry, is_own_tool};
@@ -51,7 +51,7 @@ pub(crate) fn own_turn_tools(chat_id: &str) -> Vec<TurnTool> {
                 name,
                 server: OWN_SERVER.into(),
                 description: tool["description"].as_str().unwrap_or_default().into(),
-                parameters: tool["inputSchema"].clone(),
+                parameters: normalize_schema(tool["inputSchema"].clone()),
                 read_only: false,
             })
         })
@@ -100,7 +100,7 @@ pub(crate) fn handle_request(
     method: &str,
     params: &Value,
     stopped: &dyn Fn() -> bool,
-) -> Result<Value, Error> {
+) -> Result<Value, RpcError> {
     match method {
         "initialize" => Ok(json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
@@ -121,6 +121,9 @@ pub(crate) fn handle_request(
             }
             Ok(json!({"content": content, "isError": error}))
         }
-        _ => Err(format!("Patchwork's own server does not answer {method}").into()),
+        _ => Err(RpcError {
+            code: -32601,
+            message: format!("Patchwork's own server does not answer {method}").into(),
+        }),
     }
 }

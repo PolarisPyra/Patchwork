@@ -93,7 +93,8 @@ impl ApprovalsStore {
 
     /// Drops every approval in chat `chat_id`.
     pub fn forget_chat(&mut self, chat_id: &str) {
-        self.list.retain(|a| a.chat_id != chat_id);
+        self.list
+            .retain(|a| a.chat_id != chat_id && a.parent_chat_id.as_deref() != Some(chat_id));
     }
 
     /// Drops every approval on message `message_id`.

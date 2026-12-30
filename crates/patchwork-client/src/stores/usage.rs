@@ -70,12 +70,18 @@ impl UsageStore {
     }
 }
 
-/// What "Up to date" compares: each limit's name and rounded remaining percentage.
-fn numbers(usage: &AgentUsage) -> Vec<(String, i64)> {
-    let mut out: Vec<(String, i64)> = usage
+fn numbers(usage: &AgentUsage) -> Vec<(Option<String>, String, bool, i64)> {
+    let mut out: Vec<(Option<String>, String, bool, i64)> = usage
         .windows
         .iter()
-        .map(|w| (w.label.clone(), w.remaining_percent().round() as i64))
+        .map(|w| {
+            (
+                w.group.clone(),
+                w.label.clone(),
+                w.disabled,
+                w.remaining_percent().round() as i64,
+            )
+        })
         .collect();
     out.sort();
     out

@@ -8,32 +8,32 @@ use crate::core::provider::AgentKind;
 /// alike from provider to provider.
 pub(super) const SESSION_LABEL: &str = "Session (5h)";
 
-/// One rate-limit window, e.g. the 5-hour session limit.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageWindow {
-    /// What the window itself is called, e.g. "Weekly" or "Session (5h)".
     pub label: String,
-    /// The models the window covers, for a provider that splits its limits by model family.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
-    /// 0–100.
     pub used_percent: f64,
-    /// Unix epoch milliseconds.
     pub resets_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
 }
 
 impl UsageWindow {
-    /// What is left of the window, 0–100, as the provider itself reports it.
     #[must_use]
     pub fn remaining_percent(&self) -> f64 {
         (100.0 - self.used_percent).clamp(0.0, 100.0)
     }
 
-    /// Whether this is a provider's 5-hour window.
     #[must_use]
     pub fn is_five_hour(&self) -> bool {
         self.label == SESSION_LABEL
+    }
+
+    #[must_use]
+    pub fn same_slot(&self, other: &Self) -> bool {
+        self.group == other.group && self.label == other.label
     }
 }
 

@@ -234,10 +234,11 @@ fn step(action: &Value) -> Result<String, Error> {
             }
             let amount = super::number(action, "amount", 3).clamp(1, 30);
             if tool == "ydotool" {
-                let dy = if text(action, "direction") == "up" {
-                    amount.to_string()
-                } else {
-                    format!("-{amount}")
+                let (dx, dy) = match text(action, "direction") {
+                    "up" => ("0".to_string(), amount.to_string()),
+                    "left" => (format!("-{amount}"), "0".to_string()),
+                    "right" => (amount.to_string(), "0".to_string()),
+                    _ => ("0".to_string(), format!("-{amount}")),
                 };
                 run(
                     tool,
@@ -245,7 +246,7 @@ fn step(action: &Value) -> Result<String, Error> {
                         "mousemove".into(),
                         "--wheel".into(),
                         "-x".into(),
-                        "0".into(),
+                        dx,
                         "-y".into(),
                         dy,
                     ],

@@ -130,17 +130,7 @@ impl Orchestrator {
 }
 
 impl Render for Orchestrator {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.render_orchestrator(window, cx)
-    }
-}
-
-impl Orchestrator {
-    fn render_orchestrator(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dark = applied(cx)
             .backdrop
             .scheme

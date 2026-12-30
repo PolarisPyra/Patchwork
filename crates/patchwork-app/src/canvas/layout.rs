@@ -81,6 +81,7 @@ impl Canvas {
             .min_h_0()
             .overflow_hidden()
             .bg(t.bg_editor)
+            .text_color(t.text)
             .border_l_1()
             .border_color(t.border)
             .child(header)

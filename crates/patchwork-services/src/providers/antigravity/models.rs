@@ -128,7 +128,9 @@ pub fn parse_acp_models(session_result: &Value) -> (Option<String>, Vec<ModelOpt
         .as_array()
         .into_iter()
         .flatten()
-        .find(|opt| opt["id"].as_str() == Some("model"));
+        .find(|opt| {
+            opt["id"].as_str() == Some("model") || opt["category"].as_str() == Some("model")
+        });
 
     let Some(config) = model_config else {
         let default_model = session_result["models"]["currentModelId"]
@@ -145,7 +147,7 @@ pub fn parse_acp_models(session_result: &Value) -> (Option<String>, Vec<ModelOpt
     let config_efforts = crate::providers::acp::config_efforts(&session_result["configOptions"]);
 
     let mut out = Vec::new();
-    for entry in config["options"].as_array().into_iter().flatten() {
+    for entry in crate::providers::acp::flatten_config_options(&config["options"]) {
         let Some(base_id) = entry["value"]
             .as_str()
             .map(str::trim)

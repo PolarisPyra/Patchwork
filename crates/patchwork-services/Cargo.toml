@@ -67,6 +67,8 @@ windows = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+async-io = { workspace = true }
+futures = { workspace = true, default-features = true }
 zbus = { workspace = true, default-features = true }
 # Wayland compositors that offer data control serve the clipboard without the window in focus.
 arboard = { workspace = true, features = ["wayland-data-control"] }

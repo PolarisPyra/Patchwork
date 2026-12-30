@@ -174,9 +174,9 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         );
         unanswered.clear();
     }
-    if session_lost && unanswered.is_empty() {
+    if session_lost && !turn.restoring && unanswered.is_empty() {
         let core = &turn.core;
-        let reset = core.store.update_chat(&turn.chat_id, |t| {
+        let reset = core.store.try_update_chat_metadata(&turn.chat_id, |t| {
             t.session_id = None;
             t.context_pending = true;
         });
@@ -184,12 +184,15 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
             log::warn!(error:% = e; "failed to drop a lost session: {{error}}");
         } else {
             // Kept so the reply can go back in the chat, with its error, if the rerun never starts.
-            let reply = core.store.chat(&turn.chat_id).and_then(|t| {
-                t.messages
-                    .iter()
-                    .find(|m| m.id == turn.message_id)
-                    .map(|m| (**m).clone())
-            });
+            let reply = core
+                .store
+                .with_chat(&turn.chat_id, |t| {
+                    t.messages
+                        .iter()
+                        .find(|m| m.id == turn.message_id)
+                        .map(|m| (**m).clone())
+                })
+                .flatten();
             turn.publish(ChatEvent::MessageRemoved {
                 message_id: turn.message_id.clone(),
             });
@@ -220,6 +223,16 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
     // Earlier messages of the turn were answered in full before a steer moved it on. None are
     // left when the agent went idle after its last reply, which was completed then.
     if let Some((last, earlier)) = segments.split_last() {
+        if !cancelled && matches!(status, MessageStatus::Complete | MessageStatus::Error) {
+            let _ = turn
+                .core
+                .store
+                .try_update_chat_metadata(&turn.chat_id, |t| {
+                    if t.parent.is_none() {
+                        t.unread = true;
+                    }
+                });
+        }
         for id in earlier {
             turn.publish(ChatEvent::TurnCompleted {
                 message_id: id.clone(),
@@ -285,24 +298,6 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
             }
         })
     };
-
-    // An agent that was sent the conversation and gave nothing back before it failed never took
-    // it, and has no session that holds it: the next turn sends it again.
-    if status == MessageStatus::Error && turn.sent_context {
-        let saved = turn.core.store.update_chat(&turn.chat_id, |t| {
-            let silent = t
-                .messages
-                .iter()
-                .find(|m| m.id == turn.message_id)
-                .is_none_or(|m| m.text.is_empty() && m.tools.is_empty());
-            if t.session_id.is_none() && silent {
-                t.context_pending = true;
-            }
-        });
-        if let Err(e) = saved {
-            log::warn!(error:% = e; "could not keep the conversation for the next turn: {{error}}");
-        }
-    }
 
     // Unanswered steers have already been delivered, so clear their pending UI state
     // before continuing them in a new turn.

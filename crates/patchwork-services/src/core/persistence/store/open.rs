@@ -12,7 +12,7 @@ use crate::core::vault::VaultTimeout;
 use crate::core::system::processes::instance;
 use crate::core::chats::MessageStatus;
 use super::db::{Database, Writer};
-use super::{Held, Inner, err, enc, stop_streaming, Store};
+use super::{DraftCache, Held, Inner, Store, enc, err, stop_streaming};
 use crate::core::system::Locked;
 
 impl Store {
@@ -65,7 +65,7 @@ impl Store {
             {
                 let paused = crate::core::chats::GoalStatus::Paused;
                 t.goal = Some(goal.with_status(paused, crate::core::system::now_ms()));
-                save_chat_row(&tx, t).map_err(err)?;
+                save_chat_row(&tx, t, None).map_err(err)?;
                 goals_cut_off.push(t.id.clone());
             }
         }
@@ -88,6 +88,7 @@ impl Store {
                 folders,
                 scheduled_tasks,
                 state,
+                drafts: DraftCache::default(),
                 unwritten: HashMap::new(),
                 write_cost: Duration::ZERO,
                 rewrites: HashMap::new(),
@@ -124,8 +125,19 @@ impl Store {
         self.database.writer()
     }
 
+    /// A connection that only reads, and sees every write committed before its first query.
+    pub(in super::super) fn reader(&self) -> rusqlite::Result<Connection> {
+        self.database.reader()
+    }
+
     pub fn settings(&self) -> Settings {
         self.lock().settings.clone()
+    }
+
+    /// Runs `f` over the settings without copying them. The store lock is held while `f` runs, so
+    /// `f` takes what it needs and must not call back into [`Store`].
+    pub fn with_settings<R>(&self, f: impl FnOnce(&Settings) -> R) -> R {
+        f(&self.lock().settings)
     }
 
     /// Minutes between background update checks, without cloning the full settings.

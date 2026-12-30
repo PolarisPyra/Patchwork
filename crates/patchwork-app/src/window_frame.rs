@@ -1,10 +1,17 @@
-//! Native resize grips around the live client-decorated window.
+//! Native resize grips and input-region clipping around the live client-decorated window.
 use gpui::{
-    AnyElement, App, CursorStyle, Decorations, MouseButton, ResizeEdge, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, CursorStyle, Decorations, MouseButton, Pixels, ResizeEdge, Window,
+    div, point, prelude::*, px,
 };
 use quilt_base::{Root, RootPlugin};
 
-pub(crate) struct WindowFrame;
+/// Width of the straight resize grips along the visible window edge.
+const RESIZE_GRIP: Pixels = px(5.);
+
+#[derive(Default)]
+pub(crate) struct WindowFrame {
+    input_region: Option<Bounds<Pixels>>,
+}
 
 impl Render for WindowFrame {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -13,6 +20,34 @@ impl Render for WindowFrame {
 }
 
 impl RootPlugin for WindowFrame {
+    fn prepare(&mut self, window: &mut Window, _: &mut Context<Self>) {
+        let client_windowed = matches!(window.window_decorations(), Decorations::Client { .. })
+            && !window.is_fullscreen()
+            && !window.is_maximized();
+        if client_windowed {
+            window.set_client_inset(super::logical(super::WINDOW_INSET));
+        }
+
+        let desired = if client_windowed {
+            let pad = quilt::window::window_paddings(window);
+            let inner = quilt::window::window_inner_size(window);
+            let has_shadow =
+                pad.top > px(0.) || pad.bottom > px(0.) || pad.left > px(0.) || pad.right > px(0.);
+            (has_shadow && inner.width > px(0.) && inner.height > px(0.))
+                .then(|| Bounds::new(point(pad.left, pad.top), inner))
+        } else {
+            None
+        };
+
+        if self.input_region != desired {
+            self.input_region = desired;
+            match desired {
+                Some(rect) => window.set_input_region(Some(&[rect])),
+                None => window.set_input_region(None),
+            }
+        }
+    }
+
     fn decorate(
         &self,
         surface: AnyElement,
@@ -27,8 +62,6 @@ impl RootPlugin for WindowFrame {
         if window.is_fullscreen() || window.is_maximized() {
             return surface;
         }
-        let inset = super::logical(super::WINDOW_INSET);
-        window.set_client_inset(inset);
         let pad = quilt::window::window_paddings(window);
         let mut frame = div()
             .relative()
@@ -38,10 +71,9 @@ impl RootPlugin for WindowFrame {
             .pl(pad.left)
             .pr(pad.right)
             .child(surface);
-        // Extend the shadow hit area just inside the visible edge. Paint corners last
-        // so they take precedence over the two adjoining straight grips.
-        let grip = inset + px(2.);
-        let corner = inset + super::logical(super::WINDOW_RADIUS);
+        // Place resize grips along the visible window edge, never out in the shadow.
+        // Paint corners last so they take precedence over the two adjoining straight grips.
+        let corner = super::logical(super::WINDOW_RADIUS);
         for (edge, tiled) in [
             (Top, tiling.top),
             (Bottom, tiling.bottom),
@@ -63,14 +95,30 @@ impl RootPlugin for WindowFrame {
             };
             let handle = div().absolute().occlude().cursor(cursor);
             let handle = match edge {
-                Top => handle.top_0().left_0().right_0().h(grip),
-                Bottom => handle.bottom_0().left_0().right_0().h(grip),
-                Left => handle.left_0().top_0().bottom_0().w(grip),
-                Right => handle.right_0().top_0().bottom_0().w(grip),
-                TopLeft => handle.top_0().left_0().size(corner),
-                TopRight => handle.top_0().right_0().size(corner),
-                BottomLeft => handle.bottom_0().left_0().size(corner),
-                BottomRight => handle.bottom_0().right_0().size(corner),
+                Top => handle
+                    .top(pad.top)
+                    .left(pad.left)
+                    .right(pad.right)
+                    .h(RESIZE_GRIP),
+                Bottom => handle
+                    .bottom(pad.bottom)
+                    .left(pad.left)
+                    .right(pad.right)
+                    .h(RESIZE_GRIP),
+                Left => handle
+                    .left(pad.left)
+                    .top(pad.top)
+                    .bottom(pad.bottom)
+                    .w(RESIZE_GRIP),
+                Right => handle
+                    .right(pad.right)
+                    .top(pad.top)
+                    .bottom(pad.bottom)
+                    .w(RESIZE_GRIP),
+                TopLeft => handle.top(pad.top).left(pad.left).size(corner),
+                TopRight => handle.top(pad.top).right(pad.right).size(corner),
+                BottomLeft => handle.bottom(pad.bottom).left(pad.left).size(corner),
+                BottomRight => handle.bottom(pad.bottom).right(pad.right).size(corner),
             };
             frame = frame.child(
                 handle.on_mouse_down(MouseButton::Left, move |_, window, cx| {

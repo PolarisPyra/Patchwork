@@ -95,6 +95,28 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
     let reply_out = out.clone();
     let reply_waker = waiter.waker();
     let in_flight = Arc::new(AtomicUsize::new(0));
+    // Commands run in order on a worker of their own, so this thread keeps writing pushes
+    // while a slow one (starting an agent turn) runs. Reads that can overlap stay concurrent.
+    let (command_tx, command_rx) = mpsc::channel::<Value>();
+    let command_live = Arc::clone(live);
+    let command_caller = caller.clone();
+    let command_out = out.clone();
+    let command_waker = waiter.waker();
+    let command_tx = std::thread::Builder::new()
+        .name("server-commands".into())
+        .spawn(move || {
+            while let Ok(frame) = command_rx.recv() {
+                let reply = answer_frame(&command_live, &command_caller, peer_caps, &frame);
+                if command_out
+                    .send(Outgoing::Text(Utf8Bytes::from(reply)))
+                    .is_ok()
+                {
+                    command_waker.wake();
+                }
+            }
+        })
+        .ok()
+        .map(|_| command_tx);
     let id = live.shared.next_socket.fetch_add(1, Ordering::SeqCst);
     live.shared.sockets.locked().insert(
         id,
@@ -173,7 +195,7 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
         asked = false;
         let mut inline_wrote = false;
         for text in requests {
-            let Ok(frame) = serde_json::from_str::<Value>(&text) else {
+            let Ok(mut frame) = serde_json::from_str::<Value>(&text) else {
                 if ws
                     .write(Message::text(frame_text(&failure(Value::Null, "Not JSON"))))
                     .is_err()
@@ -214,6 +236,14 @@ pub(super) fn websocket(live: &Arc<Live>, mut stream: TcpStream, request: http::
                 }
                 inline_wrote = true;
                 continue;
+            }
+            if !is_concurrent_read(method)
+                && let Some(tx) = &command_tx
+            {
+                match tx.send(frame) {
+                    Ok(()) => continue,
+                    Err(mpsc::SendError(recovered)) => frame = recovered,
+                }
             }
             let reply = answer_frame(live, &caller, peer_caps, &frame);
             if ws.write(Message::text(reply)).is_err() {

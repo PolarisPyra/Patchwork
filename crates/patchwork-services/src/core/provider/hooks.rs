@@ -71,8 +71,13 @@ pub fn patchwork_command(agent: AgentKind, args: &[&str]) -> Option<String> {
     let posix = || format!("'{}' {args}", path.replace('\'', r"'\''"));
     Some(match agent {
         AgentKind::Codex if cfg!(windows) => format!("& '{}' {args}", path.replace('\'', "''")),
-        AgentKind::Antigravity if cfg!(windows) && !path.contains(' ') => {
-            format!("{} {args}", path.replace('\\', "/"))
+        AgentKind::Antigravity if cfg!(windows) => {
+            let path = path.replace('\\', "/");
+            if path.contains(' ') {
+                format!("cmd /c \"\"{path}\" {args}\"")
+            } else {
+                format!("{path} {args}")
+            }
         }
         AgentKind::Antigravity => format!("exec {}", posix()),
         _ => posix(),

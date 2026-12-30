@@ -85,8 +85,7 @@ impl Core {
     pub fn stop_continuing_on_chat(&self, platform: Platform, conversation: &str) {
         let title = self
             .bound_chat(platform, conversation)
-            .and_then(|id| self.store().chat(&id))
-            .map(|t| t.title);
+            .and_then(|id| self.store().with_chat_as_held(&id, |t| t.title.clone()));
         self.bind_conversation(platform, conversation, None);
         if let Some(title) = title {
             Self::say(

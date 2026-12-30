@@ -998,22 +998,6 @@ class PatchworkActivity : Activity() {
     private fun pickVoice(engine: TextToSpeech): Boolean {
         val here = Locale.getDefault()
         val voices = engine.voices ?: emptySet()
-        val local =
-            voices
-                .filter {
-                    !it.isNetworkConnectionRequired &&
-                        !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) &&
-                        it.locale.language == here.language
-                }
-                .sortedWith(
-                    compareByDescending<Voice> { it.locale.country == here.country }
-                        .thenByDescending { it.quality }
-                )
-                .firstOrNull()
-        if (local != null) {
-            engine.voice = local
-            return true
-        }
         val installed =
             voices
                 .filter {
@@ -1244,7 +1228,6 @@ class PatchworkActivity : Activity() {
         private const val SPEECH_PARTIAL = 1
         private const val SPEECH_FINAL = 2
         private const val SPEECH_ERROR = 3
-        private const val SPEECH_LEVEL = 4
         private const val SPEECH_SPOKEN = 5
         private const val SPEECH_WORD = 6
         private const val SPEECH_HOLD = 7

@@ -528,15 +528,6 @@ impl Core {
         Ok(out)
     }
 
-    /// The tickets on project `project`'s board, in board order. An empty id is the board of no project.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the saved board can't be read.
-    pub fn tickets(&self, project: &str) -> Result<Vec<Task>, Error> {
-        Ok(self.board(project)?.tasks)
-    }
-
     #[allow(
         clippy::missing_errors_doc,
         reason = "Board storage errors are shown by the caller"
@@ -668,28 +659,6 @@ impl Core {
             })?;
         }
         result.map(|_| ())
-    }
-
-    /// Rewrites a ticket's title and details.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the ticket is gone, empty or too long, or the board can't be saved.
-    pub fn ticket_write(
-        &self,
-        project: &str,
-        id: &str,
-        title: &str,
-        details: &str,
-    ) -> Result<(), Error> {
-        checked(title, details)?;
-        self.edit_board(project, |b| {
-            let task = b.get_mut(id)?;
-            task.title = title.trim().into();
-            task.details = details.trim().into();
-            task.updated_at = now();
-            Ok(())
-        })
     }
 
     #[allow(
@@ -872,13 +841,11 @@ impl Core {
                 b.link(id, chat)?;
             }
             let task = b.get_mut(id)?;
-            if task.status != Status::Done {
-                task.status = Status::Claimed;
-                if let Some(first) = chats.first() {
-                    task.owner = Some(first.clone());
-                }
-                task.updated_at = now();
+            task.status = Status::Claimed;
+            if let Some(first) = chats.first() {
+                task.owner = Some(first.clone());
             }
+            task.updated_at = now();
             Ok(())
         })
     }

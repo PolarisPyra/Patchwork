@@ -329,26 +329,11 @@ pub(super) fn chart_svg(
 }
 
 /// Loads `page` in a tab of its own at `width` by `height` and saves a PNG of it to `png`.
-fn photograph(
-    cx: &Cx<'_>,
-    page: &Path,
-    png: &Path,
-    width: u32,
-    height: u32,
-    wait_for: Option<&str>,
-) -> Result<(), Error> {
+fn photograph(cx: &Cx<'_>, page: &Path, png: &Path, width: u32, height: u32) -> Result<(), Error> {
     let bytes = with_session(cx, |s| {
         let tab = s.tab("media")?;
         tab.resize(width, height)?;
         tab.navigate(&format!("file://{}", page.display()))?;
-        if let Some(check) = wait_for {
-            for _ in 0..50 {
-                if tab.eval(check)?.as_bool().unwrap_or(false) {
-                    break;
-                }
-                tab.pump(std::time::Duration::from_millis(200))?;
-            }
-        }
         tab.png(true)
     })?;
     std::fs::write(png, bytes).map_err(|e| format!("Could not save the picture: {e}").into())
@@ -401,7 +386,6 @@ fn visualize(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
         &png,
         u32::try_from(width).unwrap_or(760),
         u32::try_from(height).unwrap_or(440),
-        None,
     )?;
     let _ = std::fs::remove_file(&page_path);
     Ok(image_card(

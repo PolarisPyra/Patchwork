@@ -5,7 +5,7 @@ use super::prompt::system_prompt;
 use super::request::{Failure, ReasoningField};
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,6 +61,8 @@ pub(super) struct Request {
     pub(super) root: String,
     pub(super) sessions_dir: String,
     pub(super) session_id: Option<String>,
+    #[serde(default)]
+    history: Vec<Value>,
     pub(super) text: String,
     #[serde(default)]
     pub(super) images: Vec<ImageIn>,
@@ -220,6 +222,7 @@ pub(super) struct Agent {
     pub(super) root: PathBuf,
     pub(super) session_id: String,
     pub(super) session_file: PathBuf,
+    session_lost: bool,
     pub(super) messages: Vec<Value>,
     /// How many of `messages` the session's file already holds, so a save adds only the rest.
     /// None makes the next save write the file whole, as after changing a message in it.
@@ -259,6 +262,8 @@ pub(super) struct Agent {
     pub(super) seen: HashMap<PathBuf, (SystemTime, u64)>,
     /// Results of the step's reads, run together ahead of the step's calls, by call id.
     pub(super) prefetched: HashMap<String, Result<String, Error>>,
+    used_event_ids: HashSet<String>,
+    next_event_seq: u64,
     pub(super) http: ureq::Agent,
     pub(super) tools: Value,
     /// The user denied the last call that asked.
@@ -273,14 +278,15 @@ pub(super) struct Agent {
 }
 
 impl Agent {
-    fn new(request: Request, input: Receiver<Value>, stop: Arc<AtomicBool>) -> Self {
+    fn new(mut request: Request, input: Receiver<Value>, stop: Arc<AtomicBool>) -> Self {
         let root = PathBuf::from(&request.root);
         let (session_id, existing) = match &request.session_id {
             Some(id) => (id.clone(), true),
             None => (uuid::Uuid::new_v4().to_string(), false),
         };
         let session_file = Path::new(&request.sessions_dir).join(format!("{session_id}.json"));
-        let session_lost = existing && !session_file.is_file();
+        let saved = existing.then(|| load(&session_file)).flatten();
+        let session_lost = existing && saved.is_none();
         let http: ureq::Agent = ureq::Agent::config_builder()
             // Generous for a remote endpoint; a slower connect means it is unreachable.
             .timeout_connect(Some(Duration::from_secs(30)))
@@ -310,11 +316,10 @@ impl Agent {
             messages,
             context,
             on_disk,
-        } = if existing {
-            load(&session_file).unwrap_or_default()
-        } else {
-            Saved::default()
-        };
+        } = saved.unwrap_or_else(|| Saved {
+            messages: std::mem::take(&mut request.history),
+            ..Saved::default()
+        });
         let mut tools = if request.dispatcher {
             json!([])
         } else {
@@ -328,6 +333,7 @@ impl Agent {
             root,
             session_id,
             session_file,
+            session_lost,
             messages,
             on_disk,
             context,
@@ -346,6 +352,8 @@ impl Agent {
             cut_off: false,
             seen: HashMap::new(),
             prefetched: HashMap::new(),
+            used_event_ids: HashSet::new(),
+            next_event_seq: 0,
             http,
             tools,
             denied: false,
@@ -356,7 +364,7 @@ impl Agent {
     }
 
     fn turn(&mut self) -> Result<(), Error> {
-        if self.request.session_id.is_some() && !self.session_file.is_file() {
+        if self.session_lost {
             emit(&json!({"type": "api.session_lost"}));
             return Ok(());
         }
@@ -370,8 +378,7 @@ impl Agent {
             return self.compact();
         }
         let content = self.user_content(&self.request.text, &self.request.images);
-        self.messages
-            .push(json!({"role": "user", "content": content}));
+        self.push_user_message(content);
         self.save()?;
 
         let (mut steps, mut spent) = (0, 0);
@@ -416,22 +423,33 @@ impl Agent {
             self.messages.push(message);
             self.save()?;
 
-            // Saved after each result, so a turn that ends midway, even by a crash, keeps
-            // what its calls did; `load` gives the calls it never ran a result.
             self.cut_off = reply.cut_off;
-            for (i, call) in reply.calls.iter().enumerate() {
+            self.prefetched.clear();
+            let event_ids: Vec<String> = reply
+                .calls
+                .iter()
+                .map(|c| self.next_event_id(&c.id))
+                .collect();
+            let step_calls: Vec<(&super::request::Call, &str)> = reply
+                .calls
+                .iter()
+                .zip(&event_ids)
+                .map(|(c, id)| (c, id.as_str()))
+                .collect();
+            for (i, &(call, event_id)) in step_calls.iter().enumerate() {
                 let result = if self.stopped() || self.loop_stopped.is_some() {
                     NOT_RUN.to_string()
                 } else {
-                    if !self.prefetched.contains_key(&call.id) {
-                        self.prefetch(&reply.calls[i..]);
+                    if !self.prefetched.contains_key(event_id) {
+                        self.prefetch(&step_calls[i..]);
                     }
-                    self.call(call)
+                    self.call(call, event_id)
                 };
                 self.messages
                     .push(json!({"role": "tool", "tool_call_id": call.id, "content": result}));
                 self.save()?;
             }
+            self.prefetched.clear();
             if let Some(reason) = self.loop_stopped.take() {
                 emit(&json!({"type": "api.text", "delta": format!("\n\n({reason})") }));
                 return Ok(());
@@ -439,8 +457,7 @@ impl Agent {
             if !self.read_images.is_empty() {
                 let images = std::mem::take(&mut self.read_images);
                 let content = self.user_content("The images read_file opened:", &images);
-                self.messages
-                    .push(json!({"role": "user", "content": content}));
+                self.push_user_message(content);
                 self.save()?;
             }
             self.take_input();
@@ -457,10 +474,8 @@ impl Agent {
                 self.loop_stopped = None;
                 continue;
             }
-            // A reply the output limit stopped mid-text continues from where it stopped.
             if reply.cut_off && reply.calls.is_empty() {
-                self.messages
-                    .push(json!({"role": "user", "content": CONTINUE}));
+                self.push_user_message(json!(CONTINUE));
                 self.save()?;
                 continue;
             }
@@ -514,8 +529,7 @@ impl Agent {
                 .collect();
             let text = steer["text"].as_str().unwrap_or_default();
             let content = self.user_content(text, &images);
-            self.messages
-                .push(json!({"role": "user", "content": content}));
+            self.push_user_message(content);
             emit(&json!({"type": "api.steered"}));
         }
         if steered {
@@ -576,6 +590,29 @@ impl Agent {
         }
         emit(&json!({"type": "api.goal_review", "result": result}));
         false
+    }
+
+    fn next_event_id(&mut self, call_id: &str) -> String {
+        if self.used_event_ids.insert(call_id.to_string()) {
+            return call_id.to_string();
+        }
+        loop {
+            self.next_event_seq = self.next_event_seq.saturating_add(1);
+            let candidate = format!("{call_id}#{}", self.next_event_seq);
+            if self.used_event_ids.insert(candidate.clone()) {
+                return candidate;
+            }
+        }
+    }
+
+    fn push_user_message(&mut self, content: Value) {
+        if let Some(last) = self.messages.last_mut().filter(|m| m["role"] == "user") {
+            merge_user_content(&mut last["content"], content);
+            self.on_disk = None;
+        } else {
+            self.messages
+                .push(json!({"role": "user", "content": content}));
+        }
     }
 
     /// Whether the user stopped the turn.
@@ -878,4 +915,34 @@ fn populate_mcp_tools(request: &Request, tools: &mut Value) -> (bool, BTreeMap<S
         }
     }));
     (true, external_servers)
+}
+
+fn merge_user_content(existing: &mut Value, added: Value) {
+    match (existing, added) {
+        (Value::String(a), Value::String(b)) => {
+            if !a.is_empty() && !b.is_empty() {
+                a.push_str("\n\n");
+            }
+            a.push_str(&b);
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.extend(b);
+        }
+        (Value::Array(a), Value::String(b)) => {
+            if !b.is_empty() {
+                a.push(json!({"type": "text", "text": b}));
+            }
+        }
+        (slot @ Value::String(_), Value::Array(mut b)) => {
+            if let Value::String(a) = slot.take()
+                && !a.is_empty()
+            {
+                b.insert(0, json!({"type": "text", "text": a}));
+            }
+            *slot = Value::Array(b);
+        }
+        (slot, added) => {
+            *slot = added;
+        }
+    }
 }

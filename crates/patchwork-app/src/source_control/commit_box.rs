@@ -201,7 +201,7 @@ impl ChangesView {
                                             .group_hover("open-pr", gpui::Styled::underline)
                                             .child("Open"),
                                     )
-                                    .on_click(move |_, _, cx| cx.open_url(&pr.url)),
+                                    .on_click(move |_, _, cx| patchwork_ui::open_url(&pr.url, cx)),
                             )
                         }),
                 )
@@ -274,7 +274,7 @@ impl ChangesView {
                                     .group_hover("pr-link", gpui::Styled::underline)
                                     .child(format!("#{number}")),
                             )
-                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                            .on_click(move |_, _, cx| patchwork_ui::open_url(&url, cx)),
                     )
                     .child(
                         div()

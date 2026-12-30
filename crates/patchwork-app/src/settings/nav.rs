@@ -14,7 +14,7 @@ use quilt::Selectable as _;
 use patchwork_ui::icons::icon;
 use super::controls::{center_when_drawn, empty, seek};
 use super::dialog::SettingsDialog;
-use super::pages::{Glyph, PAGES, Page};
+use super::pages::{PAGES, Page};
 use super::shortcuts;
 use super::nav_motion;
 use quilt::Icon;
@@ -285,9 +285,11 @@ impl SettingsDialog {
                         .flex()
                         .items_center()
                         .gap_2p5()
-                        .child(div().text_color(subtle).child(match hit.page.icon {
-                            Glyph::Pool(name) => icon(name, 15.).into_any_element(),
-                        }))
+                        .child(
+                            div()
+                                .text_color(subtle)
+                                .child(icon(hit.page.icon, 15.).into_any_element()),
+                        )
                         .child(
                             div()
                                 .flex()

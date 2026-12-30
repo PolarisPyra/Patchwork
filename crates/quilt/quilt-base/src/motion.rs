@@ -113,9 +113,7 @@ pub enum ReducedMotion {
 
 /// CSS-like timing policy for a target-value transition.
 ///
-/// This type is intentionally separate from [`crate::animation::Transition`],
-/// whose legacy interface applies concrete fade, slide, and size effects to an
-/// element. A value transition never chooses a visual property for the caller.
+/// A value transition never chooses a visual property for the caller.
 #[derive(Clone)]
 pub struct Transition {
     duration: Duration,

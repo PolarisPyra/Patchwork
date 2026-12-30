@@ -198,7 +198,12 @@ impl Dock {
         if over > 0 || chunk.reset || fresh {
             self.output.selection = None;
         }
-        if self.output.lines.len() != before || fresh {
+        if self.output.lines.len() != before
+            || over > 0
+            || chunk.reset
+            || fresh
+            || !chunk.text.is_empty()
+        {
             if at_bottom || fresh {
                 self.output.scroll.scroll_to_bottom();
             }

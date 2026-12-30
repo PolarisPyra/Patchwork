@@ -37,6 +37,7 @@ pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
             .unwrap_or("Usage could not be read")
             .into());
     }
+    let now = now_ms();
     let groups = v["command"]["data"]["groups"]
         .as_array()
         .into_iter()
@@ -53,27 +54,42 @@ pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
                 .into_iter()
                 .flatten()
                 .filter_map(move |bucket| {
+                    let label = window_label(bucket["window"].as_str().unwrap_or_default());
+                    if bucket["disabled"].as_bool() == Some(true) {
+                        return Some(UsageWindow {
+                            label,
+                            group: family.clone(),
+                            used_percent: 0.0,
+                            resets_at: None,
+                            disabled: true,
+                        });
+                    }
                     let left = bucket["remaining_fraction"]
                         .as_f64()
                         .map(|left| left.clamp(0.0, 1.0))?;
-                    // agy shows what is left to the whole percent, so the app shows the same number
-                    // it does, and what is used is the rest of that.
-                    let left_percent = (left * 100.0).round();
+                    let raw_reset = bucket["reset_time"].as_str().and_then(parse_rfc3339_ms);
+                    let expired = raw_reset.is_some_and(|at| at <= now);
+                    let used_percent = if expired {
+                        0.0
+                    } else {
+                        ((1.0 - left) * 100.0).clamp(0.0, 100.0)
+                    };
+                    let resets_at = (!expired && (left * 100.0).round() < 100.0)
+                        .then_some(raw_reset)
+                        .flatten();
                     Some(UsageWindow {
-                        label: window_label(bucket["window"].as_str().unwrap_or_default()),
+                        label,
                         group: family.clone(),
-                        used_percent: 100.0 - left_percent,
-                        // A window nothing has used has no reset to wait for; agy names one anyway.
-                        resets_at: (left_percent < 100.0)
-                            .then(|| bucket["reset_time"].as_str().and_then(parse_rfc3339_ms))
-                            .flatten(),
+                        used_percent,
+                        resets_at,
+                        disabled: false,
                     })
                 })
         })
         .collect();
     out.windows.extend(five_hour_first(windows));
     out.plan = crate::core::provider::antigravity::tier();
-    out.updated_at = Some(now_ms());
+    out.updated_at = Some(now);
     Ok(out)
 }
 

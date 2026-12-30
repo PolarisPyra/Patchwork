@@ -10,12 +10,17 @@ use patchwork_ui::{fs_sm, theme};
 use crate::settings::controls::{Section, tildify, token_row};
 use crate::settings::{SettingsDialog, SettingsEvent};
 
-/// An account's limits in one line, as its Claude last reported them.
 fn limits(usage: &ProviderUsage) -> String {
     usage
         .windows
         .iter()
-        .map(|w| format!("{} {:.0}%", w.label, w.used_percent))
+        .map(|w| {
+            if w.disabled {
+                format!("{} paused", w.label)
+            } else {
+                format!("{} {:.0}% used", w.label, w.used_percent)
+            }
+        })
         .collect::<Vec<_>>()
         .join(" · ")
 }

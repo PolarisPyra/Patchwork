@@ -15,8 +15,6 @@ use gpui::{App, Task, prelude::*};
 use patchwork_client::local::core::chats::{Attachment, Message};
 use patchwork_domain::handoff::ChatMention;
 
-use crate::chat::window::{is_working};
-
 type Draft = (String, Vec<Attachment>);
 /// A draft's text and the chats it brings in, as they are saved.
 type Written = (String, Vec<ChatMention>);
@@ -389,6 +387,7 @@ impl Workspace {
             return;
         };
         let chat_id = chat.id.clone();
+        let open_id = chat_id.clone();
         let pulled = chat
             .messages
             .iter()
@@ -401,7 +400,9 @@ impl Workspace {
             move || core.remove_queued(&chat_id, &id),
             move |this, result, cx| match result {
                 Ok(()) => {
-                    if let Some((text, mut attachments)) = pulled {
+                    if let Some((text, mut attachments)) = pulled
+                        && this.chat.as_ref().is_some_and(|t| t.id == open_id)
+                    {
                         let (mut existing, existing_att) = this.composer_draft(cx);
                         let merged = if existing.trim().is_empty() {
                             text
@@ -431,7 +432,7 @@ impl Workspace {
         let Some(chat) = self
             .chat
             .as_ref()
-            .filter(|t| is_working(t) && !t.is_compacting())
+            .filter(|t| t.is_replying() && !t.is_compacting())
         else {
             return;
         };
@@ -461,7 +462,7 @@ impl Workspace {
         let Some(chat) = self
             .chat
             .as_ref()
-            .filter(|t| !is_working(t) && !t.is_compacting())
+            .filter(|t| !t.is_replying() && !t.is_compacting())
         else {
             return;
         };

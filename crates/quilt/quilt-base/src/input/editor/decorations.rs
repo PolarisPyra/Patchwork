@@ -1,4 +1,4 @@
-use crate::input::{EditorMode, InputModeKind, TextareaExtras};
+use crate::input::{EditorExtras, EditorMode, InputModeKind, TextareaExtras};
 use std::{collections::BTreeMap, ops::Range};
 
 use gpui::{App, Context, HighlightStyle, Hsla, Pixels, WeakEntity};
@@ -215,6 +215,71 @@ impl TextDecoration {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct DecorationCollectionId(usize);
 
+/// Replaces one collection's decorations, notifying when they changed.
+fn set_collection<T: TrackedDecoration>(
+    state: &WeakEntity<InputBaseState<EditorMode>>,
+    id: DecorationCollectionId,
+    decorations: Vec<T>,
+    collection: impl FnOnce(&mut EditorExtras) -> &mut DecorationCollections<T>,
+    cx: &mut App,
+) {
+    let _ = state.update(cx, |state, cx| {
+        let decorations = normalize(&state.text, decorations);
+        if collection(&mut state.extras).set(id, decorations) {
+            cx.notify();
+        }
+    });
+}
+
+/// Adds decorations to one collection, notifying when they changed.
+fn append_collection<T: TrackedDecoration>(
+    state: &WeakEntity<InputBaseState<EditorMode>>,
+    id: DecorationCollectionId,
+    decorations: Vec<T>,
+    collection: impl FnOnce(&mut EditorExtras) -> &mut DecorationCollections<T>,
+    cx: &mut App,
+) {
+    let _ = state.update(cx, |state, cx| {
+        let decorations = normalize(&state.text, decorations);
+        if collection(&mut state.extras).append(id, decorations) {
+            cx.notify();
+        }
+    });
+}
+
+/// Releases one collection, notifying when it existed.
+fn dispose_collection<T: TrackedDecoration>(
+    state: &WeakEntity<InputBaseState<EditorMode>>,
+    id: DecorationCollectionId,
+    collection: impl FnOnce(&mut EditorExtras) -> &mut DecorationCollections<T>,
+    cx: &mut App,
+) {
+    let _ = state.update(cx, |state, cx| {
+        if collection(&mut state.extras).remove(id) {
+            cx.notify();
+        }
+    });
+}
+
+/// Reads one collection's tracked ranges in insertion order.
+fn collection_ranges<T: TrackedDecoration>(
+    state: &WeakEntity<InputBaseState<EditorMode>>,
+    id: DecorationCollectionId,
+    collection: impl FnOnce(&EditorExtras) -> &DecorationCollections<T>,
+    cx: &App,
+) -> Vec<Range<usize>> {
+    state
+        .read_with(cx, |state, _| {
+            collection(&state.extras)
+                .get(id)
+                .unwrap_or_default()
+                .iter()
+                .map(|decoration| decoration.range().clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// An independently managed collection of [`TextDecoration`]s.
 ///
 /// This is the GPUI Component counterpart of Monaco's
@@ -231,12 +296,13 @@ impl TextDecorationCollection {
     /// This corresponds to Monaco's
     /// [`IEditorDecorationsCollection.set`](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.IEditorDecorationsCollection.html#set).
     pub fn set(&self, decorations: Vec<TextDecoration>, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            let decorations = normalize(&state.text, decorations);
-            if state.extras.decorations.set(self.id, decorations) {
-                cx.notify();
-            }
-        });
+        set_collection(
+            &self.state,
+            self.id,
+            decorations,
+            |extras| &mut extras.decorations,
+            cx,
+        );
     }
 
     /// Add decorations to this collection.
@@ -244,12 +310,13 @@ impl TextDecorationCollection {
     /// This corresponds to Monaco's
     /// [`IEditorDecorationsCollection.append`](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.IEditorDecorationsCollection.html#append).
     pub fn append(&self, decorations: Vec<TextDecoration>, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            let decorations = normalize(&state.text, decorations);
-            if state.extras.decorations.append(self.id, decorations) {
-                cx.notify();
-            }
-        });
+        append_collection(
+            &self.state,
+            self.id,
+            decorations,
+            |extras| &mut extras.decorations,
+            cx,
+        );
     }
 
     /// Remove all decorations from this collection.
@@ -265,18 +332,7 @@ impl TextDecorationCollection {
     /// This corresponds to Monaco's
     /// [`IEditorDecorationsCollection.getRanges`](https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor_editor_api.editor.IEditorDecorationsCollection.html#getRanges).
     pub fn get_ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        self.state
-            .read_with(cx, |state, _| {
-                state
-                    .extras
-                    .decorations
-                    .get(self.id)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|decoration| decoration.range.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
+        collection_ranges(&self.state, self.id, |extras| &extras.decorations, cx)
     }
 }
 
@@ -294,22 +350,24 @@ pub struct RangeDecorationCollection {
 impl RangeDecorationCollection {
     /// Replace only this owner's decorations, clipping ranges to UTF-8 boundaries.
     pub fn set(&self, decorations: Vec<RangeDecoration>, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            let decorations = normalize(&state.text, decorations);
-            if state.extras.range_decorations.set(self.id, decorations) {
-                cx.notify();
-            }
-        });
+        set_collection(
+            &self.state,
+            self.id,
+            decorations,
+            |extras| &mut extras.range_decorations,
+            cx,
+        );
     }
 
     /// Append decorations, preserving their paint order.
     pub fn append(&self, decorations: Vec<RangeDecoration>, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            let decorations = normalize(&state.text, decorations);
-            if state.extras.range_decorations.append(self.id, decorations) {
-                cx.notify();
-            }
-        });
+        append_collection(
+            &self.state,
+            self.id,
+            decorations,
+            |extras| &mut extras.range_decorations,
+            cx,
+        );
     }
 
     /// Empty this collection without invalidating its handles.
@@ -319,33 +377,17 @@ impl RangeDecorationCollection {
 
     /// Release this collection, invalidating all of its cloned handles.
     pub fn dispose(&self, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            if state
-                .extras
-                .range_decorations
-                .entries
-                .remove(&self.id)
-                .is_some()
-            {
-                cx.notify();
-            }
-        });
+        dispose_collection(
+            &self.state,
+            self.id,
+            |extras| &mut extras.range_decorations,
+            cx,
+        );
     }
 
     /// Read tracked UTF-8 byte ranges in insertion order.
     pub fn get_ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        self.state
-            .read_with(cx, |state, _| {
-                state
-                    .extras
-                    .range_decorations
-                    .get(self.id)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|decoration| decoration.range.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
+        collection_ranges(&self.state, self.id, |extras| &extras.range_decorations, cx)
     }
 }
 
@@ -375,22 +417,24 @@ impl Default for GutterDecorationCollection {
 impl GutterDecorationCollection {
     /// Replace this collection's decorations and clip ranges to UTF-8 boundaries.
     pub fn set(&self, decorations: Vec<GutterDecoration>, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            let decorations = normalize(&state.text, decorations);
-            if state.extras.gutter_decorations.set(self.id, decorations) {
-                cx.notify();
-            }
-        });
+        set_collection(
+            &self.state,
+            self.id,
+            decorations,
+            |extras| &mut extras.gutter_decorations,
+            cx,
+        );
     }
 
     /// Add decorations to this collection in paint order.
     pub fn append(&self, decorations: Vec<GutterDecoration>, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            let decorations = normalize(&state.text, decorations);
-            if state.extras.gutter_decorations.append(self.id, decorations) {
-                cx.notify();
-            }
-        });
+        append_collection(
+            &self.state,
+            self.id,
+            decorations,
+            |extras| &mut extras.gutter_decorations,
+            cx,
+        );
     }
 
     /// Empty this collection and keep its handles usable. The gutter keeps its strip.
@@ -401,27 +445,22 @@ impl GutterDecorationCollection {
     /// Release this collection. Its cloned handles stop working. The gutter drops
     /// its strip after the last gutter collection is released.
     pub fn dispose(&self, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            if state.extras.gutter_decorations.remove(self.id) {
-                cx.notify();
-            }
-        });
+        dispose_collection(
+            &self.state,
+            self.id,
+            |extras| &mut extras.gutter_decorations,
+            cx,
+        );
     }
 
     /// Return tracked UTF-8 byte ranges in insertion order.
     pub fn get_ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        self.state
-            .read_with(cx, |state, _| {
-                state
-                    .extras
-                    .gutter_decorations
-                    .get(self.id)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|decoration| decoration.range.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
+        collection_ranges(
+            &self.state,
+            self.id,
+            |extras| &extras.gutter_decorations,
+            cx,
+        )
     }
 }
 
@@ -451,30 +490,24 @@ impl Default for OverviewRulerDecorationCollection {
 impl OverviewRulerDecorationCollection {
     /// Replace this collection's decorations and clip ranges to UTF-8 boundaries.
     pub fn set(&self, decorations: Vec<OverviewRulerDecoration>, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            let decorations = normalize(&state.text, decorations);
-            if state
-                .extras
-                .overview_ruler_decorations
-                .set(self.id, decorations)
-            {
-                cx.notify();
-            }
-        });
+        set_collection(
+            &self.state,
+            self.id,
+            decorations,
+            |extras| &mut extras.overview_ruler_decorations,
+            cx,
+        );
     }
 
     /// Add decorations to this collection in paint order.
     pub fn append(&self, decorations: Vec<OverviewRulerDecoration>, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            let decorations = normalize(&state.text, decorations);
-            if state
-                .extras
-                .overview_ruler_decorations
-                .append(self.id, decorations)
-            {
-                cx.notify();
-            }
-        });
+        append_collection(
+            &self.state,
+            self.id,
+            decorations,
+            |extras| &mut extras.overview_ruler_decorations,
+            cx,
+        );
     }
 
     /// Empty this collection and keep its handles usable.
@@ -484,27 +517,22 @@ impl OverviewRulerDecorationCollection {
 
     /// Release this collection. Its cloned handles stop working.
     pub fn dispose(&self, cx: &mut App) {
-        let _ = self.state.update(cx, |state, cx| {
-            if state.extras.overview_ruler_decorations.remove(self.id) {
-                cx.notify();
-            }
-        });
+        dispose_collection(
+            &self.state,
+            self.id,
+            |extras| &mut extras.overview_ruler_decorations,
+            cx,
+        );
     }
 
     /// Return tracked UTF-8 byte ranges in insertion order.
     pub fn get_ranges(&self, cx: &App) -> Vec<Range<usize>> {
-        self.state
-            .read_with(cx, |state, _| {
-                state
-                    .extras
-                    .overview_ruler_decorations
-                    .get(self.id)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|decoration| decoration.range.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
+        collection_ranges(
+            &self.state,
+            self.id,
+            |extras| &extras.overview_ruler_decorations,
+            cx,
+        )
     }
 }
 

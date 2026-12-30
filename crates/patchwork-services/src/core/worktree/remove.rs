@@ -190,7 +190,7 @@ impl Core {
                 }
                 Some(Condition::Present | Condition::Parked) | None => {}
             }
-            if let Ok(top) = std::fs::canonicalize(&stored.top) {
+            if let Ok(top) = crate::core::system::files::paths::canonicalize(&stored.top) {
                 recorded.push(top);
                 if !self.store.has_chat(chat_id) {
                     self.remove_orphan(chat_id, &stored);
@@ -405,10 +405,10 @@ impl Core {
             .settings()
             .projects
             .iter()
-            .filter_map(|p| std::fs::canonicalize(&p.path).ok())
+            .filter_map(|p| crate::core::system::files::paths::canonicalize(&p.path).ok())
             .collect();
         for entry in entries.flatten() {
-            let Ok(path) = std::fs::canonicalize(entry.path()) else {
+            let Ok(path) = crate::core::system::files::paths::canonicalize(entry.path()) else {
                 continue;
             };
             let recent = entry

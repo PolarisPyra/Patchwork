@@ -21,6 +21,20 @@ pub use sankey::{
 };
 pub use stack::{Stack, StackPoint, StackSeries};
 
+/// The control points of the Catmull-Rom segment from `p1` to `p2`, as the
+/// cubic Bezier through it.
+pub(crate) fn natural_controls(
+    p0: Point<Pixels>,
+    p1: Point<Pixels>,
+    p2: Point<Pixels>,
+    p3: Point<Pixels>,
+) -> (Point<Pixels>, Point<Pixels>) {
+    (
+        Point::new(p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0),
+        Point::new(p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0),
+    )
+}
+
 /// The vertices of a step-after curve through `points`, d3's
 /// `curveStepAfter`: each step holds the previous value to the next x, then
 /// turns to the next value. The last point is included - its turn is the only

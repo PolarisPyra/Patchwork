@@ -81,8 +81,11 @@ impl Core {
                 project_id,
                 ..new.clone()
             };
-            match self.start_chat(new, prompt, attachments) {
-                Ok(chat_id) => chat_ids.push(chat_id),
+            match self
+                .chats()
+                .start(new, prompt.to_string(), attachments.to_vec(), |_| Ok(()))
+            {
+                Ok(chat) => chat_ids.push(chat.id),
                 Err(e) => failed = Some(e),
             }
         }
@@ -93,18 +96,5 @@ impl Core {
                 route: Route::Started,
             }),
         }
-    }
-
-    /// Starts a chat with `prompt` and `attachments` as its first message, and gives its id.
-    fn start_chat(
-        self: &Arc<Self>,
-        new: NewChat,
-        prompt: &str,
-        attachments: &[Attachment],
-    ) -> Result<String, Error> {
-        let chat = self
-            .chats()
-            .start(new, prompt.to_string(), attachments.to_vec(), |_| Ok(()))?;
-        Ok(chat.id)
     }
 }

@@ -323,14 +323,35 @@ fn package_files(dir: &Path) -> Vec<(String, Vec<String>, Option<&'static str>)>
         ));
     }
     if let Some(text) = read("pyproject.toml") {
-        let deps = text
-            .lines()
-            .skip_while(|l| !l.trim_start().starts_with("dependencies"))
-            .skip(1)
-            .take_while(|l| !l.trim_start().starts_with(']'))
-            .map(|l| l.trim().trim_matches([',', '"', '\'']).to_string())
-            .filter(|l| !l.is_empty())
-            .collect();
+        let mut deps = Vec::new();
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            let trimmed = line.trim();
+            let Some((key, rest)) = trimmed.split_once('=') else {
+                continue;
+            };
+            if key.trim() != "dependencies" {
+                continue;
+            }
+            let Some(start) = rest.find('[') else {
+                break;
+            };
+            let mut body = rest[start + 1..].to_string();
+            while !body.contains(']') {
+                let Some(next) = lines.next() else {
+                    break;
+                };
+                body.push(' ');
+                body.push_str(next.trim());
+            }
+            let body = body.split(']').next().unwrap_or_default();
+            deps.extend(
+                body.split(',')
+                    .map(|item| item.trim().trim_matches(['"', '\'']).to_string())
+                    .filter(|item| !item.is_empty()),
+            );
+            break;
+        }
         let install = if dir.join("uv.lock").exists() {
             "uv sync"
         } else {

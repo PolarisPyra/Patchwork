@@ -12,6 +12,8 @@ use gpui::{
     point, prelude::FluentBuilder as _, px,
 };
 
+use quilt_base::StyledExt as _;
+
 use super::{Cancel, Confirm, FocusNext, FocusPrev, MODAL_CONTEXT, MODAL_KEYS_CONTEXT};
 
 /// Told of a press that would close the dialog; `false` keeps it open.
@@ -196,28 +198,7 @@ impl Styled for Modal {
     }
 }
 
-/// Moves focus with `advance`, round again to stay inside `container` when it holds focus.
-pub(crate) fn advance_within(
-    container: &FocusHandle,
-    advance: fn(&mut Window, &mut App),
-    window: &mut Window,
-    cx: &mut App,
-) {
-    advance(window, cx);
-    // The tab order can cycle short of the whole window, so the walk ends at the first stop it
-    // has seen before, not only on a return to the one it began with.
-    let mut visited = Vec::new();
-    while !container.contains_focused(window, cx) {
-        let focused = window.focused(cx);
-        if visited.contains(&focused) {
-            // Nothing inside takes Tab: the container itself keeps focus.
-            container.focus(window, cx);
-            break;
-        }
-        visited.push(focused);
-        advance(window, cx);
-    }
-}
+pub(crate) use quilt_base::advance_within;
 
 /// Closes the modal when `guard` lets it: asks for it to go, then says that it has.
 fn close_if(
@@ -241,6 +222,7 @@ impl RenderOnce for Modal {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let paddings = crate::window::window_paddings(window);
         let viewport = crate::window::window_inner_size(window);
+        let radii = crate::window::window_corner_radii(window);
         let context = if self.keyboard {
             format!("{MODAL_CONTEXT} {MODAL_KEYS_CONTEXT}")
         } else {
@@ -259,6 +241,8 @@ impl RenderOnce for Modal {
                 // Covers the host, so a surface laid out absolutely has a box to fill.
                 .absolute()
                 .inset_0()
+                .corner_radii(radii)
+                .overflow_hidden()
                 .on_any_mouse_down(move |event, window, cx| {
                     if event.position.y < paddings.top + dismiss_below_y {
                         return;

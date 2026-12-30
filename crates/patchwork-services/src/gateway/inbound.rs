@@ -28,6 +28,24 @@ pub(super) const ALWAYS: &str = "always";
 
 pub(super) const DENY: &[&str] = &["deny", "no", "n", "reject", "cancel"];
 
+/// What a chat app answers to an approval: whether it was allowed, any answers to the
+/// questions, and the rule saved with it.
+struct Reply {
+    allow: bool,
+    answers: HashMap<String, Vec<String>>,
+    rule: Option<RuleRef>,
+}
+
+impl Reply {
+    fn of(allow: bool, answers: HashMap<String, Vec<String>>, rule: Option<RuleRef>) -> Self {
+        Self {
+            allow,
+            answers,
+            rule,
+        }
+    }
+}
+
 pub(super) fn is_approval_word(text: &str) -> bool {
     let word = text.trim().to_lowercase();
     word == ALWAYS || ALLOW.contains(&word.as_str()) || DENY.contains(&word.as_str())
@@ -254,17 +272,13 @@ impl Core {
         let word = text.to_lowercase();
         if !approval.questions.is_empty() {
             if word == "cancel" {
-                HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
-                if let Err(error) =
-                    self.respond_approval(chat_id, &approval.id, false, HashMap::new(), None)
-                {
-                    HUB.clear_answered_if(&approval.id, platform, conversation);
-                    Self::say(
-                        platform,
-                        conversation,
-                        &format!("Patchwork could not answer: {error}"),
-                    );
-                }
+                self.send_answer(
+                    platform,
+                    conversation,
+                    chat_id,
+                    &approval.id,
+                    Reply::of(false, HashMap::new(), None),
+                );
                 return;
             }
             let parsed = match answers(&approval.questions, text) {
@@ -274,15 +288,13 @@ impl Core {
                     return;
                 }
             };
-            HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
-            if let Err(error) = self.respond_approval(chat_id, &approval.id, true, parsed, None) {
-                HUB.clear_answered_if(&approval.id, platform, conversation);
-                Self::say(
-                    platform,
-                    conversation,
-                    &format!("Patchwork could not answer: {error}"),
-                );
-            }
+            self.send_answer(
+                platform,
+                conversation,
+                chat_id,
+                &approval.id,
+                Reply::of(true, parsed, None),
+            );
             return;
         }
         if word == ALWAYS && savable(approval) {
@@ -300,16 +312,37 @@ impl Core {
             Self::say(platform, conversation, "Reply allow or deny.");
             return;
         };
-        HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
-        if let Err(error) =
-            self.respond_approval(chat_id, &approval.id, allow, HashMap::new(), None)
-        {
-            HUB.clear_answered_if(&approval.id, platform, conversation);
-            Self::say(
-                platform,
-                conversation,
-                &format!("Patchwork could not answer: {error}"),
-            );
+        self.send_answer(
+            platform,
+            conversation,
+            chat_id,
+            &approval.id,
+            Reply::of(allow, HashMap::new(), None),
+        );
+    }
+
+    /// Records that `approval` is answered here, sends its answer, and tells the chat app when
+    /// Patchwork could not take it.
+    fn send_answer(
+        self: &Arc<Self>,
+        platform: Platform,
+        conversation: &str,
+        chat_id: &str,
+        approval: &str,
+        reply: Reply,
+    ) -> bool {
+        HUB.record_answered(approval.to_string(), platform, conversation.to_string());
+        match self.respond_approval(chat_id, approval, reply.allow, reply.answers, reply.rule) {
+            Ok(()) => true,
+            Err(error) => {
+                HUB.clear_answered_if(approval, platform, conversation);
+                Self::say(
+                    platform,
+                    conversation,
+                    &format!("Patchwork could not answer: {error}"),
+                );
+                false
+            }
         }
     }
 
@@ -352,15 +385,13 @@ impl Core {
             scope: scope.clone(),
             rule_id: Some(r.id.clone()),
         });
-        HUB.record_answered(approval.id.clone(), platform, conversation.to_string());
-        if let Err(error) = self.respond_approval(chat_id, &approval.id, true, HashMap::new(), rule)
-        {
-            HUB.clear_answered_if(&approval.id, platform, conversation);
-            Self::say(
-                platform,
-                conversation,
-                &format!("Patchwork could not answer: {error}"),
-            );
+        if !self.send_answer(
+            platform,
+            conversation,
+            chat_id,
+            &approval.id,
+            Reply::of(true, HashMap::new(), rule),
+        ) {
             return;
         }
         // Saved after the answer, so the rules answer the other requests waiting, not this one.

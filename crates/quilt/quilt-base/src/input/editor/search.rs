@@ -122,8 +122,20 @@ impl<M: InputModeKind> InputBaseState<M> {
             selected
         };
         let query_changed = query != self.search_session.query;
-        // A retained query resumes its previous occurrence. Only a new query
-        // is anchored to the current viewport.
+        let case_insensitive = self.search_session.case_insensitive;
+        self.anchor_and_update_search(query, case_insensitive, query_changed);
+        cx.notify();
+    }
+
+    /// Anchors a changed query to the current viewport, refreshes its matches
+    /// and starts from the anchor. A retained query resumes its previous
+    /// occurrence.
+    fn anchor_and_update_search(
+        &mut self,
+        query: String,
+        case_insensitive: bool,
+        query_changed: bool,
+    ) {
         self.search_session.anchor_offset = if query_changed {
             self.last_layout
                 .as_ref()
@@ -131,13 +143,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         } else {
             None
         };
-        let case_insensitive = self.search_session.case_insensitive;
         self.search_session.update_query(query, case_insensitive);
-        self.search_session.matcher.update(&self.text);
+        self.sync_search_matcher();
         if query_changed && let Some(anchor) = self.search_session.anchor_offset {
             self.search_session.matcher.update_cursor_by_offset(anchor);
         }
-        cx.notify();
     }
 
     pub fn search_session(&self) -> &SearchSession {
@@ -188,19 +198,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         let query = query.into();
         let query_changed = query != self.search_session.query
             || case_insensitive != self.search_session.case_insensitive;
-        self.search_session.anchor_offset = if query_changed {
-            self.last_layout
-                .as_ref()
-                .map(|layout| layout.visible_range_offset.start)
-        } else {
-            None
-        };
         self.search_session.activate();
-        self.search_session.update_query(query, case_insensitive);
-        self.search_session.matcher.update(&self.text);
-        if query_changed && let Some(anchor) = self.search_session.anchor_offset {
-            self.search_session.matcher.update_cursor_by_offset(anchor);
-        }
+        self.anchor_and_update_search(query, case_insensitive, query_changed);
         cx.notify();
     }
 

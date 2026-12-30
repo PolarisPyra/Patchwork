@@ -45,18 +45,6 @@ impl Theme {
     }
 }
 
-/// Access to the active base theme through an application context.
-pub(crate) trait ActiveTheme {
-    fn theme(&self) -> Theme;
-}
-
-impl ActiveTheme for App {
-    #[inline(always)]
-    fn theme(&self) -> Theme {
-        Theme::global(self)
-    }
-}
-
 /// Global defaults used by [`crate::Scrollbar`].
 ///
 /// `motion` defaults to motionless. Styled layers project their own timing;

@@ -383,7 +383,7 @@ impl Dock {
                 }
             }
         });
-        if self.grid.is_some_and(|g| g != (cols, rows)) || attached.screen.is_empty() {
+        if attached.screen.is_empty() {
             self.tell_size(id, attachment, cols, rows, cx);
         }
         self.shells.push(Shell {
