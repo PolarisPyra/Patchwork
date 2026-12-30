@@ -37,7 +37,11 @@ mod linux {
         else {
             return;
         };
-        let tree = match resvg::usvg::Tree::from_data(svg, &resvg::usvg::Options::default()) {
+        let tree = match resvg::usvg::Tree::from_data(
+            svg,
+            &resvg::usvg::Options::default(),
+            &resvg::usvg::Resolvers::default(),
+        ) {
             Ok(tree) => tree,
             Err(e) => {
                 log::warn!(error:% = e; "the app icon cannot be read: {{error}}");

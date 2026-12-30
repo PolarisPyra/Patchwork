@@ -45,12 +45,12 @@ sha2 = { workspace = true, optional = true, default-features = true }
 sherpa-onnx = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
-ureq = { workspace = true, optional = true, default-features = true, features = ["json"] }
+ureq = { workspace = true, optional = true, default-features = true }
 unicode-segmentation = { workspace = true, optional = true, default-features = true }
 base64 = { workspace = true, default-features = true }
 chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
-futures = { workspace = true, default-features = true }
+futures = { workspace = true, features = ["std"] }
 gpui.workspace = true
 patchwork-clipboard.workspace = true
 gpui_platform.workspace = true

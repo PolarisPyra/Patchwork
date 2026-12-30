@@ -102,8 +102,9 @@ pub fn overrides(agent: AgentKind, root: &str, chat_id: &str) -> Vec<String> {
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
             })
             .flat_map(|(name, args)| {
-                let command_val = toml_edit::Value::from(exe.as_str());
-                let args_val = toml_edit::Array::from_iter(args.iter().map(String::as_str));
+                let command_val = toml::Value::String(exe.clone());
+                let args_val =
+                    toml::Value::Array(args.iter().cloned().map(toml::Value::String).collect());
                 let mut config = vec![
                     "-c".to_string(),
                     format!("mcp_servers.{name}.command={command_val}"),
@@ -112,7 +113,7 @@ pub fn overrides(agent: AgentKind, root: &str, chat_id: &str) -> Vec<String> {
                 ];
                 if name == mcp::OWN_SERVER {
                     let direct_namespaces =
-                        toml_edit::Array::from_iter([naming::claude_server(&name)]);
+                        toml::Value::Array(vec![toml::Value::String(naming::claude_server(&name))]);
                     config.extend([
                         "-c".to_string(),
                         format!("mcp_servers.{name}.tool_timeout_sec={OWN_TIMEOUT_SECS}"),
