@@ -4,16 +4,17 @@
 //! yet, so each can be taken back to edit or dropped, steer the running turn, or be sent on.
 //! Also what is written and attached in the composer, kept apart for each chat.
 
-use crate::window::Workspace;
-use patchwork_client::AppState;
 use std::collections::HashMap;
-use std::sync::Arc;
-
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{App, Task, prelude::*};
+use patchwork_client::AppState;
+use patchwork_client::local::core::Core;
 use patchwork_client::local::core::chats::{Attachment, Message};
 use patchwork_domain::handoff::ChatMention;
+
+use crate::window::Workspace;
 
 type Draft = (String, Vec<Attachment>);
 /// A draft's text and the chats it brings in, as they are saved.
@@ -23,6 +24,54 @@ const SAVE_AFTER: Duration = Duration::from_millis(400);
 
 fn unblank(text: &str) -> &str {
     if text.trim().is_empty() { "" } else { text }
+}
+
+/// Latest-write-wins pending SQLite draft updates waiting for the background writer.
+#[derive(Default)]
+struct PendingDraftWrites {
+    attachments: HashMap<String, Vec<Attachment>>,
+    texts: HashMap<String, Written>,
+}
+
+impl PendingDraftWrites {
+    fn is_empty(&self) -> bool {
+        self.attachments.is_empty() && self.texts.is_empty()
+    }
+}
+
+/// One serialized batch of draft writes flushed off the UI thread.
+pub(crate) struct DraftFlush {
+    core: Arc<Core>,
+    write_lock: Arc<Mutex<()>>,
+    attachments: Vec<(String, Vec<Attachment>)>,
+    texts: Vec<(String, Written)>,
+    wait_inflight: bool,
+}
+
+impl DraftFlush {
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.wait_inflight && self.attachments.is_empty() && self.texts.is_empty()
+    }
+
+    pub(crate) fn run(self) {
+        if self.is_empty() {
+            return;
+        }
+        let _guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (id, next) in self.attachments {
+            if let Err(e) = self.core.set_chat_draft_attachments(&id, &next) {
+                log::warn!(id:%, error:% = e; "could not save draft attachments for {{id}}: {{error}}");
+            }
+        }
+        for (id, written) in self.texts {
+            if let Err(e) = self.core.set_chat_draft(&id, &written.0, &written.1) {
+                log::warn!(chat:% = id, error:% = e; "could not save the draft of {{chat}}: {{error}}");
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -35,6 +84,9 @@ pub struct ChatDrafts {
     synced_attachments: HashMap<String, Vec<Attachment>>,
     echoes: Vec<(String, Written)>,
     saving: Option<Task<()>>,
+    pending_writes: PendingDraftWrites,
+    writing: Option<Task<()>>,
+    write_lock: Arc<Mutex<()>>,
 }
 
 impl ChatDrafts {
@@ -131,13 +183,13 @@ impl Workspace {
     pub(crate) fn queue_draft_save(&mut self, cx: &mut Context<Self>) {
         self.chat_drafts.saving = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
-            let _ = this.update(cx, |this, cx| this.save_chat_drafts(cx));
+            let _ = this.update(cx, Self::save_chat_drafts);
         }));
     }
 
-    /// Saves each chat's draft text, attachments, and the chats it brings in, that changed since
-    /// it was last saved or heard.
-    pub(crate) fn save_chat_drafts(&mut self, cx: &App) {
+    /// Captures each changed chat draft into the latest-write-wins pending queue without touching
+    /// SQLite on the UI thread.
+    fn stage_chat_drafts(&mut self, cx: &App) {
         let mut texts: HashMap<String, Written> = HashMap::new();
         let mut atts: HashMap<String, Vec<Attachment>> = HashMap::new();
         for (key, (draft, files)) in &self.chat_drafts.kept {
@@ -190,13 +242,14 @@ impl Workspace {
             {
                 continue;
             }
-            if let Err(e) = self.core.set_chat_draft_attachments(&id, &next) {
-                log::warn!(id:%, error:% = e; "could not save draft attachments for {{id}}: {{error}}");
-            } else if next.is_empty() {
+            if next.is_empty() {
                 self.chat_drafts.synced_attachments.remove(&id);
             } else {
-                self.chat_drafts.synced_attachments.insert(id, next);
+                self.chat_drafts
+                    .synced_attachments
+                    .insert(id.clone(), next.clone());
             }
+            self.chat_drafts.pending_writes.attachments.insert(id, next);
         }
         let mut ids: Vec<String> = texts.keys().cloned().collect();
         ids.extend(
@@ -218,23 +271,128 @@ impl Workspace {
             {
                 continue;
             }
-            match self.core.set_chat_draft(&id, &written.0, &written.1) {
-                Ok(changed) => {
-                    if changed {
-                        self.chat_drafts.echoes.push((id.clone(), written.clone()));
-                    }
-                    if written.0.is_empty() {
-                        self.chat_drafts.synced.remove(&id);
-                    } else {
-                        self.chat_drafts.synced.insert(id, written);
-                    }
-                }
-                Err(e) => {
-                    log::warn!(chat:% = id, error:% = e; "could not save the draft of {{chat}}: {{error}}");
-                    self.chat_drafts.synced.remove(&id);
-                }
+            if let Some(superseded) = self
+                .chat_drafts
+                .pending_writes
+                .texts
+                .insert(id.clone(), written.clone())
+                && let Some(at) = self
+                    .chat_drafts
+                    .echoes
+                    .iter()
+                    .position(|(eid, w)| eid == &id && w == &superseded)
+            {
+                self.chat_drafts.echoes.remove(at);
+            }
+            // Record the echo before the background task writes so a fast `DraftChanged` event
+            // cannot race ahead of the task's completion callback.
+            self.chat_drafts.echoes.push((id.clone(), written.clone()));
+            if written.0.is_empty() {
+                self.chat_drafts.synced.remove(&id);
+            } else {
+                self.chat_drafts.synced.insert(id, written);
             }
         }
+    }
+
+    /// Saves each chat's draft text, attachments, and the chats it brings in, that changed since
+    /// it was last saved or heard, serialized off the UI thread.
+    pub(crate) fn save_chat_drafts(&mut self, cx: &mut Context<Self>) {
+        self.stage_chat_drafts(cx);
+        self.pump_draft_writes(cx);
+    }
+
+    /// Captures any pending or unsaved drafts for a synchronous flush during app shutdown.
+    pub(crate) fn take_quit_draft_flush(&mut self, cx: &App) -> DraftFlush {
+        self.chat_drafts.saving = None;
+        let wait_inflight = self.chat_drafts.writing.take().is_some();
+        self.stage_chat_drafts(cx);
+        let pending = std::mem::take(&mut self.chat_drafts.pending_writes);
+        DraftFlush {
+            core: Arc::clone(&self.core),
+            write_lock: Arc::clone(&self.chat_drafts.write_lock),
+            attachments: pending.attachments.into_iter().collect(),
+            texts: pending.texts.into_iter().collect(),
+            wait_inflight,
+        }
+    }
+
+    /// Dispatches the next queued draft write batch on a background worker, keeping at most one
+    /// write batch in flight at a time so writes stay ordered per chat.
+    fn pump_draft_writes(&mut self, cx: &mut Context<Self>) {
+        if self.chat_drafts.writing.is_some() || self.chat_drafts.pending_writes.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.chat_drafts.pending_writes);
+        let attachments: Vec<(String, Vec<Attachment>)> = pending.attachments.into_iter().collect();
+        let texts: Vec<(String, Written)> = pending.texts.into_iter().collect();
+        let core = Arc::clone(&self.core);
+        let write_lock = Arc::clone(&self.chat_drafts.write_lock);
+        let task = cx.background_spawn(async move {
+            let _guard = write_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut failed_attachments = Vec::new();
+            for (id, next) in attachments {
+                if let Err(e) = core.set_chat_draft_attachments(&id, &next) {
+                    log::warn!(id:%, error:% = e; "could not save draft attachments for {{id}}: {{error}}");
+                    failed_attachments.push((id, next));
+                }
+            }
+            let mut text_outcomes = Vec::with_capacity(texts.len());
+            for (id, written) in texts {
+                let outcome = match core.set_chat_draft(&id, &written.0, &written.1) {
+                    Ok(changed) => Ok(changed),
+                    Err(e) => {
+                        log::warn!(chat:% = id, error:% = e; "could not save the draft of {{chat}}: {{error}}");
+                        Err(())
+                    }
+                };
+                text_outcomes.push((id, written, outcome));
+            }
+            (failed_attachments, text_outcomes)
+        });
+        self.chat_drafts.writing = Some(cx.spawn(async move |this, cx| {
+            let (failed_attachments, text_outcomes) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat_drafts.writing = None;
+                for (id, failed) in failed_attachments {
+                    let unchanged = this
+                        .chat_drafts
+                        .synced_attachments
+                        .get(&id)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default()
+                        == failed.as_slice();
+                    if unchanged {
+                        this.chat_drafts.synced_attachments.remove(&id);
+                    }
+                }
+                for (id, written, outcome) in text_outcomes {
+                    if !matches!(outcome, Ok(true))
+                        && let Some(at) = this
+                            .chat_drafts
+                            .echoes
+                            .iter()
+                            .position(|(eid, w)| eid == &id && w == &written)
+                    {
+                        this.chat_drafts.echoes.remove(at);
+                    }
+                    if outcome.is_err()
+                        && this
+                            .chat_drafts
+                            .synced
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_default()
+                            == written
+                    {
+                        this.chat_drafts.synced.remove(&id);
+                    }
+                }
+                this.pump_draft_writes(cx);
+            });
+        }));
     }
 
     /// Takes in a draft another device wrote, with the chats it brings in, unless this window
