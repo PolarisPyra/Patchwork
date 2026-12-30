@@ -2,7 +2,9 @@
 //! the matches in the active shell's screen and the lines it keeps, marks them, and steps through
 //! them with Enter, Shift+Enter or its arrows, scrolling the current one into view. Esc closes it.
 
-use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Window, div, prelude::*, px};
+use std::time::Duration;
+
+use gpui::{AnyElement, Entity, Focusable, KeyDownEvent, Role, Task, Window, div, prelude::*, px};
 use patchwork_ui::editor::{Input, InputEvent, TextArea};
 use patchwork_ui::icons::IconName;
 use patchwork_ui::{fs_xs, radius_sm, tabular_figures, theme};
@@ -15,6 +17,9 @@ use crate::dock::Dock;
 
 /// The width of the find field, as the web terminal's `w-40`.
 const FIELD_W: f32 = 160.;
+
+/// Debounce interval for re-scanning scrollback while terminal output is streaming.
+const FIND_REFRESH_DEBOUNCE: Duration = Duration::from_millis(200);
 
 /// One place the query was found: the line, counted from the oldest kept, and its columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,7 +35,10 @@ pub(crate) struct FindState {
     field: Option<Entity<TextArea>>,
     pub(crate) open: bool,
     /// The shell the matches were found in, so another shell's are found when it shows.
-    shell: Option<u32>,
+    pub(crate) shell: Option<u32>,
+    /// Whether new output arrived since `matches` was last computed.
+    pub(crate) stale: bool,
+    refresh_timer: Option<Task<()>>,
     matches: Vec<Match>,
     current: usize,
 }
@@ -171,13 +179,35 @@ impl Dock {
     /// Closes the field, letting go of its marks, and gives the keys back to the terminal.
     pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find.open = false;
+        self.find.stale = false;
+        self.find.refresh_timer = None;
         self.find.matches.clear();
         window.focus(&self.term_focus, cx);
         cx.notify();
     }
 
+    /// Debounces scrollback re-scans while a terminal is streaming output with Find open.
+    pub(crate) fn schedule_find_refresh(&mut self, cx: &mut Context<Self>) {
+        self.find.stale = true;
+        if self.find.refresh_timer.is_some() {
+            return;
+        }
+        self.find.refresh_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FIND_REFRESH_DEBOUNCE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.find.refresh_timer = None;
+                if this.find.open && this.find.stale {
+                    this.refresh_find(cx);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     /// Finds the query again in the active shell, keeping the current match's place.
     pub(crate) fn refresh_find(&mut self, cx: &gpui::App) {
+        self.find.stale = false;
+        self.find.refresh_timer = None;
         let needle = self.find_query(cx);
         let id = self.active_shell().map(|s| s.id);
         self.find.shell = id;
@@ -230,7 +260,9 @@ impl Dock {
         if !self.find.open {
             return Vec::new();
         }
-        if self.find.shell != self.active_shell().map(|s| s.id) {
+        if self.find.shell != self.active_shell().map(|s| s.id)
+            || (self.find.stale && self.find.refresh_timer.is_none())
+        {
             self.refresh_find(cx);
         }
         let current = self.find.matches.get(self.find.current).copied();
