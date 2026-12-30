@@ -15,7 +15,7 @@ use crate::ui::{Cx, Ui as _, col, icon_button, row, scroll, spacer, text, top_ba
 
 /// A limit counts as nearly spent at this share used, and as running low from the second.
 const NEARLY_SPENT: f64 = 0.90;
-const RUNNING_LOW: f64 = 0.70;
+
 /// The smallest share of a bar a limit with any use fills, so a little use still shows.
 const MIN_FILL: f64 = 2.0;
 /// How tall a limit's bar stands.
@@ -26,7 +26,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let usage = &Session::get(cx).usage;
     let now = now_ms();
-    let body: Vec<Element> = if !usage.loaded && usage.error.is_none() {
+    let mut body: Vec<Element> = if !usage.loaded && usage.error.is_none() {
         vec![empty_state("Loading usage", t)]
     } else if usage.agents.is_empty() {
         empty(usage, t)
@@ -37,6 +37,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             .map(|agent| section(agent, usage, now, t, cx))
             .collect()
     };
+    body.insert(0, crate::screens::settings::usage_warning(cx, t));
     col()
         .bg(t.bg_app)
         .with_child(top_bar(shell, "Usage", Vec::new(), cx))
@@ -164,7 +165,7 @@ fn section(agent: &AgentUsage, usage: &UsageStore, now: u64, t: &Theme, cx: &App
             limits = limits.with_child(text(group).size(fs_sm()).bold().fg(t.text_muted).lines(1));
             family = Some(group);
         }
-        limits = limits.with_child(limit(window, now, t));
+        limits = limits.with_child(limit(window, now, t, cx));
     }
     if !agent.windows.is_empty() {
         body = body.with_child(limits);
@@ -172,7 +173,7 @@ fn section(agent: &AgentUsage, usage: &UsageStore, now: u64, t: &Theme, cx: &App
     body
 }
 
-fn limit(window: &UsageWindow, now: u64, t: &Theme) -> Element {
+fn limit(window: &UsageWindow, now: u64, t: &Theme, cx: &App) -> Element {
     let key = format!(
         "limit:{}:{}",
         window.group.as_deref().unwrap_or_default(),
@@ -210,7 +211,8 @@ fn limit(window: &UsageWindow, now: u64, t: &Theme) -> Element {
         window.used_percent.clamp(0.0, 100.0)
     };
     let share = used / 100.0;
-    let ink = fill(share, t);
+    let threshold = f64::from(crate::shared::prefs::MobilePrefs::get(cx).usage_warning) / 100.;
+    let ink = fill(share, threshold, t);
     let resets = window
         .resets_at
         .filter(|&at| at > now)
@@ -238,7 +240,7 @@ fn limit(window: &UsageWindow, now: u64, t: &Theme) -> Element {
         text(format!("{}% used", used.round()))
             .size(fs_sm())
             .bold()
-            .fg(if share >= RUNNING_LOW {
+            .fg(if share >= threshold {
                 ink
             } else {
                 t.text_muted
@@ -266,10 +268,10 @@ fn share_of(percent: f64) -> f32 {
 }
 
 /// The bar's color for a share of a limit used, from 0 to 1.
-fn fill(share: f64, t: &Theme) -> Hsla {
+fn fill(share: f64, threshold: f64, t: &Theme) -> Hsla {
     if share >= NEARLY_SPENT {
         t.danger
-    } else if share >= RUNNING_LOW {
+    } else if share >= threshold {
         t.warning
     } else {
         t.accent

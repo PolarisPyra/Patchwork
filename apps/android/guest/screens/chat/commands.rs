@@ -65,6 +65,9 @@ fn offered(draft: &str) -> Vec<(&'static str, &'static str)> {
 
 /// The commands the draft could be, over the composer; `None` when no command is being typed.
 pub(super) fn menu(shell: &Shell, cx: &App) -> Option<Element> {
+    if !crate::shared::prefs::MobilePrefs::get(cx).show_commands {
+        return None;
+    }
     let offered = offered(&shell.screens.chat.draft);
     if offered.is_empty() {
         return None;

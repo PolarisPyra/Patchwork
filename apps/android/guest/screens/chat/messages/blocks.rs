@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap};
+use crate::shared::prefs::MobilePrefs;
 use gpui::{App};
 use loom_core::{Element};
 use patchwork_ui::chat::image_markdown::{without_image_markdown};
@@ -8,7 +9,6 @@ use crate::shared::TOUCH;
 use patchwork_domain::chats::is_message_call;
 use patchwork_protocol::messages::{ApprovalState, Part, Question, ToolStatus};
 use crate::shell::{Shell};
-use patchwork_client::Session;
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
 
 use super::text::{tool_label, clip_tool_output};
@@ -165,7 +165,7 @@ pub(super) fn toggle(shell: &mut Shell, key: &str) {
 /// the person asked to see thoughts.
 pub(super) fn work(shell: &Shell, key: &str, steps: &[Step<'_>], cx: &App) -> Element {
     let t = theme(cx);
-    let open = shell.screens.chat.open.contains(key);
+    let open = shell.screens.chat.open.contains(key) != MobilePrefs::get(cx).expand_tools;
     let live = steps.iter().rev().find_map(|s| match s {
         Step::Thought { live: true, .. } => Some("Thinking".to_string()),
         Step::Call(call) if call.status == ToolStatus::Running => {
@@ -206,7 +206,7 @@ pub(super) fn work(shell: &Shell, key: &str, steps: &[Step<'_>], cx: &App) -> El
     if !open {
         return block;
     }
-    let shown = Session::get(cx).agents.show_thoughts;
+    let shown = MobilePrefs::get(cx).show_thoughts;
     for (ix, step) in steps.iter().enumerate() {
         let call = match step {
             Step::Thought { text: words, live } => {

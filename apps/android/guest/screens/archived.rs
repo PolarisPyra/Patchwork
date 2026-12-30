@@ -1,6 +1,7 @@
 //! The chats and projects put away in the archive. A tap opens a chat or restores a project,
 //! and a long press picks rows to restore or remove together.
 
+use crate::shared::prefs::MobilePrefs;
 use std::collections::HashSet;
 
 use gpui::App;
@@ -174,7 +175,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let picking = shell.screens.archived.picking;
     let picked = &shell.screens.archived.picked;
     let both = !projects.is_empty() && !chats.is_empty();
-    let mut list = col().prop("animate_rows", true);
+    let mut list = col().prop("animate_rows", !MobilePrefs::get(cx).reduce_motion);
     if let Some(notice) = connection_notice(session, cx) {
         list = list.with_child(notice);
     }

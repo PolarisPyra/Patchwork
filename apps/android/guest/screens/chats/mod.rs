@@ -3,6 +3,7 @@
 pub(crate) mod actions;
 pub(crate) mod rows;
 
+use crate::shared::prefs::MobilePrefs;
 use std::collections::HashSet;
 
 use gpui::App;
@@ -253,7 +254,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
                 )),
         );
     }
-    let mut list = col().prop("animate_rows", true);
+    let mut list = col().prop("animate_rows", !MobilePrefs::get(cx).reduce_motion);
     if let Some(notice) = connection_notice(session, cx) {
         list = list.with_child(notice);
     }

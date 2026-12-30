@@ -3,8 +3,10 @@
 mod devices;
 mod kit;
 mod protocol;
+mod providers;
 mod root;
 mod status;
+pub(crate) use root::usage_warning;
 
 use gpui::App;
 use loom_core::Element;
@@ -18,6 +20,9 @@ use crate::ui::{Cx, Ui as _, col, scroll, top_bar};
 #[derive(Debug, Default)]
 pub(crate) struct State {
     page: Page,
+    query: String,
+    log: String,
+    query_seq: u64,
 }
 
 /// A page of Settings.
@@ -26,6 +31,17 @@ enum Page {
     /// The list of settings.
     #[default]
     Root,
+    General,
+    Logs,
+    Permissions,
+    Shortcuts,
+    About,
+    Voice,
+    Notifications,
+    Models,
+    Providers,
+    Appearance,
+    Projects,
     /// The devices paired with the Patchwork.
     Devices,
     /// The protocol and feature flags both sides speak.
@@ -37,6 +53,17 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Self::Root => "Settings",
+            Self::Providers => "Providers",
+            Self::Models => "Models",
+            Self::Notifications => "Notifications",
+            Self::Voice => "Voice",
+            Self::About => "About",
+            Self::Shortcuts => "Shortcuts",
+            Self::Permissions => "Permissions",
+            Self::Logs => "Logs",
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Projects => "Projects",
             Self::Devices => "Paired devices",
             Self::Capabilities => "Capabilities",
         }
@@ -59,8 +86,37 @@ fn page_view(shell: &Shell, page: Page, cx: &App) -> Element {
     let (bar, body) = match page {
         Page::Root => (
             top_bar(shell, Page::Root.title(), Vec::new(), cx),
-            root::view(cx),
+            root::view(&shell.screens.settings, shell.paired(), cx),
         ),
+        Page::Providers => (
+            kit::sub_bar(page.title(), t, cx),
+            providers::providers(cx, t),
+        ),
+        Page::Models => (kit::sub_bar(page.title(), t, cx), providers::models(cx, t)),
+        Page::Notifications => (
+            kit::sub_bar(page.title(), t, cx),
+            root::notifications(cx, t),
+        ),
+        Page::Voice => (kit::sub_bar(page.title(), t, cx), root::voice(cx, t)),
+        Page::About => (
+            kit::sub_bar(page.title(), t, cx),
+            root::about(shell.paired(), cx, t),
+        ),
+        Page::Shortcuts => (kit::sub_bar(page.title(), t, cx), root::shortcuts(cx, t)),
+        Page::Permissions => (
+            kit::sub_bar(page.title(), t, cx),
+            root::permissions(shell.paired(), cx, t),
+        ),
+        Page::Logs => (
+            kit::sub_bar(page.title(), t, cx),
+            root::logs(&shell.screens.settings.log, t),
+        ),
+        Page::General => (kit::sub_bar(page.title(), t, cx), root::general(cx, t)),
+        Page::Appearance => (
+            kit::sub_bar(page.title(), t, cx),
+            root::appearance_page(cx, t),
+        ),
+        Page::Projects => (kit::sub_bar(page.title(), t, cx), root::projects(cx, t)),
         Page::Devices => (
             kit::sub_bar(Page::Devices.title(), t, cx),
             devices::view(cx),
@@ -76,7 +132,7 @@ fn page_view(shell: &Shell, page: Page, cx: &App) -> Element {
                 .pad_h(16.0)
                 .pad_top(8.0)
                 .pad_bottom(28.0)
-                .gap(20.0)
+                .gap(20.0 * crate::shared::prefs::MobilePrefs::get(cx).density.scale())
                 .with_children(body),
         ),
     )
@@ -84,9 +140,24 @@ fn page_view(shell: &Shell, page: Page, cx: &App) -> Element {
 
 /// Opens `page`, loading what it shows.
 fn open(shell: &mut Shell, page: Page, cx: &mut Cx<'_>) {
+    loom_android::call("keyboard_hide", "");
     haptic(Haptic::VirtualKey, cx);
     match page {
-        Page::Root => {}
+        Page::Providers | Page::Models | Page::General => {
+            Session::load_agents(cx);
+            if let Some(agent) = providers::active(cx) {
+                Session::load_models(agent, cx);
+            }
+        }
+        Page::Root
+        | Page::Appearance
+        | Page::Projects
+        | Page::Notifications
+        | Page::Voice
+        | Page::Shortcuts
+        | Page::Permissions
+        | Page::About => {}
+        Page::Logs => shell.screens.settings.log = crate::device::crashes::read(),
         Page::Devices => Session::load_devices(cx),
         Page::Capabilities => Session::load_server_info(cx),
     }
@@ -117,9 +188,12 @@ pub(crate) fn shown(_shell: &mut Shell, _cx: &mut Cx<'_>) {}
 /// Opens Settings at its first page, and asks the Patchwork for what it shows.
 pub(crate) fn show(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.settings = State::default();
-    Session::load_devices(cx);
-    Session::load_server_info(cx);
-    Session::load_desktop_update(cx);
+    if shell.paired() {
+        Session::load_agents(cx);
+        Session::load_devices(cx);
+        Session::load_server_info(cx);
+        Session::load_desktop_update(cx);
+    }
     channel::check(cx);
     shell.refresh();
 }

@@ -3,9 +3,10 @@
 
 use gpui::App;
 use loom_core::Element;
-use patchwork_client::{Features, Session};
+use patchwork_client::Session;
+use crate::shared::prefs::MobilePrefs;
 use patchwork_ui::{fs_lg, fs_md, fs_sm, radius_lg, theme};
-use crate::shared::{Haptic, ModelTarget, agent_kind, agent_name, compat, haptic};
+use crate::shared::{Haptic, ModelTarget, agent_kind, agent_name, haptic};
 use patchwork_protocol::app::ModelInfo;
 
 use super::{Sheet, close_sheet};
@@ -39,7 +40,12 @@ pub(super) fn choice(cx: &App) -> Option<(ModelTarget, String, Option<String>)> 
         return Some((ModelTarget::Draft, agent, draft.model.clone()));
     }
     let agent = session.agents.fallback()?.to_owned();
-    let model = session.agents.default_model(&agent).map(str::to_owned);
+    let model = MobilePrefs::get(cx)
+        .chats
+        .models
+        .get(&agent)
+        .cloned()
+        .or_else(|| session.agents.default_model(&agent).map(str::to_owned));
     Some((ModelTarget::Draft, agent, model))
 }
 
@@ -68,12 +74,11 @@ pub(super) fn open(shell: &mut Shell, cx: &mut Cx<'_>) {
 fn pick(shell: &mut Shell, agent: String, model: Option<String>, cx: &mut Cx<'_>) {
     haptic(Haptic::VirtualKey, cx);
     match choice(cx).map(|(target, _, _)| target) {
-        Some(ModelTarget::Draft)
-            if compat::check("save a default model", Features::EFFORT, cx).is_none() =>
-        {
-            Session::set_default_model(agent, model, cx);
+        Some(ModelTarget::Draft) => {
+            let effort = MobilePrefs::get(cx).chats.effort(&agent, model.as_deref());
+            Session::pick_draft_model(agent, model, cx);
+            Session::pick_draft_effort(effort, cx);
         }
-        Some(ModelTarget::Draft) => Session::pick_draft_model(agent, model, cx),
         Some(ModelTarget::Chat(id)) => Session::set_chat_model(id, agent, model, cx),
         None => {}
     }

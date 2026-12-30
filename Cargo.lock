@@ -4987,6 +4987,8 @@ dependencies = [
  "pulldown-cmark",
  "rqrr",
  "rust-embed",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

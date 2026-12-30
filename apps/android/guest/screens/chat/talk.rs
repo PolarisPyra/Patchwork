@@ -61,6 +61,7 @@ pub(crate) struct Live {
     chimed: Option<String>,
     /// Whether replies show as text only, without being read aloud.
     quiet: bool,
+    keep_listening: bool,
     /// Whether the microphone has sent nothing but silence while listening.
     silent: bool,
     /// When the agent's turn began thinking.
@@ -108,6 +109,15 @@ pub(super) fn toggle_dictation(shell: &mut Shell, cx: &mut Cx<'_>) {
         last_applied: state.draft.clone(),
         edited: false,
     });
+    call(
+        "offline_recognition",
+        if MobilePrefs::get(cx).offline_recognition {
+            "1"
+        } else {
+            "0"
+        },
+    );
+    call("speech_pause", "0");
     call("speech_start", &id.to_string());
     shell.refresh();
 }
@@ -148,9 +158,25 @@ pub(super) fn start(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.chat.closing = false;
     call("keyboard_hide", "");
     call("keep_screen_on", "1");
-    call("voice_chime", "start");
+    if MobilePrefs::get(cx).voice_chimes {
+        call("voice_chime", "start");
+    }
+    let prefs = MobilePrefs::get(cx);
+    call(
+        "offline_recognition",
+        if MobilePrefs::get(cx).offline_recognition {
+            "1"
+        } else {
+            "0"
+        },
+    );
+    call("speech_pause", &prefs.pause_ms.to_string());
+    call("speech_rate", &prefs.speech_rate.to_string());
+    call("speech_volume", &prefs.speech_volume.to_string());
     call("speak_warm", "");
     shell.screens.chat.live = Live {
+        quiet: !prefs.speak_replies,
+        keep_listening: prefs.keep_listening,
         hold: MobilePrefs::get(cx).hold_to_record,
         ..Live::default()
     };
@@ -223,7 +249,9 @@ fn hang_up(state: &mut State, chime: &str, cx: &mut App) {
     let voiced = state.live.voiced;
     let speech_id = state.live.speech_id.take();
     state.live = Live::default();
-    call("voice_chime", chime);
+    if MobilePrefs::get(cx).voice_chimes {
+        call("voice_chime", chime);
+    }
     call("keep_screen_on", "0");
     match was {
         Talk::Listening { .. } => {
@@ -379,6 +407,17 @@ pub(super) fn ended(shell: &mut Shell, notice: Option<&'static str>, fatal: bool
     }
 }
 
+fn after_reply(state: &mut State) {
+    if state.live.keep_listening {
+        listen(state);
+    } else {
+        if std::mem::take(&mut state.live.voiced) {
+            call("speak_stop", "");
+        }
+        state.talk = Some(Talk::Muted);
+    }
+}
+
 pub(super) fn spoken(shell: &mut Shell, voiced: bool, cx: &mut Cx<'_>) {
     let Some(Talk::Speaking { done, .. }) = &shell.screens.chat.talk else {
         return;
@@ -392,7 +431,7 @@ pub(super) fn spoken(shell: &mut Shell, voiced: bool, cx: &mut Cx<'_>) {
             let reply_id = reply_id.clone();
             shell.screens.chat.said.remove(&reply_id);
         }
-        listen(&mut shell.screens.chat);
+        after_reply(&mut shell.screens.chat);
     } else {
         call("speak_stop", "");
         shell.screens.chat.talk = Some(Talk::Muted);
@@ -420,7 +459,7 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
                 MessageStatus::Complete => true,
                 MessageStatus::Failed | MessageStatus::Stopped => {
                     if !is_running {
-                        listen(&mut shell.screens.chat);
+                        after_reply(&mut shell.screens.chat);
                         shell.refresh();
                     }
                     return;
@@ -429,7 +468,7 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
             };
             if shell.screens.chat.live.quiet {
                 if finished {
-                    listen(&mut shell.screens.chat);
+                    after_reply(&mut shell.screens.chat);
                     shell.refresh();
                 } else if narrate(&mut shell.screens.chat.live, &reply) {
                     shell.refresh();
@@ -450,7 +489,7 @@ pub(super) fn follow_reply(shell: &mut Shell, cx: &mut Cx<'_>) {
             if finished {
                 let clean = full.trim();
                 if clean.is_empty() {
-                    listen(&mut shell.screens.chat);
+                    after_reply(&mut shell.screens.chat);
                 } else {
                     shell.screens.chat.talk = Some(Talk::Speaking {
                         reply_id: reply.id,
@@ -629,7 +668,9 @@ fn announce_approval(state: &mut State, cx: &App) {
         .find(|approval| approval.chat_id == chat)
         .map(|approval| approval.id.clone());
     if latest.is_some() && latest != state.live.chimed {
-        call("voice_chime", "approval");
+        if MobilePrefs::get(cx).voice_chimes {
+            call("voice_chime", "approval");
+        }
         state.live.chimed = latest;
     }
 }
@@ -959,7 +1000,7 @@ pub(super) fn set_speak(shell: &mut Shell, on: bool) {
             call("speak_stop", "");
             state.said.remove(&reply_id);
             if done {
-                listen(state);
+                after_reply(state);
             } else {
                 // Shown as text from here, and the person's turn comes once it ends.
                 think(state, None);

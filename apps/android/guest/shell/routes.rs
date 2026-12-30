@@ -85,6 +85,22 @@ impl Shell {
             self.open(Screen::Chat, cx);
         }
         Session::start_draft(project, folder, cx);
+        let defaults = crate::shared::prefs::MobilePrefs::get(cx).chats;
+        let agents = &Session::get(cx).agents;
+        let agent = defaults
+            .agent
+            .as_ref()
+            .filter(|id| agents.list.is_empty() || agents.list.iter().any(|entry| entry.id == **id))
+            .cloned()
+            .or_else(|| agents.fallback().map(str::to_owned));
+        if let Some(agent) = agent {
+            let model = defaults.models.get(&agent).cloned();
+            let effort = defaults.effort(&agent, model.as_deref());
+            if defaults.agent.is_some() || model.is_some() || effort.is_some() {
+                Session::pick_draft_model(agent, model, cx);
+                Session::pick_draft_effort(effort, cx);
+            }
+        }
     }
 
     /// Closes the open chat, or the one begun and not sent, as the chat screen goes.

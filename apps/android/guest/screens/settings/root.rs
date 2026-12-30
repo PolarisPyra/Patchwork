@@ -8,7 +8,7 @@ use crate::shared::compat::VERSION;
 use crate::shared::prefs::{ColorMode, MobilePrefs};
 use crate::shared::{DEV_BUILD, Haptic, channel, haptic, install};
 use patchwork_domain::update_channel::UpdateChannel;
-use patchwork_domain::themes::TextSize;
+use patchwork_domain::themes::{ACCENTS, Color, DENSITIES, TextSize};
 use patchwork_protocol::app::DesktopUpdateState;
 
 use super::kit::{group, icon_badge, ink, item, link, soft_fill, switch, version_item};
@@ -21,29 +21,137 @@ use crate::shell::{Menu, MenuItem, Shell};
 use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, row, text};
 
 /// The list's sections, top to bottom.
-pub(super) fn view(cx: &App) -> Vec<Element> {
+pub(super) fn view(state: &super::State, paired: bool, cx: &App) -> Vec<Element> {
     let t = theme(cx);
-    let mut rows = Vec::with_capacity(5);
-    rows.push(connection_card(cx, t));
-    if let Some(banner) = compat_banner(cx) {
-        rows.push(banner);
+    let mut rows = vec![crate::screens::chats::rows::search_field(
+        &state.query,
+        state.query_seq,
+        "Search settings",
+        false,
+        cx,
+        |shell, query, _| {
+            shell.screens.settings.query = query;
+            shell.refresh();
+        },
+        |shell, _| {
+            let settings = &mut shell.screens.settings;
+            settings.query.clear();
+            settings.query_seq += 1;
+            shell.refresh();
+        },
+    )];
+    let query = state.query.trim().to_lowercase();
+    if paired && query.is_empty() {
+        rows.push(connection_card(cx, t));
+        if let Some(banner) = compat_banner(cx) {
+            rows.push(banner);
+        }
     }
-    rows.extend([
-        group("Connection", connection_links(cx, t), t),
-        group("Appearance", appearance(cx, t), t),
-        group("Interaction", interaction(cx, t), t),
-        group(
-            "Updates & about",
-            vec![
-                version_row(cx, t),
-                channel_row(cx, t),
-                desktop_row(cx, t),
-                diagnostics_row(t),
-            ],
-            t,
+    if paired && matches_query(&query, "connection paired devices capabilities protocol") {
+        rows.push(group("Connection", connection_links(cx, t), t));
+    }
+    let pages = [
+        ("Data", "file-text", Page::Logs, "crash log copy"),
+        (
+            "App",
+            "gear-six",
+            Page::General,
+            "new chats default agent transcript thoughts expand tool activity tokens confirm answers haptics",
         ),
-    ]);
+        (
+            "App",
+            "palette",
+            Page::Appearance,
+            "mode light dark system oled text size reduce motion density accent color",
+        ),
+        (
+            "App",
+            "keyboard",
+            Page::Shortcuts,
+            "composer enter send slash commands",
+        ),
+        (
+            "App",
+            "bell",
+            Page::Notifications,
+            "vibrate questions finished failure updates alerts",
+        ),
+        (
+            "App",
+            "microphone",
+            Page::Voice,
+            "microphone hold record speech volume speed read replies aloud call sounds send after a pause offline recognition keep listening",
+        ),
+        (
+            "Agents",
+            "sparkle",
+            Page::Providers,
+            "default agent refresh",
+        ),
+        (
+            "Agents",
+            "cube",
+            Page::Models,
+            "new chats default provider agent effort",
+        ),
+        (
+            "Agents",
+            "shield-check",
+            Page::Permissions,
+            "android app pending approvals",
+        ),
+        ("Workspace", "folder-simple", Page::Projects, "sort order"),
+        (
+            "Data",
+            "arrow-circle-up",
+            Page::About,
+            "version updates channel computer diagnostics",
+        ),
+    ];
+    for section in ["App", "Agents", "Workspace", "Data"] {
+        let mut links = Vec::new();
+        if paired
+            && section == "Data"
+            && matches_query(&query, "data usage limits warning threshold")
+        {
+            links.push(
+                link("chart-bar", "Usage", None, t.text_muted, t).tap(|shell, cx| {
+                    loom_android::call("keyboard_hide", "");
+                    shell.open(crate::shell::Screen::Usage, cx);
+                }),
+            );
+        }
+        for (category, glyph, page, words) in pages {
+            if !paired && matches!(page, Page::Providers | Page::Models) {
+                continue;
+            }
+            if category == section
+                && (query.is_empty()
+                    || matches_query(
+                        &query,
+                        &format!(
+                            "{} {} {}",
+                            section.to_lowercase(),
+                            page.title().to_lowercase(),
+                            words
+                        ),
+                    ))
+            {
+                links.push(page_link(glyph, page, t));
+            }
+        }
+        if !links.is_empty() {
+            rows.push(group(section, links, t));
+        }
+    }
+    if rows.len() == 1 {
+        rows.push(super::kit::note("No matching settings", t.text_muted));
+    }
     rows
+}
+
+fn matches_query(query: &str, haystack: &str) -> bool {
+    query.split_whitespace().all(|term| haystack.contains(term))
 }
 
 /// Live connection status card for the paired computer, with a quick refresh action.
@@ -293,12 +401,185 @@ fn appearance(cx: &App, t: &Theme) -> Vec<Element> {
     rows
 }
 
-/// Tactile and voice input preferences.
-fn interaction(cx: &App, t: &Theme) -> Vec<Element> {
+fn page_link(glyph: &str, page: Page, t: &Theme) -> Element {
+    link(glyph, page.title(), None, t.text_muted, t)
+        .with_key(page.title())
+        .tap(move |shell, cx| open(shell, page, cx))
+}
+
+pub(super) fn general(cx: &App, t: &Theme) -> Vec<Element> {
+    let prefs = MobilePrefs::get(cx);
+    let shown = prefs.show_thoughts;
+    let mut groups = Vec::new();
+    if !Session::get(cx).agents.list.is_empty() {
+        groups.push(group(
+            "New chats",
+            vec![super::providers::agent_row(cx, t)],
+            t,
+        ));
+    }
+    groups.extend([
+        group(
+            "Transcript",
+            vec![
+                preference_switch("chat-text", "Show thoughts", shown, t, move |prefs| {
+                    prefs.show_thoughts = !shown;
+                }),
+                preference_switch(
+                    "list-bullets",
+                    "Expand tool activity",
+                    prefs.expand_tools,
+                    t,
+                    move |p| p.expand_tools = !prefs.expand_tools,
+                ),
+                preference_switch(
+                    "chart-bar",
+                    "Show token counts",
+                    prefs.show_tokens,
+                    t,
+                    move |p| p.show_tokens = !prefs.show_tokens,
+                ),
+                preference_switch(
+                    "check",
+                    "Confirm answers before sending",
+                    prefs.confirm_answers,
+                    t,
+                    move |p| p.confirm_answers = !prefs.confirm_answers,
+                ),
+            ],
+            t,
+        ),
+        group("Interaction", vec![haptics_row(cx, t)], t),
+    ]);
+    groups
+}
+
+pub(super) fn appearance_page(cx: &App, t: &Theme) -> Vec<Element> {
+    let prefs = MobilePrefs::get(cx);
+    let reduced = prefs.reduce_motion;
+    let mut rows = appearance(cx, t);
+    let accent = ACCENTS
+        .iter()
+        .find(|(_, rgb)| prefs.accent == Some(Color(*rgb)))
+        .map_or("Default", |(name, _)| *name);
+    rows.push(
+        link("palette", "Accent", Some(accent), t.text_muted, t).tap(|shell, cx| {
+            let mut items = vec![MenuItem::new("Default", |_, cx| {
+                set(cx, |p| p.accent = None);
+            })];
+            for (name, rgb) in ACCENTS {
+                items.push(MenuItem::new(name, move |_, cx| {
+                    set(cx, |p| p.accent = Some(Color(rgb)));
+                }));
+            }
+            shell.show_menu(
+                Menu {
+                    title: Some("Accent".into()),
+                    items,
+                },
+                cx,
+            );
+        }),
+    );
+    let density = DENSITIES
+        .iter()
+        .find(|(d, _)| *d == prefs.density)
+        .map(|(_, name)| *name);
+    rows.push(
+        link("list-bullets", "Density", density, t.text_muted, t).tap(|shell, cx| {
+            let items = DENSITIES
+                .into_iter()
+                .map(|(d, name)| MenuItem::new(name, move |_, cx| set(cx, |p| p.density = d)))
+                .collect();
+            shell.show_menu(
+                Menu {
+                    title: Some("Density".into()),
+                    items,
+                },
+                cx,
+            );
+        }),
+    );
+    rows.push(preference_switch(
+        "circle",
+        "Reduce motion",
+        reduced,
+        t,
+        move |prefs| prefs.reduce_motion = !reduced,
+    ));
+    vec![group("Interface", rows, t)]
+}
+
+pub(super) fn projects(cx: &App, t: &Theme) -> Vec<Element> {
+    let sort = MobilePrefs::get(cx).project_sort;
+    vec![group(
+        "Projects",
+        vec![
+            link(
+                "folder-simple",
+                "Sort projects",
+                Some(sort.label()),
+                t.text_muted,
+                t,
+            )
+            .tap(|shell, cx| crate::screens::chats::actions::project_sort_menu(shell, cx)),
+        ],
+        t,
+    )]
+}
+
+fn preference_switch(
+    glyph: &str,
+    title: &str,
+    on: bool,
+    t: &Theme,
+    change: impl Fn(&mut MobilePrefs) + 'static,
+) -> Element {
+    item(glyph, title, Vec::new(), vec![switch(on, t)], t)
+        .label(&format!("{title}, {}", if on { "on" } else { "off" }))
+        .press(t.bg_hover)
+        .tap(move |_, cx| set(cx, &change))
+}
+
+pub(super) fn about(paired: bool, cx: &App, t: &Theme) -> Vec<Element> {
+    let mut updates = vec![version_row(paired, cx, t), channel_row(cx, t)];
+    if Session::get(cx).server.is_some() {
+        updates.push(desktop_row(cx, t));
+    }
+    let on = MobilePrefs::get(cx).check_on_launch;
+    updates.push(preference_switch(
+        "arrow-circle-up",
+        "Check at launch",
+        on,
+        t,
+        move |p| p.check_on_launch = !on,
+    ));
     vec![
-        haptics_row(cx, t).with_key("appearance-haptics"),
-        hold_row(cx, t).with_key("appearance-hold-to-record"),
+        group("Updates", updates, t),
+        group("Diagnostics", vec![diagnostics_row(t)], t),
     ]
+}
+
+pub(super) fn permissions(paired: bool, cx: &App, t: &Theme) -> Vec<Element> {
+    let session = Session::get(cx);
+    let mut rows = vec![
+        link("gear-six", "Android app permissions", None, t.text_muted, t)
+            .tap(|_, _| loom_android::call("camera_settings", "")),
+    ];
+    if paired {
+        let count = session.approvals.list.len().to_string();
+        rows.push(
+            link(
+                "shield-check",
+                "Pending approvals",
+                Some(&count),
+                t.text_muted,
+                t,
+            )
+            .tap(|shell, cx| shell.open(crate::shell::Screen::Approvals, cx)),
+        );
+    }
+    vec![group("Permissions", rows, t)]
 }
 
 /// One color mode to pick: `look` framed, ringed in the accent when `chosen`, over its name.
@@ -386,7 +667,7 @@ fn choice(glyph: &str, title: &str, control: Element, t: &Theme) -> Element {
 /// Changes the preferences with `change`; the shell applies and keeps them.
 fn set(cx: &mut Cx<'_>, change: impl FnOnce(&mut MobilePrefs)) {
     let mut prefs = MobilePrefs::get(cx);
-    let before = prefs;
+    let before = prefs.clone();
     change(&mut prefs);
     if prefs != before {
         haptic(Haptic::SegmentTick, cx);
@@ -476,7 +757,7 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
 }
 
 /// This app's version, which a tap updates when a release is offered.
-fn version_row(cx: &App, t: &Theme) -> Element {
+fn version_row(paired: bool, cx: &App, t: &Theme) -> Element {
     let update = Update::now(cx);
     let progress = install::state(cx);
     let busy = install::busy(progress.as_ref());
@@ -492,6 +773,14 @@ fn version_row(cx: &App, t: &Theme) -> Element {
         Some(release) if !failed => (format!("Update to {}", release.version), Tone::Accent),
         None if waiting => (
             format!("Moves to {chosen} with its next build"),
+            Tone::Muted,
+        ),
+        None if !paired && matches!(update, Update::Unknown) => (
+            if channel::offer(cx) == channel::Offer::Asking {
+                "Checking for updates".to_string()
+            } else {
+                "Up to date".to_string()
+            },
             Tone::Muted,
         ),
         _ => (
@@ -569,4 +858,211 @@ fn diagnostics_row(t: &Theme) -> Element {
             Shell::copy(&words, cx);
             shell.toast("Copied", None, cx);
         })
+}
+pub(super) fn shortcuts(cx: &App, t: &Theme) -> Vec<Element> {
+    let prefs = MobilePrefs::get(cx);
+    vec![group(
+        "Composer",
+        vec![
+            preference_switch(
+                "keyboard",
+                "Suggest slash commands",
+                prefs.show_commands,
+                t,
+                move |p| p.show_commands = !prefs.show_commands,
+            ),
+            preference_switch(
+                "keyboard",
+                "Enter sends messages",
+                prefs.send_enter,
+                t,
+                move |p| p.send_enter = !prefs.send_enter,
+            ),
+        ],
+        t,
+    )]
+}
+pub(super) fn notifications(cx: &App, t: &Theme) -> Vec<Element> {
+    let prefs = MobilePrefs::get(cx);
+    vec![group(
+        "In-app alerts",
+        vec![
+            preference_switch(
+                "bell",
+                "Vibrate for questions",
+                prefs.notify_asks,
+                t,
+                move |p| p.notify_asks = !prefs.notify_asks,
+            ),
+            preference_switch(
+                "check",
+                "Vibrate when finished",
+                prefs.notify_finished,
+                t,
+                move |p| p.notify_finished = !prefs.notify_finished,
+            ),
+            preference_switch(
+                "warning",
+                "Vibrate on failure",
+                prefs.notify_failed,
+                t,
+                move |p| p.notify_failed = !prefs.notify_failed,
+            ),
+            preference_switch(
+                "arrow-circle-up",
+                "Show available updates",
+                prefs.notify_updates,
+                t,
+                move |p| p.notify_updates = !prefs.notify_updates,
+            ),
+        ],
+        t,
+    )]
+}
+pub(super) fn voice(cx: &App, t: &Theme) -> Vec<Element> {
+    let prefs = MobilePrefs::get(cx);
+    vec![group(
+        "Conversation",
+        vec![
+            hold_row(cx, t),
+            preference_switch(
+                "microphone",
+                "Keep listening after replies",
+                prefs.keep_listening,
+                t,
+                move |p| p.keep_listening = !prefs.keep_listening,
+            ),
+            preference_switch(
+                "microphone",
+                "Only recognize speech on this phone",
+                prefs.offline_recognition,
+                t,
+                move |p| p.offline_recognition = !prefs.offline_recognition,
+            ),
+            link(
+                "microphone",
+                "Send after a pause",
+                Some(&pause_label(prefs.pause_ms)),
+                t.text_muted,
+                t,
+            )
+            .tap(|shell, cx| {
+                let items = [0, 500, 1000, 1500, 2000, 3000, 5000]
+                    .into_iter()
+                    .map(|ms| {
+                        MenuItem::new(pause_label(ms), move |_, cx| set(cx, |p| p.pause_ms = ms))
+                    })
+                    .collect();
+                shell.show_menu(
+                    Menu {
+                        title: Some("Send after a pause".into()),
+                        items,
+                    },
+                    cx,
+                );
+            }),
+            percentage(
+                "speaker-high",
+                "Speed",
+                prefs.speech_rate,
+                &[50, 75, 100, 125, 150, 175, 200],
+                |p, v| p.speech_rate = v,
+                t,
+            ),
+            percentage(
+                "speaker-high",
+                "Volume",
+                prefs.speech_volume,
+                &[0, 25, 50, 75, 100],
+                |p, v| p.speech_volume = v,
+                t,
+            ),
+            preference_switch(
+                "speaker-high",
+                "Read replies aloud",
+                prefs.speak_replies,
+                t,
+                move |p| p.speak_replies = !prefs.speak_replies,
+            ),
+            preference_switch(
+                "bell",
+                "Play call sounds",
+                prefs.voice_chimes,
+                t,
+                move |p| p.voice_chimes = !prefs.voice_chimes,
+            ),
+        ],
+        t,
+    )]
+}
+
+fn pause_label(ms: u16) -> String {
+    if ms == 0 {
+        "Automatic".into()
+    } else {
+        format!("{} s", f32::from(ms) / 1000.)
+    }
+}
+
+pub(super) fn logs(log: &str, t: &Theme) -> Vec<Element> {
+    vec![
+        group(
+            "This phone",
+            vec![
+                item("copy", "Copy crash log", Vec::new(), Vec::new(), t)
+                    .press(t.bg_hover)
+                    .tap(|shell, cx| {
+                        Shell::copy(&shell.screens.settings.log, cx);
+                        shell.toast("Copied", None, cx);
+                    }),
+            ],
+            t,
+        ),
+        text(log.to_string())
+            .size(fs_sm())
+            .fg(t.text)
+            .prop("selectable", true),
+    ]
+}
+
+pub(crate) fn usage_warning(cx: &App, t: &Theme) -> Element {
+    col()
+        .bg(t.bg_panel)
+        .radius(radius_lg())
+        .clip()
+        .with_child(percentage(
+            "chart-bar",
+            "Warn at",
+            MobilePrefs::get(cx).usage_warning,
+            &[50, 60, 70, 75, 80, 85, 90],
+            |p, value| p.usage_warning = value,
+            t,
+        ))
+}
+
+fn percentage(
+    glyph: &str,
+    title: &'static str,
+    value: u8,
+    choices: &'static [u8],
+    update: fn(&mut MobilePrefs, u8),
+    t: &Theme,
+) -> Element {
+    link(glyph, title, Some(&format!("{value}%")), t.text_muted, t).tap(move |shell, cx| {
+        let items = choices
+            .iter()
+            .map(|&choice| {
+                MenuItem::new(format!("{choice}%"), move |_, cx| {
+                    set(cx, |p| update(p, choice));
+                })
+            })
+            .collect();
+        shell.show_menu(
+            Menu {
+                title: Some(title.to_string()),
+                items,
+            },
+            cx,
+        );
+    })
 }

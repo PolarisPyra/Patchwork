@@ -6,6 +6,7 @@ mod blocks;
 mod approval;
 mod body;
 
+use crate::shared::prefs::MobilePrefs;
 use std::ops::{Range};
 use gpui::{App};
 use loom_core::{Element};
@@ -64,11 +65,11 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
     let from = state.from.filter(|&ix| ix < messages.len());
     let now = now_ms();
     let mut rows = col()
-        .prop("animate_rows", true)
+        .prop("animate_rows", !MobilePrefs::get(cx).reduce_motion)
         .pad_h(16.0)
         .pad_top(8.0)
         .pad_bottom(16.0)
-        .gap(16.0);
+        .gap(16.0 * MobilePrefs::get(cx).density.scale());
     if from.is_some_and(|ix| ix > 0) {
         rows = rows.with_child(
             text("Show all messages")

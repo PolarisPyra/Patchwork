@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::shared::prefs::MobilePrefs;
 use gpui::App;
 use loom_core::Element;
 use patchwork_client::{Features, Session};
@@ -370,7 +371,7 @@ fn shown_ids(state: &State, pick: Pick, cx: &App) -> Vec<String> {
     let parts = groups(
         &session.chats.list,
         &session.projects.list,
-        session.projects.sort,
+        MobilePrefs::get(cx).project_sort,
     );
     let mut ids: Vec<String> = if state.chats_folded {
         Vec::new()
@@ -773,7 +774,7 @@ fn listed(state: &State, t: &Theme, cx: &App) -> Vec<Element> {
             actions::archive_menu(shell, &ids, cx);
         }),
     ];
-    let project_sort = session.projects.sort;
+    let project_sort = MobilePrefs::get(cx).project_sort;
     let parts = groups(&session.chats.list, &session.projects.list, project_sort);
     let row_of = |chat: &Chat| {
         let count = pending.get(&chat.id).copied().unwrap_or(0);
@@ -1018,19 +1019,16 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             .with_child(text("New chat").size(fs_sm()).bold().fg(t.bg_app))
             .tap(|shell, cx| shell.go_to(Place::NewChat(None, None), cx)),
     );
+    let list = col().pad_h(4.0).pad_bottom(8.0).gap(2.0);
+    let list = if MobilePrefs::get(cx).reduce_motion {
+        list.prop("animate_rows", false)
+    } else {
+        list.prop("animate_rows", ARRIVING)
+    };
     col()
         .pad_top(12.0)
         .with_child(col().pad_h(12.0).pad_bottom(8.0).with_child(top))
-        .with_child(
-            scroll().with_child(
-                col()
-                    .pad_h(4.0)
-                    .pad_bottom(8.0)
-                    .gap(2.0)
-                    .prop("animate_rows", ARRIVING)
-                    .with_children(body),
-            ),
-        )
+        .with_child(scroll().with_child(list.with_children(body)))
         .with_child(col().h(1.0).bg(t.border))
         .with_child(footer)
 }
