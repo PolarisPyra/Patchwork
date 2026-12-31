@@ -98,10 +98,7 @@ fn page_view(shell: &Shell, page: Page, cx: &App) -> Element {
             root::notifications(cx, t),
         ),
         Page::Voice => (kit::sub_bar(page.title(), t, cx), root::voice(cx, t)),
-        Page::About => (
-            kit::sub_bar(page.title(), t, cx),
-            root::about(shell.paired(), cx, t),
-        ),
+        Page::About => (kit::sub_bar(page.title(), t, cx), root::about(cx, t)),
         Page::Shortcuts => (kit::sub_bar(page.title(), t, cx), root::shortcuts(cx, t)),
         Page::Permissions => (
             kit::sub_bar(page.title(), t, cx),

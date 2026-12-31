@@ -193,31 +193,22 @@ pub(super) fn switch(on: bool, t: &Theme) -> Element {
     }
 }
 
-/// A row titled `title` with a leading icon badge over an optional `version` and `detail` in
-/// `detail_ink`.
+/// A row titled `title` with a leading icon badge, an optional `version` on its own line, any
+/// `details` lines beneath it, and an optional `trailing` control at the end.
 pub(super) fn version_item(
     glyph: &str,
     title: &str,
     version: Option<&str>,
-    detail: &str,
-    detail_ink: Hsla,
+    details: Vec<(String, Hsla)>,
+    trailing: Option<Element>,
     t: &Theme,
 ) -> Element {
-    let label = match version {
-        Some(version) => format!("{title}, {version}, {detail}"),
-        None => format!("{title}, {detail}"),
-    };
-    let subtitle = match version {
-        Some(version) => row()
-            .with_child(
-                text(format!("{version} \u{b7} "))
-                    .size(fs_sm())
-                    .fg(t.text_muted)
-                    .lines(1),
-            )
-            .with_child(text(detail).size(fs_sm()).fg(detail_ink).lines(2).grow(1.0)),
-        None => text(detail).size(fs_sm()).fg(detail_ink).lines(2),
-    };
+    let words = version
+        .into_iter()
+        .chain(details.iter().map(|(line, _)| line.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let label = format!("{title}, {words}");
     row()
         .min_h(60.0)
         .pad_h(16.0)
@@ -231,8 +222,18 @@ pub(super) fn version_item(
                 .grow(1.0)
                 .gap(2.0)
                 .with_child(text(title).size(fs_md()).fg(t.text).lines(2))
-                .with_child(subtitle),
+                .with_children(
+                    version
+                        .map(|version| text(version).size(fs_sm()).fg(t.text_muted).lines(1))
+                        .into_iter()
+                        .chain(
+                            details
+                                .into_iter()
+                                .map(|(line, ink)| text(line).size(fs_sm()).fg(ink).lines(2)),
+                        ),
+                ),
         )
+        .with_children(trailing)
 }
 
 /// A button of words alone, in `ink`.
