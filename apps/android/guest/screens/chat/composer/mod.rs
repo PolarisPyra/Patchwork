@@ -10,12 +10,12 @@ mod buttons;
 use gpui::{App};
 use loom_core::{Element};
 use patchwork_client::{Session};
-use patchwork_ui::{fs_lg, radius_lg, theme};
+use patchwork_ui::{fs_lg, fs_xs, radius_lg, text::format_tokens, theme};
 use crate::shared::TOUCH;
 use super::chips::{with_chips};
 use super::{commands, mention, talk};
 use crate::shell::{Shell};
-use crate::ui::{Ui as _, col, color, input, row};
+use crate::ui::{Ui as _, col, color, input, row, text};
 
 use attach::{files};
 use dock::{frame_head};
@@ -256,7 +256,43 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .clip()
         .with_children(head)
         .with_child(card);
+    if let Some(bar) = usage_bar(cx) {
+        out = out.with_child(bar);
+    }
     out.with_child(frame)
+}
+
+/// The chat's token use on one line just above the composer, as the desktop's bar shows it.
+///
+/// The phone keeps only the loaded pages of the open chat, so the totals are over those.
+fn usage_bar(cx: &App) -> Option<Element> {
+    if !crate::shared::prefs::MobilePrefs::get(cx).show_tokens {
+        return None;
+    }
+    let t = theme(cx);
+    let messages = &Session::get(cx).messages.list;
+    if messages.is_empty() {
+        return None;
+    }
+    let (mut read, mut write, mut input, mut output) = (0, 0, 0, 0);
+    for usage in messages.iter().filter_map(|m| m.usage.as_ref()) {
+        input += usage.input;
+        read += usage.cache_read;
+        write += usage.cache_write;
+        output += usage.output;
+    }
+    let last = messages.iter().rev().find_map(|m| m.usage.as_ref())?;
+    let mut line = vec![format!("Context {}", format_tokens(last.context))];
+    line.push(format!("Cache read {}", format_tokens(read)));
+    line.push(format!("Cache write {}", format_tokens(write)));
+    line.push(format!("Input {}", format_tokens(input)));
+    line.push(format!("Output {}", format_tokens(output)));
+    Some(
+        text(line.join(" · "))
+            .size(fs_xs())
+            .fg(t.text_muted)
+            .lines(1),
+    )
 }
 
 /// What the field says while it is empty and no call or dictation is running.

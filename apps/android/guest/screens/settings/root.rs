@@ -434,7 +434,7 @@ pub(super) fn general(cx: &App, t: &Theme) -> Vec<Element> {
                 ),
                 preference_switch(
                     "chart-bar",
-                    "Show token counts",
+                    "Show token usage bar",
                     prefs.show_tokens,
                     t,
                     move |p| p.show_tokens = !prefs.show_tokens,

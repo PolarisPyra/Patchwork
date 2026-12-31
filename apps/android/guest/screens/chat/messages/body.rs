@@ -3,6 +3,7 @@ use loom_core::{Element, ElementKind};
 use patchwork_client::{Session};
 use patchwork_ui::chat::image_markdown::{without_image_markdown};
 use patchwork_ui::media::{is_gif, is_video};
+use patchwork_ui::text::full_elapsed;
 use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius, radius_lg, theme};
 use crate::shared::TOUCH;
 use crate::shared::time::{needs_stamp, stamp_ms};
@@ -207,8 +208,34 @@ fn sent_files(shell: &Shell, m: &Message, align_end: bool, cx: &App) -> Option<E
     any.then_some(files)
 }
 
+/// "Antigravity · Working for 12s" over a running reply, as the desktop's head line shows it.
+fn working_line(m: &Message, now: u64, cx: &App) -> Element {
+    let t = theme(cx);
+    let session = Session::get(cx);
+    let elapsed = full_elapsed(now.saturating_sub(m.created_at));
+    let author = session
+        .chats
+        .list
+        .iter()
+        .find(|chat| chat.id == m.chat_id)
+        .and_then(|chat| {
+            session
+                .agents
+                .list
+                .iter()
+                .find(|agent| agent.id == chat.agent)
+                .map(|agent| agent.name.clone())
+                .or_else(|| (!chat.agent.is_empty()).then(|| chat.agent.clone()))
+        });
+    let words = match author {
+        Some(author) => format!("{author} · Working for {elapsed}"),
+        None => format!("Working for {elapsed}"),
+    };
+    text(words).size(fs_sm()).fg(t.text_muted).lines(1)
+}
+
 /// Message `m`'s body: visual media, file/folder attachments, then the speech bubble or reply.
-fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
+fn body(shell: &Shell, m: &Message, now: u64, cx: &App) -> Element {
     let t = theme(cx);
     if m.role == Role::User {
         let shown = without_image_markdown(&message_text(m));
@@ -236,6 +263,9 @@ fn body(shell: &Shell, m: &Message, cx: &App) -> Element {
         return stack;
     }
     let mut blocks = col().gap(12.0);
+    if m.status == MessageStatus::Streaming {
+        blocks = blocks.with_child(working_line(m, now, cx));
+    }
     if let Some(media) = sent_media(shell, m, false, cx) {
         blocks = blocks.with_child(media);
     }
@@ -339,18 +369,5 @@ pub(super) fn message_row(
             ),
         );
     }
-    let mut row = out.with_child(body(shell, m, cx));
-    if let Some(usage) = &m.usage
-        && crate::shared::prefs::MobilePrefs::get(cx).show_tokens
-    {
-        row = row.with_child(
-            text(format!(
-                "{} input · {} output tokens",
-                usage.input, usage.output
-            ))
-            .size(fs_xs())
-            .fg(t.text_muted),
-        );
-    }
-    Some(row)
+    Some(out.with_child(body(shell, m, now, cx)))
 }
