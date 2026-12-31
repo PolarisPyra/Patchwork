@@ -8,7 +8,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.view.animation.LinearInterpolator
 
 import java.lang.ref.WeakReference
@@ -30,7 +29,7 @@ class Flex(context: Context) : ViewGroup(context) {
     private var morphShare = 1f
     private var morphNatural = 0
     private var morphWasClipped = false
-    private var morphWaitingForKeyboard = false
+    private var morphWaiting = false
     private var morphFallback: Runnable? = null
     private var morphDurationMs = 0L
     private var pendingMorph: Boolean? = null
@@ -55,13 +54,13 @@ class Flex(context: Context) : ViewGroup(context) {
     }
 
     /**
-     * Springs this container from the height it has now to the height its next layout gives it,
-     * over `ms` milliseconds, as the Claude app's composer does: a critically damped spring held
-     * to its bottom edge, so the box opens upward or settles down with the keyboard. Shutting
-     * always springs at once; opening waits for the keyboard when it has not started rising yet.
-     * A view not laid out yet keeps the wish and springs on its first layout, so the box never
-     * pops to its new height. With animations off (Remove animations), it takes its new height at
-     * once.
+     * Moves this container from the height it has now to the height its next layout gives it, as
+     * the Claude app's composer does: the keyboard's own insets animation drives the height frame
+     * by frame, so the box and the keyboard move as one and never fight over it. When no keyboard
+     * animation comes (reduce motion, a hardware keyboard, the very first open), a spring of the
+     * same length runs instead. A view not laid out yet keeps the wish and moves on its first
+     * layout, so the box never pops to its new height. With animations off (Remove animations),
+     * it takes its new height at once.
      */
     fun morph(ms: Long, open: Boolean) {
         if (!ValueAnimator.areAnimatorsEnabled()) {
@@ -80,65 +79,53 @@ class Flex(context: Context) : ViewGroup(context) {
         morphShare = 0f
         morphDurationMs = ms
         clipToOutline = true
-
-        if (!open) {
-            // Shutting moves with the keyboard down, so it never waits for it.
-            startMorphSpring(ms)
-            return
-        }
-        if (keyboardAnimating) {
-            // The keyboard is rising now: open with the spring in the same window of time,
-            // instead of mirroring its fraction, which some keyboards rise in stages.
-            startMorphSpring(ms)
-            return
-        }
-
-        val imeVisible = rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
-        if (hasFocus() && !imeVisible) {
-            morphWaitingForKeyboard = true
-            activeKeyboardMorph = WeakReference(this)
-            val fallback = Runnable {
-                if (!morphWaitingForKeyboard) {
-                    return@Runnable
-                }
-                morphWaitingForKeyboard = false
-                clearKeyboardMorphRef()
-                startMorphSpring(morphDurationMs)
+        activeMorph = WeakReference(this)
+        morphWaiting = true
+        val fallback = Runnable {
+            if (!morphWaiting) {
+                return@Runnable
             }
-            morphFallback = fallback
-            postDelayed(fallback, IME_WAIT_MS)
-            requestLayout()
-            return
+            morphWaiting = false
+            startMorphSpring(morphDurationMs)
         }
+        morphFallback = fallback
+        postDelayed(fallback, IME_WAIT_MS)
+        requestLayout()
+    }
 
-        startMorphSpring(ms)
+    /** Takes the share the keyboard's animation is at, replacing any spring in flight. */
+    private fun drive(share: Float) {
+        if (morphing != null) {
+            val running = morphing
+            morphing = null
+            running?.cancel()
+        }
+        morphShare = share.coerceIn(0f, 1f)
+        requestLayout()
     }
 
     private fun isMorphActive(): Boolean {
-        return morphing != null || morphWaitingForKeyboard
-    }
-
-    private fun clearKeyboardMorphRef() {
-        if (activeKeyboardMorph?.get() === this) {
-            activeKeyboardMorph = null
-        }
+        return morphing != null || morphWaiting
     }
 
     private fun cancelMorph() {
-        morphing?.cancel()
+        val running = morphing
         morphing = null
+        running?.cancel()
         morphFallback?.let { removeCallbacks(it) }
         morphFallback = null
-        morphWaitingForKeyboard = false
-        clearKeyboardMorphRef()
+        morphWaiting = false
+        activeMorph = null
     }
 
     private fun finishMorph() {
+        val running = morphing
         morphing = null
+        running?.cancel()
         morphFallback?.let { removeCallbacks(it) }
         morphFallback = null
-        morphWaitingForKeyboard = false
-        clearKeyboardMorphRef()
+        morphWaiting = false
+        activeMorph = null
         morphShare = 1f
         clipToOutline = morphWasClipped
         requestLayout()
@@ -591,31 +578,27 @@ class Flex(context: Context) : ViewGroup(context) {
 
         private const val SPRING = 20f
         private const val IME_WAIT_MS = 140L
-        private var keyboardAnimating = false
-        private var activeKeyboardMorph: WeakReference<Flex>? = null
+        private var activeMorph: WeakReference<Flex>? = null
+        private var imeFull = 0f
 
-        fun onKeyboardPrepare() {
-            keyboardAnimating = true
+        /** The keyboard's own animation reports its height each frame; the morph follows it. */
+        fun onImeProgress(imeNow: Float) {
+            if (!ValueAnimator.areAnimatorsEnabled() || imeFull <= 0f) {
+                return
+            }
+            activeMorph?.get()?.drive(imeNow / imeFull)
         }
 
-        fun onKeyboardStart() {
-            keyboardAnimating = true
-            val view = activeKeyboardMorph?.get() ?: return
-            if (view.morphWaitingForKeyboard) {
-                view.morphFallback?.let { view.removeCallbacks(it) }
-                view.morphFallback = null
-                view.morphWaitingForKeyboard = false
-                view.startMorphSpring(view.morphDurationMs)
+        /** Remembers the keyboard's full height, so a share can be a fraction of it. */
+        fun noteImeFull(px: Float) {
+            if (px > imeFull) {
+                imeFull = px
             }
         }
 
         fun onKeyboardEnd() {
-            keyboardAnimating = false
-            val view = activeKeyboardMorph?.get()
-            activeKeyboardMorph = null
-            if (view != null && view.morphWaitingForKeyboard) {
-                view.finishMorph()
-            }
+            activeMorph?.get()?.finishMorph()
+            activeMorph = null
         }
 
         private fun spring(wt: Float): Float {
