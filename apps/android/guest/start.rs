@@ -11,6 +11,9 @@ use crate::shared::prefs::MobilePrefs;
 use crate::shell::{Shell, appearance};
 use crate::storage::persist::{keep_cache, keep_pairing, keep_prefs};
 
+/// How often the app checks for a new build while it runs; the desktop's default pace.
+const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// Called by Java's `Loom.nativeStart` each time an activity starts.
 #[cfg(target_os = "android")]
 #[expect(
@@ -66,6 +69,20 @@ pub fn run(files: PathBuf) {
         keep_pairing(files, cx);
         patchwork_ui::apply(MobilePrefs::get(cx).applied(), appearance(), cx);
         let shell = cx.new(Shell::new);
+        // Like the desktop, check for a new build on a timer while the app runs, not only at
+        // launch, so a phone left open learns about updates on its own.
+        shell.update(cx, |_, cx| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(UPDATE_CHECK_EVERY).await;
+                    let _ = this.update(cx, |shell, cx| {
+                        crate::shared::channel::check(cx);
+                        shell.refresh();
+                    });
+                }
+            })
+            .detach();
+        });
         let mut async_cx = cx.to_async();
         loom_android::on_wake(move || {
             shell.update(&mut async_cx, Shell::pump);
