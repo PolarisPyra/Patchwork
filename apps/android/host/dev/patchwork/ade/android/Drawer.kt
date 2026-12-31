@@ -186,16 +186,31 @@ class Drawer(context: Context) : FrameLayout(context) {
         if (arriving && leaving != null && leaving !== view) {
             peek = leaving
         }
-        offset(0f)
         if (arriving) {
-            view.alpha = 0f
-            view.translationX = ARRIVE_DP * density
+            // A full push: the new screen slides in from the right edge while the one being
+            // left slides a little to the left beneath it, as a page push does.
+            gone = 0f
+            val w =
+                if (width > 0) width.toFloat() else resources.displayMetrics.widthPixels.toFloat()
+            peek?.let { under ->
+                under.visibility = View.VISIBLE
+                under.translationX = 0f
+                under.animate()
+                    .translationX(beneath(0f))
+                    .setDuration(PUSH_MS)
+                    .setInterpolator(PUSH)
+                    .start()
+            }
+            quick(true)
+            view.translationX = w
             view.animate()
-                .alpha(1f)
                 .translationX(0f)
-                .setDuration(ARRIVE_MS)
-                .setInterpolator(ARRIVE)
+                .setDuration(PUSH_MS)
+                .setInterpolator(PUSH)
+                .withEndAction { quick(false) }
                 .start()
+        } else {
+            offset(0f)
         }
     }
 
@@ -573,9 +588,8 @@ class Drawer(context: Context) : FrameLayout(context) {
         private const val FLING_DP = 600f
         private const val SETTLE_MS = 240L
         private const val SIDEWAYS = 1.5f
-        private const val ARRIVE_DP = 24f
-        private const val ARRIVE_MS = 220L
-        private val ARRIVE = PathInterpolator(0.2f, 0f, 0f, 1f)
+        private const val PUSH_MS = 280L
+        private val PUSH = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
 
         private fun keyboardAnimation(animation: WindowInsetsAnimation): Boolean {
             return (animation.typeMask and WindowInsets.Type.ime()) != 0
