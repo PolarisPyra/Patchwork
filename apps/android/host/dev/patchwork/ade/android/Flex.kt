@@ -10,8 +10,7 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.LinearInterpolator
-import android.view.animation.PathInterpolator
-import android.widget.EditText
+
 import java.lang.ref.WeakReference
 
 /**
@@ -34,6 +33,7 @@ class Flex(context: Context) : ViewGroup(context) {
     private var morphWaitingForKeyboard = false
     private var morphFallback: Runnable? = null
     private var morphDurationMs = 0L
+    private var pendingMorph: Boolean? = null
     @JvmField var sheet: Sheet? = null
     @JvmField var rows: Rows? = null
 
@@ -56,13 +56,20 @@ class Flex(context: Context) : ViewGroup(context) {
 
     /**
      * Springs this container from the height it has now to the height its next layout gives it,
-     * over `ms` milliseconds, as the Claude app's composer does: a critically damped spring of
-     * stiffness 400, held to its bottom edge so it opens upward. A field among its children
-     * waits a moment, then fades in at its new place; the rest stays as it is. With animations
-     * off (Remove animations), it takes its new height at once.
+     * over `ms` milliseconds, as the Claude app's composer does: a critically damped spring held
+     * to its bottom edge, so the box opens upward or settles down with the keyboard. Shutting
+     * always springs at once; opening waits for the keyboard when it has not started rising yet.
+     * A view not laid out yet keeps the wish and springs on its first layout, so the box never
+     * pops to its new height. With animations off (Remove animations), it takes its new height at
+     * once.
      */
-    fun morph(ms: Long) {
-        if (height == 0 || !ValueAnimator.areAnimatorsEnabled()) {
+    fun morph(ms: Long, open: Boolean) {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            return
+        }
+        if (height == 0) {
+            pendingMorph = open
+            morphDurationMs = ms
             return
         }
         if (!isMorphActive()) {
@@ -73,8 +80,12 @@ class Flex(context: Context) : ViewGroup(context) {
         morphShare = 0f
         morphDurationMs = ms
         clipToOutline = true
-        fadeFields(0f)
 
+        if (!open) {
+            // Shutting moves with the keyboard down, so it never waits for it.
+            startMorphSpring(ms)
+            return
+        }
         if (keyboardAnimating) {
             // The keyboard is rising now: open with the spring in the same window of time,
             // instead of mirroring its fraction, which some keyboards rise in stages.
@@ -129,7 +140,6 @@ class Flex(context: Context) : ViewGroup(context) {
         morphWaitingForKeyboard = false
         clearKeyboardMorphRef()
         morphShare = 1f
-        fadeFields(1f)
         clipToOutline = morphWasClipped
         requestLayout()
     }
@@ -143,8 +153,6 @@ class Flex(context: Context) : ViewGroup(context) {
             val time = a.animatedFraction
             val wt = SPRING * time * ms / 1000f
             morphShare = 1f - Math.max(0f, Math.min(1f, (spring(wt) - tail) / (1f - tail)))
-            val wait = Math.max(0f, Math.min(1f, (time - FADE_WAIT) / (1f - FADE_WAIT)))
-            fadeFields(FADE.getInterpolation(wait))
             requestLayout()
         }
         animator.addListener(
@@ -162,22 +170,13 @@ class Flex(context: Context) : ViewGroup(context) {
     }
 
     override fun onDetachedFromWindow() {
+        pendingMorph = null
         if (isMorphActive()) {
             cancelMorph()
             morphShare = 1f
-            fadeFields(1f)
             clipToOutline = morphWasClipped
         }
         super.onDetachedFromWindow()
-    }
-
-    private fun fadeFields(alpha: Float) {
-        for (i in 0 until childCount) {
-            val child = getChildAt(i)
-            if (child is EditText) {
-                child.alpha = alpha
-            }
-        }
     }
 
     /** How one child sits in its container. Sizes are pixels. */
@@ -475,6 +474,10 @@ class Flex(context: Context) : ViewGroup(context) {
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         arrange(l, t, r, b)
+        pendingMorph?.let { open ->
+            pendingMorph = null
+            morph(morphDurationMs, open)
+        }
         rows?.settle(this)
     }
 
@@ -587,9 +590,7 @@ class Flex(context: Context) : ViewGroup(context) {
         const val UNSET = -1
 
         private const val SPRING = 20f
-        private const val FADE_WAIT = 0.2f
         private const val IME_WAIT_MS = 140L
-        private val FADE = PathInterpolator(0.2f, 0f, 0f, 1f)
         private var keyboardAnimating = false
         private var activeKeyboardMorph: WeakReference<Flex>? = null
 
