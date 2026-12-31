@@ -1174,7 +1174,9 @@ object Loom {
                     n.unstuck = false
                     if (!first || n.stick) {
                         n.atBottom = true
-                        view.post { toBottom(view, n, !first) }
+                        // Pinned at once, in the same pass that grew the list: a smooth scroll
+                        // here fights the pin and the new row's rise, which reads as a jitter.
+                        view.post { toBottom(view, n) }
                     }
                 }
             }
@@ -1711,7 +1713,7 @@ object Loom {
         inner.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
             if (n.stick && n.atBottom) {
                 if (b - t != ob - ot) {
-                    toBottom(view, n, false)
+                    toBottom(view, n)
                 }
             } else {
                 view.post { keepAnchor(view, n) }
@@ -1719,7 +1721,7 @@ object Loom {
         }
         view.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
             if (n.stick && n.atBottom && b - t != ob - ot) {
-                toBottom(view, n, false)
+                toBottom(view, n)
             }
         }
         return view
@@ -1740,18 +1742,14 @@ object Loom {
         }
     }
 
-    private fun toBottom(view: View, n: N, smooth: Boolean) {
+    private fun toBottom(view: View, n: N) {
         val inner = n.inner
         if (view !is ScrollView || inner == null) {
             return
         }
         val y = Math.max(0, inner.height - view.height)
-        if (smooth) {
-            view.smoothScrollTo(0, y)
-        } else {
-            view.scrollTo(0, y)
-            view.smoothScrollBy(0, 0)
-        }
+        view.scrollTo(0, y)
+        view.smoothScrollBy(0, 0)
     }
 
     private fun rows(n: N): ViewGroup {

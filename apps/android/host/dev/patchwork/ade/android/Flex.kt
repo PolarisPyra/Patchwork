@@ -32,7 +32,6 @@ class Flex(context: Context) : ViewGroup(context) {
     private var morphNatural = 0
     private var morphWasClipped = false
     private var morphWaitingForKeyboard = false
-    private var morphDrivenByKeyboard = false
     private var morphFallback: Runnable? = null
     private var morphDurationMs = 0L
     @JvmField var sheet: Sheet? = null
@@ -77,9 +76,9 @@ class Flex(context: Context) : ViewGroup(context) {
         fadeFields(0f)
 
         if (keyboardAnimating) {
-            morphDrivenByKeyboard = true
-            activeKeyboardMorph = WeakReference(this)
-            requestLayout()
+            // The keyboard is rising now: open with the spring in the same window of time,
+            // instead of mirroring its fraction, which some keyboards rise in stages.
+            startMorphSpring(ms)
             return
         }
 
@@ -105,7 +104,7 @@ class Flex(context: Context) : ViewGroup(context) {
     }
 
     private fun isMorphActive(): Boolean {
-        return morphing != null || morphWaitingForKeyboard || morphDrivenByKeyboard
+        return morphing != null || morphWaitingForKeyboard
     }
 
     private fun clearKeyboardMorphRef() {
@@ -120,7 +119,6 @@ class Flex(context: Context) : ViewGroup(context) {
         morphFallback?.let { removeCallbacks(it) }
         morphFallback = null
         morphWaitingForKeyboard = false
-        morphDrivenByKeyboard = false
         clearKeyboardMorphRef()
     }
 
@@ -129,7 +127,6 @@ class Flex(context: Context) : ViewGroup(context) {
         morphFallback?.let { removeCallbacks(it) }
         morphFallback = null
         morphWaitingForKeyboard = false
-        morphDrivenByKeyboard = false
         clearKeyboardMorphRef()
         morphShare = 1f
         fadeFields(1f)
@@ -607,27 +604,15 @@ class Flex(context: Context) : ViewGroup(context) {
                 view.morphFallback?.let { view.removeCallbacks(it) }
                 view.morphFallback = null
                 view.morphWaitingForKeyboard = false
-                view.morphDrivenByKeyboard = true
+                view.startMorphSpring(view.morphDurationMs)
             }
-        }
-
-        fun onKeyboardProgress(fraction: Float) {
-            val view = activeKeyboardMorph?.get() ?: return
-            if (!view.morphDrivenByKeyboard) {
-                return
-            }
-            val clamped = Math.max(0f, Math.min(1f, fraction))
-            view.morphShare = clamped
-            val wait = Math.max(0f, Math.min(1f, (clamped - FADE_WAIT) / (1f - FADE_WAIT)))
-            view.fadeFields(FADE.getInterpolation(wait))
-            view.requestLayout()
         }
 
         fun onKeyboardEnd() {
             keyboardAnimating = false
             val view = activeKeyboardMorph?.get()
             activeKeyboardMorph = null
-            if (view != null && (view.morphDrivenByKeyboard || view.morphWaitingForKeyboard)) {
+            if (view != null && view.morphWaitingForKeyboard) {
                 view.finishMorph()
             }
         }
