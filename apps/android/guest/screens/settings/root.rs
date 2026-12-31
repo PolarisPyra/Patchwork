@@ -541,8 +541,8 @@ fn preference_switch(
         .tap(move |_, cx| set(cx, &change))
 }
 
-pub(super) fn about(paired: bool, cx: &App, t: &Theme) -> Vec<Element> {
-    let mut updates = vec![version_row(paired, cx, t), channel_row(cx, t)];
+pub(super) fn about(cx: &App, t: &Theme) -> Vec<Element> {
+    let mut updates = vec![version_row(cx, t), channel_row(cx, t)];
     if Session::get(cx).server.is_some() {
         updates.push(desktop_row(cx, t));
     }
@@ -716,48 +716,63 @@ fn hold_row(cx: &App, t: &Theme) -> Element {
     })
 }
 
+/// A filled accent circle with a download icon, the tap target for an offered update.
+fn download_button(t: &Theme, install: impl Fn(&mut Shell, &mut Cx<'_>) + 'static) -> Element {
+    row()
+        .w(40.0)
+        .h(40.0)
+        .justify("center")
+        .align("center")
+        .radius(20.0)
+        .bg(t.accent)
+        .label("Download update")
+        .tap(move |shell, cx| {
+            haptic(Haptic::Confirm, cx);
+            install(shell, cx);
+        })
+        .with_child(icon("download-simple", 20.0, t.text_on_accent))
+}
+
 /// Patchwork on the computer, which a tap updates when it can.
 fn desktop_row(cx: &App, t: &Theme) -> Element {
     let session = Session::get(cx);
     let version = session.server.as_ref().map(|server| server.version.clone());
     let error = session.desktop_update_error.as_deref();
-    let (detail, tone, action) = match &session.desktop_update {
-        Some(update) => {
+    let mut details: Vec<(String, Hsla)> = Vec::new();
+    let action = if let Some(update) = &session.desktop_update {
+        let action = desktop_action(&update.state, update.can_install);
+        if action {
+            if let DesktopUpdateState::Available { version } = &update.state {
+                details.push((format!("Update to {version}"), ink(Tone::Accent, t)));
+            }
+        } else {
             let (detail, tone) = desktop_detail(&update.state, update.can_install, error);
-            let action = desktop_action(&update.state, update.can_install);
-            let detail = match (&update.state, action) {
-                (DesktopUpdateState::Available { version }, true) => {
-                    format!("Update to {version}")
-                }
-                _ => detail,
-            };
-            (detail, tone, action)
+            match &update.state {
+                DesktopUpdateState::Idle
+                | DesktopUpdateState::Checking
+                | DesktopUpdateState::UpToDate => {}
+                _ => details.push((detail, ink(tone, t))),
+            }
         }
-        None => match error {
-            Some(error) => (error.to_string(), Tone::Danger, false),
-            None => ("Checking for updates".to_string(), Tone::Muted, false),
-        },
+        action
+    } else if let Some(error) = error {
+        details.push((error.to_string(), ink(Tone::Danger, t)));
+        false
+    } else {
+        false
     };
-    let item = version_item(
+    version_item(
         "desktop",
         "Patchwork on your computer",
         version.as_deref(),
-        &detail,
-        ink(tone, t),
+        details,
+        action.then(|| download_button(t, |_, cx| Session::install_desktop_update(cx))),
         t,
-    );
-    if action {
-        item.press(t.bg_hover).tap(|_, cx| {
-            haptic(Haptic::Confirm, cx);
-            Session::install_desktop_update(cx);
-        })
-    } else {
-        item
-    }
+    )
 }
 
-/// This app's version, which a tap updates when a release is offered.
-fn version_row(paired: bool, cx: &App, t: &Theme) -> Element {
+/// This app's version, with a download button when a release is offered.
+fn version_row(cx: &App, t: &Theme) -> Element {
     let update = Update::now(cx);
     let progress = install::state(cx);
     let busy = install::busy(progress.as_ref());
@@ -769,48 +784,46 @@ fn version_row(paired: bool, cx: &App, t: &Theme) -> Element {
         && chosen != channel::installed()
         && channel::offer(cx) != channel::Offer::Asking
         && !matches!(update, Update::Required { .. } | Update::DesktopTooOld(_));
-    let (detail, tone) = match release {
-        Some(release) if !failed => (format!("Update to {}", release.version), Tone::Accent),
-        None if waiting => (
+    let offered = release.filter(|_| !failed);
+    let mut details: Vec<(String, Hsla)> = Vec::new();
+    if let Some(release) = &offered {
+        details.push((
+            format!("Update to {}", release.version),
+            ink(Tone::Accent, t),
+        ));
+    } else if waiting {
+        details.push((
             format!("Moves to {chosen} with its next build"),
-            Tone::Muted,
-        ),
-        None if !paired && matches!(update, Update::Unknown) => (
-            if channel::offer(cx) == channel::Offer::Asking {
-                "Checking for updates".to_string()
-            } else {
-                "Up to date".to_string()
-            },
-            Tone::Muted,
-        ),
-        _ => (
+            ink(Tone::Muted, t),
+        ));
+    } else if progress.is_some()
+        || matches!(
+            update,
+            Update::Required { .. } | Update::DesktopTooOld(_) | Update::Unknown
+        )
+    {
+        details.push((
             about_detail(&update, progress.as_ref()),
-            about_tone(&update, progress.as_ref()),
-        ),
-    };
-    let shown = if DEV_BUILD {
-        format!("{VERSION} \u{b7} Dev build")
-    } else {
-        VERSION.to_string()
-    };
-    let item = version_item(
+            ink(about_tone(&update, progress.as_ref()), t),
+        ));
+    }
+    if DEV_BUILD {
+        details.push(("Dev build".to_string(), ink(Tone::Muted, t)));
+    }
+    version_item(
         "device-mobile",
         "Patchwork for Android",
-        Some(&shown),
-        &detail,
-        ink(tone, t),
-        t,
-    );
-    match release {
-        Some(release) => {
+        Some(VERSION),
+        details,
+        release.map(|release| {
             let release = release.clone();
-            item.press(t.bg_hover).tap(move |_, cx| {
+            download_button(t, move |_, cx| {
                 haptic(Haptic::Confirm, cx);
                 install::start(&release, cx);
             })
-        }
-        None => item,
-    }
+        }),
+        t,
+    )
 }
 
 /// The channel this app takes its updates from, picked from a menu.
