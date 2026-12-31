@@ -1228,7 +1228,15 @@ fn header(shell: &Shell, cx: &App) -> Element {
         },
         title_of,
     );
-    let subtitle = models::choice(cx).map(|(_, agent, model)| model_name(&agent, model.as_deref()));
+    // The model and the thinking level, as the composer's chips show them, "Sonnet 4.5 - High".
+    let subtitle = models::choice(cx).map(|(_, agent, model)| {
+        let name = model_name(&agent, model.as_deref());
+        if effort::levels(cx).is_empty() {
+            name
+        } else {
+            format!("{name} - {}", effort::label(cx))
+        }
+    });
     let lead = if shell.nav.rooted() {
         icon_button(
             "list-bullets",
