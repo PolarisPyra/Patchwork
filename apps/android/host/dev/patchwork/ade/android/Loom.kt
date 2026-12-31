@@ -317,6 +317,7 @@ object Loom {
         var goal = false
         var morph: Any? = null
         var appeared = false
+        var focusJob: Runnable? = null
         var text: String? = ""
         var runs: String? = null
         var links: String? = null
@@ -792,7 +793,7 @@ object Loom {
             "morph" -> {
                 val morph = n.morph
                 if (morph != null && morph != value && view is Flex) {
-                    view.morph(MORPH_MS)
+                    view.morph(MORPH_MS, value != true)
                 }
                 n.morph = value
                 return
@@ -1087,7 +1088,7 @@ object Loom {
                 val want = true == value
                 if (want != n.focused) {
                     n.focused = want
-                    focus(view, want)
+                    focus(view, n, want)
                 }
             }
             else -> {}
@@ -1107,13 +1108,21 @@ object Loom {
         }
     }
 
-    private fun focus(view: View, want: Boolean) {
+    private fun focus(view: View, n: N, want: Boolean) {
         val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
+        // A posted focus must not outlive the wish for it: shutting the composer clears this,
+        // so the keyboard cannot rise again after the screen has closed.
+        n.focusJob?.let { view.removeCallbacks(it) }
+        n.focusJob = null
         if (want) {
-            view.post {
-                view.requestFocus()
-                imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+            val job = Runnable {
+                if (n.focused) {
+                    view.requestFocus()
+                    imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                }
             }
+            n.focusJob = job
+            view.post(job)
         } else {
             view.clearFocus()
             imm?.hideSoftInputFromWindow(view.windowToken, 0)
