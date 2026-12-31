@@ -86,9 +86,6 @@ class Drawer(context: Context) : FrameLayout(context) {
                     insets: WindowInsets,
                     running: MutableList<WindowInsetsAnimation>,
                 ): WindowInsets {
-                    running.firstOrNull { keyboardAnimation(it) }?.let {
-                        Flex.onKeyboardProgress(it.interpolatedFraction)
-                    }
                     fit(insets)
                     return insets
                 }
