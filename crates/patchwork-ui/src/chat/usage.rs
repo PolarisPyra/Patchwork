@@ -13,9 +13,9 @@ pub fn usage_line(chat: &Chat, warn_above: u64, t: &Theme) -> Div {
         .flex_1()
         .min_w_0()
         .flex()
-        .flex_wrap()
         .justify_end()
         .gap_x_3()
+        .overflow_hidden()
         .text_size(px(fs_xs()))
         .line_height(px(16.))
         // The totals grow while the reply streams; equal-width digits keep the line still.
@@ -45,10 +45,11 @@ pub fn usage_line(chat: &Chat, warn_above: u64, t: &Theme) -> Div {
                     format!("Context {}", format_tokens(c))
                 })
         }))
-        .child(format!("Cache read {} tokens", format_tokens(read)))
-        .child(format!("Cache write {} tokens", format_tokens(write)))
-        .child(format!("Input {} tokens", format_tokens(input)))
-        .child(format!("Output {} tokens", format_tokens(output)))
+        // One line, so the word "tokens" is said once per group, not after every total.
+        .child(format!("Cache read {}", format_tokens(read)))
+        .child(format!("Cache write {}", format_tokens(write)))
+        .child(format!("Input {}", format_tokens(input)))
+        .child(format!("Output {}", format_tokens(output)))
         .children(last.first_token_ms.map(|ms| {
             if ms < 1000 {
                 format!("First token {ms} ms")

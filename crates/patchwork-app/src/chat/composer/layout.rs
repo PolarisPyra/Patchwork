@@ -622,7 +622,7 @@ impl Composer {
         // The token use, on the line just above the frame.
         let usage = usage.map(|usage| {
             div()
-                .mb_1p5()
+                .mb_1()
                 .when(width.is_tight(), gpui::Styled::px_1p5)
                 .when(width.is_dense() && !width.is_tight(), gpui::Styled::px_2)
                 .when(!width.is_dense(), gpui::Styled::px_4)

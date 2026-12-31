@@ -8,7 +8,7 @@ use gpui::{AnyElement, SharedString, Window, div, prelude::*, px};
 use patchwork_domain::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::{Settings, TokenSettings};
 
-use crate::settings::{SettingsDialog, connected_agents, token_switch};
+use crate::settings::{SettingsDialog, connected_agents};
 use crate::settings::controls::{Section, segmented, token_row};
 use patchwork_ui::{Theme, theme};
 use patchwork_ui::text::format_tokens;
@@ -188,14 +188,6 @@ pub fn render(d: &mut SettingsDialog, cx: &mut Context<SettingsDialog>) -> AnyEl
     let connected = connected_agents(d);
 
     let rows: Vec<AnyElement> = vec![
-        token_switch(
-            "show-usage",
-            "Show token counts",
-            tokens.show_usage,
-            |t, on| t.show_usage = on,
-            cx,
-        )
-        .into_any_element(),
         token_row("Warn above", &t)
             .child(context_levels(
                 "warn-above",

@@ -47,7 +47,7 @@ type Flag = (
     fn(&Settings) -> bool,
     fn(&mut Settings, bool),
 );
-const FLAGS: [Flag; 9] = [
+const FLAGS: [Flag; 10] = [
     (
         "allow-concurrent-agents",
         "Allow concurrent agents in the same folder",
@@ -102,16 +102,23 @@ const FLAGS: [Flag; 9] = [
         |s| !s.chat_tools_off,
         |s, on| s.chat_tools_off = !on,
     ),
+    (
+        "show-usage",
+        "Show token usage bar",
+        |s| s.tokens.show_usage,
+        |s, on| s.tokens.show_usage = on,
+    ),
 ];
 
 /// The ids of the switches the Transcript section holds; the rest are about the agent.
-const TRANSCRIPT: [&str; 6] = [
+const TRANSCRIPT: [&str; 7] = [
     "show-thoughts",
     "compact-tools",
     "copy-as-plain-text",
     "confirm-answers",
     "steer-while-working",
     "granular-chats",
+    "show-usage",
 ];
 
 /// The chat sections of the General page: what a new chat starts with, what the transcript
