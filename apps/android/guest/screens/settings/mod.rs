@@ -160,6 +160,10 @@ fn open(shell: &mut Shell, page: Page, cx: &mut Cx<'_>) {
     }
     let state = &mut shell.screens.settings;
     state.page = page;
+    // Tell the host which way the screen's content moved, so a deeper page pushes in over the
+    // page beneath it instead of the host treating the swap as a whole new screen.
+    shell.internal_nav = if page == Page::Root { -1 } else { 1 };
+    shell.nav.moves = shell.nav.moves.wrapping_add(1);
     shell.refresh();
 }
 
@@ -170,6 +174,7 @@ pub(crate) fn back(shell: &mut Shell, _cx: &mut Cx<'_>) -> bool {
     }
     let state = &mut shell.screens.settings;
     state.page = Page::Root;
+    shell.internal_nav = -1;
     shell.refresh();
     true
 }

@@ -67,7 +67,6 @@ class Drawer(context: Context) : FrameLayout(context) {
                 override fun onPrepare(animation: WindowInsetsAnimation) {
                     if (keyboardAnimation(animation)) {
                         sliding++
-                        Flex.onKeyboardPrepare()
                     }
                 }
 
@@ -76,7 +75,6 @@ class Drawer(context: Context) : FrameLayout(context) {
                     bounds: WindowInsetsAnimation.Bounds,
                 ): WindowInsetsAnimation.Bounds {
                     if (keyboardAnimation(animation)) {
-                        Flex.onKeyboardStart()
                         rootWindowInsets?.let { keyboardMoved(it) }
                     }
                     return bounds
@@ -87,19 +85,30 @@ class Drawer(context: Context) : FrameLayout(context) {
                     running: MutableList<WindowInsetsAnimation>,
                 ): WindowInsets {
                     fit(insets)
+                    // The composer follows the keyboard's own height while it animates, so the
+                    // two move as one animation instead of fighting over the screen.
+                    val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom.toFloat()
+                    if (keyboard > 0f) {
+                        Flex.noteImeFull(keyboard)
+                        Flex.onImeProgress(keyboard)
+                    }
                     return insets
                 }
 
                 override fun onEnd(animation: WindowInsetsAnimation) {
                     if (keyboardAnimation(animation)) {
                         sliding = max(0, sliding - 1)
-                        if (sliding == 0) {
-                            Flex.onKeyboardEnd()
-                        }
                         val now = rootWindowInsets
                         if (now != null) {
+                            val keyboard = now.getInsets(WindowInsets.Type.ime()).bottom.toFloat()
+                            if (keyboard > 0f) {
+                                Flex.noteImeFull(keyboard)
+                            }
                             fit(now)
                             keyboardMoved(now)
+                        }
+                        if (sliding == 0) {
+                            Flex.onKeyboardEnd()
                         }
                     }
                 }
@@ -109,6 +118,10 @@ class Drawer(context: Context) : FrameLayout(context) {
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         if (sliding == 0) {
+            val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom.toFloat()
+            if (keyboard > 0f) {
+                Flex.noteImeFull(keyboard)
+            }
             fit(insets)
             keyboardMoved(insets)
         }
@@ -158,12 +171,17 @@ class Drawer(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** Takes `view` as the shown screen, back in place when it or `move` is new. */
-    fun page(view: View, move: Float) {
+    /**
+     * Takes `view` as the shown screen, back in place when it or `move` is new. `internal` says
+     * what changed inside the same screen: 1 when its content went one page deeper, -1 when it
+     * came back, 0 for a whole new screen.
+     */
+    fun page(view: View, move: Float, internal: Int) {
         if (view === page && move == pageMove) {
             return
         }
-        val arriving = page != null && view !== peek && !backing
+        val sameScreen = view === page
+        val arriving = !sameScreen && page != null && view !== peek && !backing
         val leaving = page
         page?.let { settled(it) }
         stopBack()
@@ -186,32 +204,46 @@ class Drawer(context: Context) : FrameLayout(context) {
         if (arriving && leaving != null && leaving !== view) {
             peek = leaving
         }
-        if (arriving) {
-            // A full push: the new screen slides in from the right edge while the one being
-            // left slides a little to the left beneath it, as a page push does.
-            gone = 0f
-            val w =
-                if (width > 0) width.toFloat() else resources.displayMetrics.widthPixels.toFloat()
-            peek?.let { under ->
-                under.visibility = View.VISIBLE
-                under.translationX = 0f
-                under.animate()
-                    .translationX(beneath(0f))
-                    .setDuration(PUSH_MS)
-                    .setInterpolator(PUSH)
-                    .start()
+        if (sameScreen) {
+            // The screen is already in place; only its content changed. Going deeper pushes the
+            // new page in over the page beneath it. Coming back settles at once: a gesture back
+            // has already slid the screen out, and the swap under it is seamless.
+            if (internal == 1 && peek != null) {
+                pushIn(view, peek)
+            } else {
+                offset(0f)
             }
-            quick(true)
-            view.translationX = w
-            view.animate()
-                .translationX(0f)
-                .setDuration(PUSH_MS)
-                .setInterpolator(PUSH)
-                .withEndAction { quick(false) }
-                .start()
+            return
+        }
+        if (arriving) {
+            pushIn(view, peek)
         } else {
             offset(0f)
         }
+    }
+
+    /** Slides `view` in from the right edge while the screen beneath it slides a little left. */
+    private fun pushIn(view: View, under: View?) {
+        gone = 0f
+        val w =
+            if (width > 0) width.toFloat() else resources.displayMetrics.widthPixels.toFloat()
+        under?.let { beneath ->
+            beneath.visibility = View.VISIBLE
+            beneath.translationX = 0f
+            beneath.animate()
+                .translationX(beneath(0f))
+                .setDuration(PUSH_MS)
+                .setInterpolator(PUSH)
+                .start()
+        }
+        quick(true)
+        view.translationX = w
+        view.animate()
+            .translationX(0f)
+            .setDuration(PUSH_MS)
+            .setInterpolator(PUSH)
+            .withEndAction { quick(false) }
+            .start()
     }
 
     private fun settled(view: View) {

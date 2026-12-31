@@ -97,6 +97,8 @@ pub struct Shell {
     /// The turn the menu is on its way out from, kept drawn until it has settled shut, so an
     /// old turn does not end a new one. 0 is settled.
     drawer_close: u16,
+    /// What the shown screen's content last did inside itself: 1 deeper, -1 back, 0 nothing.
+    pub(crate) internal_nav: i32,
     resuming: bool,
     paired: bool,
     connection_phase: ConnectionPhase,
@@ -147,6 +149,7 @@ impl Shell {
             toast: None,
             toasts: 0,
             drawer_close: 0,
+            internal_nav: 0,
             resuming: matches!(Session::get(cx).connection.pairing, Pairing::Connecting),
             paired: false,
             connection_phase: ConnectionPhase::Disconnected,
@@ -407,13 +410,23 @@ impl Shell {
         let shown = self.nav.shown;
         let swipe = self.swipe_allowed();
         let mut root = depth().bg(t.bg_app);
-        if swipe && let Some(under) = screens::beneath(self, cx) {
+        // The settings screen keeps its first page drawn beneath it even while resting, so the
+        // host has the right under-layer when its content goes deeper or comes back.
+        let under = if swipe {
+            screens::beneath(self, cx)
+        } else if shown == Screen::Settings {
+            Some(crate::screens::settings::first_page(self, cx))
+        } else {
+            None
+        };
+        if let Some(under) = under {
             root = root.with_child(under.bg(t.bg_app).prop("peek", 1.0_f32));
         }
         root = root.with_child(
             screens::view(self, cx)
                 .with_key(shown.key())
                 .bg(t.bg_app)
+                .prop("internal", self.internal_nav as f32)
                 .prop("page", f32::from(self.nav.moves))
                 .prop("swipe_back", if swipe { 1.0_f32 } else { 0.0 }),
         );

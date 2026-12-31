@@ -318,6 +318,7 @@ object Loom {
         var morph: Any? = null
         var appeared = false
         var focusJob: Runnable? = null
+        var internal = 0
         var text: String? = ""
         var runs: String? = null
         var links: String? = null
@@ -858,8 +859,12 @@ object Loom {
             }
             "page" -> {
                 if (value != null) {
-                    frame?.page(view, num(value, 0f))
+                    frame?.page(view, num(value, 0f), n.internal)
                 }
+                return
+            }
+            "internal" -> {
+                n.internal = (value as? Number)?.toInt() ?: 0
                 return
             }
             "swipe_back" -> {
