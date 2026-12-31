@@ -86,9 +86,6 @@ class Drawer(context: Context) : FrameLayout(context) {
                     insets: WindowInsets,
                     running: MutableList<WindowInsetsAnimation>,
                 ): WindowInsets {
-                    running.firstOrNull { keyboardAnimation(it) }?.let {
-                        Flex.onKeyboardProgress(it.interpolatedFraction)
-                    }
                     fit(insets)
                     return insets
                 }
@@ -167,6 +164,7 @@ class Drawer(context: Context) : FrameLayout(context) {
             return
         }
         val arriving = page != null && view !== peek && !backing
+        val leaving = page
         page?.let { settled(it) }
         stopBack()
         if (backing) {
@@ -182,6 +180,12 @@ class Drawer(context: Context) : FrameLayout(context) {
         }
         page = view
         pageMove = move
+        // The screen being left waits beneath the new one for a swipe back. Its `peek` property
+        // can reach us before the new page is registered, when it still is the page and would be
+        // turned away, so the leaving screen is taken here instead.
+        if (arriving && leaving != null && leaving !== view) {
+            peek = leaving
+        }
         offset(0f)
         if (arriving) {
             view.alpha = 0f

@@ -94,6 +94,9 @@ pub struct Shell {
     popups: u64,
     pub(crate) toast: Option<Toast>,
     toasts: u64,
+    /// The turn the menu is on its way out from, kept drawn until it has settled shut, so an
+    /// old turn does not end a new one. 0 is settled.
+    drawer_close: u16,
     resuming: bool,
     paired: bool,
     connection_phase: ConnectionPhase,
@@ -143,6 +146,7 @@ impl Shell {
             popups: 0,
             toast: None,
             toasts: 0,
+            drawer_close: 0,
             resuming: matches!(Session::get(cx).connection.pairing, Pairing::Connecting),
             paired: false,
             connection_phase: ConnectionPhase::Disconnected,
@@ -343,7 +347,7 @@ impl Shell {
                     if open && !self.nav.drawer {
                         self.open_drawer(cx);
                     } else if !open {
-                        self.close_drawer();
+                        self.close_drawer(cx);
                     }
                 }
                 HostEvent::Popup { seq, choice, .. } => {
@@ -379,7 +383,7 @@ impl Shell {
     fn back(&mut self, cx: &mut Cx<'_>) {
         if self.nav.drawer {
             if !screens::drawer::back(self) {
-                self.close_drawer();
+                self.close_drawer(cx);
             }
             return;
         }
@@ -413,7 +417,7 @@ impl Shell {
                 .prop("page", f32::from(self.nav.moves))
                 .prop("swipe_back", if swipe { 1.0_f32 } else { 0.0 }),
         );
-        if self.nav.drawer || self.drawer_allowed() {
+        if self.nav.drawer || self.drawer_allowed() || self.drawer_close != 0 {
             root = root.with_child(overlays::drawer(self, cx));
         }
         if let Some(toast) = &self.toast {

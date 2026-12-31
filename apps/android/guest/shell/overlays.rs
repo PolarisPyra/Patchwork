@@ -79,7 +79,7 @@ pub(super) fn drawer(shell: &Shell, cx: &App) -> Element {
             fill(col())
                 .bg(t.shadow)
                 .label("Close menu")
-                .tap(|shell, _| shell.close_drawer()),
+                .tap(Shell::close_drawer),
         )
         .with_child(
             fill(row())
