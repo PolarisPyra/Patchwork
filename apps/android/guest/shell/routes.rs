@@ -1,11 +1,16 @@
 //! The moves between screens: opening one over another, starting afresh, and where the menu's
 //! places lead.
 
+use std::time::Duration;
+
 use patchwork_client::Session;
 
 use super::{Screen, Shell};
 use crate::screens;
 use crate::ui::Cx;
+
+/// How long the menu is kept drawn after it is put away, for the host's slide out.
+const DRAWER_SETTLE: Duration = Duration::from_millis(320);
 
 /// A place the app's menu leads to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +36,7 @@ impl Shell {
     /// its top left; a project's chats stand over the project list, and Settings and Usage over the
     /// shown screen.
     pub(crate) fn go_to(&mut self, place: Place, cx: &mut Cx<'_>) {
-        self.close_drawer();
+        self.close_drawer(cx);
         match place {
             Place::NewChat(project, folder) => self.new_chat(project, folder, true, cx),
             Place::OpenChat(chat_id) => {
@@ -144,10 +149,26 @@ impl Shell {
         self.refresh();
     }
 
-    /// Puts the app's menu away.
-    pub(crate) fn close_drawer(&mut self) {
+    /// Puts the app's menu away. The menu stays drawn while it settles shut, so the host slides
+    /// it out with the same motion as the screen coming in, instead of it vanishing in a frame.
+    pub(crate) fn close_drawer(&mut self, cx: &mut Cx<'_>) {
+        if !self.nav.drawer {
+            return;
+        }
         self.nav.drawer = false;
+        self.drawer_close = self.drawer_close.wrapping_add(1);
+        let turn = self.drawer_close;
         self.refresh();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DRAWER_SETTLE).await;
+            _ = this.update(cx, |shell, _| {
+                if shell.drawer_close == turn {
+                    shell.drawer_close = 0;
+                    shell.refresh();
+                }
+            });
+        })
+        .detach();
     }
 
     fn show(&mut self, screen: Screen, cx: &mut Cx<'_>) {
