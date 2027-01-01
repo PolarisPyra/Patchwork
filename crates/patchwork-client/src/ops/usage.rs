@@ -67,12 +67,19 @@ impl Session {
                         }
                     }
                     Err(e) => {
-                        if let Some(id) = agent {
-                            session.usage.pending.remove(&id);
+                        if let Some(id) = &agent {
+                            session.usage.pending.remove(id);
+                            // One agent failing leaves the others on screen. The failure state
+                            // is for when nothing came back.
+                            let busy = session.usage.loading || !session.usage.pending.is_empty();
+                            if !busy && session.usage.agents.iter().all(|entry| !entry.installed) {
+                                session.usage.error = Some(e.to_string());
+                                session.usage.loaded = true;
+                            }
                         } else {
                             session.usage.loading = false;
+                            session.usage.error = Some(e.to_string());
                         }
-                        session.usage.error = Some(e.to_string());
                     }
                 });
                 flash
