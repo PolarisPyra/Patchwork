@@ -248,6 +248,7 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
                 None,
             );
         }
+        let error_text = error.clone();
         publish_turn_completed(
             &turn.core,
             &turn.chat_id,
@@ -262,6 +263,10 @@ pub(in crate::core::orchestration) fn finish(turn: Turn, segments: &[String], en
         if !cancelled && status == MessageStatus::Error {
             turn.core
                 .note_limit_failure(&turn.chat_id, last, turn.agent);
+            if let Some(error) = error_text.as_deref() {
+                turn.core
+                    .note_auth_failure(&turn.chat_id, turn.agent, error);
+            }
         } else if !cancelled && status == MessageStatus::Complete {
             turn.core.clear_limit_failures(&turn.chat_id, turn.agent);
         }

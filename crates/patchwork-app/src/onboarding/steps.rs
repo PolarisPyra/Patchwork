@@ -11,10 +11,11 @@ use patchwork_services::platform::files::browse;
 use patchwork_ui::editor::{InputEvent, TextArea};
 
 /// The agent CLIs setup offers, in the order it lists them (`CLI_KINDS`).
-pub(super) const AGENT_KINDS: [AgentKind; 4] = [
+pub(super) const AGENT_KINDS: [AgentKind; 5] = [
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Antigravity,
+    AgentKind::Grok,
     AgentKind::OpenCode,
 ];
 

@@ -192,7 +192,22 @@ pub(crate) fn render(
             )
         })
         .child(body)
-        .children(w.host.usage(window, cx))
+        // A line sets the sidebar's foot apart from the lists above it, as on the phone: the
+        // usage button on the left, the account switcher on the right.
+        .child(
+            div()
+                .flex_none()
+                .border_t_1()
+                .border_color(t.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .py_1p5()
+                .px_2()
+                .children(w.host.usage(window, cx))
+                .children(w.host.account_switcher(window, cx)),
+        )
 }
 
 /// A quiet row in place of an empty list.

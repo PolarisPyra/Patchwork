@@ -3,6 +3,7 @@
 use std::io::{BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -11,7 +12,10 @@ use crate::platform::processes::running::{SIGKILL, signal_process_group};
 use crate::platform::{Error, Locked};
 use serde_json::{Value, json};
 
-use crate::providers::antigravity::cli::agy_command;
+use crate::providers::core::probe_command;
+use crate::providers::antigravity::cli::{
+    agy_acp_command, agy_command, agy_profile_command, profile_gemini_dir,
+};
 use crate::providers::antigravity::probe::{client_info, invalidate_probe_cache};
 
 const LOGIN_URL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -26,6 +30,8 @@ const CODE_REDIRECT_URI: &str = "https://antigravity.google/oauth-callback";
 pub struct LoginSession {
     url: String,
     expected_state: Option<String>,
+    /// The added account's profile folder being signed in; None for the user's own sign-in.
+    profile: Option<PathBuf>,
     state: Arc<Mutex<LoginProcess>>,
 }
 
@@ -62,6 +68,12 @@ impl LoginSession {
     #[must_use]
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The added account's profile folder being signed in, or None for the user's own sign-in.
+    #[must_use]
+    pub fn profile(&self) -> Option<&Path> {
+        self.profile.as_deref()
     }
 
     /// Sends the user's pasted code or callback URL to `agy acp --login` and waits for completion.
@@ -136,13 +148,33 @@ impl LoginSession {
 
 /// Starts `agy acp --login` and waits for it to emit the Google OAuth URL.
 ///
+/// None signs in the user's own unified keyring sign-in; Some signs in the added account's
+/// profile, using the CLI's own file token storage in that profile folder.
+///
 /// # Errors
 ///
 /// Returns an error when `agy` is not installed, fails to start, or does not print a valid
 /// Google sign-in link before timing out.
 pub fn start_login() -> Result<LoginSession, Error> {
-    let mut cmd = agy_command()?;
-    cmd.args(["acp", "--login"])
+    start_login_in(None)
+}
+
+/// Starts `agy acp --login` for the added account's profile in `profile`, or for the user's own
+/// sign-in when None.
+///
+/// # Errors
+///
+/// Returns an error as [`start_login`] does.
+pub fn start_login_in(profile: Option<&Path>) -> Result<LoginSession, Error> {
+    let mut cmd = agy_acp_command(profile)?;
+    let mut args: Vec<String> = ["acp", "--login"].map(String::from).into();
+    if let Some(profile) = profile {
+        args.push(format!(
+            "--gemini-dir={}",
+            profile_gemini_dir(profile).display()
+        ));
+    }
+    cmd.args(&args)
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .stdin(Stdio::piped())
@@ -216,6 +248,7 @@ pub fn start_login() -> Result<LoginSession, Error> {
     Ok(LoginSession {
         url,
         expected_state,
+        profile: profile.map(Path::to_path_buf),
         state: Arc::new(Mutex::new(LoginProcess {
             child: Some(child),
             stdin: Some(stdin),
@@ -231,6 +264,36 @@ pub fn start_login() -> Result<LoginSession, Error> {
 ///
 /// Returns an error when `agy` is unavailable, does not advertise logout, or rejects sign-out.
 pub fn sign_out() -> Result<(), Error> {
+    sign_out_in(None)
+}
+
+/// Signs out of the added account's profile in `profile` with the CLI's own `agy logout`, or of
+/// the user's own sign-in through the ACP `logout` RPC when None.
+///
+/// # Errors
+///
+/// Returns an error when `agy` is unavailable or rejects sign-out.
+pub fn sign_out_in(profile: Option<&Path>) -> Result<(), Error> {
+    if let Some(profile) = profile {
+        let cmd = agy_profile_command(Some(profile))?;
+        let run = probe_command(cmd, &["logout"], LOGOUT_TIMEOUT, |_| false)
+            .ok_or("Antigravity sign-out did not finish")?;
+        invalidate_probe_cache();
+        if run.success {
+            return Ok(());
+        }
+        let said = if run.stderr.trim().is_empty() {
+            &run.stdout
+        } else {
+            &run.stderr
+        };
+        let said = said.trim();
+        return Err(if said.is_empty() {
+            "Antigravity sign-out failed".into()
+        } else {
+            format!("Antigravity sign-out failed: {said}").into()
+        });
+    }
     let mut cmd = agy_command()?;
     cmd.args(["acp", "--stdio"])
         .stdin(Stdio::piped())

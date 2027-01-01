@@ -25,14 +25,12 @@ const KEEPALIVE_EVERY: Duration = Duration::from_secs(5);
 const HELLO_LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_CLIENTS: usize = 512;
 
-type RpcHandler = Box<dyn Fn(&Value) -> Value + Send + Sync>;
 type HookHandler = Box<dyn Fn(&Value, &dyn Fn() -> bool) -> Value + Send + Sync>;
 type McpSessionHandler =
     Box<dyn Fn(TcpStream, BufReader<TcpStream>, &str, Option<&str>) + Send + Sync>;
 
 pub(crate) struct Handlers {
     pub hook: HookHandler,
-    pub desktop: RpcHandler,
     pub raise: Box<dyn Fn() + Send + Sync>,
     pub mcp: McpSessionHandler,
 }
@@ -151,15 +149,6 @@ pub fn own_relay_file() -> Option<PathBuf> {
 
 pub fn relay_endpoint() -> Option<Value> {
     ENDPOINT.get().cloned()
-}
-
-pub(crate) fn relay_path() -> Option<PathBuf> {
-    let folders = crate::core::system::Dirs::new(
-        &dirs::config_dir()?,
-        &dirs::data_local_dir()?,
-        &dirs::cache_dir()?,
-    );
-    Some(folders.state.join(RELAY_FILE))
 }
 
 fn sweep_relay_files(state: &std::path::Path) {
@@ -317,16 +306,6 @@ fn serve_client(stream: TcpStream, token: &str) {
             let _ = writeln!(state.0, "{answer}");
             let _ = state.0.flush();
         }
-        return;
-    }
-    if !hello["desktop"].is_null() {
-        let answer = HANDLERS
-            .get()
-            .map_or(json!({"error": "Patchwork is still starting"}), |h| {
-                (h.desktop)(&hello["desktop"])
-            });
-        let mut stream = stream;
-        let _ = writeln!(stream, "{answer}");
         return;
     }
     let Some(handlers) = HANDLERS.get() else {

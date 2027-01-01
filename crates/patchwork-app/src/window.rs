@@ -149,6 +149,7 @@ pub struct Workspace {
     /// thread.
     pub(crate) state_writes: StateWriteQueue,
     pub usage: Option<Entity<crate::usage::Usage>>,
+    pub account_switcher: Option<Entity<crate::sidebar::AccountSwitcher>>,
     /// The dialogs and menus over the window, while open.
     pub(crate) dialogs: Entity<crate::dialogs::Dialogs>,
     /// First-run setup, shown instead of everything else until the settings say it is done.
@@ -284,6 +285,7 @@ impl Workspace {
             active_project_save: ActiveProjectSave::default(),
             state_writes: StateWriteQueue::default(),
             usage: None,
+            account_switcher: None,
             dialogs,
             onboarding: None,
             title: patchwork_ui::actions::app_title().into(),

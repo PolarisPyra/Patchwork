@@ -1,328 +1,92 @@
-//! The Claude accounts chats run on, beside the one in Claude Code's own folder.
+//! Accounts across the providers Patchwork runs: which are signed in, which a chat or task runs
+//! as, and what each provider officially allows.
 //!
-//! An account is a config folder Claude Code was signed in to, which its processes are given as
-//! `CLAUDE_CONFIG_DIR`. Patchwork never signs in or out, and reads no token: it reads only which
-//! account a folder is signed in to, to refuse a turn that would run on another one.
+//! Each provider keeps its own authentication. Patchwork never reads, copies, stores or
+//! reuses a provider credential:
 //!
-//! A chat's account is kept in the app state, set as the chat is made. A chat without one runs in
-//! Claude Code's own folder.
+//! - **Claude Code**: accounts are config folders (`CLAUDE_CONFIG_DIR`) that the unmodified
+//!   Claude Code CLI signed in to. Patchwork runs `claude auth login`, `claude auth status` and
+//!   `claude auth logout` in them, and reads only the account metadata `.claude.json` holds.
+//! - **Codex**: accounts are `CODEX_HOME` folders Codex itself signed in to. Patchwork uses the
+//!   documented `codex app-server` account methods, and the profile's `codex login status`.
+//! - **Antigravity**: its built-in sign-in is one unified keyring session, switched only through
+//!   Antigravity's own `logout` and `acp --login`. Added accounts are Antigravity profile homes
+//!   signed in through the CLI's own `acp --login`, keeping the CLI's file token storage inside
+//!   each profile. Patchwork never touches the keyring or a token file.
+//! - **Grok Build**: accounts are `GROK_HOME` folders Grok itself signed in to. Patchwork runs
+//!   `grok login` (browser loopback or device code) and `grok logout`, asks its ACP server who is
+//!   signed in and what the plan is, and reads no `auth.json`.
+//!
+//! Every operation is gated by [`AccountCapabilities`], which defaults to unsupported, and is
+//! enforced here in the engine: desktop actions, chat apps, agent tools and subagents all pass
+//! through these functions.
 
+mod binding;
+mod capabilities;
 mod folders;
+mod providers;
+mod registry;
 mod sign_in;
+mod types;
+mod usage;
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Mutex, MutexGuard};
 
-use serde::{Deserialize, Serialize};
+pub use capabilities::{AccountCapabilities, capabilities};
+pub use folders::FoundAccount;
+pub use sign_in::{CodexSignIn, SignIn};
+pub use types::{
+    ACCOUNT_PROVIDERS, Account, AccountKind, AccountProbe, AccountStatus, AccountView,
+    LegacyClaudeAccount, own_id, provider_id, supports_accounts,
+};
 
-use crate::core::chats::Chat;
-use crate::core::provider::AgentKind;
-use crate::core::system::{Locked, new_id};
-use crate::core::usage::{ProviderUsage, UsageCache, UsageWindow};
-use crate::core::{Core, Error};
-
-pub use folders::FoundFolder;
-pub use sign_in::SignIn;
-
-/// What the picker calls the account of Claude Code's own folder.
-pub const OWN_FOLDER: &str = "Claude Code's own";
+pub(crate) use providers::invalidate as invalidate_probes;
+pub(crate) use providers::{apply_command, check as check_account, command_args, mark as mark_probe};
+pub(crate) use usage::AccountUsage;
 
 /// What a shared chat calls the account of Claude Code's own folder.
 pub const OWN_FOLDER_NAME: &str = "claude";
 
-/// Variables that would have Claude run on something else than its config folder's account: another
-/// sign-in, or another provider, as the CLI's Details page offers.
-const KEY_VARS: [&str; 7] = [
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_BASE_URL",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-];
+/// Serialises signing in, signing out, removing an account and starting a turn, so a turn can
+/// never start on half-changed authentication state.
+static AUTH_OPS: Mutex<()> = Mutex::new(());
 
-/// A Claude account, by the config folder it is signed in to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClaudeAccount {
-    pub id: String,
-    pub name: String,
-    pub config_dir: PathBuf,
-    /// The account the folder was signed in to when it was added, as Claude Code names it.
-    pub account_id: String,
+/// Holds the account operations lock until dropped.
+pub(crate) fn auth_guard() -> MutexGuard<'static, ()> {
+    crate::core::system::Locked::locked(&AUTH_OPS)
 }
 
-impl ClaudeAccount {
-    /// Has `cmd`, a command that runs Claude, run on this account.
-    pub(crate) fn apply(&self, cmd: &mut Command) {
-        cmd.env("CLAUDE_CONFIG_DIR", &self.config_dir);
-        for key in KEY_VARS {
-            cmd.env_remove(key);
+/// Moves accounts saved by earlier versions into the unified registry, keeping their ids so the
+/// chats already bound to them stay bound to the same accounts.
+pub(crate) fn migrate_legacy(
+    legacy: Vec<LegacyClaudeAccount>,
+    legacy_default: Option<String>,
+    accounts: &mut Vec<Account>,
+    defaults: &mut std::collections::HashMap<String, String>,
+) {
+    for old in legacy {
+        if accounts.iter().any(|account| account.id == old.id) {
+            continue;
         }
+        accounts.push(Account {
+            id: old.id,
+            provider: crate::core::provider::AgentKind::Claude,
+            name: old.name,
+            identity: None,
+            kind: AccountKind::Unknown,
+            plan: None,
+            profile: Some(old.config_dir),
+            built_in: false,
+            provider_account: Some(old.account_id),
+        });
     }
-
-    /// Checks that the folder is still signed in to the account that was added.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when it is signed out, or signed in to another account.
-    pub fn check(&self) -> Result<(), Error> {
-        match folders::signed_in_as(&self.config_dir) {
-            Some(id) if id == self.account_id => Ok(()),
-            Some(_) => Err(format!(
-                "{} is now signed in to a different Claude account than the one added, so nothing \
-                 was sent. Sign it back in, or remove it and add it again in Settings → Providers",
-                self.name
-            )
-            .into()),
-            None => Err(format!(
-                "{} isn't signed in. Sign in to Claude Code in {}",
-                self.name,
-                self.config_dir.display()
-            )
-            .into()),
-        }
-    }
-}
-
-/// The limits each added account's Claude last reported, by account.
-#[derive(Debug, Default)]
-pub(crate) struct AccountUsage(Mutex<HashMap<String, Arc<UsageCache>>>);
-
-impl AccountUsage {
-    fn of(&self, account: &str) -> Arc<UsageCache> {
-        Arc::clone(self.0.locked().entry(account.to_owned()).or_default())
-    }
-}
-
-/// The `app_state` key of a chat's account.
-fn key(chat_id: &str) -> String {
-    format!("claude-account:{chat_id}")
-}
-
-impl Core {
-    /// The id of the account chat `chat_id` runs on, None for Claude Code's own folder. A sub
-    /// agent's chat runs on the account of the chat that started it.
-    #[must_use]
-    pub fn chat_account_id(&self, chat_id: &str) -> Option<String> {
-        if let Some(id) = self.store.state(&key(chat_id)) {
-            return Some(id);
-        }
-        let parent = self
-            .store
-            .with_chat_as_held(chat_id, |chat| Some(chat.parent.as_ref()?.chat_id.clone()))??;
-        self.store.state(&key(&parent))
-    }
-
-    /// The account chat `chat_id` runs on, None for Claude Code's own folder.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the chat's account was removed, rather than another one's turn.
-    pub(crate) fn chat_account(&self, chat_id: &str) -> Result<Option<ClaudeAccount>, Error> {
-        let Some(id) = self.chat_account_id(chat_id) else {
-            return Ok(None);
-        };
-        self.store
-            .settings()
-            .claude_accounts
-            .into_iter()
-            .find(|account| account.id == id)
-            .map(Some)
-            .ok_or_else(|| {
-                "The Claude account this chat ran on was removed. Pick another under the message box"
-                    .into()
-            })
-    }
-
-    /// Has a new chat run on the account new chats start on.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when it cannot be saved.
-    pub(crate) fn give_default_account(&self, chat_id: &str) -> Result<(), Error> {
-        match self.store.settings().claude_account {
-            Some(id) => self.store.set_state(&key(chat_id), &id),
-            None => Ok(()),
-        }
-    }
-
-    /// Has new chat `to`, made from chat `from`, run on the same account, whatever new chats start
-    /// on.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when it cannot be saved.
-    pub(crate) fn inherit_account(&self, from: &str, to: &str) -> Result<(), Error> {
-        self.put_account(to, self.chat_account_id(from).as_deref())
-    }
-
-    /// Saves the account chat `chat_id` runs on, None for Claude Code's own folder.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when it cannot be saved.
-    pub(crate) fn put_account(&self, chat_id: &str, account: Option<&str>) -> Result<(), Error> {
-        match account {
-            Some(id) => self.store.set_state(&key(chat_id), id),
-            None => self.store.clear_state(&key(chat_id)),
-        }
-    }
-
-    /// Forgets the account of a chat that is being deleted.
-    pub(crate) fn forget_account(&self, chat_id: &str) {
-        if let Err(e) = self.store.clear_state(&key(chat_id)) {
-            log::warn!(error:% = e; "could not forget a deleted chat's account: {{error}}");
-        }
-    }
-
-    /// Moves chat `chat_id` to account `account`, None for Claude Code's own folder.
-    ///
-    /// A Claude session belongs to the account it was made on, so a chat that has started goes on
-    /// in a new one, which is sent the conversation as a transcript.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the chat or the account is unknown, the chat is replying or is
-    /// carried on in a terminal, or the change cannot be saved.
-    pub fn set_chat_account(&self, chat_id: &str, account: Option<&str>) -> Result<(), Error> {
-        let (has_parent, agent) = self
-            .store
-            .with_chat_as_held(chat_id, |t| (t.parent.is_some(), t.agent))
-            .ok_or(crate::core::chats::NOT_FOUND)?;
-        if self.chat_account_id(chat_id).as_deref() == account {
-            return Ok(());
-        }
-        // A shared chat's accounts each have their own session; picking one is addressing it.
-        if let Some(room) = self.room(chat_id) {
-            return self.speak_next(chat_id, &room, account);
-        }
-        if has_parent {
-            return Err("A sub agent runs on the account of the chat that started it".into());
-        }
-        if self.runner.is_running(chat_id) {
-            return Err("Wait for the reply to finish, or stop it, first.".into());
-        }
-        if self.in_cli(chat_id) {
-            return Err("Bring the chat back from the terminal first.".into());
-        }
-        if let Some(id) = account {
-            let settings = self.store.settings();
-            if !settings.claude_accounts.iter().any(|a| a.id == id) {
-                return Err("That Claude account is no longer in Settings".into());
-            }
-        }
-        // Its idle Claude was started on the account before.
-        self.runner.retire_idle(chat_id);
-        self.put_account(chat_id, account)?;
-        if agent == AgentKind::Claude {
-            self.set_resume_point(chat_id, None)?;
-            let has_messages = self
-                .store
-                .with_chat_as_held(chat_id, |t| !t.messages.is_empty())
-                .unwrap_or(false);
-            self.store.try_update_chat_metadata(chat_id, |t| {
-                t.session_id = None;
-                t.context_pending = has_messages;
-            })?;
-        }
-        Ok(())
-    }
-
-    /// Adds the account the config folder `dir` is signed in to, and returns it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the folder is not signed in, it or its account was added already, or
-    /// the settings cannot be saved.
-    pub fn add_claude_account(&self, dir: &Path) -> Result<ClaudeAccount, Error> {
-        let account_id = folders::signed_in_as(dir)
-            .ok_or_else(|| format!("{} isn't signed in to Claude Code", dir.display()))?;
-        let accounts = self.store.settings().claude_accounts;
-        if let Some(same) = accounts
-            .iter()
-            .find(|a| a.config_dir == dir || a.account_id == account_id)
-        {
-            return Err(format!("{} is this account already", same.name).into());
-        }
-        let account = ClaudeAccount {
-            id: new_id(),
-            name: folders::name_of(dir),
-            config_dir: dir.to_path_buf(),
-            account_id,
-        };
-        let added = account.clone();
-        self.update_settings(|s| s.claude_accounts.push(added))?;
-        Ok(account)
-    }
-
-    /// Removes account `id` from Patchwork, leaving its folder and its sign-in as they are.
-    ///
-    /// Chats that ran on it say so until another account is picked for them.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the settings cannot be saved.
-    pub fn remove_claude_account(&self, id: &str) -> Result<(), Error> {
-        self.update_settings(|s| {
-            s.claude_accounts.retain(|a| a.id != id);
-            if s.claude_account.as_deref() == Some(id) {
-                s.claude_account = None;
-            }
+    if let Some(default) = legacy_default
+        && accounts.iter().any(|account| {
+            account.id == default && account.provider == crate::core::provider::AgentKind::Claude
         })
-    }
-
-    /// Sets the account new chats start on, None for Claude Code's own folder.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the settings cannot be saved.
-    pub fn set_default_claude_account(&self, id: Option<&str>) -> Result<(), Error> {
-        let id = id.map(str::to_owned);
-        self.update_settings(|s| s.claude_account = id)
-    }
-
-    /// The signed-in config folders in the home folder that were not added yet.
-    #[must_use]
-    pub fn found_claude_folders(&self) -> Vec<FoundFolder> {
-        folders::found(&self.store.settings().claude_accounts)
-    }
-
-    /// The limits account `id`'s Claude last reported in this run of the app.
-    #[must_use]
-    pub fn account_usage(&self, id: &str) -> Option<ProviderUsage> {
-        self.account_usage.of(id).known(AgentKind::Claude)
-    }
-
-    /// Records the limits `agent` reported in chat `chat_id`, for the account the chat runs on.
-    pub(crate) fn record_usage(&self, chat_id: &str, agent: AgentKind, windows: Vec<UsageWindow>) {
-        match self.account_for_usage(chat_id, agent) {
-            Some(id) => self.account_usage.of(&id).record(agent, windows),
-            None => self.usage.record(agent, windows),
-        }
-    }
-
-    /// The limits last known for the account `chat` runs on, without asking for them.
-    pub(crate) fn known_usage(&self, chat: &Chat) -> Option<ProviderUsage> {
-        self.known_usage_for(&chat.id, chat.agent)
-    }
-
-    pub(crate) fn known_usage_for(&self, chat_id: &str, agent: AgentKind) -> Option<ProviderUsage> {
-        match self.account_for_usage(chat_id, agent) {
-            Some(id) => self.account_usage.of(&id).known(agent),
-            None => self.usage.known(agent),
-        }
-    }
-
-    /// The added account whose limits chat `chat_id` counts against, when it runs on one.
-    fn account_for_usage(&self, chat_id: &str, agent: AgentKind) -> Option<String> {
-        if agent == AgentKind::Claude {
-            self.chat_account_id(chat_id)
-        } else {
-            None
-        }
+    {
+        defaults
+            .entry(provider_id(crate::core::provider::AgentKind::Claude).to_owned())
+            .or_insert(default);
     }
 }

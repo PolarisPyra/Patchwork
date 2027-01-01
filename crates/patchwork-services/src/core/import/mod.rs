@@ -15,6 +15,7 @@ mod agy;
 mod antigravity;
 mod claude;
 mod codex;
+mod grok;
 mod opencode;
 mod t3;
 

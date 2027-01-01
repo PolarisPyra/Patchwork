@@ -19,13 +19,16 @@ pub enum AgentKind {
     Kimi,
     /// Augment's Auggie (`auggie --acp`).
     Auggie,
+    /// xAI's Grok Build (`grok agent stdio`).
+    Grok,
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 8] = [
+    pub const ALL: [AgentKind; 9] = [
         AgentKind::Claude,
         AgentKind::Codex,
         AgentKind::Antigravity,
+        AgentKind::Grok,
         AgentKind::OpenCode,
         AgentKind::Api,
         AgentKind::Qwen,
@@ -36,7 +39,7 @@ impl AgentKind {
     /// Whether the agent runs as an Agent Client Protocol server on stdio, as agy does.
     #[must_use]
     pub fn speaks_acp(self) -> bool {
-        self == AgentKind::Antigravity || self.is_listed_acp()
+        matches!(self, AgentKind::Antigravity | AgentKind::Grok) || self.is_listed_acp()
     }
 
     /// Whether the agent is one of the ACP agents run from the shared spec table, rather than one

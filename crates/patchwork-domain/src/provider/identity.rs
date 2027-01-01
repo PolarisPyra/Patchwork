@@ -3,10 +3,11 @@
 use super::AgentKind;
 
 /// The agents in the order pickers and the task list show them.
-pub const DISPLAY_ORDER: [AgentKind; 8] = [
+pub const DISPLAY_ORDER: [AgentKind; 9] = [
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Antigravity,
+    AgentKind::Grok,
     AgentKind::OpenCode,
     AgentKind::Qwen,
     AgentKind::Kimi,
@@ -190,6 +191,16 @@ impl AgentKind {
                     mono: false,
                 },
                 cli: Some("agy"),
+            },
+            Self::Grok => Identity {
+                id: "grok",
+                name: "Grok Build",
+                title: "Grok Build",
+                logo: Logo::File {
+                    file: "grok.svg",
+                    mono: true,
+                },
+                cli: Some("grok"),
             },
             Self::OpenCode => Identity {
                 id: "opencode",

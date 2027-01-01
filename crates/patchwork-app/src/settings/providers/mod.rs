@@ -2,8 +2,6 @@
 //! and connected, the API providers saved, the presets to add one from, and the model servers on
 //! this computer. A CLI's Details and a provider's editor take the whole pane while open.
 
-mod accounts;
-mod desktop;
 mod auth;
 mod cli;
 mod env;

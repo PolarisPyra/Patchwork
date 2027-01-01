@@ -37,6 +37,23 @@ impl UsageWindow {
     }
 }
 
+impl ProviderUsage {
+    /// An empty reading for `kind`: nothing known and no error yet.
+    #[must_use]
+    pub fn empty(kind: AgentKind) -> Self {
+        Self {
+            kind,
+            plan: None,
+            windows: vec![],
+            error: None,
+            updated_at: None,
+            retry_at: None,
+            credits: None,
+            billing_note: None,
+        }
+    }
+}
+
 /// Subscription usage limits for one agent, as reported by its provider.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,4 +68,10 @@ pub struct ProviderUsage {
     pub updated_at: Option<u64>,
     /// While the provider is rate-limiting usage checks, when it allows the next one (epoch ms).
     pub retry_at: Option<u64>,
+    /// The remaining credits the provider reports for this account, if it reports any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credits: Option<String>,
+    /// The provider's own words about extra usage or billing, if it sends any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub billing_note: Option<String>,
 }

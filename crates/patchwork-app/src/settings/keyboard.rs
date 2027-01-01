@@ -50,6 +50,7 @@ impl SettingsDialog {
                                 || self.cancel_address(cx)
                                 || self.cancel_form(cx)
                         }
+                        "accounts" => self.cancel_account_edits(cx),
                         _ => false,
                     };
                 if closed {

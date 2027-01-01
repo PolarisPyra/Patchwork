@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use super::{Known, MAX_HANDOVERS, Room};
 use crate::core::accounts::OWN_FOLDER_NAME;
-use crate::core::chats::{Chat, Message, MessageExt, MessageStatus, Role};
+use crate::core::chats::{Chat, MessageStatus, Role};
 use crate::core::events::{ChatEvent, ChatEventEnvelope};
-use crate::core::orchestration::{TurnRequest, publish};
+use crate::core::orchestration::TurnRequest;
 use crate::core::provider::AgentKind;
 use crate::core::{Core, Error};
 
@@ -20,17 +20,6 @@ const PREFIX: &str = "room:";
 
 fn key(chat_id: &str) -> String {
     format!("{PREFIX}{chat_id}")
-}
-
-/// What posting to a shared chat came to, with the name of the member the post addresses.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Posted {
-    /// It addresses none.
-    Only,
-    /// That member is replying to it.
-    Asked(String),
-    /// Members handed over as often as they may.
-    Waits(String),
 }
 
 impl Core {
@@ -72,15 +61,9 @@ impl Core {
         let Some(id) = id else {
             return Ok(OWN_FOLDER_NAME.to_owned());
         };
-        if let Some(window) = crate::core::desktop::window_name(id) {
-            return Ok(window.to_owned());
-        }
-        self.store
-            .settings()
-            .claude_accounts
-            .into_iter()
-            .find(|a| a.id == id)
-            .map(|a| a.name)
+        self.account(id)
+            .filter(|account| account.provider == AgentKind::Claude)
+            .map(|account| account.name)
             .ok_or_else(|| "That Claude account is no longer in Settings".into())
     }
 
@@ -122,59 +105,6 @@ impl Core {
         }
         self.runner.retire_idle(chat_id);
         self.save_room(chat_id, room)
-    }
-
-    /// The chats that are shared, by id.
-    pub(crate) fn shared_chats(&self) -> Vec<String> {
-        let keys = self.store.state_keys(PREFIX);
-        keys.iter()
-            .filter_map(|key| key.strip_prefix(PREFIX))
-            .map(str::to_owned)
-            .collect()
-    }
-
-    /// Adds `text` to shared chat `chat_id` as the member on `account`, and has the member it
-    /// addresses at a line's start reply to it.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the account is not a member, a member is replying, or the change
-    /// cannot be saved.
-    pub(crate) fn post_to_room(
-        self: &Arc<Self>,
-        chat_id: &str,
-        account: &str,
-        text: &str,
-    ) -> Result<Posted, Error> {
-        let (message_id, called) = self.runner.between_turns(chat_id, || {
-            let room = self.room(chat_id).ok_or("That chat isn't shared")?;
-            let mut room = Room::clone(&room);
-            let member = room
-                .at(Some(account))
-                .ok_or("That member isn't in this chat")?;
-            // An idle Claude would not be told of it.
-            self.runner.retire_idle(chat_id);
-            let mut message =
-                Message::new(Role::Assistant, text.to_owned(), MessageStatus::Complete);
-            message.finished_at = Some(message.created_at);
-            let last = self.chat(chat_id)?.messages.last().map(|m| m.id.clone());
-            room.post(member, last, &message.id);
-            let called = room
-                .called(text, true)
-                .map(|at| room.members[at].name.clone());
-            self.save_room(chat_id, room)?;
-            let id = message.id.clone();
-            publish(self, chat_id, ChatEvent::MessageStarted { message });
-            Ok((id, called))
-        })?;
-        let Some(name) = called else {
-            return Ok(Posted::Only);
-        };
-        Ok(if self.hand_over(chat_id, &message_id)? {
-            Posted::Asked(name)
-        } else {
-            Posted::Waits(name)
-        })
     }
 
     /// Makes the member on `account` the one the shared chat's next message goes to.

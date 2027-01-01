@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use crate::core::accounts::ClaudeAccount;
+use crate::core::accounts::Account;
 use crate::core::extensions::agents::{self, Agent};
 use crate::core::extensions::hooks::AgentHook;
 use crate::core::provider::AgentKind;
@@ -290,7 +290,7 @@ pub fn clear_own_goal(
     session_id: &str,
     root: &str,
     compact_window: u64,
-    account: Option<&ClaudeAccount>,
+    account: Option<&Account>,
 ) {
     if !holds_goal(session_id, account) {
         return;
@@ -306,7 +306,7 @@ pub fn clear_own_goal(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     if let Some(account) = account {
-        account.apply(&mut cmd);
+        crate::core::accounts::apply_command(account, &mut cmd);
     }
     let child = crate::core::provider::command_size::spawn(&mut cmd, "Claude to clear its goal");
     let mut child = match child {
@@ -338,7 +338,7 @@ pub fn clear_own_goal(
 }
 
 /// Whether the session's transcript ends with a goal of Claude's own still being pursued.
-fn holds_goal(session_id: &str, account: Option<&ClaudeAccount>) -> bool {
+fn holds_goal(session_id: &str, account: Option<&Account>) -> bool {
     goal_status(session_id, account)
         .is_some_and(|status| status["met"] == false && status["failed"].as_bool() != Some(true))
 }
@@ -346,9 +346,11 @@ fn holds_goal(session_id: &str, account: Option<&ClaudeAccount>) -> bool {
 const GOAL_STATUS_CHUNK: usize = 64 * 1024;
 const GOAL_STATUS_NEEDLE: &[u8] = b"\"goal_status\"";
 
-fn goal_status(session_id: &str, account: Option<&ClaudeAccount>) -> Option<serde_json::Value> {
+fn goal_status(session_id: &str, account: Option<&Account>) -> Option<serde_json::Value> {
     let file = format!("{session_id}.jsonl");
-    let home = account.map_or_else(super::home, |account| Some(account.config_dir.clone()));
+    let home = account
+        .and_then(|account| account.profile().map(std::path::Path::to_path_buf))
+        .or_else(super::home);
     let projects = home.map(|h| h.join("projects"))?;
     let (file, len) = std::fs::read_dir(projects)
         .into_iter()
@@ -519,7 +521,7 @@ pub enum OwnGoal {
 }
 
 #[must_use]
-pub fn own_goal(session_id: &str, account: Option<&ClaudeAccount>) -> Option<OwnGoal> {
+pub fn own_goal(session_id: &str, account: Option<&Account>) -> Option<OwnGoal> {
     let status = goal_status(session_id, account)?;
     let reason = status["reason"].as_str().map(String::from);
     if status["met"] == true {

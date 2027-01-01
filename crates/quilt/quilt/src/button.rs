@@ -43,6 +43,7 @@ pub struct ButtonCustomVariant {
     color: Hsla,
     foreground: Hsla,
     hover_foreground: Option<Hsla>,
+    active_foreground: Option<Hsla>,
     hover: Hsla,
     active: Hsla,
 }
@@ -55,6 +56,7 @@ impl ButtonCustomVariant {
             color: gpui::transparent_black(),
             foreground: theme(cx).text,
             hover_foreground: None,
+            active_foreground: None,
             hover: gpui::transparent_black(),
             active: gpui::transparent_black(),
         }
@@ -79,6 +81,14 @@ impl ButtonCustomVariant {
     #[must_use]
     pub fn hover_foreground(mut self, color: Hsla) -> Self {
         self.hover_foreground = Some(color);
+        self
+    }
+
+    /// The text color while pressed or selected; the [`hover_foreground`](Self::hover_foreground),
+    /// else the [`foreground`](Self::foreground), by default.
+    #[must_use]
+    pub fn active_foreground(mut self, color: Hsla) -> Self {
+        self.active_foreground = Some(color);
         self
     }
 
@@ -1073,6 +1083,10 @@ impl Look {
         let fg = match variant {
             ButtonVariant::Link => t.accent_text,
             ButtonVariant::Text => t.text.opacity(0.7),
+            ButtonVariant::Custom(colors) => colors
+                .active_foreground
+                .or(colors.hover_foreground)
+                .unwrap_or(colors.foreground),
             _ => Self::fg(variant, outline, t),
         };
         Self {
@@ -1104,6 +1118,10 @@ impl Look {
         let fg = match variant {
             ButtonVariant::Link => t.accent_text,
             ButtonVariant::Text => t.text.opacity(0.7),
+            ButtonVariant::Custom(colors) => colors
+                .active_foreground
+                .or(colors.hover_foreground)
+                .unwrap_or(colors.foreground),
             _ => Self::fg(variant, false, t),
         };
         Self {

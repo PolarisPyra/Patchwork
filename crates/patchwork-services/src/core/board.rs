@@ -388,8 +388,7 @@ impl Core {
         self.change_board(&project, chat_id, tool, args)
     }
 
-    /// Runs the board's tool `tool` on project `project`'s for `owner`, a chat or a Claude Desktop
-    /// window.
+    /// Runs the board's tool `tool` on project `project`'s for `owner`, a chat.
     ///
     /// # Errors
     ///
@@ -457,11 +456,8 @@ impl Core {
         }
     }
 
-    /// Whether a chat, or a Claude Desktop window, is still there to do the tasks it claimed.
+    /// Whether a chat is still there to do the tasks it claimed.
     fn board_present(&self, chat_id: &str) -> bool {
-        if let Some(window) = crate::core::desktop::window_name(chat_id) {
-            return crate::core::desktop::connected(window);
-        }
         self.store
             .with_chat_as_held(chat_id, |chat| chat.archived_at.is_none())
             .unwrap_or_default()
@@ -473,13 +469,7 @@ impl Core {
             .iter()
             .map(|task| {
                 let owner = task.owner.as_deref().map(|id| {
-                    let title = self
-                        .store
-                        .with_chat_as_held(id, |chat| chat.title.clone())
-                        .or_else(|| {
-                            crate::core::desktop::window_name(id)
-                                .map(|name| format!("{name} (Claude Desktop)"))
-                        });
+                    let title = self.store.with_chat_as_held(id, |chat| chat.title.clone());
                     json!({"chat_id": id, "title": title, "here": self.board_present(id)})
                 });
                 json!({
@@ -503,9 +493,6 @@ impl Core {
         }
         self.store
             .with_chat_as_held(id, |chat| chat.title.clone())
-            .or_else(|| {
-                crate::core::desktop::window_name(id).map(|name| format!("{name} (Claude Desktop)"))
-            })
             .unwrap_or_else(|| id.to_string())
     }
 

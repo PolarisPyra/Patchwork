@@ -487,9 +487,9 @@ fn produced_file(
         .accessibility_label(name.clone())
         .flex_1()
         .min_w_0()
-        .min_h_7()
+        .min_h_8()
         .h_auto()
-        .px_1()
+        .px_2()
         .rounded(px(radius_sm()))
         .child(
             div()
@@ -656,6 +656,7 @@ fn change_summary(m: &Message, files: &ReplyFiles, t: &Theme, cx: &Context<Works
                 .flex_wrap()
                 .items_center()
                 .gap_2()
+                .pl_2()
                 .child(
                     icon(IconName::GitDiff, 14.)
                         .flex_none()
@@ -730,10 +731,10 @@ fn changed_file(
                 .active(hover),
         )
         .accessibility_label(path.to_string())
-        .min_h_6()
+        .min_h_7()
         .min_w_0()
         .h_auto()
-        .px_1()
+        .px_2()
         .rounded(px(radius_sm()))
         .child(
             div()
@@ -812,8 +813,8 @@ fn more_button(
         .accessibility_label(label.clone())
         .w_full()
         .h_auto()
-        .min_h_6()
-        .px_1()
+        .min_h_7()
+        .px_2()
         .rounded(px(radius_sm()))
         .text_color(t.text_muted)
         .child(div().flex_1().text_size(px(fs_sm())).child(label))

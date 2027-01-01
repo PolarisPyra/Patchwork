@@ -11,3 +11,4 @@ mod limits;
 mod popover;
 
 pub use limits::{Usage, UsageEvent};
+pub(crate) use popover::limit_bar;

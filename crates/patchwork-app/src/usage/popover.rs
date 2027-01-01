@@ -4,7 +4,7 @@
 //! it starts over, so one glance answers "how close am I" for all of them without switching tabs.
 
 use quilt::Sizable as _;
-use quilt::button::{ButtonCustomVariant, ButtonVariants as _};
+use quilt::button::ButtonVariants as _;
 use quilt::{Empty, EmptyContent, EmptyHeader, EmptyTitle};
 use quilt::overlay::Popover;
 use quilt::Progress;
@@ -15,7 +15,7 @@ use gpui::{Anchor, AnyElement, FontWeight, Role, SharedString, Window, div, prel
 use patchwork_client::AppState;
 use patchwork_client::local::core::usage::UsageWindow;
 use patchwork_ui::icons::{IconName, icon};
-use patchwork_ui::{Theme, fs_sm, fs_xs, radius, radius_lg, tabular_figures, theme};
+use patchwork_ui::{Theme, chrome_button_look, fs_sm, fs_xs, radius, radius_lg, tabular_figures, theme};
 use patchwork_domain::provider::AgentKind;
 use patchwork_services::platform::now_ms;
 use patchwork_ui::logos::{agent_label, agent_logo};
@@ -68,58 +68,39 @@ fn footer(w: &mut Usage, t: &Theme, window: &mut Window, cx: &mut Context<Usage>
     }
     let body = open.then(|| popover_body(w, t, cx));
     let usage = cx.entity().downgrade();
-    div()
-        .flex_none()
-        // A line sets the sidebar's foot apart from the lists above it, as on the phone.
-        .border_t_1()
-        .border_color(t.border)
-        .flex()
-        .py_1p5()
-        .px_2()
-        .child(
-            // The button is only as wide as its label, so only it takes the hover and the click;
-            // the popover opens from its left edge.
-            Popover::new("usage-popover")
-                .anchor(Anchor::BottomLeft)
-                .offset(px(GAP - RISE * (1. - entered)))
-                .open(open)
-                .on_open_change(move |&open, _, cx| {
-                    _ = usage.update(cx, |w, cx| w.set_open(open, cx));
-                })
-                .trigger(
-                    patchwork_ui::button("usage")
-                        .custom({
-                            // Text alone, muted at rest and full while hovered or open.
-                            let clear = gpui::transparent_black();
-                            let rest = if open { t.text } else { t.text_muted };
-                            ButtonCustomVariant::new(cx)
-                                .color(clear)
-                                .hover(clear)
-                                .active(clear)
-                                .foreground(rest)
-                                .hover_foreground(t.text)
-                        })
-                        .accessibility_label("Usage")
-                        .h(px(ROW_H))
-                        .px_2()
-                        .rounded(px(radius()))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .text_size(px(fs_sm()))
-                                .child(div().flex_none().child(icon(IconName::ChartBar, 15.)))
-                                .child("Usage"),
-                        ),
-                )
-                .w(px(WIDTH))
-                .opacity(entered)
-                .p_0()
-                .overflow_hidden()
-                .text_color(t.text)
-                .children(body),
+    // The button is only as wide as its label, so only it takes the hover and the click; the
+    // popover opens from its left edge above the sidebar's foot.
+    Popover::new("usage-popover")
+        .anchor(Anchor::BottomLeft)
+        .offset(px(GAP - RISE * (1. - entered)))
+        .open(open)
+        .on_open_change(move |&open, _, cx| {
+            _ = usage.update(cx, |w, cx| w.set_open(open, cx));
+        })
+        .trigger(
+            patchwork_ui::button("usage")
+                // The same hover fill and radius as the title bar's buttons.
+                .custom(chrome_button_look(open, cx))
+                .accessibility_label("Usage")
+                .h(px(ROW_H))
+                .px_2()
+                .rounded(px(radius()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(fs_sm()))
+                        .child(div().flex_none().child(icon(IconName::ChartBar, 15.)))
+                        .child("Usage"),
+                ),
         )
+        .w(px(WIDTH))
+        .opacity(entered)
+        .p_0()
+        .overflow_hidden()
+        .text_color(t.text)
+        .children(body)
         .into_any_element()
 }
 
@@ -457,13 +438,26 @@ fn note(entry: Option<&Entry>) -> Option<(String, Option<String>)> {
 }
 
 fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
+    limit_bar("usage-window", window, now, t)
+}
+
+/// One limit as both the Usage popover and the Accounts page draw it: its name, when it resets,
+/// how much is used and a bar for it. `prefix` keeps two pages' bars apart.
+pub(crate) fn limit_bar(
+    prefix: &'static str,
+    window: &UsageWindow,
+    now: u64,
+    t: &Theme,
+) -> AnyElement {
     let name = match &window.group {
         Some(group) => format!("{group} · {}", window.label),
         None => window.label.clone(),
     };
+    let bar_id = SharedString::from(format!("{prefix}-bar-{name}"));
+    let row_id = SharedString::from(format!("{prefix}-{name}"));
     if window.disabled {
         return div()
-            .id(SharedString::from(format!("usage-window-{name}")))
+            .id(row_id)
             .role(Role::ListItem)
             .aria_label(format!("{name}: paused"))
             .flex()
@@ -491,12 +485,7 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
                             .child("Paused"),
                     ),
             )
-            .child(
-                Progress::new(SharedString::from(format!("usage-bar-{name}")))
-                    .xsmall()
-                    .color(t.accent)
-                    .value(0.),
-            )
+            .child(Progress::new(bar_id).xsmall().color(t.accent).value(0.))
             .into_any_element();
     }
     let expired = window.resets_at.is_some_and(|at| at <= now);
@@ -517,7 +506,7 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
     };
     let fill = if used > 0. { used.max(MIN_FILL) } else { 0. };
     div()
-        .id(SharedString::from(format!("usage-window-{name}")))
+        .id(row_id)
         .role(Role::ListItem)
         .aria_label(label)
         .flex()
@@ -555,7 +544,7 @@ fn limit_row(window: &UsageWindow, now: u64, t: &Theme) -> AnyElement {
                 ),
         )
         .child(
-            Progress::new(SharedString::from(format!("usage-bar-{name}")))
+            Progress::new(bar_id)
                 .xsmall()
                 .color(colour)
                 .value(fill as f32),

@@ -17,7 +17,7 @@ use patchwork_domain::handoff::{Brief, WROTE_THIS_BRIEF};
 use super::Chat;
 use super::title::{self, Model, Request, runs_locally};
 use super::transcript::{head, transcript};
-use crate::core::accounts::ClaudeAccount;
+use crate::core::accounts::Account;
 use crate::core::provider::AgentKind;
 use crate::core::settings::TokenSettings;
 use crate::core::{Core, Error};
@@ -52,8 +52,8 @@ struct Writer {
 /// [`Model`] with what it borrows owned, so the writer outlives the settings it came from.
 enum WriterModel {
     Api(Option<String>),
-    Claude(Option<ClaudeAccount>),
-    Codex(Option<String>),
+    Claude(Option<Account>),
+    Codex(Option<Account>, Option<String>),
 }
 
 impl WriterModel {
@@ -61,7 +61,7 @@ impl WriterModel {
         match self {
             Self::Api(model) => Model::Api(model.as_deref()),
             Self::Claude(account) => Model::Claude(account.as_ref()),
-            Self::Codex(model) => Model::Codex(model.as_deref()),
+            Self::Codex(account, model) => Model::Codex(account.as_ref(), model.as_deref()),
         }
     }
 }
@@ -232,7 +232,10 @@ impl Core {
                  {SETTING}"
             )),
             AgentKind::Codex => Ok(Writer {
-                model: WriterModel::Codex(chat.model.clone()),
+                model: WriterModel::Codex(
+                    self.chat_account(&chat.id).map_err(|e| e.to_string())?,
+                    chat.model.clone(),
+                ),
                 name: "Codex".to_string(),
             }),
             AgentKind::Claude => Ok(Writer {

@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::cli_info::{CliPage, CliReading, InfoCommand};
 use super::line_reader::{LineReader, Plain};
 use super::{AgentKind, AgentStatus, ModelOption, Parsed, Prompt, TurnSpec};
-use crate::core::accounts::ClaudeAccount;
+use crate::core::accounts::Account;
 use crate::core::chats::{AccessMode, BackgroundTask, ResumePoint, ToolCall};
 use crate::core::extensions::agents::Agent;
 use crate::core::extensions::hooks::AgentHook;
@@ -82,7 +82,7 @@ pub trait AgentProvider: Send + Sync + Debug {
         _session_id: &str,
         _root: &str,
         _compact_window: u64,
-        _account: Option<&ClaudeAccount>,
+        _account: Option<&Account>,
     ) {
     }
 
@@ -228,6 +228,7 @@ pub(crate) fn asks_outside_workspace(spec: &TurnSpec, target: &Target) -> bool {
 static CLAUDE: super::claude::Claude = super::claude::Claude;
 static CODEX: super::codex::Codex = super::codex::Codex;
 static ANTIGRAVITY: super::antigravity::Antigravity = super::antigravity::Antigravity;
+static GROK: super::grok::Grok = super::grok::Grok;
 static OPENCODE: super::opencode::OpenCode = super::opencode::OpenCode;
 static API: super::api::Api = super::api::Api;
 
@@ -250,6 +251,7 @@ impl ProviderKind for AgentKind {
             AgentKind::Claude => &CLAUDE,
             AgentKind::Codex => &CODEX,
             AgentKind::Antigravity => &ANTIGRAVITY,
+            AgentKind::Grok => &GROK,
             AgentKind::OpenCode => &OPENCODE,
             AgentKind::Api => &API,
             _ => super::acp::provider(self).unwrap_or_else(|| {

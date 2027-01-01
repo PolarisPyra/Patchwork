@@ -241,14 +241,18 @@ impl PopupMenu {
                 .mx_neg_1()
                 .border_b_1()
                 .border_color(t.border),
-            PopupMenuItem::Label(label) => row.into_div(None).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_x_2()
-                    .children(left_icon(None, false))
-                    .child(div().flex_1().child(label.clone())),
-            ),
+            // A heading names the rows under it: flush with the menu's left edge, not held in
+            // the column its items' icons take, with room above it to set the group apart.
+            PopupMenuItem::Label(label) => {
+                row.into_div(None).h_auto().pt(px(10.)).pb(px(3.)).child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_color(t.text_muted)
+                        .child(ellipsized(label.clone())),
+                )
+            }
             PopupMenuItem::ElementItem {
                 icon,
                 render,

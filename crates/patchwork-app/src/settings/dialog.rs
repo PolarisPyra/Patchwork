@@ -14,6 +14,7 @@ use patchwork_ui::theme;
 use super::controls::{Field, SelectSlot, center_when_drawn, seek};
 use super::pages::resolve;
 use super::history::Sub;
+use super::accounts;
 use super::extensions;
 use super::gateway;
 use super::general;
@@ -97,6 +98,7 @@ pub struct SettingsDialog {
     pub(super) logs: logs::LogsState,
     pub(super) worktrees: worktrees::WorktreesState,
     pub(super) shortcuts: shortcuts::ShortcutsState,
+    pub(super) accounts: accounts::AccountsState,
     pub(super) providers: providers::ProvidersState,
     pub(super) extensions: extensions::ExtensionsState,
     pub(super) gateway: gateway::GatewayState,
@@ -172,6 +174,7 @@ impl SettingsDialog {
             logs: logs::LogsState::default(),
             worktrees: worktrees::WorktreesState::default(),
             shortcuts: shortcuts::ShortcutsState::default(),
+            accounts: accounts::AccountsState::default(),
             providers: providers::ProvidersState::default(),
             extensions: extensions::ExtensionsState::default(),
             gateway: gateway::GatewayState::default(),

@@ -7,10 +7,12 @@
 //! A goal the turn was pursuing, which the closing paused, is pursued again with it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::core::events::ChatEvent;
 use crate::core::orchestration::turn::start::TurnRequest;
+use crate::core::provider::AgentKind;
 use crate::core::orchestration::{self, goal};
 use crate::core::settings::ResumeAtLaunch;
 use crate::core::chats::{Goal, GoalStatus, MessageStatus, Role, Chat};
@@ -19,6 +21,10 @@ use crate::core::{Error, Core};
 /// The longest a launch holds back resumed turns for the relay their agents connect to. It
 /// normally listens within milliseconds. Sweeping a crowded state folder can take longer.
 const RELAY_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether the launch held back resumed API turns because the vault still waits for its
+/// password, so their provider's key is not readable yet. They resume when it opens.
+static WAITING_FOR_VAULT: AtomicBool = AtomicBool::new(false);
 
 /// What the agent is told in place of a message from the user, after `why` its reply ended.
 ///
@@ -88,20 +94,50 @@ impl Core {
 
     /// Resumes every turn the last session cut off, and returns how many it started. A turn
     /// that cannot start (its project's folder is gone, say) is left for the user to resume.
+    ///
+    /// An API provider's key is in the vault, so a turn on one is held back while the vault
+    /// still waits for its password: started then, it would go out with no key and fail as
+    /// unauthenticated. [`Core::resume_waiting_for_vault`] resumes it when the vault opens.
     pub fn resume_interrupted(self: &Arc<Self>) -> usize {
-        self.waiting()
+        let vault_waiting = crate::core::vault::status() == crate::core::vault::Status::Waiting;
+        let mut deferred = false;
+        let mut resumed = self
+            .waiting()
             .iter()
-            .filter(|id| match self.resume_turn(id) {
-                Ok(()) => true,
-                Err(e) => {
-                    log::warn!(
-                        chat = id.as_str(), error:% = e;
-                        "could not resume the turn of {{chat}}: {{error}}"
-                    );
-                    false
+            .filter(|id| {
+                if vault_waiting && self.chat(id).is_ok_and(|chat| chat.agent == AgentKind::Api) {
+                    deferred = true;
+                    return false;
+                }
+                match self.resume_turn(id) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        log::warn!(
+                            chat = id.as_str(), error:% = e;
+                            "could not resume the turn of {{chat}}: {{error}}"
+                        );
+                        false
+                    }
                 }
             })
-            .count()
+            .count();
+        if deferred {
+            WAITING_FOR_VAULT.store(true, Ordering::Relaxed);
+            // The vault may have opened while the turns were looked at.
+            if crate::core::vault::status() != crate::core::vault::Status::Waiting {
+                resumed += self.resume_waiting_for_vault();
+            }
+        }
+        resumed
+    }
+
+    /// Resumes the turns the launch held back while the vault waited for its password, once it
+    /// opens. Returns how many it started; none when the launch held none back.
+    pub fn resume_waiting_for_vault(self: &Arc<Self>) -> usize {
+        if !WAITING_FOR_VAULT.swap(false, Ordering::Relaxed) {
+            return 0;
+        }
+        self.resume_interrupted()
     }
 
     /// Resumes the turn whose reply the app's closing cut off or an error ended, in the agent's

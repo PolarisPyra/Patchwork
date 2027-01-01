@@ -262,6 +262,7 @@ fn agent_name(kind: AgentKind) -> &'static str {
         AgentKind::Qwen => "Qwen Code",
         AgentKind::Kimi => "Kimi Code",
         AgentKind::Auggie => "Auggie",
+        AgentKind::Grok => "Grok Build",
     }
 }
 
@@ -281,7 +282,8 @@ fn usage(cx: &Cx<'_>) -> String {
     let known = cx
         .core
         .known_usage(&cx.chat)
-        .unwrap_or_else(|| cx.core.usage.get(cx.chat.agent, false));
+        .or_else(|| cx.core.chat_usage_now(&cx.chat.id, cx.chat.agent, false))
+        .unwrap_or_else(|| crate::core::usage::ProviderUsage::empty(cx.chat.agent));
     usage_card(&known)
 }
 

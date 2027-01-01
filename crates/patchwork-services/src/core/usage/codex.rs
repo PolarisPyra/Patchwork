@@ -6,8 +6,6 @@ use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
 use crate::core::Error;
@@ -32,19 +30,32 @@ enum LiveOutcome {
     Failed(Error),
 }
 
-pub fn usage(out: ProviderUsage, since: Option<u64>) -> Result<ProviderUsage, Error> {
-    match live_usage(out.clone()) {
+/// Reads Codex's usage for the profile at `home` (an added `CODEX_HOME`), or for Codex's own
+/// sign-in when None.
+///
+/// Live limits come from `account/rateLimits/read` on Codex's app-server; when that interface is
+/// unavailable, the limits Codex recorded in its own session rollouts of that profile are used.
+pub fn usage_for(
+    home: Option<&Path>,
+    out: ProviderUsage,
+    since: Option<u64>,
+) -> Result<ProviderUsage, Error> {
+    match live_usage(home, out.clone()) {
         LiveOutcome::Loaded(usage) => Ok(usage),
-        LiveOutcome::Unsupported => rollout_usage(out, since),
+        LiveOutcome::Unsupported => rollout_usage(home, out, since),
         LiveOutcome::Failed(err) => Err(err),
     }
 }
 
-fn live_usage(mut out: ProviderUsage) -> LiveOutcome {
+fn live_usage(home: Option<&Path>, mut out: ProviderUsage) -> LiveOutcome {
     let Ok(mut cmd) = agent_command(AgentKind::Codex) else {
         return LiveOutcome::Failed("The Codex CLI is not installed".into());
     };
-    let cwd = home_dir().unwrap_or_else(|| PathBuf::from("."));
+    crate::providers::codex::account::apply_profile(home, &mut cmd);
+    let cwd = home
+        .map(Path::to_path_buf)
+        .or_else(home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
     cmd.arg("app-server")
         .current_dir(&cwd)
         .stdin(Stdio::piped())
@@ -170,11 +181,46 @@ fn live_usage(mut out: ProviderUsage) -> LiveOutcome {
     if out.plan.is_none() {
         out.plan = result["rateLimits"]
             .as_object()
-            .and_then(|_| snapshot_plan(&result["rateLimits"]))
-            .or_else(stored_plan);
+            .and_then(|_| snapshot_plan(&result["rateLimits"]));
     }
+    out.credits = credits_text(&result["rateLimits"]);
+    out.billing_note = billing_note(result);
     out.updated_at = Some(now);
     LiveOutcome::Loaded(out)
+}
+
+/// What Codex reports is left of an account's credits, when it reports credits at all.
+fn credits_text(rate_limits: &Value) -> Option<String> {
+    let credits = &rate_limits["credits"];
+    if !credits.is_object() {
+        return None;
+    }
+    if credits["unlimited"].as_bool() == Some(true) {
+        return Some("Unlimited credits".into());
+    }
+    if let Some(balance) = credits["balance"].as_str().filter(|b| !b.trim().is_empty()) {
+        return Some(format!("Credit balance {balance}"));
+    }
+    (credits["hasCredits"].as_bool() == Some(false)).then(|| "No credits left".to_owned())
+}
+
+/// Codex's own notice about extra usage or a reached limit, exactly as it sends it.
+fn billing_note(result: &Value) -> Option<String> {
+    let upsell = &result["rateLimitUpsell"];
+    let title = upsell["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())?;
+    Some(
+        match upsell["description"]
+            .as_str()
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        {
+            Some(description) => format!("{title}: {description}"),
+            None => title.to_owned(),
+        },
+    )
 }
 
 pub(crate) fn windows_from_snapshot(snapshot: &Value) -> Vec<UsageWindow> {
@@ -282,11 +328,17 @@ fn snapshot_window(
     })
 }
 
-fn rollout_usage(mut out: ProviderUsage, since: Option<u64>) -> Result<ProviderUsage, Error> {
-    let sessions = provider::codex::home()
-        .map(|h| h.join("sessions"))
-        .ok_or("Codex home not found")?;
-    let since = since.max(signed_in_at());
+fn rollout_usage(
+    home: Option<&Path>,
+    mut out: ProviderUsage,
+    since: Option<u64>,
+) -> Result<ProviderUsage, Error> {
+    let sessions = match home {
+        Some(home) => Some(home.to_path_buf()),
+        None => provider::codex::home(),
+    }
+    .map(|h| h.join("sessions"))
+    .ok_or("Codex home not found")?;
     let mut files = provider::codex::rollout_files(&sessions);
     files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
     let Some((at, limits)) = files
@@ -294,11 +346,10 @@ fn rollout_usage(mut out: ProviderUsage, since: Option<u64>) -> Result<ProviderU
         .take(RECENT_FILES)
         .find_map(|(_, path)| latest_limits(path).filter(|(at, _)| since.is_none_or(|s| *at >= s)))
     else {
-        out.plan = stored_plan();
         return Ok(out);
     };
     let now = now_ms();
-    out.plan = snapshot_plan(&limits).or_else(stored_plan);
+    out.plan = snapshot_plan(&limits);
     out.windows = [("primary", SESSION_LABEL), ("secondary", "Weekly")]
         .into_iter()
         .filter_map(|(key, fallback)| snapshot_window(&limits[key], fallback, None, at, now, false))
@@ -307,35 +358,41 @@ fn rollout_usage(mut out: ProviderUsage, since: Option<u64>) -> Result<ProviderU
     Ok(out)
 }
 
-fn stored_plan() -> Option<String> {
-    claims().and_then(|c| {
-        c["https://api.openai.com/auth"]["chatgpt_plan_type"]
-            .as_str()
-            .map(String::from)
-    })
-}
-
+/// The identity Codex reports for its own sign-in, asked through `account/read` only when
+/// `auth.json`'s metadata changed and reused otherwise, so a token refresh costs one read and
+/// never looks like an account change.
+///
+/// Only the file's metadata is read to notice a change: Patchwork never opens `auth.json`.
 pub(super) fn account() -> Option<String> {
-    auth()?["tokens"]["account_id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-}
-
-fn signed_in_at() -> Option<u64> {
-    claims()?["auth_time"].as_u64().map(|s| s * 1000)
-}
-
-fn claims() -> Option<Value> {
-    let auth = auth()?;
-    let payload = auth["tokens"]["id_token"].as_str()?.split('.').nth(1)?;
-    let claims = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
-    serde_json::from_slice(&claims).ok()
-}
-
-fn auth() -> Option<Value> {
-    let text = std::fs::read_to_string(auth_file()?).ok()?;
-    serde_json::from_str(&text).ok()
+    use crate::core::system::Locked;
+    static ACCOUNT: std::sync::Mutex<Option<(String, Option<String>)>> =
+        std::sync::Mutex::new(None);
+    let meta = std::fs::metadata(auth_file()?).ok()?;
+    let stamp = format!(
+        "{}:{}",
+        meta.modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos(),
+        meta.len()
+    );
+    let mut cache = ACCOUNT.locked();
+    if let Some((cached_stamp, id)) = cache.as_ref()
+        && *cached_stamp == stamp
+    {
+        return id.clone();
+    }
+    let read = crate::providers::codex::account::read_account(None)
+        .ok()
+        .map(|info| match info.auth_mode {
+            Some(mode) => format!("{mode}|{}", info.identity.unwrap_or_default()),
+            None => "none".to_owned(),
+        });
+    // A transient failure keeps the last known identity, so it never looks like a sign-out.
+    let id = read.or_else(|| cache.as_ref().and_then(|(_, id)| id.clone()));
+    *cache = Some((stamp, id.clone()));
+    id
 }
 
 pub(super) fn account_files() -> Vec<PathBuf> {

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::core::accounts::ClaudeAccount;
+use crate::core::accounts::Account;
 use crate::platform::Locked;
 use super::{AgentKind, AgentStatus, ModelOption, ProviderKind, agent_binary, agent_command, located};
 
@@ -39,21 +39,39 @@ pub fn probe_in(kind: AgentKind, args: &[&str], dir: &Path, timeout: Duration) -
     probe_command(cmd, args, timeout, |_| false)
 }
 
-/// Like `probe_in`, for Claude on `account`, or on Claude Code's own with None.
+/// Like `probe_in`, on the account `account` of `agent`, or on its own sign-in with None.
+///
+/// The account is checked first, so a one-off call never runs on another identity than the one
+/// asked for.
 #[must_use]
-pub fn probe_claude(
-    account: Option<&ClaudeAccount>,
+pub fn probe_account(
+    agent: AgentKind,
+    account: Option<&Account>,
     args: &[&str],
     dir: &Path,
     timeout: Duration,
 ) -> Option<Probe> {
-    let mut cmd = agent_command(AgentKind::Claude).ok()?;
+    let mut cmd = agent_command(agent).ok()?;
     cmd.current_dir(dir);
     if let Some(account) = account {
-        account.check().ok()?;
-        account.apply(&mut cmd);
+        if account.provider != agent {
+            return None;
+        }
+        crate::core::accounts::check_account(account).ok()?;
+        crate::core::accounts::apply_command(account, &mut cmd);
     }
     probe_command(cmd, args, timeout, |_| false)
+}
+
+/// Like `probe_account`, for Claude.
+#[must_use]
+pub fn probe_claude(
+    account: Option<&Account>,
+    args: &[&str],
+    dir: &Path,
+    timeout: Duration,
+) -> Option<Probe> {
+    probe_account(AgentKind::Claude, account, args, dir, timeout)
 }
 
 /// Checks whether `kind`'s CLI is installed, reads its version, and fills in sign-in status.
@@ -162,6 +180,10 @@ pub fn invalidate_models(kind: Option<AgentKind>) {
             drop(state);
             crate::providers::antigravity::probe::invalidate_probe_cache();
         }
+        Some(AgentKind::Grok) => {
+            drop(state);
+            crate::providers::grok::invalidate_probe_cache();
+        }
         Some(target) if target.is_listed_acp() => {
             drop(state);
             crate::providers::acp::invalidate_models(Some(target));
@@ -175,6 +197,7 @@ pub fn invalidate_models(kind: Option<AgentKind>) {
             state.in_flight.retain(|(k, _)| !caches_models(*k));
             drop(state);
             crate::providers::antigravity::probe::invalidate_probe_cache();
+            crate::providers::grok::invalidate_probe_cache();
             crate::providers::acp::invalidate_models(None);
         }
     }

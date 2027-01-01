@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use crate::providers::claude::env::{CODE_MODE_ENTRYPOINT, code_mode};
 use serde_json::Value;
 
-use crate::core::accounts::ClaudeAccount;
+use crate::core::accounts::Account;
 use crate::core::events::ChatEvent;
 use crate::core::permissions::Target;
 use crate::core::extensions::skills::Skill;
@@ -133,7 +133,7 @@ impl AgentProvider for Claude {
         session_id: &str,
         root: &str,
         compact_window: u64,
-        account: Option<&ClaudeAccount>,
+        account: Option<&Account>,
     ) {
         super::launch::clear_own_goal(session_id, root, compact_window, account);
     }

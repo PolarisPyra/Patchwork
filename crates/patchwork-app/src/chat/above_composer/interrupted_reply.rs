@@ -95,15 +95,23 @@ impl Workspace {
     }
 }
 
+/// The buttons a failed reply brings to its resume row: Retry when it wrote no text to act on,
+/// and the error's own recovery button.
+pub struct ResumeButtons {
+    pub retry: Option<Button>,
+    pub recovery: Option<Button>,
+}
+
 /// What resumes the turn of `m`, while it is the reply the chat can resume and no turn runs:
 /// the Resume button, and for a reply a usage limit ended, another agent or a wait for the
-/// limit to reset.
+/// limit to reset. `buttons.recovery` is the error's own button (provider settings or check
+/// usage), kept in this row so a failed reply shows one row of buttons rather than two.
 pub fn resume_row(
     core: &Core,
     composer: &Entity<Composer>,
     chat: &Chat,
     m: &Message,
-    retry: Option<Button>,
+    buttons: ResumeButtons,
     t: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Option<Div> {
@@ -174,7 +182,7 @@ pub fn resume_row(
             .flex_wrap()
             .items_center()
             .gap_2()
-            .children(retry)
+            .children(buttons.retry)
             .child(
                 patchwork_ui::action_button("resume-turn")
                     .primary()
@@ -183,6 +191,7 @@ pub fn resume_row(
                     .on_click(cx.listener(|w, _, _, cx| w.resume_turn(cx))),
             )
             .children(hand_off)
+            .children(buttons.recovery)
             .children(reset.map(|at| {
                 let label = format!("Resume when usage is back, {}", resets_in(at, now));
                 patchwork_ui::action_button("resume-at-reset")

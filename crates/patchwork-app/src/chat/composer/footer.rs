@@ -71,7 +71,7 @@ impl Composer {
         let tight = s.width.is_tight();
         let ultra_tight = s.width.is_ultra_tight();
         let has_tasks = tasks.is_some();
-        let account_name = account_label(&AppState::get(cx).settings, picks);
+        let account_name = account_label(AppState::get(cx), picks);
         let attach = {
             let (hover, fg) = (t.bg_hover, t.text);
             let sigils = cx.try_global::<Sigils>().cloned().unwrap_or_default();
@@ -161,7 +161,7 @@ impl Composer {
             let button = chip(
                 "account",
                 format!("Account: {name}"),
-                icon(IconName::Key, 14.).into_any_element(),
+                icon(IconName::CircleUser, 14.).into_any_element(),
                 name,
                 dense,
                 t,

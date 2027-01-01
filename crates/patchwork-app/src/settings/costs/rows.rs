@@ -231,6 +231,7 @@ pub(super) fn series(agent: AgentKind, t: &Theme) -> Hsla {
         AgentKind::OpenCode => t.hues[2],
         AgentKind::Qwen => t.hues[5],
         AgentKind::Kimi => t.hues[4],
+        AgentKind::Grok => t.hues[6],
         _ => t.hues[3],
     }
 }

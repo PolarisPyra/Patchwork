@@ -7,6 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use gpui::{App, Entity, EventEmitter, FocusHandle, Pixels, Point, Subscription, Window, prelude::*};
+use patchwork_client::local::core::chats::Chat;
+use patchwork_client::local::core::projects::Project;
 use patchwork_domain::chats::ModelChoice;
 use patchwork_domain::provider::{AgentKind, ModelOption};
 use patchwork_client::local::core::settings::Settings;
@@ -277,6 +279,8 @@ pub struct Composer {
     pub(super) dismissed_secret_text: Option<String>,
     /// The briefs of the chats picked into the draft, and a send waiting on them.
     pub(super) handoffs: super::handoff::Handoffs,
+    /// An account switch waiting for the person's confirmation.
+    pub(super) account_switch: Option<super::account_picker::AccountSwitch>,
 }
 
 impl std::fmt::Debug for Composer {
@@ -426,6 +430,7 @@ impl Composer {
             motion: ComposerMotion::default(),
             dismissed_secret_text: None,
             handoffs: super::handoff::Handoffs::default(),
+            account_switch: None,
             prompts: Vec::new(),
             favorites: Vec::new(),
             _subscriptions: subscriptions,
@@ -521,8 +526,20 @@ impl Composer {
     }
 
     pub(super) fn picks(&self, cx: &App) -> Picks {
+        self.picks_for(self.host.chat(cx), self.host.project(cx), cx)
+    }
+
+    /// The picks for `chat`, or for the draft in `project` when there is no open chat. Lets a
+    /// view that is holding the workspace compute the picks without asking the host, which reads
+    /// the workspace and would be a double borrow while the workspace is being drawn.
+    pub(super) fn picks_for(
+        &self,
+        chat: Option<&Chat>,
+        project: Option<&Project>,
+        cx: &App,
+    ) -> Picks {
         let state = AppState::get(cx);
-        let (agent, model, effort, access, compact, role) = if let Some(t) = self.host.chat(cx) {
+        let (agent, model, effort, access, compact, role) = if let Some(t) = chat {
             (
                 t.agent,
                 t.model.clone(),
@@ -533,10 +550,7 @@ impl Composer {
             )
         } else {
             // Inheritance chain: Global default -> Project override -> Draft override.
-            let project_override = self
-                .host
-                .project(cx)
-                .and_then(|p| state.core().project_granular(&p.id));
+            let project_override = project.and_then(|p| state.core().project_granular(&p.id));
             let (base_agent, base_model, base_effort) = if let Some(project) = project_override {
                 (project.main.agent, project.main.model, project.main.effort)
             } else {
@@ -577,9 +591,16 @@ impl Composer {
                 self.draft.role.clone(),
             )
         };
-        let account = match self.host.chat(cx) {
-            Some(t) => state.core().chat_account_id(&t.id),
-            None => state.settings.claude_account.clone(),
+        let account = if patchwork_client::local::core::accounts::supports_accounts(agent) {
+            if let Some(chat) = chat {
+                state.core().chat_account_id_for(&chat.id, agent)
+            } else {
+                state
+                    .core()
+                    .default_account_id(agent, project.map(|project| project.id.as_str()))
+            }
+        } else {
+            None
         };
         Picks {
             agent,

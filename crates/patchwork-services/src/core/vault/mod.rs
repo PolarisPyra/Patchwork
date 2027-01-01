@@ -94,6 +94,8 @@ impl Core {
         take_old();
         crate::core::mcp::restart_changed();
         self.restart_gateway();
+        // API turns the launch held back while the vault waited for its password can run now.
+        self.resume_waiting_for_vault();
         Ok(())
     }
 

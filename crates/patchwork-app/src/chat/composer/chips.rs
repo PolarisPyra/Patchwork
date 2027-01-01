@@ -18,6 +18,7 @@ use super::menus::{Menu, Pick};
 use patchwork_client::local::core::settings::Settings;
 use crate::chat::host::ChatEvent;
 use super::draft::{Composer, Picks, offered};
+use super::account_picker::AccountSwitch;
 
 /// The gap between a chip and the menu open above it.
 const MENU_GAP: f32 = 4.;
@@ -93,7 +94,7 @@ impl Composer {
             }
             Menu::Agent => self.agent_items(picks.role.as_deref(), cx),
             Menu::Access => self.access_items(picks.access, cx),
-            Menu::Account => self.account_items(picks.account.as_deref(), cx),
+            Menu::Account => self.account_items(picks.agent, picks.account.as_deref(), cx),
             Menu::Project => {
                 let current = self.host.project(cx).map(|p| p.id.clone());
                 self.project_rows(&AppState::get(cx).settings, current.as_deref(), cx)
@@ -173,6 +174,10 @@ impl Composer {
                     e.replace(at..at, text, window, cx);
                 });
             }
+            Pick::Account(account) => {
+                self.close_menu(window, cx);
+                self.commit_account(account.as_deref(), window, cx);
+            }
             pick => {
                 self.close_menu(window, cx);
                 self.commit(pick, cx);
@@ -220,13 +225,36 @@ impl Composer {
         }
         if let Pick::Account(account) = pick {
             let core = Arc::clone(AppState::get(cx).core());
-            // A draft has no chat to keep it, so it is what new chats start on.
-            let done = match &chat {
-                Some(id) => core.set_chat_account(id, account.as_deref()),
-                None => core.set_default_claude_account(account.as_deref()),
-            };
-            if let Err(e) = done {
-                AppState::set_error(cx, Some(e.to_string()));
+            let agent = self.picks(cx).agent;
+            if let Some(id) = &chat {
+                match core.account_switch_confirmation(id, account.as_deref()) {
+                    Ok(Some(reason)) => {
+                        self.account_switch = Some(AccountSwitch {
+                            chat_id: id.clone(),
+                            account,
+                            reason,
+                        });
+                        cx.notify();
+                        return;
+                    }
+                    Ok(None) => {
+                        if let Err(e) = core.set_chat_account(id, account.as_deref(), false) {
+                            AppState::set_error(cx, Some(e.to_string()));
+                        }
+                    }
+                    Err(e) => AppState::set_error(cx, Some(e.to_string())),
+                }
+            } else {
+                // A draft has no chat to keep it: the project's new tasks, else new chats, start
+                // on it.
+                let project = self.host.project(cx).map(|project| project.id.clone());
+                let done = match project {
+                    Some(project) => core.set_project_account(&project, agent, account.as_deref()),
+                    None => core.set_default_account(agent, account.as_deref()),
+                };
+                if let Err(e) = done {
+                    AppState::set_error(cx, Some(e.to_string()));
+                }
             }
             // The button is drawn from these, and must name the account the next chat runs on.
             AppState::update(cx, AppState::reload_settings);
