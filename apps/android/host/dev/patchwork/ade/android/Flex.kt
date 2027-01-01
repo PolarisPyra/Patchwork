@@ -21,6 +21,9 @@ class Flex(context: Context) : ViewGroup(context) {
     @JvmField var sheet: Sheet? = null
     @JvmField var rows: Rows? = null
 
+    /** Plays this container's layout change along the keyboard animation; null when still. */
+    @JvmField var morph: Morph? = null
+
     init {
         clipToPadding = false
     }
@@ -305,6 +308,10 @@ class Flex(context: Context) : ViewGroup(context) {
 
         val width = View.resolveSize(Math.max(contentW + padW, suggestedMinimumWidth), widthSpec)
         var height = View.resolveSize(Math.max(contentH + padH, suggestedMinimumHeight), heightSpec)
+        val moving = morph
+        if (moving != null && moving.root === this) {
+            height = moving.rootHeight(height)
+        }
         setMeasuredDimension(width, height)
 
         for (i in 0 until count) {
@@ -367,7 +374,7 @@ class Flex(context: Context) : ViewGroup(context) {
                 } else {
                     0
                 }
-            child.layout(x, y, x + cw, y + ch)
+            place(child, x, y)
         }
 
         if (axis == DEPTH) {
@@ -381,7 +388,7 @@ class Flex(context: Context) : ViewGroup(context) {
                 val ch = child.measuredHeight
                 val x = left + offset(alignOf(p), innerW - cw)
                 val y = top + offset(justify, innerH - ch)
-                child.layout(x, y, x + cw, y + ch)
+                place(child, x, y)
             }
             return
         }
@@ -419,15 +426,28 @@ class Flex(context: Context) : ViewGroup(context) {
             if (vertical) {
                 val x = left + offset(alignOf(p), innerW - cw)
                 val y = top + pos
-                child.layout(x, y, x + cw, y + ch)
+                place(child, x, y)
                 pos += ch + between
             } else {
                 val x = left + pos
                 val y = top + offset(alignOf(p), innerH - ch)
-                child.layout(x, y, x + cw, y + ch)
+                place(child, x, y)
                 pos += cw + between
             }
         }
+    }
+
+    /** Lays `child` out where its parent puts it, or where its morph has it this frame. */
+    private fun place(child: View, x: Int, y: Int) {
+        val moving = morph
+        // The root's own place is already the keyboard's: the padding takes it up and down, and
+        // only its height changes between the two layouts (see measure).
+        val moved = if (moving != null && child !== moving.root) moving.bounds(child) else null
+        if (moved != null) {
+            child.layout(moved.left, moved.top, moved.right, moved.bottom)
+            return
+        }
+        child.layout(x, y, x + child.measuredWidth, y + child.measuredHeight)
     }
 
     companion object {
