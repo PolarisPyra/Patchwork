@@ -346,10 +346,55 @@ pub fn answer_with_attachments(answer: &str, attachments: &[Attachment]) -> Stri
         if !text.is_empty() {
             text.push('\n');
         }
-        text.push_str("Attached: ");
+        text.push_str(ATTACHED_LINE);
         text.push_str(&a.path);
     }
     text
+}
+
+/// What each file `answer_with_attachments` and a `/goal` message with files opens its line with.
+const ATTACHED_LINE: &str = "Attached: ";
+
+/// `text` without the `Attached: <path>` lines that answering an agent's question and a `/goal`
+/// message with files add at its end for the agent, and the paths those lines name.
+///
+/// A line only counts when its path is an absolute one on disk, which is all the app writes.
+#[must_use]
+pub fn without_attached_files(text: &str) -> (&str, Vec<&str>) {
+    let trimmed = text.trim_end();
+    let mut end = trimmed.len();
+    let mut paths = Vec::new();
+    loop {
+        let start = trimmed[..end].rfind('\n').map_or(0, |at| at + 1);
+        let Some(path) = trimmed[start..end]
+            .strip_prefix(ATTACHED_LINE)
+            .filter(|path| is_absolute_path(path))
+        else {
+            break;
+        };
+        paths.push(path);
+        if start == 0 {
+            end = 0;
+            break;
+        }
+        end = start - 1;
+    }
+    if paths.is_empty() {
+        return (text, paths);
+    }
+    paths.reverse();
+    (trimmed[..end].trim_end(), paths)
+}
+
+/// Whether `path` is written as an absolute path on disk: `/…` on Unix, or `C:\…` and `C:/…` on
+/// Windows.
+fn is_absolute_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || (bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\'))
 }
 
 /// Why a safety classifier blocked a reply, as the agent reports it.

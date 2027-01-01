@@ -31,9 +31,14 @@ impl Composer {
                         != Some(patchwork_client::local::core::orchestration::Upkeep::Compact)
             })
             .filter_map(|message| {
-                let text =
-                    patchwork_ui::chat::image_markdown::without_image_markdown(&message.text);
-                let entry = (text.trim().to_owned(), message.attachments.as_slice());
+                // What the app added to the text for the agent stays out, and the files it names
+                // come back as attachments, as they went with the message.
+                let (said, named) =
+                    crate::chat::transcript::user_message::attached_for_agent(message);
+                let text = patchwork_ui::chat::image_markdown::without_image_markdown(&said);
+                let files: Vec<Attachment> =
+                    message.attachments.iter().cloned().chain(named).collect();
+                let entry = (text.trim().to_owned(), files);
                 if (entry.0.is_empty() && entry.1.is_empty()) || previous.as_ref() == Some(&entry) {
                     return None;
                 }
@@ -41,7 +46,7 @@ impl Composer {
                 Some(())
             })
             .nth(index)?;
-        previous.map(|(text, files)| (text, files.to_vec()))
+        previous
     }
 
     /// Up on the first line (`step` -1) or Down on the last (1).
