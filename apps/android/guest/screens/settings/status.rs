@@ -153,15 +153,12 @@ impl Update {
 }
 
 /// The line under this app's version: how it stands against the computer's, or how the update
-/// is installing.
+/// is installing. The download's progress is a bar, so this no longer carries a percentage.
 pub(super) fn about_detail(update: &Update, progress: Option<&Progress>) -> String {
     let Some(release) = update.release() else {
         return update.detail();
     };
     match progress {
-        Some(Progress::Downloading(done)) if *done >= 0. => {
-            format!("Downloading {} \u{b7} {:.0}%", release.version, done * 100.)
-        }
         Some(Progress::Downloading(_)) => format!("Downloading {}", release.version),
         Some(Progress::Installing) => format!("Installing {}", release.version),
         Some(Progress::Failed(error)) => error.clone(),
@@ -202,17 +199,6 @@ pub(super) fn desktop_detail(
         DesktopUpdateState::Available { version } => (
             format!("{version} is out \u{b7} update Patchwork on your computer"),
             Tone::Muted,
-        ),
-        DesktopUpdateState::Downloading {
-            version,
-            downloaded,
-            total: Some(total),
-        } if *total > 0 => (
-            format!(
-                "Downloading {version} \u{b7} {}%",
-                downloaded.saturating_mul(100) / total
-            ),
-            Tone::Accent,
         ),
         DesktopUpdateState::Downloading { version, .. } => {
             (format!("Downloading {version}"), Tone::Accent)
