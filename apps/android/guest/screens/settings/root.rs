@@ -18,7 +18,7 @@ use super::status::{
 };
 use super::{Page, open};
 use crate::shell::{Menu, MenuItem, Shell};
-use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, row, text};
+use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, progress_bar, row, text};
 
 /// The list's sections, top to bottom.
 pub(super) fn view(state: &super::State, paired: bool, cx: &App) -> Vec<Element> {
@@ -733,12 +733,26 @@ fn download_button(t: &Theme, install: impl Fn(&mut Shell, &mut Cx<'_>) + 'stati
         .with_child(icon("download-simple", 20.0, t.text_on_accent))
 }
 
+/// The progress bar under an update's line: `done` of the way through, from 0 to 1, or `None`
+/// while it is unknown.
+fn update_progress(done: Option<f32>, t: &Theme) -> Element {
+    let words = match done {
+        Some(done) => format!("Downloading, {:.0}%", done.clamp(0.0, 1.0) * 100.),
+        None => "Downloading".to_string(),
+    };
+    row()
+        .fill_w()
+        .pad_top(8.0)
+        .with_child(progress_bar(done, &words, t))
+}
+
 /// Patchwork on the computer, which a tap updates when it can.
 fn desktop_row(cx: &App, t: &Theme) -> Element {
     let session = Session::get(cx);
     let version = session.server.as_ref().map(|server| server.version.clone());
     let error = session.desktop_update_error.as_deref();
     let mut details: Vec<(String, Hsla)> = Vec::new();
+    let mut bar: Option<Element> = None;
     let action = if let Some(update) = &session.desktop_update {
         let action = desktop_action(&update.state, update.can_install);
         if action {
@@ -751,6 +765,15 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
                 DesktopUpdateState::Idle
                 | DesktopUpdateState::Checking
                 | DesktopUpdateState::UpToDate => {}
+                DesktopUpdateState::Downloading {
+                    downloaded, total, ..
+                } => {
+                    details.push((detail, ink(tone, t)));
+                    let done = total
+                        .filter(|total| *total > 0)
+                        .map(|total| *downloaded as f32 / total as f32);
+                    bar = Some(update_progress(done, t));
+                }
                 _ => details.push((detail, ink(tone, t))),
             }
         }
@@ -766,6 +789,7 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
         "Patchwork on your computer",
         version.as_deref(),
         details,
+        bar,
         action.then(|| download_button(t, |_, cx| Session::install_desktop_update(cx))),
         t,
     )
@@ -810,11 +834,19 @@ fn version_row(cx: &App, t: &Theme) -> Element {
     if DEV_BUILD {
         details.push(("Dev build".to_string(), ink(Tone::Muted, t)));
     }
+    let bar = match progress.as_ref() {
+        Some(install::Progress::Downloading(done)) => {
+            Some(update_progress((*done >= 0.).then_some(*done), t))
+        }
+        Some(install::Progress::Installing) => Some(update_progress(None, t)),
+        _ => None,
+    };
     version_item(
         "device-mobile",
         "Patchwork for Android",
         Some(VERSION),
         details,
+        bar,
         release.map(|release| {
             let release = release.clone();
             download_button(t, move |_, cx| {

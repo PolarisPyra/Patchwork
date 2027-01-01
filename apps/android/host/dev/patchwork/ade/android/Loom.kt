@@ -95,11 +95,24 @@ object Loom {
     @JvmStatic
     fun setPreferenceReducedMotion(reduced: Boolean) {
         preferenceReducedMotion = reduced
+        restSelfDrawn()
     }
 
     @JvmStatic
     fun setSystemReducedMotion(reduced: Boolean) {
         systemReducedMotion = reduced
+        restSelfDrawn()
+    }
+
+    /** Lets the views that draw their own motion settle to the new setting. */
+    private fun restSelfDrawn() {
+        UI.post {
+            for (view in VIEWS.values) {
+                if (view is LinearProgressView) {
+                    view.invalidate()
+                }
+            }
+        }
     }
 
     private const val ARRIVE_MS = 150L
@@ -466,6 +479,7 @@ object Loom {
             K_CANVAS -> {
                 view = when (find(props, "src")) {
                     "voice_dots" -> VoiceDotsView(cx).also { activeDots = it }
+                    "linear_progress" -> LinearProgressView(cx)
                     else -> View(cx)
                 }
             }
@@ -965,6 +979,12 @@ object Loom {
         }
         if (view is VoiceDotsView) {
             if (name == "tint") (value as? Int)?.let { view.setTint(it) }
+        } else if (view is LinearProgressView) {
+            when (name) {
+                "progress" -> view.setProgress(num(value, -1f))
+                "tint" -> (value as? Int)?.let { view.setActive(it) }
+                "track" -> (value as? Int)?.let { view.setTrack(it) }
+            }
         } else if (view is TextView) {
             textProp(view, n, name, value)
         } else if (view is ImageView) {

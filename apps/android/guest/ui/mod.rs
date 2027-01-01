@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::{App, Hsla, Rgba};
 use loom_core::{Element, ElementKind, Event, EventKind, PropValue, Propagation};
 use patchwork_client::{Features, Session};
-use patchwork_ui::{fs_sm, radius_lg, theme};
+use patchwork_ui::{Theme, fs_sm, radius_lg, theme};
 use crate::shared::{DEV_BUILD, Haptic, RowStatus, TOUCH, compat, haptic, install};
 
 use crate::shell::Shell;
@@ -103,6 +103,25 @@ pub(crate) fn icon(name: &str, size: f32, tint: Hsla) -> Element {
         .with_prop("tint", color(tint))
         .w(size)
         .h(size)
+}
+
+/// How tall a progress bar stands, in dp: Material 3 Expressive's large linear indicator height,
+/// room for the wave's peaks around its stroke.
+pub(crate) const PROGRESS_H: f32 = 10.0;
+
+/// A Material 3 Expressive wavy linear progress indicator: `done` of the way through, from 0 to
+/// 1, or `None` while how long it will take is unknown. `label` says what it shows.
+#[must_use]
+pub(crate) fn progress_bar(done: Option<f32>, label: &str, t: &Theme) -> Element {
+    let value = done.map_or(-1.0, |done| done.clamp(0.0, 1.0));
+    Element::new(ElementKind::Canvas)
+        .with_prop("src", "linear_progress")
+        .with_prop("progress", value)
+        .with_prop("tint", color(t.accent))
+        .with_prop("track", color(t.bg_accent_soft))
+        .label(label)
+        .fill_w()
+        .h(PROGRESS_H)
 }
 
 /// A box that scrolls its children top to bottom.
