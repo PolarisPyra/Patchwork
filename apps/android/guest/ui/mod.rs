@@ -105,10 +105,6 @@ pub(crate) fn icon(name: &str, size: f32, tint: Hsla) -> Element {
         .h(size)
 }
 
-/// How tall a progress bar stands, in dp: Material 3 Expressive's large linear indicator height,
-/// room for the wave's peaks around its stroke.
-pub(crate) const PROGRESS_H: f32 = 10.0;
-
 /// Where a portal slot sits: its number, its rectangle in dp, its corner radius in dp and
 /// whether it shows.
 #[derive(Debug, Clone, Copy)]
@@ -152,19 +148,29 @@ pub(crate) fn portal(place: Slot, child: Element) -> Element {
         .with_child(child)
 }
 
-/// A Material 3 Expressive wavy linear progress indicator: `done` of the way through, from 0 to
-/// 1, or `None` while how long it will take is unknown. `label` says what it shows.
+/// What the round download control shows: the resting button, or a circular spinner while a
+/// download runs (`None` when its length is unknown, or `0..=1` when it is).
+#[derive(Clone, Copy)]
+pub(crate) enum DownloadFace {
+    Ready,
+    Spin(Option<f32>),
+}
+
+/// The round download control. The host eases the button into a circular spinner in the same box.
 #[must_use]
-pub(crate) fn progress_bar(done: Option<f32>, label: &str, t: &Theme) -> Element {
-    let value = done.map_or(-1.0, |done| done.clamp(0.0, 1.0));
+pub(crate) fn download_spinner(face: DownloadFace, label: &str, t: &Theme) -> Element {
+    let progress: f32 = match face {
+        DownloadFace::Ready => 2.0,
+        DownloadFace::Spin(None) => -1.0,
+        DownloadFace::Spin(Some(done)) => done.clamp(0.0, 1.0),
+    };
     Element::new(ElementKind::Canvas)
-        .with_prop("src", "linear_progress")
-        .with_prop("progress", value)
+        .with_prop("src", "download_spinner")
+        .with_prop("progress", progress)
         .with_prop("tint", color(t.accent))
         .with_prop("track", color(t.bg_accent_soft))
+        .with_prop("glyph", color(t.text_on_accent))
         .label(label)
-        .fill_w()
-        .h(PROGRESS_H)
 }
 
 /// A box that scrolls its children top to bottom.

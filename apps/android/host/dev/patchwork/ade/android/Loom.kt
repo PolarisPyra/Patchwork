@@ -124,7 +124,7 @@ object Loom {
     private fun restSelfDrawn() {
         UI.post {
             for (view in VIEWS.values) {
-                if (view is LinearProgressView) {
+                if (view is DownloadSpinnerView) {
                     view.invalidate()
                 }
             }
@@ -642,7 +642,7 @@ object Loom {
             K_CANVAS -> {
                 view = when (find(props, "src")) {
                     "voice_dots" -> VoiceDotsView(cx).also { activeDots = it }
-                    "linear_progress" -> LinearProgressView(cx)
+                    "download_spinner" -> DownloadSpinnerView(cx)
                     else -> View(cx)
                 }
             }
@@ -1207,11 +1207,12 @@ object Loom {
         }
         if (view is VoiceDotsView) {
             if (name == "tint") (value as? Int)?.let { view.setTint(it) }
-        } else if (view is LinearProgressView) {
+        } else if (view is DownloadSpinnerView) {
             when (name) {
-                "progress" -> view.setProgress(num(value, -1f))
+                "progress" -> view.setProgress(num(value, 2f))
                 "tint" -> (value as? Int)?.let { view.setActive(it) }
                 "track" -> (value as? Int)?.let { view.setTrack(it) }
+                "glyph" -> (value as? Int)?.let { view.setGlyph(it) }
             }
         } else if (view is TextView) {
             textProp(view, n, name, value)
@@ -1589,7 +1590,10 @@ object Loom {
                 n.inputKind = value as? String ?: "text"
                 n.dirtyInput = true
             }
-            "action" -> view.imeOptions = action(value)
+            "action" -> {
+                val keep = view.imeOptions and EditorInfo.IME_MASK_ACTION.inv()
+                view.imeOptions = action(value) or keep
+            }
             "focused" -> {
                 val want = true == value
                 if (want != n.focused) {
@@ -2289,7 +2293,7 @@ object Loom {
     private class ChipBold : StyleSpan(Typeface.BOLD)
 
     private fun input(cx: Context, n: N): EditText {
-        val edit = EditText(cx)
+        val edit = Field(cx)
         edit.background = null
         edit.includeFontPadding = false
         edit.setPadding(0, 0, 0, 0)
@@ -2332,7 +2336,31 @@ object Loom {
             send(id, SUBMIT, null, 0f, 0f)
             true
         }
+        // The composer is the only multiline field. The keyboard starts on the press, so a
+        // cold input method is already opening while the finger is down.
+        edit.setOnTouchListener { v, event ->
+            if (n.multiline &&
+                event.actionMasked == MotionEvent.ACTION_DOWN &&
+                !v.isFocused &&
+                v.requestFocus()
+            ) {
+                v.windowInsetsController?.show(WindowInsets.Type.ime())
+            }
+            false
+        }
         return edit
+    }
+
+    /**
+     * An [EditText] that can opt out of autofill. The composer is one of these: a chat prompt
+     * must not bind the autofill service when it takes focus.
+     */
+    private class Field(context: Context) : EditText(context) {
+        var prompt = false
+
+        override fun getAutofillType(): Int {
+            return if (prompt) AUTOFILL_TYPE_NONE else super.getAutofillType()
+        }
     }
 
     private fun caret(edit: EditText, color: Int) {
@@ -2367,13 +2395,28 @@ object Loom {
         if (edit.inputType != type) {
             edit.inputType = type
         }
+        val field = edit as Field
         if (n.multiline) {
             edit.minLines = 1
             edit.maxLines = if (n.maxLines > 0) n.maxLines else 6
             edit.ellipsize = if (n.maxLines == 1) TextUtils.TruncateAt.END else null
             edit.setHorizontallyScrolling(false)
+            // A chat prompt. Credential fill stays off, and the keyboard does not take the screen.
+            edit.imeOptions = edit.imeOptions or
+                EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                EditorInfo.IME_FLAG_NO_FULLSCREEN
+            edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            // Marking the field unimportant is not enough: an EditText still starts a fill
+            // session. No autofill type keeps that session from starting on focus.
+            field.prompt = true
         } else {
             edit.setSingleLine(true)
+            val drop = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+            edit.imeOptions = edit.imeOptions and drop.inv()
+            field.prompt = false
+            if (edit.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_NO) {
+                edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_AUTO
+            }
         }
         relayoutNow(edit)
         val want = n.value ?: ""

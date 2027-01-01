@@ -153,7 +153,7 @@ impl Update {
 }
 
 /// The line under this app's version: how it stands against the computer's, or how the update
-/// is installing. The download's progress is a bar, so this no longer carries a percentage.
+/// is installing. The download's progress is the round spinner, so this carries no percentage.
 pub(super) fn about_detail(update: &Update, progress: Option<&Progress>) -> String {
     let Some(release) = update.release() else {
         return update.detail();

@@ -194,14 +194,12 @@ pub(super) fn switch(on: bool, t: &Theme) -> Element {
 }
 
 /// A row titled `title` with a leading icon badge, an optional `version` on its own line, any
-/// `details` lines beneath it, an optional `progress` bar under those, and an optional
-/// `trailing` control at the end.
+/// `details` lines beneath it, and an optional `trailing` control at the end.
 pub(super) fn version_item(
     glyph: &str,
     title: &str,
     version: Option<&str>,
     details: Vec<(String, Hsla)>,
-    progress: Option<Element>,
     trailing: Option<Element>,
     t: &Theme,
 ) -> Element {
@@ -233,8 +231,7 @@ pub(super) fn version_item(
                                 .into_iter()
                                 .map(|(line, ink)| text(line).size(fs_sm()).fg(ink).lines(2)),
                         ),
-                )
-                .with_children(progress),
+                ),
         )
         .with_children(trailing)
 }

@@ -119,6 +119,13 @@ class Drawer(context: Context) : FrameLayout(context) {
         )
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        // Pad for the bars before the first layout. Waiting for a later inset pass lets the
+        // header draw under the status bar and then drop down.
+        rootWindowInsets?.let { if (imeAnimations.isEmpty()) fit(it) }
+    }
+
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         // During prepare Android dispatches the destination before the first progress frame.
         // Only progress owns geometry until the last overlapping IME animation finishes.
@@ -143,9 +150,12 @@ class Drawer(context: Context) : FrameLayout(context) {
         Loom.send(0, Loom.KEYBOARD, null, if (visible) 1f else 0f, 0f)
     }
 
-    /** Pads the root by the bars and cutout, and by the keyboard while it is taller. */
+    /** Pads the root by the bars and cutout, and by the keyboard while it is taller.
+     *  Bar insets ignore visibility, so the open animation cannot slide the header. */
     private fun fit(insets: WindowInsets) {
-        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val bars = insets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        )
         val keyboard = insets.getInsets(WindowInsets.Type.ime())
         val bottom = max(bars.bottom, keyboard.bottom)
         if (paddingLeft != bars.left ||
