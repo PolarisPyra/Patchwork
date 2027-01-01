@@ -22,6 +22,37 @@ use super::probe::client_info;
 /// How long any one read-only request to a short-lived Grok process may take.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Extracts a human-readable error message from a JSON-RPC `error` object, including any
+/// explanation Grok puts under `data.message` (or a string `data`).
+#[must_use]
+pub fn error_message(error: &Value) -> Option<String> {
+    let top = error["message"]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let detail = error
+        .get("data")
+        .and_then(|data| data["message"].as_str().or_else(|| data.as_str()))
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    match (top, detail) {
+        (Some(top), Some(detail)) => {
+            let top_lower = top.to_lowercase();
+            let detail_lower = detail.to_lowercase();
+            if detail_lower.contains(&top_lower) {
+                Some(detail.to_string())
+            } else if top_lower.contains(&detail_lower) {
+                Some(top.to_string())
+            } else {
+                Some(format!("{top}: {detail}"))
+            }
+        }
+        (Some(top), None) => Some(top.to_string()),
+        (None, Some(detail)) => Some(detail.to_string()),
+        (None, None) => None,
+    }
+}
+
 /// A running `grok agent --no-leader stdio` process that Patchwork sends a few requests to and
 /// then stops.
 pub(crate) struct AcpClient {
@@ -125,10 +156,8 @@ impl AcpClient {
                 continue;
             }
             if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
-                let message = error["message"]
-                    .as_str()
-                    .unwrap_or("Grok refused the request")
-                    .to_string();
+                let message =
+                    error_message(error).unwrap_or_else(|| "Grok refused the request".to_string());
                 return Err(message);
             }
             return Ok(value["result"].clone());

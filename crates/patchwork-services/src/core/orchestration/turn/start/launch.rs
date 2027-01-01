@@ -233,6 +233,16 @@ impl Runner {
             }
             crate::core::accounts::check_account(account)?;
         }
+        if agent == AgentKind::Grok
+            && !crate::core::system::ssh::is_remote(&root)
+            && let Some(model) = model.as_deref()
+        {
+            let profile = account
+                .as_ref()
+                .and_then(crate::core::accounts::Account::profile);
+            crate::providers::grok::probe::check_model_access(profile, model)
+                .map_err(crate::core::Error::from)?;
+        }
         // Claude restores a goal of its own on resume, which Patchwork's would run beside. Each
         // session is checked once.
         let checked = format!("claude-goal-checked:{chat_id}");

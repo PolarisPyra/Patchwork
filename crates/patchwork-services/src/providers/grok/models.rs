@@ -4,6 +4,35 @@ use serde_json::Value;
 
 use crate::providers::core::ModelOption;
 
+/// Whether `id` is a third-party model hosted through Grok Build rather than a first-party xAI
+/// model (`default`, `grok-*`, `composer-*`).
+#[must_use]
+pub fn is_third_party_model(id: &str) -> bool {
+    let lower = id.trim().to_ascii_lowercase();
+    matches!(lower.as_str(), "gemini" | "claude" | "o1" | "o3" | "o4")
+        || [
+            "gemini-",
+            "gemini.",
+            "claude-",
+            "claude.",
+            "gpt-",
+            "gpt.",
+            "o1-",
+            "o3-",
+            "o4-",
+            "kimi-",
+            "glm-",
+            "deepseek-",
+            "muse-",
+            "aws-bedrock-",
+            "anthropic/",
+            "google/",
+            "openai/",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
 /// Parses the model state Grok sends in `initialize`'s `_meta.modelState` and in `session/new`'s
 /// `models`, with each model's context window and reasoning efforts as it reports them.
 #[must_use]

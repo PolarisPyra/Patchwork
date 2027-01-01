@@ -53,6 +53,7 @@ fn fallback_dirs() -> Vec<PathBuf> {
         .map(|(a, b)| home.join(a).join(b))
         .collect();
     if !cfg!(windows) {
+        dirs.push(home.join("bin"));
         dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -60,6 +61,7 @@ fn fallback_dirs() -> Vec<PathBuf> {
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let local = PathBuf::from(local);
+        dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
         dirs.push(
             local
                 .join("Programs")
