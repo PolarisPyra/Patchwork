@@ -6,6 +6,7 @@ mod config;
 
 #[doc(inline)]
 pub use config::{
-    auth, configured_model, credentials, entrypoint, home, mcp_signed_in, models, refresh_sign_in,
-    settings_file,
+    ClaudeAuthStatus, ClaudeIdentity, auth, auth_status, auth_status_probe, configured_model,
+    credentials, entrypoint, home, home_in, identity, mcp_signed_in, models, refresh_sign_in,
+    settings_file, settings_file_in, sign_out,
 };

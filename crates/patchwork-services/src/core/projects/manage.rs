@@ -543,6 +543,7 @@ impl Core {
         }
         self.update_settings(|s| {
             s.projects.retain(|p| p.id != id);
+            s.project_accounts.remove(id);
             if s.window.active_project_id.as_deref() == Some(id) {
                 s.window.active_project_id = s
                     .projects

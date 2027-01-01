@@ -163,7 +163,7 @@ fn sign_in_message(agent: AgentKind) -> String {
             "{} is not signed in. Run `{}` in a terminal, then try again.",
             spec.label, spec.login
         ),
-        None => "Antigravity authentication required. Sign in under Settings → Providers.".into(),
+        None => "Antigravity authentication required. Sign in under Settings → Accounts.".into(),
     }
 }
 

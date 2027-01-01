@@ -354,6 +354,60 @@ impl Core {
         })
     }
 
+    /// Sends the desktop a notice for chat `chat_id`, when the window is out of focus, the chat
+    /// is not in the background, and the settings ask for `kind` in this chat.
+    pub(crate) fn notify_desktop_kind(
+        &self,
+        chat_id: &str,
+        kind: Kind,
+        tag: &str,
+        summary: &str,
+        body: &str,
+    ) {
+        if self.window_focused() || self.in_background(chat_id) {
+            return;
+        }
+        let Some((chat, _)) = self.store.chat_as_held(chat_id) else {
+            return;
+        };
+        let project_id = chat.project_id.clone();
+        let Some(preview) = self.store.with_settings(|s| {
+            s.notifications
+                .wants(Place::Desktop, kind, &chat.id, project_id.as_deref())
+                .then_some(s.notifications.desktop_preview)
+        }) else {
+            return;
+        };
+        let title = match preview {
+            DesktopPreview::Event => "Patchwork".to_owned(),
+            DesktopPreview::Title | DesktopPreview::Full => format!("{} · {summary}", chat.title),
+        };
+        let body = match preview {
+            DesktopPreview::Event | DesktopPreview::Title => summary.to_owned(),
+            DesktopPreview::Full => shorten(body),
+        };
+        (self.sink)(ToWindow::Command(WindowCommand::Notify {
+            chat_id: chat_id.to_string(),
+            notice: DesktopNotice {
+                tag: tag.to_string(),
+                title,
+                body,
+            },
+        }));
+    }
+
+    /// Tells the person that an account needs signing in again, and renders the account as
+    /// expired until its provider reports otherwise.
+    pub(crate) fn notify_account_needs_sign_in(&self, chat_id: &str, account_name: &str) {
+        self.notify_desktop_kind(
+            chat_id,
+            Kind::Failed,
+            &format!("account:{chat_id}:sign-in"),
+            "Sign-in needed",
+            &format!("{account_name} needs you to sign in again to continue."),
+        );
+    }
+
     /// Sends the desktop a notice of `event`, while Patchwork's window is out of focus and the
     /// settings ask for one. A chat a chat app started tells only the chat app.
     pub(crate) fn notify_desktop(&self, chat_id: &str, event: &ChatEvent) {

@@ -1,8 +1,8 @@
-//! Subscription usage limits (session / weekly windows) per agent.
+//! Subscription usage limits (session / weekly windows) per agent and per account.
 //!
-//! Claude's numbers come from a rate-limited web endpoint, so results are
-//! cached: reopening the usage popup reuses them, refreshing is throttled, and
-//! a 429 backs off while the last good numbers stay visible.
+//! Every number here is one a provider reported through its own interface or event stream; none
+//! is estimated. Reads are cached and throttled, and a rate-limited read backs off while the
+//! last good numbers stay visible.
 
 mod types;
 
@@ -17,6 +17,6 @@ mod opencode;
 
 mod cache;
 
-use cache::{Failure, RATE_LIMIT_BACKOFF, window_label};
+use cache::window_label;
 #[doc(inline)]
 pub use cache::UsageCache;

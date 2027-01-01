@@ -212,22 +212,26 @@ impl Runner {
             )
         };
         let sends_context = context.is_some();
-        // Checked before anything of Claude's runs, so none of it runs on another account.
-        let account = if agent == AgentKind::Claude {
-            core.chat_account(&chat_id)?
+        // Held until the turn's process is started, so signing in, signing out or removing an
+        // account cannot happen between the check below and the launch.
+        let _account_auth = crate::core::accounts::auth_guard();
+        // Checked before anything of the agent's runs, so none of it runs on another account.
+        let account = if crate::core::accounts::supports_accounts(agent) {
+            Some(core.chat_account_for(&chat_id, agent)?)
         } else {
             None
         };
         if let Some(account) = &account {
-            if crate::core::system::ssh::is_remote(&root) {
+            if !account.is_own() && crate::core::system::ssh::is_remote(&root) {
                 return Err(format!(
                     "{} is signed in on this computer, so it can't run a task on an SSH host. Pick \
-                     Claude Code's own account for this task",
-                    account.name
+                     {} own sign-in for this task",
+                    account.name,
+                    agent.identity().title
                 )
                 .into());
             }
-            account.check()?;
+            crate::core::accounts::check_account(account)?;
         }
         // Claude restores a goal of its own on resume, which Patchwork's would run beside. Each
         // session is checked once.
@@ -432,6 +436,9 @@ impl Runner {
             }
         }
         let mut args = provider::turn_args(agent, &spec);
+        if let Some(account) = &account {
+            args.extend(crate::core::accounts::command_args(account));
+        }
         args.extend(agent.provider().launch_args(&provider::TurnLaunch {
             settings: &settings,
             hooks: &hooks,
@@ -494,9 +501,9 @@ impl Runner {
         for var in provider::withheld_env(agent, vision) {
             cmd.env_remove(var);
         }
-        // Last, so nothing above signs Claude in to another account.
+        // Last, so nothing above signs the agent in to another account.
         if let Some(account) = &account {
-            account.apply(&mut cmd);
+            crate::core::accounts::apply_command(account, &mut cmd);
         }
         let mut cmd = crate::core::system::ssh::supervised(cmd)?;
         cmd.stdin(if input.is_empty() {

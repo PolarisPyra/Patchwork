@@ -14,7 +14,7 @@ use quilt::button::ButtonVariants as _;
 use quilt::menu::{ContextMenuExt as _, PopupMenuItem};
 use patchwork_ui::editor::{Paste, PastePlain, TextArea};
 use quilt::ScrollableElement as _;
-use patchwork_ui::{fs_lg, fs_xs, line_height, radius_xl, theme};
+use patchwork_ui::{fs_lg, fs_sm, fs_xs, line_height, radius, radius_xl, theme};
 use patchwork_ui::text::format_tokens;
 
 use super::draft::{Composer, ComposerWidth, PLACEHOLDER};
@@ -420,6 +420,44 @@ impl Composer {
         .top_0()
         .left_0()
         .size_full();
+        let account_confirm = self.account_switch.as_ref().map(|pending| {
+            let reason = pending.reason.clone();
+            div()
+                .id("composer-account-confirm")
+                .mx_3()
+                .my_2()
+                .px_3()
+                .py_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(px(radius()))
+                .bg(t.bg_hover)
+                .text_size(px(fs_sm()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(t.text_muted)
+                        .child(reason),
+                )
+                .child(
+                    patchwork_ui::action_button("account-switch-confirm")
+                        .label("Switch account")
+                        .primary()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm_account_switch(window, cx);
+                        })),
+                )
+                .child(
+                    patchwork_ui::action_button("account-switch-cancel")
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.account_switch = None;
+                            cx.notify();
+                        })),
+                )
+        });
         let card = div()
             .relative()
             .min_w_0()
@@ -490,6 +528,7 @@ impl Composer {
                     .vertical_scrollbar(&editor_scroll)
                     .children(voice),
             )
+            .children(account_confirm)
             .child(footer);
         let frame = div()
             .id("composer-frame")

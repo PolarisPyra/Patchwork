@@ -9,7 +9,7 @@ pub(in crate::core::orchestration) mod instructions;
 pub(in crate::core::orchestration) mod limit;
 pub(in crate::core::orchestration) mod process;
 pub(crate) mod recovery;
-mod resume;
+pub(crate) mod resume;
 pub(in crate::core::orchestration) mod runner;
 pub(in crate::core::orchestration) mod start;
 pub(in crate::core::orchestration) mod stuck;

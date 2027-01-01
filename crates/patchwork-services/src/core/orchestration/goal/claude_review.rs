@@ -187,8 +187,8 @@ pub(in crate::core::orchestration) fn review(turn: &Turn, live_children: bool) -
             command.env_remove(key);
         }
         if let Some(account) = account {
-            account.check().ok()?;
-            account.apply(&mut command);
+            crate::core::accounts::check_account(&account).ok()?;
+            crate::core::accounts::apply_command(&account, &mut command);
         }
         let command = crate::core::system::ssh::supervised(command).ok()?;
         let args = args(session, &goal.objective);

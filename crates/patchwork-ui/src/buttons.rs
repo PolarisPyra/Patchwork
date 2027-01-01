@@ -33,6 +33,9 @@ pub fn chrome_button_look(active: bool, cx: &App) -> ButtonCustomVariant {
         .hover(t.bg_hover)
         .hover_foreground(t.text)
         .active(t.bg_hover)
+        // A press is darker than the hover it follows, so the glyph goes to full contrast,
+        // not only under the pointer.
+        .active_foreground(t.text)
 }
 
 /// A standard square icon button (`28x28`, `18px` Phosphor icon, `radius()` corners, `bg_hover`

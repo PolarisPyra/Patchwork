@@ -66,7 +66,9 @@ pub(super) fn foot(
         .is_some_and(|last| last.id == m.id && !chat.is_replying());
     let has_text = !m.text.trim().is_empty();
     let has_body = has_text || !m.parts.is_empty() || !m.tools.is_empty() || !m.files.is_empty();
+    let row_actions = actions && !m.cut_off && has_body;
     let mut row_retry = None;
+    let mut recovery = None;
     if let Some(error) = &m.error {
         // A reply that failed before writing anything has no action row, so its Retry sits under
         // the error, in the resume row when the reply has one.
@@ -81,20 +83,49 @@ pub(super) fn foot(
                     }
                 }))
             });
-        let retry = if resumable {
+        let (alert, recover) = error_callout(&m.id, error, t, cx);
+        out.push(alert.into_any_element());
+        recovery = recover;
+        if resumable {
             row_retry = retry;
-            None
-        } else {
-            retry
-        };
-        out.push(error_callout(&m.id, error, retry, t, cx).into_any_element());
+        } else if !row_actions {
+            // Nothing else takes these buttons, so they sit in one row under the alert.
+            let mut fallback: Vec<AnyElement> = Vec::new();
+            if let Some(retry) = retry {
+                fallback.push(retry.into_any_element());
+            }
+            if let Some(recover) = recovery.take() {
+                fallback.push(recover.into_any_element());
+            }
+            if !fallback.is_empty() {
+                out.push(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .children(fallback)
+                        .into_any_element(),
+                );
+            }
+        }
     }
-    if let Some(row) =
-        interrupted_reply::resume_row(&w.core, &w.composer, chat, m, row_retry, t, cx)
-    {
+    if let Some(row) = interrupted_reply::resume_row(
+        &w.core,
+        &w.composer,
+        chat,
+        m,
+        interrupted_reply::ResumeButtons {
+            retry: row_retry,
+            recovery: recovery.take(),
+        },
+        t,
+        cx,
+    ) {
         out.push(row.into_any_element());
     }
-    if actions && !m.cut_off && has_body {
+    if row_actions {
         let streaming = m.is_streaming();
         // The buttons find their message when clicked, so drawing does not copy its text.
         let retry = previous
@@ -225,6 +256,7 @@ pub(super) fn foot(
                 )
                 .children(other_fork)
                 .children(read_button)
+                .children(recovery.take())
                 .child(
                     div()
                         .ml_1p5()
@@ -351,10 +383,9 @@ fn classify_error(error: &str) -> ErrorCategory {
 fn error_callout(
     id: &str,
     error: &str,
-    retry: Option<Button>,
     t: &Theme,
     cx: &mut Context<Workspace>,
-) -> Div {
+) -> (Div, Option<Button>) {
     let category = classify_error(error);
     let mut alert = Alert::error(SharedString::from(format!("error-{id}")), error.to_owned())
         .icon(Icon::from(IconName::Warning).text_color(t.danger))
@@ -392,23 +423,7 @@ fn error_callout(
         ),
         ErrorCategory::Network | ErrorCategory::Context | ErrorCategory::Other => None,
     };
-    let mut actions = Vec::new();
-    if let Some(retry) = retry {
-        actions.push(retry);
-    }
-    if let Some(recovery) = recovery {
-        actions.push(recovery);
-    }
-    div()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap_2()
-        .w_full()
-        .child(div().w_full().child(alert))
-        .when(!actions.is_empty(), |d| {
-            d.child(div().flex().items_center().gap_2().children(actions))
-        })
+    (div().w_full().child(alert), recovery)
 }
 
 /// The button that folds and unfolds the steps of reply `id`: what the turn did, then what

@@ -488,7 +488,7 @@ impl Core {
     /// such a reply stopped on a limit, and when the limit resets, is read from the usage
     /// numbers, and none are known yet in an app that has just started.
     fn learn_limits(&self) {
-        let mut agents: Vec<_> = self.store.with_chats(|chats| {
+        let chats: Vec<(String, AgentKind)> = self.store.with_chats(|chats| {
             chats
                 .iter()
                 .filter(|t| t.archived_at.is_none())
@@ -496,13 +496,12 @@ impl Core {
                     t.resumable_reply()
                         .is_some_and(|m| m.status == MessageStatus::Error)
                 })
-                .map(|t| t.agent)
+                .map(|t| (t.id.clone(), t.agent))
                 .collect()
         });
-        agents.dedup();
-        for agent in agents {
-            if self.usage.known(agent).is_none() {
-                self.usage.get(agent, false);
+        for (chat_id, agent) in chats {
+            if self.known_usage_for(&chat_id, agent).is_none() {
+                self.chat_usage_now(&chat_id, agent, false);
             }
         }
     }
@@ -541,11 +540,12 @@ impl Core {
             if !still_waiting {
                 continue;
             }
-            if let Err(e) = self.resume_turn(&chat_id) {
-                log::warn!(
+            match self.resume_turn(&chat_id) {
+                Ok(()) => self.notify_limit_resumed(&chat_id),
+                Err(e) => log::warn!(
                     chat = chat_id.as_str(), error:% = e;
                     "could not resume {{chat}} after its usage limit reset: {{error}}"
-                );
+                ),
             }
         }
     }

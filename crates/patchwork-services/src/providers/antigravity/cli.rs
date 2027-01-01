@@ -1,6 +1,6 @@
 //! Locating `agy`, checking its version, and running its read-only diagnostics.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::providers::core::cli_info::{self, InfoCommand};
@@ -29,10 +29,58 @@ pub(crate) fn agy_command() -> Result<Command, Error> {
     Ok(command_at(&bin))
 }
 
+/// The CLI's switch to its own file token storage instead of the operating system keyring.
+///
+/// Added accounts each keep their own Antigravity CLI profile (a home folder and its `.gemini`
+/// directory). Antigravity documents file-backed OAuth credential storage for hosts without a
+/// usable keyring (headless hosts, SSH), and this switch selects it explicitly so each profile's
+/// sign-in stays inside its own profile folder. The CLI still owns and writes the credential;
+/// Patchwork never reads it.
+pub(crate) const FORCE_FILE_TOKEN_STORAGE: &str = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE";
+
 /// `~/.gemini`, where Antigravity and the earlier Gemini CLI save sessions and config.
 #[must_use]
 pub fn home() -> Option<PathBuf> {
     home_dir().map(|h| h.join(".gemini"))
+}
+
+/// The `.gemini` folder of an added account's profile, which holds that profile's config,
+/// sessions and CLI token file.
+#[must_use]
+pub(crate) fn profile_gemini_dir(profile: &Path) -> PathBuf {
+    profile.join(".gemini")
+}
+
+/// Builds a command for `agy acp` on an added account's profile: the CLI uses its file token
+/// storage, and callers pass `--gemini-dir` for the profile's `.gemini` folder. None is the
+/// user's own `~/.gemini` with the unified keyring sign-in.
+///
+/// # Errors
+///
+/// Returns an error when the Antigravity CLI is not installed.
+pub(crate) fn agy_acp_command(profile: Option<&Path>) -> Result<Command, Error> {
+    let mut cmd = agy_command()?;
+    if profile.is_some() {
+        cmd.env(FORCE_FILE_TOKEN_STORAGE, "1");
+    }
+    Ok(cmd)
+}
+
+/// Builds a command for `agy` that reads and writes the profile in `profile` as its home, using
+/// the CLI's own file token storage rather than the shared OS keyring. None is the user's own
+/// `~/.gemini` with the unified keyring sign-in.
+///
+/// # Errors
+///
+/// Returns an error when the Antigravity CLI is not installed.
+pub(crate) fn agy_profile_command(profile: Option<&Path>) -> Result<Command, Error> {
+    let mut cmd = agy_command()?;
+    if let Some(profile) = profile {
+        cmd.env("HOME", profile)
+            .env("USERPROFILE", profile)
+            .env(FORCE_FILE_TOKEN_STORAGE, "1");
+    }
+    Ok(cmd)
 }
 
 /// The oldest agy whose ACP server reports the settings, modes and updates Patchwork reads.

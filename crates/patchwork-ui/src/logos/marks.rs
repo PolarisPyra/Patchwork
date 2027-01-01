@@ -112,7 +112,7 @@ pub fn api_model_place(model: &str) -> Option<String> {
 }
 
 /// The agents in the order the pickers and the task list show them (`AGENT_KINDS`).
-pub const AGENT_KINDS: [AgentKind; 8] = patchwork_domain::provider::DISPLAY_ORDER;
+pub const AGENT_KINDS: [AgentKind; 9] = patchwork_domain::provider::DISPLAY_ORDER;
 
 /// The agent's name, as `AGENT_LABELS` gives it.
 #[must_use]

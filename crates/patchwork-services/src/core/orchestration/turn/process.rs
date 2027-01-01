@@ -197,7 +197,7 @@ pub(in crate::core::orchestration) fn with_remedy(agent: AgentKind, error: Strin
         .any(|said| lower.contains(said))
     {
         return format!(
-            "{error}\n\nSign in to Antigravity in Settings → Providers, then try again."
+            "{error}\n\nSign in to Antigravity in Settings → Accounts, then try again."
         );
     }
     if agent != AgentKind::Claude {

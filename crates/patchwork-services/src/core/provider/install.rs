@@ -244,6 +244,14 @@ fn plan(kind: AgentKind, home: &Path) -> Result<(Installer, Option<PathBuf>), Er
             ),
             home.join(".local/bin/agy"),
         ),
+        AgentKind::Grok if windows => (
+            script("https://x.ai/cli/unified/install.ps1", "powershell", "grok"),
+            home.join(r".grok\bin\grok.exe"),
+        ),
+        AgentKind::Grok => (
+            script("https://x.ai/cli/unified/install.sh", "bash", "grok"),
+            home.join(".grok/bin/grok"),
+        ),
         AgentKind::OpenCode if windows => (
             Installer::OpenCodeArchive,
             home.join(r".opencode\bin\opencode.exe"),

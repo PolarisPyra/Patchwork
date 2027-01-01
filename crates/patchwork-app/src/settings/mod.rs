@@ -4,6 +4,7 @@
 //! controls they share are in [`controls`]. A change is saved at once and handed to the workspace
 //! with [`SettingsEvent::Changed`].
 
+mod accounts;
 mod controls;
 mod dialog;
 mod history;

@@ -1,22 +1,21 @@
-//! Signing a new folder in to Claude: Claude Code's own sign-in, run in a terminal with the folder as
-//! `CLAUDE_CONFIG_DIR`. Patchwork sees nothing of it; the folder shows under Settings once it is
-//! signed in, to be added.
+//! Provider-native sign-in flows: Claude Code's own terminal login in a new config folder, and
+//! Codex's app-server device-code login in a new `CODEX_HOME`.
 
 use std::path::{Path, PathBuf};
 
-use super::folders::{PREFIX, signed_in_as};
-use crate::core::provider::AgentKind;
-use crate::core::system::files::paths::home_dir;
-use crate::core::{Core, Error};
+use crate::core::Error;
+use crate::providers::codex::account::CodexLogin;
 
-/// What to run in a terminal to sign a new folder in.
+/// What to run in a terminal to sign a new Claude config folder in. Claude Code's sign-in is the
+/// unmodified CLI's own flow; Patchwork sees nothing of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignIn {
     /// Claude Code's program, with its arguments.
     pub program: String,
     pub args: Vec<String>,
-    /// The folder it signs in, given to it as `CLAUDE_CONFIG_DIR`.
-    pub config_dir: PathBuf,
+    /// The folder it signs in, given to it as `CLAUDE_CONFIG_DIR`. None signs in Claude Code's
+    /// own folder.
+    pub profile: Option<PathBuf>,
 }
 
 impl SignIn {
@@ -29,7 +28,7 @@ impl SignIn {
             .into_iter()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
             .chain(login.iter().cloned());
-        with_folder(around, &self.config_dir)
+        with_folder(around, self.profile.as_deref())
     }
 
     /// Opens the sign-in in a console window of its own, where the system has them: on Windows,
@@ -56,8 +55,8 @@ impl SignIn {
                 .env_clear()
                 .envs(self.env())
                 .creation_flags(CREATE_NEW_CONSOLE);
-            if let Some(home) = self.config_dir.parent() {
-                cmd.current_dir(home);
+            if let Some(dir) = self.profile.as_deref().and_then(std::path::Path::parent) {
+                cmd.current_dir(dir);
             }
             let mut child = cmd
                 .spawn()
@@ -66,7 +65,10 @@ impl SignIn {
             Ok(true)
         }
         #[cfg(not(windows))]
-        Ok(false)
+        {
+            let _ = &self.program;
+            Ok(false)
+        }
     }
 }
 
@@ -74,46 +76,59 @@ impl SignIn {
 /// config folder.
 fn with_folder(
     around: impl Iterator<Item = (String, String)>,
-    dir: &Path,
+    dir: Option<&Path>,
 ) -> Vec<(String, String)> {
     let ours = |key: &str| {
         key.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR")
-            || super::KEY_VARS.iter().any(|k| key.eq_ignore_ascii_case(k))
+            || super::providers::KEY_VARS
+                .iter()
+                .any(|k| key.eq_ignore_ascii_case(k))
     };
-    around
-        .filter(|(key, _)| !ours(key))
-        .chain(std::iter::once((
-            "CLAUDE_CONFIG_DIR".to_owned(),
-            dir.to_string_lossy().into_owned(),
-        )))
-        .collect()
-}
-
-/// The first `.claude-account<n>` in `home` that isn't signed in yet, from 2, as Claude Code's own
-/// folder is the first.
-fn next_folder(home: &Path) -> PathBuf {
-    (2..1000)
-        .map(|n| home.join(format!("{PREFIX}account{n}")))
-        .find(|dir| signed_in_as(dir).is_none())
-        .unwrap_or_else(|| home.join(format!("{PREFIX}account")))
-}
-
-impl Core {
-    /// Makes a folder for another Claude account, and returns what signs it in.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when Claude Code isn't installed, or the folder can't be made.
-    pub fn start_claude_sign_in(&self) -> Result<SignIn, Error> {
-        let program = crate::core::provider::agent_binary(AgentKind::Claude)?;
-        let home = home_dir().ok_or("Patchwork can't find the home folder")?;
-        let config_dir = next_folder(&home);
-        std::fs::create_dir_all(&config_dir)
-            .map_err(|e| format!("Cannot make {}: {e}", config_dir.display()))?;
-        Ok(SignIn {
-            program: program.to_string_lossy().into_owned(),
-            args: vec!["auth".into(), "login".into()],
-            config_dir,
-        })
+    let cleared: Vec<(String, String)> = around.filter(|(key, _)| !ours(key)).collect();
+    match dir {
+        Some(dir) => cleared
+            .into_iter()
+            .chain(std::iter::once((
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                dir.to_string_lossy().into_owned(),
+            )))
+            .collect(),
+        None => cleared,
     }
+}
+
+/// A pending Codex device-code sign-in in a new `CODEX_HOME`, with the URL and one-time code the
+/// person enters on Codex's own verification page.
+#[derive(Debug, Clone)]
+pub struct CodexSignIn {
+    /// The new profile folder, or None for Codex's own profile.
+    pub profile: Option<PathBuf>,
+    pub login: CodexLogin,
+}
+
+/// Builds the terminal sign-in for Claude Code in `profile`.
+///
+/// # Errors
+///
+/// Returns an error when Claude Code is not installed.
+pub(crate) fn claude_sign_in(profile: Option<PathBuf>) -> Result<SignIn, Error> {
+    let program = crate::providers::claude::cli::binary()
+        .ok_or("Claude Code is not installed")?
+        .to_string_lossy()
+        .into_owned();
+    Ok(SignIn {
+        program,
+        args: vec!["auth".into(), "login".into()],
+        profile,
+    })
+}
+
+/// Starts Codex's device-code sign-in in `profile` (a new `CODEX_HOME`).
+///
+/// # Errors
+///
+/// Returns an error when Codex is not installed or refuses the device-code flow.
+pub(crate) fn codex_sign_in(profile: Option<PathBuf>) -> Result<CodexSignIn, Error> {
+    let login = CodexLogin::start(profile.as_deref())?;
+    Ok(CodexSignIn { profile, login })
 }

@@ -3,6 +3,7 @@
 //! the buttons under a notice send. Everything else is asked for in words and done through the
 //! capabilities.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::hub::Place;
@@ -18,6 +19,7 @@ const HELP: &str = "Say what you want in your own words: ask what is running, st
 /new <project>: talk straight to a new chat in a project
 /stop: stop the reply being written
 /clear: delete the messages here and start this conversation over
+/accounts: list each provider's accounts, their status and which new tasks start on
 
 When the agent asks before acting, reply allow, always or deny, or press a button. When it asks a question, reply with the numbers of the answers, one line per question.";
 
@@ -104,6 +106,7 @@ impl Core {
                 self.clear_conversation(platform, conversation);
                 return true;
             }
+            "accounts" => self.gateway_accounts(),
             "mute" => self.mute_notices(rest),
             "resume" => self.resume_at_reset(rest),
             "answer" => {
@@ -115,6 +118,36 @@ impl Core {
         };
         Self::say(platform, conversation, &reply);
         true
+    }
+
+    /// Lists each provider's accounts without any credential: name, status, plan and default.
+    fn gateway_accounts(&self) -> String {
+        let summary = self.accounts_summary();
+        let mut lines = Vec::new();
+        for provider in summary["providers"].as_array().into_iter().flatten() {
+            let title = provider["title"].as_str().unwrap_or("Provider");
+            let mut items = Vec::new();
+            for account in provider["accounts"].as_array().into_iter().flatten() {
+                let name = account["name"].as_str().unwrap_or("Account");
+                let status = account["status"].as_str().unwrap_or("Status unknown");
+                let mut line = format!("{name} ({status}");
+                if let Some(plan) = account["plan"].as_str().filter(|plan| !plan.is_empty()) {
+                    let _ = write!(line, ", {plan}");
+                }
+                line.push(')');
+                if account["default_for_new_tasks"].as_bool() == Some(true) {
+                    line.push_str(" [default]");
+                }
+                items.push(line);
+            }
+            lines.push(format!("{title}: {}", items.join("; ")));
+        }
+        lines.push(
+            "Pick an account for new tasks in Settings → Accounts. Patchwork never switches \
+             accounts on its own."
+                .to_string(),
+        );
+        lines.join("\n")
     }
 
     fn clear_conversation(self: &Arc<Self>, platform: Platform, conversation: &str) {

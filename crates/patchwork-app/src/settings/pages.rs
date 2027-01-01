@@ -158,6 +158,22 @@ pub(super) const PAGES: &[Page] = &[
         ],
     },
     Page {
+        id: "accounts",
+        group: "Agents",
+        label: "Accounts",
+        icon: IconName::CircleUser,
+        words: &[
+            "Claude Code",
+            "Codex",
+            "Antigravity",
+            "Default account",
+            "Project accounts",
+            "Sign in",
+            "Sign out",
+            "Rename",
+        ],
+    },
+    Page {
         id: "models",
         group: "Agents",
         label: "Models",

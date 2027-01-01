@@ -6,6 +6,7 @@
 //! [`SidebarEvent`]; a row's right-click menu gets the window's items from
 //! [`SidebarHost::row_menu`].
 
+mod account;
 mod archived_list;
 mod chat_row;
 pub(crate) use chat_row::RowStatus;
@@ -40,6 +41,7 @@ use patchwork_domain::projects::ProjectSort;
 use patchwork_client::AppState;
 use patchwork_ui::editor::{InputEvent, TextArea};
 
+pub use account::AccountSwitcher;
 pub use host::{SIDEBAR_MAX, SIDEBAR_MIN, SIDEBAR_WIDTH, SidebarEvent, SidebarHost, View};
 pub use rows::Row;
 pub use split::sidebar_split;

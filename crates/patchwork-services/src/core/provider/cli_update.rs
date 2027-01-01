@@ -118,7 +118,9 @@ pub fn update_cli(kind: AgentKind) -> Result<(), Error> {
     } else {
         let args: &[&str] = match kind {
             AgentKind::OpenCode => &["upgrade"],
-            AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity => &["update"],
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Antigravity | AgentKind::Grok => {
+                &["update"]
+            }
             _ => acp::spec(kind)
                 .and_then(|s| s.update)
                 .map(|(args, _)| args)
@@ -351,6 +353,9 @@ fn method(kind: AgentKind, channel: &Channel, installed: &str) -> UpdateMethod {
 }
 
 fn latest_version(kind: AgentKind, channel: &Channel, installed: &str) -> Result<String, Error> {
+    if kind == AgentKind::Grok && matches!(channel, Channel::Native) {
+        return grok_latest();
+    }
     match channel {
         Channel::Npm(package)
         | Channel::Bun(package)
@@ -380,6 +385,27 @@ fn latest_version(kind: AgentKind, channel: &Channel, installed: &str) -> Result
             vendor_latest(kind, installed)
         }
     }
+}
+
+/// Grok's newest release, from its own official `grok update --check --json`.
+fn grok_latest() -> Result<String, Error> {
+    let home = home_dir().ok_or("Could not find the home folder")?;
+    let run = probe_in(
+        AgentKind::Grok,
+        &["update", "--check", "--json"],
+        &home,
+        LOOKUP_TIMEOUT,
+    )
+    .ok_or("Grok's update check did not answer")?;
+    let value: Value = serde_json::from_str(run.stdout.trim())
+        .map_err(|_error| "Grok's update check returned no version")?;
+    value["latestVersion"]
+        .as_str()
+        .or_else(|| value["currentVersion"].as_str())
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+        .map(String::from)
+        .ok_or_else(|| "Grok's update check returned no version".into())
 }
 
 /// The newest release of `kind`'s CLI. OpenCode's source depends on the `installed` major.

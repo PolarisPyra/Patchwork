@@ -123,12 +123,48 @@ pub(super) fn usage(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error> {
                     })
                 })
                 .collect();
+            let accounts: Vec<Value> = ctx
+                .core
+                .account_views(kind, None, false)
+                .into_iter()
+                .map(|view| {
+                    let limits: Vec<Value> = view
+                        .usage
+                        .as_ref()
+                        .map(|usage| {
+                            usage
+                                .windows
+                                .iter()
+                                .map(|w| {
+                                    json!({
+                                        "limit": w.label,
+                                        "group": w.group,
+                                        "used_percent": w.used_percent,
+                                        "resets_at_epoch_ms": w.resets_at,
+                                        "resets": w.resets_at.map(|at| resets_in(at, now)),
+                                    })
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    json!({
+                        "id": view.account.id,
+                        "name": view.account.name,
+                        "status": view.status.label(),
+                        "plan": view.plan,
+                        "default_for_new_tasks": view.is_default,
+                        "limits": limits,
+                        "unavailable_because": view.usage.as_ref().and_then(|u| u.error.clone()),
+                    })
+                })
+                .collect();
             json!({
                 "agent": kind,
                 "plan": usage.plan,
                 "limits": windows,
                 "unavailable_because": usage.error,
                 "reported_at_epoch_ms": usage.updated_at,
+                "accounts": accounts,
             })
         })
         .collect();

@@ -532,10 +532,11 @@ fn agent_kind(id: &str) -> Result<AgentKind, Error> {
         .map_err(|_unknown| format!("Patchwork has no agent {id}").into())
 }
 
-const USAGE_AGENTS: [AgentKind; 7] = [
+const USAGE_AGENTS: [AgentKind; 8] = [
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Antigravity,
+    AgentKind::Grok,
     AgentKind::OpenCode,
     AgentKind::Kimi,
     AgentKind::Qwen,

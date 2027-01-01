@@ -113,7 +113,7 @@ pub(super) fn providers(ctx: &Ctx<'_>, _: &Value) -> Result<String, Error> {
         .collect();
     Ok(json!({
         "agents": agents,
-        "note": "Signing in and API keys are done on the computer, in Settings → Providers.",
+        "note": "Signing in is done on the computer, in Settings → Accounts; API keys are added in Settings → Providers.",
     })
     .to_string())
 }
@@ -129,7 +129,7 @@ pub(super) fn install_agent(ctx: &Ctx<'_>, args: &Value) -> Result<String, Error
         "version": status.version,
         "signed_in": status.signed_in,
         "detail": status.detail,
-        "next": "Signing in is done on the computer, in Settings → Providers.",
+        "next": "Signing in is done on the computer, in Settings → Accounts.",
     })
     .to_string())
 }

@@ -158,6 +158,7 @@ fn sign_in_command(kind: AgentKind) -> Option<&'static str> {
         AgentKind::Claude => Some("claude"),
         AgentKind::Codex => Some("codex login"),
         AgentKind::Antigravity => Some("agy acp --login"),
+        AgentKind::Grok => Some("grok login"),
         AgentKind::OpenCode => Some("opencode auth login"),
         AgentKind::Api | AgentKind::Kimi | AgentKind::Auggie | AgentKind::Qwen => None,
     }

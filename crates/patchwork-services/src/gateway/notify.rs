@@ -176,6 +176,45 @@ impl Core {
         }
     }
 
+    /// Tells the person that a paused task's usage limit reset and it continues on the same
+    /// account, on the desktop and in the chat apps that follow the chat.
+    pub(crate) fn notify_limit_resumed(self: &Arc<Self>, chat_id: &str) {
+        let Some((title, project_id)) = self.store().with_chat_as_held(chat_id, |chat| {
+            (chat.title.clone(), chat.project_id.clone())
+        }) else {
+            return;
+        };
+        self.notify_desktop_kind(
+            chat_id,
+            Kind::Usage,
+            &format!("{chat_id}/resumed"),
+            "Usage limit reset",
+            "The paused task continues on the same account.",
+        );
+        let allowed = self.store().with_settings(|s| {
+            s.notifications
+                .wants(Place::ChatApps, Kind::Usage, chat_id, project_id.as_deref())
+        });
+        let always = self
+            .store()
+            .with_settings(|s| s.notifications.chat_apps_when == ChatAppsWhen::Always);
+        let wants = allowed && (always || self.away());
+        if !wants {
+            return;
+        }
+        let text = format!(
+            "\u{201c}{title}\u{201d} can continue: its usage limit reset and it resumes on the same account."
+        );
+        for binding in self.bound_conversations(chat_id) {
+            let platform = binding.platform;
+            let conversation = binding.conversation;
+            let text = text.clone();
+            HUB.enqueue(platform, move || {
+                Self::say(platform, &conversation, &text);
+            });
+        }
+    }
+
     pub(super) fn flush_pending_approvals(self: &Arc<Self>, only_platform: Option<Platform>) {
         let always = self
             .store()

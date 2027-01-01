@@ -5,6 +5,7 @@
 //! nothing else, so its agent reaches Patchwork only through `registry::invoke`. The few
 //! commands that act on the conversation itself are answered in `crate::core::gateway::commands`.
 
+mod accounts;
 mod chat_table;
 mod chats;
 mod control_table;

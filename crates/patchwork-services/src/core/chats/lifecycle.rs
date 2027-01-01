@@ -115,7 +115,7 @@ impl Core {
         };
         self.give_project_granular(&mut chat, overrides_project);
         self.store.insert_chats(vec![chat.clone()])?;
-        self.give_default_account(&chat.id)?;
+        self.give_default_account(&chat)?;
         note(
             &chat.id,
             format!(

@@ -1,26 +1,28 @@
-//! Claude subscription limits from the claude.ai OAuth usage endpoint, using
-//! the token Claude Code stored when the user signed in.
+//! Claude's usage limits, as its own CLI reports them while it runs.
+//!
+//! Anthropic's terms do not permit third-party applications to collect, store or intermediate
+//! Claude.ai credentials or session tokens, so Patchwork never reads Claude Code's credential
+//! file and never calls a usage endpoint with its token. Claude Code reports its session and
+//! weekly limits in the stream it writes (`rate_limit_event`), and those readings are what the
+//! interface shows, per account.
 
-use crate::core::system::Locked;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
-use serde_json::Value;
-
-use crate::core::provider::claude::{credentials, home, refresh_sign_in, settings_file};
-use crate::core::system::time::parse_rfc3339_ms;
+use crate::core::usage::{ProviderUsage, UsageWindow};
 use crate::core::system::now_ms;
-use crate::core::usage::{UsageWindow, ProviderUsage};
-use super::{Failure, RATE_LIMIT_BACKOFF};
+
 use super::types::SESSION_LABEL;
 
-const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
-const PROFILE_URL: &str = "https://api.anthropic.com/api/oauth/profile";
-/// The plan changes rarely, so the profile is asked for at most this often.
-const PLAN_FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+/// What Patchwork shows when Claude Code has not reported any limits yet for this account.
+pub(super) const NOT_REPORTED: &str =
+    "Claude Code reports its limits while it runs. Start a task to see the limits it reports.";
 
-/// When the live plan was last read, and what it said (None if the read failed).
-static LIVE_PLAN: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+/// No live usage call exists for Claude within Anthropic's terms: the reading stays empty until
+/// Claude Code's own events fill it, and says so instead of guessing.
+pub(super) fn usage(mut out: ProviderUsage) -> ProviderUsage {
+    if out.windows.is_empty() {
+        out.error = Some(NOT_REPORTED.into());
+    }
+    out
+}
 
 const WINDOWS: [(&str, &str); 6] = [
     ("five_hour", SESSION_LABEL),
@@ -31,166 +33,22 @@ const WINDOWS: [(&str, &str); 6] = [
     ("seven_day_cowork", "Weekly · Cowork"),
 ];
 
-pub(super) fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Failure> {
-    let mut creds = credentials().ok_or("Not signed in with a Claude subscription")?;
-    if expired(&creds) {
-        refresh_sign_in();
-        creds = credentials().ok_or("Not signed in with a Claude subscription")?;
-    }
-    if expired(&creds) {
-        return Err("Sign-in expired, run `claude` to refresh it".into());
-    }
-    let mut token = creds["claudeAiOauth"]["accessToken"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or("Not signed in with a Claude subscription")?
-        .to_owned();
-    out.plan = creds["claudeAiOauth"]["subscriptionType"]
-        .as_str()
-        .map(String::from);
-
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .http_status_as_error(false)
-        .build()
-        .into();
-    let mut response = call_usage(&agent, &token)?;
-    if response.status().as_u16() == 401 {
-        refresh_sign_in();
-        if let Some(refreshed) = credentials()
-            && !expired(&refreshed)
-            && let Some(next_token) = refreshed["claudeAiOauth"]["accessToken"]
-                .as_str()
-                .filter(|t| !t.is_empty())
-        {
-            if let Some(plan) = refreshed["claudeAiOauth"]["subscriptionType"].as_str() {
-                out.plan = Some(plan.to_owned());
-            }
-            next_token.clone_into(&mut token);
-            response = call_usage(&agent, &token)?;
-        }
-    }
-    match response.status().as_u16() {
-        200..=299 => {}
-        401 => return Err("Sign-in expired, run `claude` to refresh it".into()),
-        429 => {
-            let retry_after = response
-                .headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.trim().parse().ok())
-                .map_or(RATE_LIMIT_BACKOFF, Duration::from_secs);
-            let minutes = retry_after.as_secs().div_ceil(60).max(1);
-            return Err(Failure {
-                message: format!(
-                    "Anthropic is rate-limiting usage checks; trying again in about {minutes} min"
-                ),
-                retry_after: Some(retry_after),
-            });
-        }
-        code => return Err(format!("Couldn't load usage (HTTP {code})").into()),
-    }
-    let body: Value = response
-        .body_mut()
-        .read_json()
-        .map_err(|e| format!("Couldn't load usage: {e}"))?;
-    let now = now_ms();
-    out.windows = windows(&body, now);
-    out.updated_at = Some(now);
-    if let Some(plan) = live_plan_for(&agent, &token) {
-        out.plan = Some(plan);
-    }
-    Ok(out)
-}
-
-fn call_usage(
-    agent: &ureq::Agent,
-    token: &str,
-) -> Result<ureq::http::Response<ureq::Body>, Failure> {
-    agent
-        .get(USAGE_URL)
-        .header("Authorization", &format!("Bearer {token}"))
-        .header("anthropic-beta", "oauth-2025-04-20")
-        .call()
-        .map_err(|e| Failure::from(format!("Couldn't load usage: {e}")))
-}
-
-/// Whether the access token in `creds` has expired. Claude Code refreshes it only when it runs.
-fn expired(creds: &Value) -> bool {
-    creds["claudeAiOauth"]["expiresAt"]
-        .as_u64()
-        .is_some_and(|exp| exp < now_ms())
-}
-
-/// The live plan, asked for at most once per `PLAN_FRESH_FOR`, failures included,
-/// so a rate-limited profile request is not repeated on every usage refresh.
-fn live_plan_for(agent: &ureq::Agent, token: &str) -> Option<String> {
-    let mut cache = LIVE_PLAN.locked();
-    if let Some((at, plan)) = cache.as_ref()
-        && at.elapsed() < PLAN_FRESH_FOR
-    {
-        return plan.clone();
-    }
-    let plan = agent
-        .get(PROFILE_URL)
-        .header("Authorization", &format!("Bearer {token}"))
-        .header("anthropic-beta", "oauth-2025-04-20")
-        .call()
-        .ok()
-        .filter(|r| r.status().is_success())
-        .and_then(|mut r| r.body_mut().read_json::<Value>().ok())
-        .and_then(|profile| live_plan(&profile));
-    *cache = Some((Instant::now(), plan.clone()));
-    plan
-}
-
-/// e.g. "max 5x" from organization type "`claude_max`" and tier "`default_claude_max_5x`".
-fn live_plan(profile: &Value) -> Option<String> {
-    let org = &profile["organization"];
-    let plan = org["organization_type"]
-        .as_str()?
-        .trim_start_matches("claude_");
-    let multiplier = org["rate_limit_tier"]
-        .as_str()
-        .and_then(|tier| tier.rsplit('_').next())
-        .filter(|m| m.ends_with('x') && m[..m.len() - 1].parse::<u32>().is_ok());
-    Some(match multiplier {
-        Some(m) => format!("{plan} {m}"),
-        None => plan.to_string(),
-    })
-}
-
-/// The account Claude Code is signed in to, as it names it. Reads no token.
+/// The account Claude Code's own folder is signed in to, as it names it.
+///
+/// Only the identity metadata `.claude.json` holds is read, never a token.
 pub(super) fn account() -> Option<String> {
-    let text = std::fs::read_to_string(settings_file()).ok()?;
-    let config: Value = serde_json::from_str(&text).ok()?;
-    config["oauthAccount"]["accountUuid"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
+    crate::providers::claude::identity(None).account_id
 }
 
-/// The files Claude Code keeps its sign-in in.
+/// The files Claude Code keeps its sign-in in, watched for changes.
 pub(super) fn account_files() -> Vec<std::path::PathBuf> {
-    let mut files = vec![settings_file()];
-    files.extend(home().map(|h| h.join(".credentials.json")));
+    let mut files = vec![crate::providers::claude::settings_file()];
+    files.extend(crate::providers::claude::home().map(|h| h.join(".credentials.json")));
     files
 }
 
-/// Drops the live plan, so the next usage read asks for the account signed in now.
-pub(super) fn forget_plan() {
-    *LIVE_PLAN.locked() = None;
-}
-
-/// The plan Claude Code stored at sign-in.
-pub fn stored_plan() -> Option<String> {
-    credentials()?["claudeAiOauth"]["subscriptionType"]
-        .as_str()
-        .map(String::from)
-}
-
 #[must_use]
-pub fn windows_from_event(info: &Value) -> Vec<UsageWindow> {
+pub fn windows_from_event(info: &serde_json::Value) -> Vec<UsageWindow> {
     let now = now_ms();
     if let Some(kind) = info["rateLimitType"].as_str() {
         let label = match kind {
@@ -243,71 +101,4 @@ pub fn windows_from_event(info: &Value) -> Vec<UsageWindow> {
             })
         })
         .collect()
-}
-
-fn windows(body: &Value, now: u64) -> Vec<UsageWindow> {
-    let mut out: Vec<UsageWindow> = WINDOWS
-        .iter()
-        .filter_map(|(key, label)| {
-            let w = &body[*key];
-            let used = w["utilization"].as_f64()?;
-            let resets_at = w["resets_at"].as_str().and_then(parse_rfc3339_ms);
-            let expired = resets_at.is_some_and(|at| at <= now);
-            Some(UsageWindow {
-                label: (*label).into(),
-                group: None,
-                used_percent: if expired { 0.0 } else { used.clamp(0.0, 100.0) },
-                resets_at: resets_at.filter(|_| !expired),
-                disabled: false,
-            })
-        })
-        .collect();
-    for limit in body["limits"].as_array().into_iter().flatten() {
-        if limit["kind"] != "weekly_scoped" {
-            continue;
-        }
-        let (Some(model), Some(used_percent)) = (
-            limit["scope"]["model"]["display_name"].as_str(),
-            limit["percent"].as_f64(),
-        ) else {
-            continue;
-        };
-        let label = format!("Weekly · {model}");
-        if out.iter().any(|w| w.label == label) {
-            continue;
-        }
-        let resets_at = limit["resets_at"].as_str().and_then(parse_rfc3339_ms);
-        let expired = resets_at.is_some_and(|at| at <= now);
-        out.push(UsageWindow {
-            label,
-            group: None,
-            used_percent: if expired {
-                0.0
-            } else {
-                used_percent.clamp(0.0, 100.0)
-            },
-            resets_at: resets_at.filter(|_| !expired),
-            disabled: false,
-        });
-    }
-    let extra = &body["extra_usage"];
-    if extra["is_enabled"].as_bool() == Some(true)
-        && extra["monthly_limit"].as_f64().is_some_and(|l| l > 0.0)
-        && let Some(used_percent) = extra["utilization"].as_f64()
-    {
-        let resets_at = extra["resets_at"].as_str().and_then(parse_rfc3339_ms);
-        let expired = resets_at.is_some_and(|at| at <= now);
-        out.push(UsageWindow {
-            label: "Extra usage".into(),
-            group: None,
-            used_percent: if expired {
-                0.0
-            } else {
-                used_percent.clamp(0.0, 100.0)
-            },
-            resets_at: resets_at.filter(|_| !expired),
-            disabled: false,
-        });
-    }
-    out
 }

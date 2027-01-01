@@ -6,7 +6,7 @@
 use super::types::{Capability, Permission, flag, json, needed, text};
 use super::chat_table::CHATS;
 use super::control_table::CONTROL;
-use super::{registry, service, settings};
+use super::{accounts, registry, service, settings};
 
 /// Every capability, in the order a dispatcher is listed them.
 pub(super) fn all() -> impl Iterator<Item = &'static Capability> {
@@ -22,7 +22,7 @@ const APP: &[Capability] = &[
         args: &[
             text(
                 "area",
-                "One of the areas: chats, tasks, projects, navigation, files, import-export, settings, themes, usage, gateway, providers, integrations, extensions, scheduled or patchwork.",
+                "One of the areas: chats, tasks, projects, navigation, files, import-export, settings, themes, usage, accounts, gateway, providers, integrations, extensions, scheduled or patchwork.",
             ),
             text(
                 "query",
@@ -52,6 +52,42 @@ const APP: &[Capability] = &[
         asynchronous: false,
         events: &[],
         run: service::usage,
+    },
+    Capability {
+        id: "accounts",
+        area: "accounts",
+        about: "List each provider's accounts with what the provider reports for them: name, label, plan, kind, sign-in status, default for new tasks, and usage limits where known. Also lists which account operations each provider officially supports. Patchwork never shows credentials and never rotates accounts to get around usage limits. Never guess a limit, a reset time or a plan that is not reported.",
+        args: &[],
+        returns: "Each provider's capabilities and accounts, as JSON.",
+        resources: &["account", "usage limit"],
+        permission: Permission::Read,
+        reversible: true,
+        asynchronous: false,
+        events: &[],
+        run: accounts::accounts,
+    },
+    Capability {
+        id: "set_account",
+        area: "accounts",
+        about: "Choose the account new tasks start on for one provider, or for one project's new tasks. Only providers with per-task accounts accept it (Claude Code and Codex). It never changes a running task or an existing chat: a running task keeps the account it started on. The person is asked first.",
+        args: &[
+            needed("provider", "claude, codex or antigravity."),
+            text(
+                "account",
+                "The account's name or id, as accounts lists them. Leave it out for the provider's own sign-in.",
+            ),
+            text(
+                "project",
+                "A project's name or id to set only that project's new tasks. Leave it out for the provider's default.",
+            ),
+        ],
+        returns: "What new tasks now start on, or why the provider does not allow it.",
+        resources: &["account", "project"],
+        permission: Permission::Change,
+        reversible: true,
+        asynchronous: false,
+        events: &[],
+        run: accounts::set_account,
     },
     Capability {
         id: "add_project",

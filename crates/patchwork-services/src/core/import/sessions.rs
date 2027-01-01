@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{ImportSource, antigravity, claude, codex, opencode, t3};
+use super::{ImportSource, antigravity, claude, codex, grok, opencode, t3};
 
 use crate::core::chats::{AccessMode, Chat, Message, MessageStatus, Role};
 use crate::core::provider::AgentKind;
@@ -185,6 +185,7 @@ pub(super) fn sessions_with_mode(
         ImportSource::Claude => claude::sessions(mode),
         ImportSource::Codex => codex::sessions(mode),
         ImportSource::Antigravity => antigravity::sessions(mode),
+        ImportSource::Grok => grok::sessions(mode),
         ImportSource::T3 => t3::sessions(mode),
         ImportSource::OpenCode => opencode::sessions(default_agent, mode),
     };

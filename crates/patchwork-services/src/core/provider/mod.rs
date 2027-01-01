@@ -31,8 +31,8 @@ use parsed::{
 };
 #[doc(inline)]
 pub use probe::{
-    Probe, cli_version, detect_agent, invalidate_models, list_models, probe, probe_claude,
-    probe_in, probe_until, refresh_models,
+    Probe, cli_version, detect_agent, invalidate_models, list_models, probe, probe_account,
+    probe_claude, probe_in, probe_until, refresh_models,
 };
 #[doc(inline)]
 pub use turn::goal_line;
@@ -60,5 +60,6 @@ pub mod antigravity;
 pub mod api;
 pub mod claude;
 pub mod codex;
+pub mod grok;
 pub mod hooks;
 pub mod opencode;

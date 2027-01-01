@@ -7,7 +7,6 @@ pub mod backgrounds;
 pub mod board;
 pub mod checks;
 pub mod costs;
-pub mod desktop;
 mod drafts;
 pub mod events;
 pub mod extensions;
@@ -23,7 +22,6 @@ pub fn helper_role(arg: &str) -> Option<fn() -> i32> {
     match arg {
         mcp::LAUNCH_ARG => Some(mcp::run_launch),
         mcp::HEADERS_ARG => Some(mcp::run_headers),
-        desktop::BRIDGE_ARG => Some(desktop::run_bridge),
         _ => harness::helper_role(arg),
     }
 }
@@ -77,7 +75,7 @@ pub struct Core {
     leases: leases::Leases,
     /// The tasks queued to be merged into their projects.
     merge_queue: merge_queue::MergeQueue,
-    /// The limits of the Claude accounts added beside Claude Code's own.
+    /// The limits each added account's provider last reported.
     account_usage: accounts::AccountUsage,
     pub(crate) runner: Runner,
     /// Parent of the scratch folders that project-less chats run in.
@@ -293,16 +291,11 @@ impl Core {
             }),
         });
         let hook = Arc::downgrade(self);
-        let desktop = Arc::downgrade(self);
         let raise = Arc::clone(&self.sink);
         ipc::install(ipc::Handlers {
             hook: Box::new(move |request, alive| match hook.upgrade() {
                 Some(core) => core.runner.hook_request(&core, request, alive),
                 None => serde_json::json!({"deny": "Patchwork is closing"}),
-            }),
-            desktop: Box::new(move |request| match desktop.upgrade() {
-                Some(core) => core.answer_desktop(request),
-                None => serde_json::json!({"error": "Patchwork is closing"}),
             }),
             raise: Box::new(move || raise(ToWindow::Command(WindowCommand::Raise))),
             mcp: Box::new(mcp::bridge::proxy::serve_session),

@@ -52,6 +52,18 @@ impl SidebarHost for Host {
         }))
     }
 
+    fn account_switcher(&self, _window: &mut Window, cx: &mut App) -> Option<AnyView> {
+        let workspace = self.0.upgrade()?;
+        if let Some(view) = &workspace.read(cx).account_switcher {
+            return Some(view.clone().into());
+        }
+        Some(workspace.update(cx, |w, cx| {
+            let view = w.new_account_switcher(cx);
+            w.account_switcher = Some(view.clone());
+            view.into()
+        }))
+    }
+
     fn row_menu(
         &self,
         row: Row,
@@ -173,5 +185,16 @@ impl Workspace {
             SidebarEvent::Changed => self.reload(cx),
             SidebarEvent::FocusWindow => window.focus(&self.focus, cx),
         }
+    }
+}
+
+impl Workspace {
+    /// Makes the sidebar footer's account switcher, which reads the window it sits beside.
+    pub(crate) fn new_account_switcher(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::sidebar::AccountSwitcher> {
+        let workspace = cx.entity().downgrade();
+        cx.new(|cx| crate::sidebar::AccountSwitcher::new(workspace, cx))
     }
 }

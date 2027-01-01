@@ -51,6 +51,9 @@ pub trait SidebarHost {
     /// The usage button at the sidebar's foot.
     fn usage(&self, window: &mut Window, cx: &mut App) -> Option<AnyView>;
 
+    /// The account switcher at the sidebar's foot, beside the usage button.
+    fn account_switcher(&self, window: &mut Window, cx: &mut App) -> Option<AnyView>;
+
     /// Fills `menu`, the right-click menu of `row`, with what the row offers.
     ///
     /// The kit calls it as the menu opens, after the press, so the sidebar is not being updated.

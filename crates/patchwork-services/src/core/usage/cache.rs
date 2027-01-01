@@ -13,7 +13,6 @@ use super::types::SESSION_LABEL;
 
 const FRESH_FOR: Duration = Duration::from_secs(60);
 const MIN_REFRESH: Duration = Duration::from_secs(60);
-pub(super) const RATE_LIMIT_BACKOFF: Duration = Duration::from_secs(5 * 60);
 
 /// Why usage couldn't be read.
 #[derive(Debug)]
@@ -45,23 +44,38 @@ impl From<String> for Failure {
 }
 
 fn empty(kind: AgentKind) -> ProviderUsage {
-    ProviderUsage {
-        kind,
-        plan: None,
-        windows: vec![],
-        error: None,
-        updated_at: None,
-        retry_at: None,
-    }
+    ProviderUsage::empty(kind)
 }
 
-fn fetch(kind: AgentKind, since: Option<u64>) -> Result<ProviderUsage, Failure> {
+/// The added profile a cache reads for, when it is not the provider's own sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Scope {
+    provider: AgentKind,
+    home: std::path::PathBuf,
+}
+
+fn fetch(
+    kind: AgentKind,
+    since: Option<u64>,
+    scope: Option<&Scope>,
+) -> Result<ProviderUsage, Failure> {
     match kind {
-        AgentKind::Claude => claude::usage(empty(kind)),
-        AgentKind::Codex => codex::usage(empty(kind), since).map_err(Failure::from),
-        AgentKind::Antigravity => antigravity::usage(empty(kind)).map_err(Failure::from),
+        AgentKind::Claude => Ok(claude::usage(empty(kind))),
+        AgentKind::Codex => {
+            codex::usage_for(scope.map(|scope| scope.home.as_path()), empty(kind), since)
+                .map_err(Failure::from)
+        }
+        AgentKind::Antigravity => {
+            antigravity::usage_in(scope.map(|scope| scope.home.as_path()), empty(kind))
+                .map_err(Failure::from)
+        }
         AgentKind::OpenCode => opencode::usage(empty(kind)).map_err(Failure::from),
         AgentKind::Kimi => kimi::usage(empty(kind)).map_err(Failure::from),
+        AgentKind::Grok => crate::providers::grok::usage::usage(
+            scope.map(|scope| scope.home.as_path()),
+            empty(kind),
+        )
+        .map_err(Failure::from),
         _ => Ok(empty(kind)),
     }
 }
@@ -101,9 +115,21 @@ pub struct UsageCache {
     entries: Mutex<HashMap<AgentKind, Entry>>,
     in_flight: Mutex<HashSet<AgentKind>>,
     accounts: Mutex<HashMap<AgentKind, Account>>,
+    /// The added profile this cache reads for; None for the provider's own sign-in.
+    scope: Option<Scope>,
 }
 
 impl UsageCache {
+    /// A cache for an added profile of `provider`, whose live reads use `home` (its
+    /// `CODEX_HOME` or `CLAUDE_CONFIG_DIR`).
+    #[must_use]
+    pub fn for_profile(provider: AgentKind, home: std::path::PathBuf) -> Self {
+        Self {
+            scope: Some(Scope { provider, home }),
+            ..Self::default()
+        }
+    }
+
     pub fn invalidate(&self, kind: AgentKind) {
         self.entries.locked().remove(&kind);
     }
@@ -115,12 +141,20 @@ impl UsageCache {
     }
 
     pub fn get(&self, kind: AgentKind, refresh: bool) -> ProviderUsage {
-        self.follow_sign_in(kind);
+        if self.scope.is_none() {
+            self.follow_sign_in(kind);
+        }
         let since = self.accounts.locked().get(&kind).and_then(|a| a.since);
-        self.get_with(kind, refresh, Instant::now(), || fetch(kind, since))
+        let scope = self.scope.clone();
+        self.get_with(kind, refresh, Instant::now(), || {
+            fetch(kind, since, scope.as_ref())
+        })
     }
 
     pub fn follow_sign_ins(&self) -> Vec<AgentKind> {
+        if self.scope.is_some() {
+            return Vec::new();
+        }
         FOLLOWED
             .into_iter()
             .filter(|&kind| self.follow_sign_in(kind))
@@ -159,7 +193,6 @@ impl UsageCache {
         if changed {
             self.invalidate(kind);
             match kind {
-                AgentKind::Claude => claude::forget_plan(),
                 AgentKind::Codex => {
                     crate::core::provider::invalidate_models(Some(AgentKind::Codex));
                 }
@@ -230,15 +263,33 @@ impl UsageCache {
             return e.usage.clone();
         }
         let complete = entries.get(&kind).is_some_and(|e| e.complete);
+        let previous = entries.get(&kind).map(|e| e.usage.clone());
         let entry = match result {
-            Ok(usage) => Entry {
-                fetched: now,
-                reported: false,
-                usage,
-                asked: Some(now),
-                complete: true,
-                blocked_until: None,
-            },
+            Ok(mut usage) => {
+                if let Some(previous) = previous {
+                    if usage.plan.is_none() {
+                        usage.plan.clone_from(&previous.plan);
+                    }
+                    // A provider with no live read (Claude) keeps the windows its own events
+                    // reported, instead of replacing them with "not reported yet".
+                    if usage.windows.is_empty()
+                        && usage.error.is_some()
+                        && !previous.windows.is_empty()
+                    {
+                        let mut kept = previous;
+                        kept.error = None;
+                        usage = kept;
+                    }
+                }
+                Entry {
+                    fetched: now,
+                    reported: false,
+                    usage,
+                    asked: Some(now),
+                    complete: true,
+                    blocked_until: None,
+                }
+            }
             Err(failure) => {
                 log::warn!(agent:? = kind, error:% = failure.message; "could not read {{agent}} usage: {{error}}");
                 let mut usage = entries
@@ -270,15 +321,9 @@ impl UsageCache {
     pub fn record(&self, kind: AgentKind, windows: Vec<UsageWindow>) {
         let mut entries = self.entries.locked();
         let previous = entries.remove(&kind);
-        let mut usage = previous.as_ref().map_or_else(
-            || ProviderUsage {
-                plan: (kind == AgentKind::Claude)
-                    .then(claude::stored_plan)
-                    .flatten(),
-                ..empty(kind)
-            },
-            |e| e.usage.clone(),
-        );
+        let mut usage = previous
+            .as_ref()
+            .map_or_else(|| empty(kind), |e| e.usage.clone());
         for window in windows {
             match usage.windows.iter_mut().find(|w| w.same_slot(&window)) {
                 Some(w) => *w = window,

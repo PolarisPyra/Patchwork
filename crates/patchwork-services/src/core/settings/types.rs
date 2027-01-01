@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::accounts::ClaudeAccount;
+use crate::core::accounts::{Account, LegacyClaudeAccount};
 use crate::core::backgrounds::ChatBackground;
 use crate::core::notifications::NotificationSettings;
 use crate::core::permissions::PermissionSettings;
@@ -57,9 +57,28 @@ pub struct Settings {
     pub disconnected_agents: Vec<AgentKind>,
     /// Agent CLIs the user located by hand, used instead of searching for them.
     pub agent_paths: HashMap<AgentKind, String>,
-    /// The Claude accounts added beside the one in Claude Code's own folder.
-    pub claude_accounts: Vec<ClaudeAccount>,
-    /// The account new chats start on, by its id. None is Claude Code's own folder.
+    /// Accounts added beside each provider's own sign-in. The providers' own accounts are
+    /// implied and are not stored here.
+    #[serde(default)]
+    pub accounts: Vec<Account>,
+    /// The account new chats start on for each provider, by the provider's id and the account's
+    /// id. A provider with no entry starts on its own sign-in.
+    #[serde(default)]
+    pub default_accounts: HashMap<String, String>,
+    /// The account each project's new tasks start on, by project id, provider id and account id.
+    #[serde(default)]
+    pub project_accounts: HashMap<String, HashMap<String, String>>,
+    /// Patchwork's own display names for accounts, by account id. An account without one shows
+    /// its provider's label or provider name.
+    #[serde(default)]
+    pub account_names: HashMap<String, String>,
+    /// Accounts saved before the unified registry: Claude Code config folders. Migrated once
+    /// into `accounts` by [`Settings::upgrade`] and no longer written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claude_accounts: Vec<LegacyClaudeAccount>,
+    /// The default Claude account saved before the unified registry. Migrated once into
+    /// `default_accounts` and no longer written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_account: Option<String>,
     /// What each agent CLI is told at launch after Patchwork's own instructions. API providers
     /// keep theirs with the provider.
@@ -198,6 +217,10 @@ impl Default for Settings {
             default_agent: None,
             disconnected_agents: Vec::new(),
             agent_paths: HashMap::new(),
+            accounts: Vec::new(),
+            default_accounts: HashMap::new(),
+            project_accounts: HashMap::new(),
+            account_names: HashMap::new(),
             claude_accounts: Vec::new(),
             claude_account: None,
             system_prompts: HashMap::new(),
@@ -305,6 +328,16 @@ pub struct WindowState {
 impl Settings {
     /// Brings settings saved by an earlier version up to this one's, once each.
     pub(crate) fn upgrade(&mut self) {
+        // Earlier versions kept only Claude Code accounts, as config folders. Move them into
+        // the unified registry under the ids chats already hold, then forget the old fields.
+        let legacy = std::mem::take(&mut self.claude_accounts);
+        let legacy_default = self.claude_account.take();
+        crate::core::accounts::migrate_legacy(
+            legacy,
+            legacy_default,
+            &mut self.accounts,
+            &mut self.default_accounts,
+        );
         crate::core::permissions::seed(&mut self.permissions);
         // 0 leaves Claude to compact near the model's full window, far past where it gets
         // costly. It was the old default, then a choice labelled "Default", so it is reset once

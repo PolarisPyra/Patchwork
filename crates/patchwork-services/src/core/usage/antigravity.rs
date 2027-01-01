@@ -5,6 +5,8 @@
 //! window by that: "Weekly Limit Remaining", "Five Hour Limit Remaining". The app calls the 5-hour
 //! window "Session (5h)", as it does for Claude and Codex.
 
+use std::path::Path;
+
 use crate::core::Error;
 use serde_json::Value;
 
@@ -15,17 +17,33 @@ use crate::core::provider::AgentKind;
 use crate::core::usage::{ProviderUsage, UsageWindow};
 use super::types::SESSION_LABEL;
 
-pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
+/// Antigravity's quota for the added account's profile in `profile`, or for the user's own
+/// sign-in when None.
+pub fn usage_in(profile: Option<&Path>, mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
     // Plain `agy` signs in through the browser when its sign-in has lapsed, so ask ACP first.
-    if !crate::providers::antigravity::probe::signed_in() {
+    let signed_in = match profile {
+        Some(profile) => crate::providers::antigravity::probe::profile_signed_in(profile),
+        None => crate::providers::antigravity::probe::signed_in(),
+    };
+    if !signed_in {
         return Err("Sign in to Antigravity to see its usage".into());
     }
     // The CLI prints one JSON object and then keeps running, so stop once that object is complete.
-    let p = probe_until(
-        AgentKind::Antigravity,
-        &["-p", "/usage", "--output-format", "json"],
-        |stdout| serde_json::from_str::<Value>(stdout.trim()).is_ok(),
-    )
+    let args = ["-p", "/usage", "--output-format", "json"];
+    let p = match profile {
+        Some(profile) => {
+            let cmd = crate::providers::antigravity::cli::agy_profile_command(Some(profile))?;
+            crate::providers::core::probe_command(
+                cmd,
+                &args,
+                crate::providers::core::PROBE_TIMEOUT,
+                |stdout| serde_json::from_str::<Value>(stdout.trim()).is_ok(),
+            )
+        }
+        None => probe_until(AgentKind::Antigravity, &args, |stdout| {
+            serde_json::from_str::<Value>(stdout.trim()).is_ok()
+        }),
+    }
     .ok_or("Antigravity's usage did not answer in time")?;
     let v: Value = serde_json::from_str(p.stdout.trim()).map_err(|_discarded| {
         let message = p.stderr.lines().last().unwrap_or("Usage could not be read");
@@ -88,7 +106,10 @@ pub fn usage(mut out: ProviderUsage) -> Result<ProviderUsage, Error> {
         })
         .collect();
     out.windows.extend(five_hour_first(windows));
-    out.plan = crate::core::provider::antigravity::tier();
+    out.plan = match profile {
+        Some(profile) => crate::providers::antigravity::probe::tier_in(profile),
+        None => crate::core::provider::antigravity::tier(),
+    };
     out.updated_at = Some(now);
     Ok(out)
 }
@@ -102,16 +123,19 @@ fn auth_state() -> Option<std::path::PathBuf> {
     })
 }
 
-/// When agy last signed in, and how, which changes with each sign-in.
+/// When agy last wrote its sign-in state, which changes with each sign-in or sign-out.
+///
+/// Only the file's metadata is read: Patchwork never opens Antigravity's credential state.
 pub(super) fn account() -> Option<String> {
     let path = auth_state()?;
-    let written = std::fs::metadata(&path).ok()?.modified().ok()?;
-    let at = written
+    let meta = std::fs::metadata(&path).ok()?;
+    let at = meta
+        .modified()
+        .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    let method = std::fs::read_to_string(&path).unwrap_or_default();
-    Some(format!("{at}:{}", method.trim()))
+    Some(format!("{at}:{}", meta.len()))
 }
 
 /// The file agy writes when it signs in.

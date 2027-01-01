@@ -13,10 +13,11 @@ use patchwork_client::local::core::usage::{ProviderUsage, UsageCache};
 use patchwork_services::core::projects::watch::FilesWatcher;
 use patchwork_ui::Theme;
 
-pub(super) const SHOWN_AGENTS: [AgentKind; 7] = [
+pub(super) const SHOWN_AGENTS: [AgentKind; 8] = [
     AgentKind::Claude,
     AgentKind::Codex,
     AgentKind::Antigravity,
+    AgentKind::Grok,
     AgentKind::OpenCode,
     AgentKind::Kimi,
     AgentKind::Qwen,
@@ -105,6 +106,9 @@ impl Usage {
         let registration = cx.background_spawn(async move {
             FilesWatcher::start(&UsageCache::sign_in_files(), move |_| {
                 let changed = core.usage.follow_sign_ins();
+                for kind in &changed {
+                    core.note_own_identity_changed(*kind);
+                }
                 if !changed.is_empty() {
                     let _ = sender.unbounded_send(changed);
                 }

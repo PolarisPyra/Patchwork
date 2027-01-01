@@ -4,9 +4,7 @@ use gpui::{AnyElement, Window, div, prelude::*};
 use patchwork_domain::provider::api::ProviderView;
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{Section, alert};
-use super::accounts;
 use super::cli;
-use super::desktop;
 use super::form;
 use super::local;
 
@@ -36,8 +34,6 @@ pub fn render(
     for view in &cloud {
         cloud_rows.extend(d.api_row(view, window, cx));
     }
-    let accounts = accounts::render(d, cx);
-    let windows = desktop::render(cx);
     let presets = d.preset_grid(cx);
     let local = local::render(d, window, cx);
     let cloud =
@@ -52,8 +48,6 @@ pub fn render(
                 .map(|e| alert("providers-error", e).pb_3()),
         )
         .child(Section::new("Agent CLIs").children(cli_rows))
-        .child(accounts)
-        .children(windows)
         .children(cloud)
         .child(Section::new("Add a provider").bare().child(presets))
         .child(Section::new("Local providers").bare().child(local))

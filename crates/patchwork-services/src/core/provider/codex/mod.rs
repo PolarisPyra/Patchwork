@@ -9,7 +9,7 @@ mod subagents;
 
 #[doc(inline)]
 pub use crate::providers::codex::{
-    auth, cli, config_file, configured_model, home, models, rollout_files,
+    CodexLogin, auth, cli, config_file, configured_model, home, models, rollout_files,
 };
 #[doc(inline)]
 pub use input::{

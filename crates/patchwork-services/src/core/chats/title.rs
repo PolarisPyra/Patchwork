@@ -2,7 +2,7 @@
 //! which `ask` also makes for other short writing such as commit messages.
 
 use crate::core::Error;
-use crate::core::accounts::ClaudeAccount;
+use crate::core::accounts::Account;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -44,8 +44,9 @@ pub struct Writer {
     pub model: Option<String>,
     /// Only a local model writes titles, so a chat's first message never leaves for one.
     pub local_only: bool,
-    /// The account Claude writes on. None is Claude Code's own.
-    pub account: Option<ClaudeAccount>,
+    /// The account the chat runs on, for the providers that keep accounts in Patchwork. None
+    /// is the provider's own sign-in.
+    pub account: Option<Account>,
 }
 
 /// Whether the API model `model`, or the default one, runs on a local provider.
@@ -120,11 +121,13 @@ pub(crate) fn ask(
         return None;
     }
     let account = writer.account.as_ref();
+    let claude = account.filter(|account| account.provider == AgentKind::Claude);
+    let codex = account.filter(|account| account.provider == AgentKind::Codex);
     match agent {
         Some(AgentKind::Api) => tried(&Model::Api(model)),
-        Some(AgentKind::Claude) => tried(&Model::Claude(account)),
-        Some(AgentKind::Codex) => tried(&Model::Codex(model)),
-        _ => tried(&Model::Claude(account)).or_else(|| tried(&Model::Codex(None))),
+        Some(AgentKind::Claude) => tried(&Model::Claude(claude)),
+        Some(AgentKind::Codex) => tried(&Model::Codex(codex, model)),
+        _ => tried(&Model::Claude(claude)).or_else(|| tried(&Model::Codex(None, None))),
     }
 }
 
@@ -134,9 +137,9 @@ pub(crate) enum Model<'a> {
     /// An OpenAI-compatible endpoint with this model, or the default API model with None.
     Api(Option<&'a str>),
     /// Claude's small model on this account, or on Claude Code's own with None.
-    Claude(Option<&'a ClaudeAccount>),
-    /// Codex with this model at low effort, or its default model with None.
-    Codex(Option<&'a str>),
+    Claude(Option<&'a Account>),
+    /// Codex on this account (its own with None), with this model at low effort, or its default.
+    Codex(Option<&'a Account>, Option<&'a str>),
 }
 
 /// The answer `model` gives to `request`, as [`ask`] returns it, within `timeout`.
@@ -161,8 +164,8 @@ pub(crate) fn ask_model(
         Model::Claude(account) => {
             in_own_folder(|dir| from_claude(&prompt(), request.schema, dir, account, timeout))
         }
-        Model::Codex(model) => {
-            in_own_folder(|dir| from_codex(&prompt(), request.schema, dir, model, timeout))
+        Model::Codex(account, model) => {
+            in_own_folder(|dir| from_codex(&prompt(), request.schema, dir, account, model, timeout))
         }
     }
 }
@@ -256,7 +259,7 @@ fn from_claude(
     prompt: &str,
     schema: &str,
     dir: &std::path::Path,
-    account: Option<&ClaudeAccount>,
+    account: Option<&Account>,
     timeout: Duration,
 ) -> Result<Value, String> {
     let args = [
@@ -308,6 +311,7 @@ fn from_codex(
     prompt: &str,
     schema_text: &str,
     dir: &std::path::Path,
+    account: Option<&Account>,
     model: Option<&str>,
     timeout: Duration,
 ) -> Result<Value, String> {
@@ -338,12 +342,14 @@ fn from_codex(
         args.extend(["-m", model]);
     }
     args.push(prompt);
-    let out = provider::probe_in(AgentKind::Codex, &args, dir, timeout).ok_or_else(|| {
-        format!(
-            "Codex could not be started, or gave no answer within {} s",
-            timeout.as_secs()
-        )
-    })?;
+    let out = provider::probe_account(AgentKind::Codex, account, &args, dir, timeout).ok_or_else(
+        || {
+            format!(
+                "Codex could not be started, or gave no answer within {} s",
+                timeout.as_secs()
+            )
+        },
+    )?;
     if !out.success {
         let cause = said(&out.stderr);
         return Err(if cause.is_empty() {

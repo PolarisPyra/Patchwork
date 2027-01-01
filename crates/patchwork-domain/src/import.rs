@@ -12,6 +12,7 @@ pub enum ImportSource {
     Claude,
     Codex,
     Antigravity,
+    Grok,
     T3,
     OpenCode,
 }
@@ -24,6 +25,7 @@ impl ImportSource {
             Self::Claude => Some(AgentKind::Claude),
             Self::Codex => Some(AgentKind::Codex),
             Self::Antigravity => Some(AgentKind::Antigravity),
+            Self::Grok => Some(AgentKind::Grok),
             Self::OpenCode => Some(AgentKind::OpenCode),
             Self::T3 => None,
         }
@@ -32,7 +34,7 @@ impl ImportSource {
     /// The sources offered for the connected `agents`: each one's own files, then OpenCode's.
     #[must_use]
     pub fn offered(agents: &[AgentKind]) -> Vec<Self> {
-        [Self::Claude, Self::Codex, Self::Antigravity]
+        [Self::Claude, Self::Codex, Self::Antigravity, Self::Grok]
             .into_iter()
             .filter(|source| source.agent().is_some_and(|agent| agents.contains(&agent)))
             .chain([Self::OpenCode])
