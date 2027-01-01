@@ -242,7 +242,8 @@ impl SettingsDialog {
     }
 }
 
-/// The row an agent is asked from: a description, Generate, and the folder its file goes in.
+/// The row an agent is asked from: a description, then Generate and the folder its file goes
+/// in, side by side at the field's height.
 pub(super) fn generator(
     d: &mut SettingsDialog,
     kind: Kind,
@@ -257,8 +258,28 @@ pub(super) fn generator(
     let draft = d.themes.drafts[kind as usize].clone();
     let live = FieldKind {
         live: true,
+        // The field is the same height as the buttons beside it.
+        tall: true,
         ..FieldKind::default()
     };
+    let writing = d.themes.writing[kind as usize].clone();
+    let busy = writing.is_some();
+    let generate = patchwork_ui::button(SharedString::from(format!("generate-{}", kind.field())))
+        .primary()
+        .disabled(busy)
+        .accessibility_label(format!("Generate a {noun}"))
+        .child("Generate")
+        .when(!busy, |b| {
+            b.on_click(cx.listener(move |d, _, _, cx| d.generate_themed(kind, cx)))
+        });
+    // The folder wears the same accent as Generate beside it.
+    let open_folder = patchwork_ui::button(SharedString::from(format!("folder-{}", kind.field())))
+        .primary()
+        .icon(IconName::FolderOpen)
+        .accessibility_label(format!("Open the {noun} folder"))
+        .on_click(cx.listener(move |_, _, _, cx| {
+            SettingsDialog::open_themed_folder(folder.clone(), cx);
+        }));
     let describe = d
         .field(
             kind.field(),
@@ -275,32 +296,12 @@ pub(super) fn generator(
         d.themes.drafts[kind as usize] = text;
         d.generate_themed(kind, cx);
     });
-    let writing = d.themes.writing[kind as usize].clone();
-    let busy = writing.is_some();
-    let describe = div().flex_1().min_w_0().child(describe);
-    let generate =
-        patchwork_ui::action_button(SharedString::from(format!("generate-{}", kind.field())))
-            .primary()
-            .disabled(busy)
-            .accessibility_label(format!("Generate a {noun}"))
-            .child("Generate")
-            .when(!busy, |b| {
-                b.on_click(cx.listener(move |d, _, _, cx| d.generate_themed(kind, cx)))
-            });
-    let open_folder = patchwork_ui::button(SharedString::from(format!("folder-{}", kind.field())))
-        .ghost()
-        .small()
-        .icon(IconName::FolderOpen)
-        .accessibility_label(format!("Open the {noun} folder"))
-        .on_click(cx.listener(move |_, _, _, cx| {
-            SettingsDialog::open_themed_folder(folder.clone(), cx);
-        }));
     let row = div()
         .pb_2p5()
         .flex()
         .items_center()
         .gap_2()
-        .child(describe)
+        .child(div().flex_1().min_w_0().child(describe))
         .child(generate)
         .child(open_folder);
     div()

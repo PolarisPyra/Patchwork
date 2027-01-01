@@ -82,6 +82,8 @@ pub struct FieldKind {
     pub mono: bool,
     /// A search field: the kit's default height, with the magnifying glass inside at its left.
     pub search: bool,
+    /// A field at a standard button's height, beside buttons that should match it.
+    pub tall: bool,
 }
 
 /// Subscribes the dialog to a field's editor: a live field saves at each change and runs its
@@ -286,6 +288,7 @@ impl SettingsDialog {
             // A field with a button inside is a size taller, so the button fits in its box.
             match suffix {
                 Some(suffix) => input.suffix(suffix).into_any_element(),
+                None if kind.tall => input.medium().into_any_element(),
                 None => input.small().into_any_element(),
             }
         };
