@@ -14,6 +14,7 @@ use crate::core::orchestration::turn::process::write_to;
 use crate::core::orchestration::turn::runner::watch_steer;
 use crate::core::orchestration::turn::start::RunningTurn;
 use crate::core::orchestration::{Runner, Delivery, TurnRequest};
+use super::send::QueuedGoal;
 use crate::core::events::{ChatEvent, ChatEventEnvelope};
 
 /// A message sent during a turn, kept until the agent answers it or the turn ends.
@@ -514,15 +515,27 @@ impl Core {
         }
         let queued = [current];
         let next = &queued[0];
-        let activated = self.activate_queued_goal(chat_id, &next.text)?;
+        let goal = self.activate_queued_goal(chat_id, &next.text)?;
         // A queued `/goal` reaches the agent as the goal's brief.
         let text = orchestration::goal::agent_text(&self.store, chat_id, next.text.clone());
         let text = self.chat_app_context(chat_id, text);
         let attachments = next.attachments.clone();
         let images = provider::load_images(&attachments)?;
         self.set_queued(chat_id, &queued, false)?;
-        if activated {
-            return Ok(());
+        match &goal {
+            QueuedGoal::None => {}
+            QueuedGoal::Changed { taken, reply } => {
+                if let Some(reply) = reply {
+                    self.record_goal_reply(chat_id, reply)?;
+                }
+                if *taken {
+                    return Ok(());
+                }
+            }
+            QueuedGoal::Refused(reply) => {
+                self.record_goal_reply(chat_id, reply)?;
+                return Ok(());
+            }
         }
         let input = FollowUpInput {
             message_id: &next.id,
@@ -596,40 +609,68 @@ impl Core {
             })
             .ok_or(NOT_FOUND)?
             .ok_or("Message not found")?;
-        let activated = if message.queued {
+        let goal = if message.queued {
             self.activate_queued_goal(chat_id, &message.text)?
         } else {
-            false
+            QueuedGoal::None
         };
-        if activated {
-            self.store.update_chat(chat_id, |t| {
-                mark_queued(t, message_id, false);
-                if let Some(m) = t.messages.iter_mut().find(|m| m.id == message_id) {
-                    Arc::make_mut(m).steer = true;
+        match &goal {
+            QueuedGoal::Changed { taken: true, reply } => {
+                self.store.update_chat(chat_id, |t| {
+                    mark_queued(t, message_id, false);
+                    if let Some(m) = t.messages.iter_mut().find(|m| m.id == message_id) {
+                        Arc::make_mut(m).steer = true;
+                    }
+                })?;
+                self.emit(ChatEventEnvelope {
+                    chat_id: chat_id.to_string(),
+                    event: ChatEvent::MessageQueued {
+                        message_id: message_id.into(),
+                        queued: false,
+                    },
+                });
+                if let Some(reply) = reply {
+                    self.record_goal_reply(chat_id, reply)?;
                 }
-            })?;
-            self.emit(ChatEventEnvelope {
-                chat_id: chat_id.to_string(),
-                event: ChatEvent::MessageQueued {
-                    message_id: message_id.into(),
-                    queued: false,
-                },
-            });
-            self.emit(ChatEventEnvelope {
-                chat_id: chat_id.to_string(),
-                event: ChatEvent::MessageSteered {
-                    message_id: message_id.into(),
-                },
-            });
-            return Ok(());
+                self.emit(ChatEventEnvelope {
+                    chat_id: chat_id.to_string(),
+                    event: ChatEvent::MessageSteered {
+                        message_id: message_id.into(),
+                    },
+                });
+                return Ok(());
+            }
+            QueuedGoal::Refused(reply) => {
+                self.store.update_chat(chat_id, |t| {
+                    mark_queued(t, message_id, false);
+                })?;
+                self.emit(ChatEventEnvelope {
+                    chat_id: chat_id.to_string(),
+                    event: ChatEvent::MessageQueued {
+                        message_id: message_id.into(),
+                        queued: false,
+                    },
+                });
+                self.record_goal_reply(chat_id, reply)?;
+                return Ok(());
+            }
+            _ => {}
         }
         // Moved below the replies so far before the agent has it, as its answer may start at once.
         if message.queued {
             self.set_queued(chat_id, std::slice::from_ref(&message), false)?;
         }
+        let reply = match &goal {
+            QueuedGoal::Changed {
+                reply: Some(reply), ..
+            } => Some(reply.as_str()),
+            _ => None,
+        };
         let steered = self.hand_over_queued(chat_id, session_id.as_deref(), &subagents, &message);
         if message.queued && !matches!(steered, Ok(true)) {
             self.set_queued(chat_id, std::slice::from_ref(&message), true)?;
+        } else if let Some(reply) = reply {
+            self.record_goal_reply(chat_id, reply)?;
         }
         if !steered? {
             return Err("That message is no longer queued or could not be sent".into());

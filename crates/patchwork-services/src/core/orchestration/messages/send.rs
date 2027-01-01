@@ -79,14 +79,58 @@ fn answer_questions_and_resume(
     (answered, resumed)
 }
 
+/// What a queued `/goal` message did when it came up to be sent.
+pub(in crate::core::orchestration) enum QueuedGoal {
+    /// Not a command that creates or resumes a goal.
+    None,
+    /// The goal was created or resumed. `taken` when an agent that keeps its own goal took it, so
+    /// nothing more is sent; otherwise the message goes on as the goal's brief. `reply` is the
+    /// text the command answers with, on chats whose `/goal` answers directly.
+    Changed { taken: bool, reply: Option<String> },
+    /// The command was refused. `reply` says why, and nothing is sent to the agent.
+    Refused(String),
+}
+
 impl Core {
-    pub(super) fn activate_queued_goal(&self, chat_id: &str, text: &str) -> Result<bool, Error> {
+    /// The chat's goal, or None when it has none.
+    fn goal_of(&self, chat_id: &str) -> Option<Goal> {
+        self.store
+            .with_chat_as_held(chat_id, |chat| chat.goal.clone())
+            .flatten()
+    }
+
+    /// Whether the chat runs a DeepSeek model on DeepSeek's own API. Only there does `/goal`
+    /// follow the DeepSeek harness goal command: `edit`, direct replies, and the goal state rules.
+    fn deepseek_goal(&self, chat_id: &str) -> bool {
+        self.store
+            .with_chat_as_held(chat_id, |chat| {
+                chat.agent == AgentKind::Api
+                    && chat
+                        .model
+                        .clone()
+                        .or_else(provider::api::default_model)
+                        .is_some_and(|model| provider::api::is_deepseek(&model))
+            })
+            .unwrap_or(false)
+    }
+
+    /// Sets or resumes the chat's goal from a queued `/goal` message, as `deliver` does for one
+    /// sent now.
+    pub(in crate::core::orchestration) fn activate_queued_goal(
+        &self,
+        chat_id: &str,
+        text: &str,
+    ) -> Result<QueuedGoal, Error> {
+        if self.deepseek_goal(chat_id) {
+            return self.deepseek_queued_goal(chat_id, text);
+        }
         let Some(command @ (provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)) =
             provider::goal_command(text)
         else {
-            return Ok(false);
+            return Ok(QueuedGoal::None);
         };
-        self.activate_goal(chat_id, &command)
+        let taken = self.activate_goal(chat_id, &command)?;
+        Ok(QueuedGoal::Changed { taken, reply: None })
     }
 
     /// Sets or resumes the chat's goal from `command`, and says whether the agent took it itself.
@@ -97,10 +141,7 @@ impl Core {
     ) -> Result<bool, Error> {
         orchestration::goal::clear_question_pause(&self.store, chat_id)?;
         orchestration::goal::reset_stall(&self.store, chat_id)?;
-        let current = self
-            .store
-            .with_chat_as_held(chat_id, |chat| chat.goal.clone())
-            .flatten();
+        let current = self.goal_of(chat_id);
         let goal = if let provider::GoalCommand::Set(objective) = command {
             orchestration::goal::new_goal(current.as_ref(), objective)
         } else {
@@ -120,6 +161,75 @@ impl Core {
             };
         orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
         Ok(accepted)
+    }
+
+    /// DeepSeek's `/goal` on a goal that is created or resumed: sets `goal`, hands it to an agent
+    /// that keeps its own, and returns whether that agent took the goal with the reply reporting
+    /// `goal` under `title`.
+    fn activate_deepseek_goal(
+        &self,
+        chat_id: &str,
+        goal: Goal,
+        title: &str,
+    ) -> Result<(bool, String), Error> {
+        orchestration::goal::clear_question_pause(&self.store, chat_id)?;
+        orchestration::goal::reset_stall(&self.store, chat_id)?;
+        // Only an explicit new goal or resume reopens a dismissed goal.
+        orchestration::goal::clear_dismissal(&self.store, chat_id)?;
+        let accepted =
+            match self.send_goal(chat_id, provider::GoalRequest::Activate(&goal.objective)) {
+                Some(false) => {
+                    return Err("The agent did not take the goal, so it was not set".into());
+                }
+                Some(true) => true,
+                None => false,
+            };
+        let reply = orchestration::goal::report(title, &goal);
+        orchestration::publish(self, chat_id, ChatEvent::GoalUpdated { goal: Some(goal) });
+        Ok((accepted, reply))
+    }
+
+    /// DeepSeek's `/goal` create or resume, from a queued message. A state that does not allow the
+    /// command answers with a refusal, as `deliver` does for a message sent now.
+    fn deepseek_queued_goal(&self, chat_id: &str, text: &str) -> Result<QueuedGoal, Error> {
+        let (goal, title) = match provider::deepseek_goal_command(text) {
+            Some(provider::DeepSeekGoalCommand::Set(objective)) => {
+                if let Some(goal) = self
+                    .goal_of(chat_id)
+                    .filter(|goal| goal.status != GoalStatus::Complete)
+                {
+                    return Ok(QueuedGoal::Refused(orchestration::goal::already_set_text(
+                        &goal,
+                    )));
+                }
+                (orchestration::goal::fresh_goal(objective), "Goal created")
+            }
+            Some(provider::DeepSeekGoalCommand::Resume) => {
+                let Some(goal) = self.goal_of(chat_id) else {
+                    return Ok(QueuedGoal::Refused(orchestration::goal::missing_goal_text(
+                        "resume",
+                    )));
+                };
+                if !matches!(
+                    goal.status,
+                    GoalStatus::Paused | GoalStatus::Stalled | GoalStatus::Blocked
+                ) {
+                    return Ok(QueuedGoal::Refused(
+                        orchestration::goal::INVALID_STATE.into(),
+                    ));
+                }
+                (
+                    goal.with_status(GoalStatus::Active, crate::core::system::now_ms()),
+                    "Goal resumed",
+                )
+            }
+            _ => return Ok(QueuedGoal::None),
+        };
+        let (taken, reply) = self.activate_deepseek_goal(chat_id, goal, title)?;
+        Ok(QueuedGoal::Changed {
+            taken,
+            reply: Some(reply),
+        })
     }
 
     fn record_goal_message(
@@ -148,6 +258,33 @@ impl Core {
             .ok_or("Chat not found")?;
         let text = orchestration::goal::status_text(goal.as_ref());
         let message = Message::new(Role::Assistant, text, MessageStatus::Complete);
+        self.store.update_chat(chat_id, |chat| {
+            chat.messages.push(Arc::new(message.clone()));
+        })?;
+        self.emit(ChatEventEnvelope {
+            chat_id: chat_id.into(),
+            event: ChatEvent::MessageStarted { message },
+        });
+        Ok(())
+    }
+
+    /// Records the `/goal` command the person sent and Patchwork's `reply` right after it, on
+    /// chats whose `/goal` answers directly.
+    fn answer_goal(
+        &self,
+        chat_id: &str,
+        text: &str,
+        attachments: Vec<Attachment>,
+        reply: &str,
+    ) -> Result<Message, Error> {
+        let message = self.record_goal_message(chat_id, text, attachments)?;
+        self.record_goal_reply(chat_id, reply)?;
+        Ok(message)
+    }
+
+    /// Records the text Patchwork answers a `/goal` command with, as a reply in the chat.
+    pub(super) fn record_goal_reply(&self, chat_id: &str, text: &str) -> Result<(), Error> {
+        let message = Message::new(Role::Assistant, text.to_string(), MessageStatus::Complete);
         self.store.update_chat(chat_id, |chat| {
             chat.messages.push(Arc::new(message.clone()));
         })?;
@@ -384,13 +521,46 @@ impl Core {
         answering_approval_id: Option<&str>,
     ) -> Result<Message, Error> {
         let mut images = provider::load_images(&attachments)?;
-        // A /goal sent with files sets a goal that names them, so the agent reads them; alone it
-        // would only show the goal and drop them.
-        let text = if !attachments.is_empty()
+        // The DeepSeek harness `/goal` command applies only on DeepSeek's own API models.
+        let deepseek = self.deepseek_goal(chat_id);
+        // On DeepSeek, `/goal edit <objective>` on a completed goal replaces it with a fresh goal,
+        // as `/goal <objective>` does.
+        let text = match provider::deepseek_goal_command(&text) {
+            Some(provider::DeepSeekGoalCommand::Edit(objective))
+                if deepseek
+                    && self
+                        .goal_of(chat_id)
+                        .is_some_and(|goal| goal.status == GoalStatus::Complete) =>
+            {
+                format!("/goal {objective}")
+            }
+            _ => text,
+        };
+        let text = if deepseek {
+            // Attachments accompany only an objective: they name their files in it, so the agent
+            // reads them. Any other `/goal` command with attachments is refused.
+            match provider::deepseek_goal_command(&text) {
+                Some(
+                    provider::DeepSeekGoalCommand::Set(_) | provider::DeepSeekGoalCommand::Edit(_),
+                ) if !attachments.is_empty() => answer_with_attachments(&text, &attachments),
+                Some(_) if !attachments.is_empty() => {
+                    return self.answer_goal(
+                        chat_id,
+                        &text,
+                        attachments,
+                        orchestration::goal::ATTACHMENTS,
+                    );
+                }
+                _ => text,
+            }
+        } else if !attachments.is_empty()
             && matches!(
                 provider::goal_command(&text),
                 Some(provider::GoalCommand::Show | provider::GoalCommand::Set(_))
-            ) {
+            )
+        {
+            // A /goal sent with files sets a goal that names them, so the agent reads them; alone
+            // it would only show the goal and drop them.
             answer_with_attachments(&text, &attachments)
         } else {
             text
@@ -442,7 +612,10 @@ impl Core {
                             }
                     })
                     .unwrap_or(false));
-        let defer_goal_command = queue
+        // A goal command that reaches the agent goes with the queued message. On DeepSeek's API it
+        // also waits while the chat compacts, since a queued `/goal` is answered with a refusal
+        // while a goal is already set.
+        let defer_goal_command = (queue || (deepseek && self.compacting(chat_id)))
             && self.runner.is_running(chat_id)
             && matches!(
                 provider::goal_command(&text),
@@ -454,47 +627,162 @@ impl Core {
         if !provider::is_goal_command(&text) && self.waits_to_resume(chat_id) {
             return self.hold_for_resume(chat_id, &text, attachments, via);
         }
-        // Patchwork runs the goal itself, the same for every agent: a pause or a clear is
-        // answered here, and a new goal or a resume is sent as the goal's brief.
-        if !defer_goal_command
-            && matches!(
+        // Patchwork runs the goal commands itself, the same for every agent: a pause or a clear
+        // is answered here, and a new goal or a resume is sent as the goal's brief. On DeepSeek's
+        // API the whole command follows the DeepSeek harness `/goal`: the command and its direct
+        // reply go in the chat and no turn runs, creating or resuming a goal goes on to the agent
+        // as its brief, and a state that does not allow a command answers with a refusal.
+        let mut goal_reply = None;
+        if !defer_goal_command {
+            if deepseek {
+                match provider::deepseek_goal_command(&text) {
+                    Some(provider::DeepSeekGoalCommand::Show) => {
+                        let reply = orchestration::goal::deepseek_status_text(
+                            self.goal_of(chat_id).as_ref(),
+                        );
+                        return self.answer_goal(chat_id, &text, attachments, &reply);
+                    }
+                    Some(provider::DeepSeekGoalCommand::InvalidEdit) => {
+                        let reply = orchestration::goal::invalid_edit_text();
+                        return self.answer_goal(chat_id, &text, attachments, &reply);
+                    }
+                    Some(provider::DeepSeekGoalCommand::Clear) => {
+                        let reply = if self.goal_of(chat_id).is_some() {
+                            self.stop_goal(chat_id)?;
+                            self.send_goal(chat_id, provider::GoalRequest::Clear);
+                            orchestration::goal::CLEARED
+                        } else {
+                            orchestration::goal::NOTHING_TO_CLEAR
+                        };
+                        orchestration::goal::clear_question_pause(&self.store, chat_id)?;
+                        return self.answer_goal(chat_id, &text, attachments, reply);
+                    }
+                    Some(provider::DeepSeekGoalCommand::Pause) => {
+                        let Some(goal) = self.goal_of(chat_id) else {
+                            let reply = orchestration::goal::missing_goal_text("pause");
+                            return self.answer_goal(chat_id, &text, attachments, &reply);
+                        };
+                        if goal.status != GoalStatus::Active {
+                            return self.answer_goal(
+                                chat_id,
+                                &text,
+                                attachments,
+                                orchestration::goal::INVALID_STATE,
+                            );
+                        }
+                        let paused = self.pause_goal(chat_id).unwrap_or(goal);
+                        self.send_goal(chat_id, provider::GoalRequest::Pause);
+                        orchestration::goal::clear_question_pause(&self.store, chat_id)?;
+                        let reply = orchestration::goal::report("Goal paused", &paused);
+                        return self.answer_goal(chat_id, &text, attachments, &reply);
+                    }
+                    Some(provider::DeepSeekGoalCommand::Edit(objective)) => {
+                        let Some(goal) = self.goal_of(chat_id) else {
+                            let reply = orchestration::goal::missing_goal_text("edit");
+                            return self.answer_goal(chat_id, &text, attachments, &reply);
+                        };
+                        let edited = orchestration::goal::edited(&goal, objective);
+                        orchestration::publish(
+                            self,
+                            chat_id,
+                            ChatEvent::GoalUpdated {
+                                goal: Some(edited.clone()),
+                            },
+                        );
+                        // An agent that keeps a goal of its own is told the new objective while
+                        // the goal is active; a paused goal goes on with the edited objective.
+                        if goal.status == GoalStatus::Active {
+                            self.send_goal(
+                                chat_id,
+                                provider::GoalRequest::Activate(&edited.objective),
+                            );
+                        }
+                        let reply = orchestration::goal::report("Goal updated", &edited);
+                        return self.answer_goal(chat_id, &text, attachments, &reply);
+                    }
+                    Some(provider::DeepSeekGoalCommand::Set(objective)) => {
+                        if let Some(goal) = self
+                            .goal_of(chat_id)
+                            .filter(|goal| goal.status != GoalStatus::Complete)
+                        {
+                            let reply = orchestration::goal::already_set_text(&goal);
+                            return self.answer_goal(chat_id, &text, attachments, &reply);
+                        }
+                        let (taken, reply) = self.activate_deepseek_goal(
+                            chat_id,
+                            orchestration::goal::fresh_goal(objective),
+                            "Goal created",
+                        )?;
+                        if taken {
+                            let message = self.record_goal_message(chat_id, &text, attachments)?;
+                            self.record_goal_reply(chat_id, &reply)?;
+                            return Ok(message);
+                        }
+                        goal_reply = Some(reply);
+                    }
+                    Some(provider::DeepSeekGoalCommand::Resume) => {
+                        let Some(goal) = self.goal_of(chat_id) else {
+                            let reply = orchestration::goal::missing_goal_text("resume");
+                            return self.answer_goal(chat_id, &text, attachments, &reply);
+                        };
+                        if !matches!(
+                            goal.status,
+                            GoalStatus::Paused | GoalStatus::Stalled | GoalStatus::Blocked
+                        ) {
+                            return self.answer_goal(
+                                chat_id,
+                                &text,
+                                attachments,
+                                orchestration::goal::INVALID_STATE,
+                            );
+                        }
+                        let next =
+                            goal.with_status(GoalStatus::Active, crate::core::system::now_ms());
+                        let (taken, reply) =
+                            self.activate_deepseek_goal(chat_id, next, "Goal resumed")?;
+                        if taken {
+                            let message = self.record_goal_message(chat_id, &text, attachments)?;
+                            self.record_goal_reply(chat_id, &reply)?;
+                            return Ok(message);
+                        }
+                        goal_reply = Some(reply);
+                    }
+                    None => {}
+                }
+            } else if matches!(
                 provider::goal_command(&text),
                 Some(provider::GoalCommand::Show)
-            )
-        {
-            let message = self.record_goal_message(chat_id, &text, attachments)?;
-            self.record_goal_status(chat_id)?;
-            return Ok(message);
-        }
-        let goal_local = (!defer_goal_command)
-            .then(|| provider::goal_command(&text))
-            .flatten()
-            .and_then(|command| match command {
-                provider::GoalCommand::Clear => Some(self.stop_goal(chat_id).map(|()| {
-                    self.send_goal(chat_id, provider::GoalRequest::Clear);
-                })),
-                provider::GoalCommand::Pause => {
-                    self.pause_goal(chat_id);
-                    self.send_goal(chat_id, provider::GoalRequest::Pause);
-                    Some(Ok(()))
+            ) {
+                let message = self.record_goal_message(chat_id, &text, attachments)?;
+                self.record_goal_status(chat_id)?;
+                return Ok(message);
+            } else {
+                let goal_local = match provider::goal_command(&text) {
+                    Some(provider::GoalCommand::Clear) => Some(self.stop_goal(chat_id).map(|()| {
+                        self.send_goal(chat_id, provider::GoalRequest::Clear);
+                    })),
+                    Some(provider::GoalCommand::Pause) => {
+                        self.pause_goal(chat_id);
+                        self.send_goal(chat_id, provider::GoalRequest::Pause);
+                        Some(Ok(()))
+                    }
+                    _ => None,
+                };
+                if let Some(done) = goal_local {
+                    done?;
+                    orchestration::goal::clear_question_pause(&self.store, chat_id)?;
+                    return self.record_goal_message(chat_id, &text, attachments);
                 }
-                provider::GoalCommand::Show
-                | provider::GoalCommand::Set(_)
-                | provider::GoalCommand::Resume => None,
-            });
-        if let Some(done) = goal_local {
-            done?;
-            orchestration::goal::clear_question_pause(&self.store, chat_id)?;
-            return self.record_goal_message(chat_id, &text, attachments);
-        }
-        // A goal set or resumed while a turn runs is pursued from now: its brief steers the turn,
-        // or waits in the queue, and the turn's end carries it on.
-        if !defer_goal_command
-            && let Some(command @ (provider::GoalCommand::Set(_) | provider::GoalCommand::Resume)) =
-                provider::goal_command(&text)
-            && self.activate_goal(chat_id, &command)?
-        {
-            return self.record_goal_message(chat_id, &text, attachments);
+                // A goal set or resumed while a turn runs is pursued from now: its brief steers
+                // the turn, or waits in the queue, and the turn's end carries it on.
+                if let Some(
+                    command @ (provider::GoalCommand::Set(_) | provider::GoalCommand::Resume),
+                ) = provider::goal_command(&text)
+                    && self.activate_goal(chat_id, &command)?
+                {
+                    return self.record_goal_message(chat_id, &text, attachments);
+                }
+            }
         }
         if !orchestration::is_goal_continuation(&text)
             && self
@@ -560,6 +848,10 @@ impl Core {
                 session_id.clone_from(&t.session_id);
             },
         )?;
+        // The reply reporting a goal created or resumed follows the command in the chat.
+        if let Some(reply) = goal_reply {
+            self.record_goal_reply(chat_id, &reply)?;
+        }
         if has_open_questions {
             images.clear();
         }

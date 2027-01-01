@@ -7,7 +7,10 @@ mod identity;
 mod schema;
 
 #[doc(inline)]
-pub use commands::{GoalCommand, goal_argument, goal_command, is_compact_command, is_goal_command};
+pub use commands::{
+    DeepSeekGoalCommand, GOAL_USAGE, GoalCommand, deepseek_goal_command, goal_argument,
+    goal_command, is_compact_command, is_goal_command,
+};
 #[doc(inline)]
 pub use identity::{Capabilities, DISPLAY_ORDER, Identity, Logo, ShellChoice, SkillCall, Steer};
 #[doc(inline)]
