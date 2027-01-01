@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::core::chats::TokenUsage;
 use crate::core::provider::{Parsed, TurnSpec};
+use crate::providers::grok::acp::error_message;
 use crate::providers::grok::probe::auth_required;
 
 use super::input::{
@@ -21,12 +22,12 @@ pub(super) fn handle_response(
     out: &mut Vec<Parsed>,
 ) {
     let error = v.get("error").filter(|e| !e.is_null());
-    let error_msg = error.and_then(|e| e["message"].as_str());
+    let error_msg = error.and_then(error_message);
     let error_code = error.and_then(|e| e["code"].as_i64());
 
     if id == INIT_REQUEST {
         if let Some(msg) = error_msg {
-            out.extend([Parsed::Error(msg.into()), Parsed::Finished]);
+            out.extend([Parsed::Error(msg), Parsed::Finished]);
         } else {
             out.extend(open_session(spec, &v["result"]));
         }
@@ -39,13 +40,13 @@ pub(super) fn handle_response(
             out.push(Parsed::Replaying(false));
         }
         if let Some(msg) = error_msg {
-            if auth_required(error_code, msg) {
+            if auth_required(error_code, &msg) {
                 out.extend([Parsed::Error(sign_in_message()), Parsed::Finished]);
-            } else if loaded && session_missing(msg) {
+            } else if loaded && session_missing(&msg) {
                 // A saved session Grok no longer has starts afresh with Patchwork's history.
                 out.extend([Parsed::SessionLost, Parsed::Finished]);
             } else {
-                out.extend([Parsed::Error(msg.into()), Parsed::Finished]);
+                out.extend([Parsed::Error(msg), Parsed::Finished]);
             }
             return;
         }
@@ -71,7 +72,7 @@ pub(super) fn handle_response(
         if id == MODEL_REQUEST
             && let Some(msg) = error_msg
         {
-            out.extend([Parsed::Error(msg.into()), Parsed::Finished]);
+            out.extend([Parsed::Error(msg), Parsed::Finished]);
             return;
         }
         let config = &v["result"]["configOptions"];
@@ -84,10 +85,10 @@ pub(super) fn handle_response(
 
     if let Some(prompt_id) = id.as_u64().filter(|&n| n >= PROMPT_REQUEST) {
         if let Some(msg) = error_msg {
-            let msg = if auth_required(error_code, msg) {
+            let msg = if auth_required(error_code, &msg) {
                 sign_in_message()
             } else {
-                msg.into()
+                msg
             };
             out.extend([Parsed::Error(msg), Parsed::Finished]);
             return;
@@ -153,12 +154,9 @@ fn emit_usage(result: &Value, prompt_id: u64, message_id: &str, out: &mut Vec<Pa
     }
 
     if let Some(context) = meta["totalTokens"].as_u64().filter(|&total| total > 0) {
-        let window = model.as_deref().and_then(|id| {
-            crate::providers::grok::probe::models_in(None)
-                .into_iter()
-                .find(|option| option.id.as_deref() == Some(id))
-                .and_then(|option| option.context_window)
-        });
+        let window = model
+            .as_deref()
+            .and_then(|id| crate::providers::grok::probe::model_context_window(None, id));
         out.push(Parsed::RequestUsage {
             request_id: format!("{CONTEXT_REQUEST}{message_id}"),
             usage: TokenUsage {

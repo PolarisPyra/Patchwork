@@ -13,16 +13,49 @@ use crate::providers::grok::probe::models;
 /// The oldest Grok Build CLI whose ACP server, auth methods and session options Patchwork reads.
 pub const MIN_VERSION: &str = "1.0.0";
 
-/// The Grok Build CLI: the one the user chose, else `grok` on PATH or in `~/.grok/bin`.
+/// The Grok Build CLI: the one the user chose, else `grok` on PATH or in standard Grok install
+/// folders on Windows, macOS, and Linux.
 #[must_use]
 pub fn grok_bin() -> Option<PathBuf> {
     located_or(AgentKind::Grok, || {
-        let exe = if cfg!(windows) { "grok.exe" } else { "grok" };
-        find_binary("grok").or_else(|| {
-            home()
-                .map(|home| home.join("bin").join(exe))
-                .filter(|path| path.is_file())
-        })
+        find_binary("grok").or_else(find_installed_grok)
+    })
+}
+
+fn find_installed_grok() -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(grok_home) = home() {
+        dirs.push(grok_home.join("bin"));
+    }
+    if let Some(user_home) = home_dir() {
+        let default_bin = user_home.join(".grok").join("bin");
+        if !dirs.contains(&default_bin) {
+            dirs.push(default_bin);
+        }
+    }
+    if cfg!(windows)
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        let local = PathBuf::from(local);
+        dirs.extend([
+            local.join("grok").join("bin"),
+            local.join("Programs").join("grok"),
+            local.join("Programs").join("grok").join("bin"),
+            local.join("Programs").join("Grok"),
+            local.join("Programs").join("Grok").join("bin"),
+            local.join("Microsoft").join("WinGet").join("Links"),
+        ]);
+    }
+    let names: &[&str] = if cfg!(windows) {
+        &["grok.exe", "grok.cmd", "grok.bat"]
+    } else {
+        &["grok"]
+    };
+    dirs.into_iter().find_map(|dir| {
+        names
+            .iter()
+            .map(|name| dir.join(name))
+            .find(|path| path.is_file())
     })
 }
 
@@ -50,12 +83,14 @@ pub(crate) fn grok_command_in(profile: Option<&Path>) -> Result<Command, Error> 
     Ok(cmd)
 }
 
-/// `$GROK_HOME` when set, else `~/.grok`, where Grok keeps sessions, settings and its login.
+/// `$GROK_HOME` when set (including from the user's login shell on macOS/Linux), else `~/.grok`,
+/// where Grok keeps sessions, settings and its login.
 #[must_use]
 pub fn home() -> Option<PathBuf> {
     std::env::var_os("GROK_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+        .or_else(|| crate::platform::login_var("GROK_HOME").map(PathBuf::from))
         .or_else(|| home_dir().map(|home| home.join(".grok")))
 }
 
