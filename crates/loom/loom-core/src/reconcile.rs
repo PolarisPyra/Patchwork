@@ -17,6 +17,8 @@ fn handler_mask(handlers: &[(EventKind, Handler)]) -> u32 {
             EventKind::PointerDown => 1 << 6,
             EventKind::PointerMove => 1 << 7,
             EventKind::PointerUp => 1 << 8,
+            EventKind::Pan => 1 << 9,
+            EventKind::Pinch => 1 << 10,
         };
     }
     mask

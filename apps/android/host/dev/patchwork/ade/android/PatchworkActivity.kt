@@ -27,6 +27,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -53,7 +54,7 @@ import android.os.VibratorManager
 import android.os.SystemClock
 import android.view.WindowInsetsController
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
+import android.view.WindowInsets
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -133,16 +134,34 @@ class PatchworkActivity : Activity() {
             }
         }
 
+    private val hostDisplay by lazy { ActivityDisplay(this) }
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+        if (!isDestroyed) {
+            val level = when {
+                status >= PowerManager.THERMAL_STATUS_CRITICAL -> 3L
+                status >= PowerManager.THERMAL_STATUS_SEVERE -> 2L
+                status >= PowerManager.THERMAL_STATUS_LIGHT -> 1L
+                else -> 0L
+            }
+            Loom.send(level, Loom.THERMAL, null, 0f, 0f)
+        }
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         // Draw edge to edge on every API level: Android 15 and later enforce it for apps
         // targeting 35 or higher whatever the app asks, so the root view pads itself for the
         // bars and the keyboard (see Drawer) instead of relying on framework fitting.
         window.setDecorFitsSystemWindows(false)
-        registerAudioMonitors()
-        registerNetworkMonitor()
         setContentView(Loom.attach(this))
         Loom.nativeStart(this, filesDir.absolutePath, dark(resources.configuration))
+        Loom.declareCapabilities()
+        hostDisplay.start()
+        power.addThermalStatusListener(mainExecutor, thermalListener)
+        registerAudioMonitors()
+        registerNetworkMonitor()
+        pendingPickToken = state?.getLong(PICK_TOKEN) ?: 0L
         handleInstallIntent(intent)
     }
 
@@ -193,6 +212,7 @@ class PatchworkActivity : Activity() {
 
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
+        hostDisplay.publish()
         Loom.send(0, Loom.APPEARANCE, null, if (dark(config)) 1f else 0f, 0f)
     }
 
@@ -204,6 +224,7 @@ class PatchworkActivity : Activity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        updateScreenGuard()
         Loom.send(0, Loom.RESUME, null, 0f, 0f)
         updateSystemReducedMotion()
         if (transitionScaleObserver == null) {
@@ -252,6 +273,8 @@ class PatchworkActivity : Activity() {
     /** Runs what the guest asked for, on the UI thread. */
     fun call(method: String, arg: String?) {
         when (method) {
+            "notification_settings" -> ChatNotifications.configure(this)
+            "chat_notification" -> if (!activityResumed && arg != null) ChatNotifications.show(this, arg)
             "reduce_motion" -> Loom.setPreferenceReducedMotion(arg == "1")
             "haptic" -> haptic(parse(arg))
             "open_url" ->
@@ -290,16 +313,11 @@ class PatchworkActivity : Activity() {
                 VoiceChime.play(arg)
             }
             "mic_release" -> releaseMic()
-            "keep_screen_on" -> setKeepScreenOn("1" == arg)
             "pick_files" -> pickFiles(arg?.toLongOrNull() ?: 0L)
             "install_update" -> installUpdate(arg)
             "keyboard_hide" -> {
-                val focus = currentFocus
-                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
-                if (focus != null && imm != null) {
-                    imm.hideSoftInputFromWindow(focus.windowToken, 0)
-                    focus.clearFocus()
-                }
+                window.insetsController?.hide(WindowInsets.Type.ime())
+                currentFocus?.clearFocus()
             }
             "back_enabled" -> setBackEnabled("1" == arg)
             "bars" -> bars(arg)
@@ -320,7 +338,7 @@ class PatchworkActivity : Activity() {
 
     /** Colors the status and navigation bars: "color,dark" with the color as ARGB. */
     private fun bars(arg: String?) {
-        val parts = Pattern.compile(",").split(arg)
+        val parts = Pattern.compile(",").split(arg ?: return)
         if (parts.size < 2) {
             return
         }
@@ -926,12 +944,21 @@ class PatchworkActivity : Activity() {
     /** Whether the recognizer listens for a held microphone, through pauses. */
     private var listenHolding = false
 
+    internal fun updateScreenGuard() {
+        setKeepScreenOn(activityResumed && Loom.screenGuards > 0)
+    }
+
     private fun setKeepScreenOn(on: Boolean) {
         if (on) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putLong(PICK_TOKEN, pendingPickToken)
+        super.onSaveInstanceState(outState)
     }
 
     /** Token of the chat that launched the currently open file picker. */
@@ -951,16 +978,16 @@ class PatchworkActivity : Activity() {
 
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         super.onActivityResult(request, result, data)
-        if (request != PICK_FILES || result != RESULT_OK || data == null) {
-            return
-        }
+        if (request != PICK_FILES) return
         val pickToken = pendingPickToken
+        pendingPickToken = 0L
+        if (result != RESULT_OK || data == null || pickToken == 0L) return
         val picked = ArrayList<Uri>()
         val clip = data.clipData
         val single = data.data
         if (clip != null) {
             for (i in 0 until clip.itemCount) {
-                picked.add(clip.getItemAt(i).uri)
+                clip.getItemAt(i).uri?.let(picked::add)
             }
         } else if (single != null) {
             picked.add(single)
@@ -1848,6 +1875,8 @@ class PatchworkActivity : Activity() {
     }
 
     override fun onDestroy() {
+        hostDisplay.stop()
+        power.removeThermalStatusListener(thermalListener)
         pendingListen?.let { mainHandler.removeCallbacks(it) }
         pendingListen = null
         cancelSpeechStartWatchdog()
@@ -1997,6 +2026,7 @@ class PatchworkActivity : Activity() {
         private const val ASK_CAMERA = 3
 
         /** The request code of the file picker. */
+        private const val PICK_TOKEN = "pendingPickToken"
         private const val PICK_FILES = 1
         /** The request code of the microphone permission. */
         private const val ASK_MICROPHONE = 2
@@ -2066,7 +2096,7 @@ class PatchworkActivity : Activity() {
 
         private fun parse(arg: String?): Int =
             try {
-                Integer.parseInt(arg)
+                arg?.toInt() ?: 0
             } catch (bad: NumberFormatException) {
                 0
             }

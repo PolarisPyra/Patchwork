@@ -90,7 +90,7 @@ pub(super) fn drawer(shell: &Shell, cx: &App) -> Element {
 }
 
 impl Toast {
-    pub(super) fn view(&self, cx: &App) -> Element {
+    pub(super) fn view(&self, in_chat: bool, cx: &App) -> Element {
         let t = theme(cx);
         let undo = Rc::clone(&self.undo);
         let note = row()
@@ -123,11 +123,18 @@ impl Toast {
                         shell.refresh();
                     }),
             );
+        // Sits above the composer when the host reports the composer's layout, so a toast
+        // never covers the field.
+        let composer = if in_chat {
+            crate::shared::motion::size("composer", cx).map_or(0.0, |(_, height)| height)
+        } else {
+            0.0
+        };
         row()
             .absolute()
             .prop("left", 16.0_f32)
             .prop("right", 16.0_f32)
-            .prop("bottom", 24.0_f32)
+            .prop("bottom", 24.0_f32 + composer)
             .with_key("toast")
             .prop("live", true)
             .justify("center")

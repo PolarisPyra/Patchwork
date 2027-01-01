@@ -4,6 +4,13 @@
 //! [`image`] and requests for system services with [`call`]. Off Android these do nothing.
 
 #[cfg(target_os = "android")]
+pub(crate) use self::android::clipboard_text;
+#[cfg(not(target_os = "android"))]
+pub(crate) fn clipboard_text() -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "android")]
 pub use self::android::{Assets, call, frame, image, start, static_string};
 
 #[cfg(not(target_os = "android"))]
@@ -34,10 +41,10 @@ mod android {
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
+    use jni::objects::{GlobalRef, JByteArray, JClass, JFloatArray, JObject, JString, JValue};
     use jni::sys::{jboolean, jfloat, jint, jintArray, jlong};
     use jni::{JNIEnv, JavaVM, NativeMethod};
-    use loom_core::Event;
+    use loom_core::{Event, MotionLayout};
 
     use crate::events::{self, HostEvent, Install, Picture, Speech, post};
 
@@ -64,28 +71,37 @@ mod android {
         main: impl FnOnce(PathBuf) + Send + 'static,
     ) {
         events::set_dark(dark != 0);
-        if let Err(error) = register(env, loom, activity) {
-            log::error!("failed to connect Java's natives: {error}");
-        }
-        if STARTED.swap(true, Ordering::AcqRel) {
+        // Activity.onCreate serializes startup on the main looper. Never publish a
+        // running guest before registration, global references and spawning succeed.
+        if STARTED.load(Ordering::Acquire) {
             post(HostEvent::Attach);
             return;
         }
-        match env.get_java_vm() {
-            Ok(vm) => drop(VM.set(vm)),
-            Err(error) => log::error!("failed to reach the Java VM: {error}"),
-        }
-        match env.new_global_ref(loom) {
-            Ok(global) => drop(LOOM.set(global)),
-            Err(error) => log::error!("failed to hold Java's Loom class: {error}"),
-        }
+        let init = (|| -> jni::errors::Result<_> {
+            register(env, loom, activity)?;
+            let files: String = env.get_string(files)?.into();
+            Ok((env.get_java_vm()?, env.new_global_ref(loom)?, files))
+        })();
+        let (vm, class, files) = match init {
+            Ok(parts) => parts,
+            Err(error) => {
+                if matches!(env.exception_check(), Ok(false)) {
+                    let _ = env.throw_new("java/lang/IllegalStateException", error.to_string());
+                }
+                return;
+            }
+        };
+        _ = VM.set(vm);
+        _ = LOOM.set(class);
         _ = ASSETS.set(assets);
-        let files: String = env.get_string(files).map(Into::into).unwrap_or_default();
-        let spawned = std::thread::Builder::new()
+        match std::thread::Builder::new()
             .name("Guest".to_owned())
-            .spawn(move || main(PathBuf::from(files)));
-        if let Err(error) = spawned {
-            log::error!("failed to start the guest thread: {error}");
+            .spawn(move || main(PathBuf::from(files)))
+        {
+            Ok(_) => STARTED.store(true, Ordering::Release),
+            Err(error) => {
+                let _ = env.throw_new("java/lang/IllegalStateException", error.to_string());
+            }
         }
     }
 
@@ -111,6 +127,16 @@ mod android {
                     name: "nativeCamera".into(),
                     sig: "([BII)V".into(),
                     fn_ptr: native_camera as *mut std::ffi::c_void,
+                },
+                NativeMethod {
+                    name: "nativeSample".into(),
+                    sig: "(JILjava/lang/String;[F)V".into(),
+                    fn_ptr: native_sample as *mut std::ffi::c_void,
+                },
+                NativeMethod {
+                    name: "nativeCapabilities".into(),
+                    sig: "(Ljava/lang/String;)V".into(),
+                    fn_ptr: native_capabilities as *mut std::ffi::c_void,
                 },
             ],
         )?;
@@ -159,6 +185,21 @@ mod android {
         if let Err(error) = result {
             log::error!("a call into Java failed: {error}");
         }
+    }
+
+    /// Reads plain text from the system clipboard on a paste request.
+    pub(crate) fn clipboard_text() -> Option<String> {
+        let mut text = None;
+        with_loom(|env, loom| {
+            let value = env
+                .call_static_method(loom, "clipboardText", "()Ljava/lang/String;", &[])?
+                .l()?;
+            if !value.is_null() {
+                text = Some(env.get_string(&JString::from(value))?.into());
+            }
+            Ok(())
+        });
+        text
     }
 
     /// Sends a frame to Java's views.
@@ -275,12 +316,106 @@ mod android {
                 });
             }
             21 => return post(HostEvent::ReducedMotion { reduced: x > 0.5 }),
+            23 => return post(HostEvent::Keyboard { visible: x != 0.0 }),
+            24 => return crate::guest::lifecycle(gpui::AppLifecyclePhase::Disconnected),
+            25 => {
+                return crate::guest::thermal_changed(match id {
+                    0 => gpui::ThermalState::Nominal,
+                    1 => gpui::ThermalState::Fair,
+                    2 => gpui::ThermalState::Serious,
+                    3 => gpui::ThermalState::Critical,
+                    _ => return,
+                });
+            }
             _ => return,
         };
         post(HostEvent::Ui {
             id: id.cast_unsigned(),
             event,
         });
+    }
+
+    extern "system" fn native_sample(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        id: jlong,
+        kind: jint,
+        text: JString<'_>,
+        values: JFloatArray<'_>,
+    ) {
+        // The JNI arrays are borrowed only during this callback. Copy the exact
+        // wire record into stack storage before queuing an owned event.
+        let mut storage = [0.0_f32; 12];
+        let len = match kind {
+            1 => 12,
+            2 | 5 => 9,
+            3 => 8,
+            4 => 2,
+            _ => return,
+        };
+        let sample = &mut storage[..len];
+        if env
+            .get_array_length(&values)
+            .ok()
+            .and_then(|n| usize::try_from(n).ok())
+            != Some(len)
+            || env.get_float_array_region(&values, 0, sample).is_err()
+        {
+            return;
+        }
+        match kind {
+            1 => {
+                #[expect(clippy::cast_possible_truncation, reason = "a small whole number")]
+                let state = sample[0] as u8;
+                let mut record = [0.0_f32; 11];
+                record.copy_from_slice(&sample[1..12]);
+                post(HostEvent::Ui {
+                    id: id.cast_unsigned(),
+                    event: Event::Pan {
+                        state,
+                        sample: record,
+                    },
+                });
+            }
+            2 => {
+                #[expect(clippy::cast_possible_truncation, reason = "a small whole number")]
+                let state = sample[0] as u8;
+                let mut record = [0.0_f32; 8];
+                record.copy_from_slice(&sample[1..9]);
+                post(HostEvent::Ui {
+                    id: id.cast_unsigned(),
+                    event: Event::Pinch {
+                        state,
+                        sample: record,
+                    },
+                });
+            }
+            3 => {
+                let mut record = [0.0_f32; 8];
+                record.copy_from_slice(&sample[..8]);
+                post(HostEvent::MotionLayout {
+                    name: read(&mut env, &text),
+                    layout: MotionLayout::from_sample(record),
+                });
+            }
+            5 => crate::guest::display_changed(id.cast_unsigned(), sample),
+            4 => {
+                post(HostEvent::MotionSize {
+                    name: read(&mut env, &text),
+                    width: sample[0],
+                    height: sample[1],
+                });
+            }
+            _ => {}
+        }
+    }
+
+    extern "system" fn native_capabilities(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        text: JString<'_>,
+    ) {
+        post(HostEvent::Capabilities(read(&mut env, &text)));
     }
 
     extern "system" fn native_svg(

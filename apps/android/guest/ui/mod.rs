@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Hsla, Rgba};
-use loom_core::{Element, ElementKind, Event, EventKind, PropValue, Propagation};
+use loom_core::{Element, ElementKind, Event, EventKind, Keyframes, PropValue, Propagation};
 use patchwork_client::{Features, Session};
 use patchwork_ui::{Theme, fs_sm, radius_lg, theme};
 use crate::shared::{DEV_BUILD, Haptic, RowStatus, TOUCH, compat, haptic, install};
@@ -108,6 +108,49 @@ pub(crate) fn icon(name: &str, size: f32, tint: Hsla) -> Element {
 /// How tall a progress bar stands, in dp: Material 3 Expressive's large linear indicator height,
 /// room for the wave's peaks around its stroke.
 pub(crate) const PROGRESS_H: f32 = 10.0;
+
+/// Where a portal slot sits: its number, its rectangle in dp, its corner radius in dp and
+/// whether it shows.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Slot {
+    pub(crate) number: i64,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) radius: f32,
+    pub(crate) visible: bool,
+}
+
+impl Slot {
+    /// A slot filling the whole window.
+    #[must_use]
+    pub(crate) fn full(number: i64) -> Self {
+        Self {
+            number,
+            x: 0.0,
+            y: 0.0,
+            width: -1.0,
+            height: -1.0,
+            radius: 0.0,
+            visible: true,
+        }
+    }
+}
+
+/// `child` in the host's portal layer, outside its parent's clipping and stacking, at `place`.
+#[must_use]
+pub(crate) fn portal(place: Slot, child: Element) -> Element {
+    Element::new(ElementKind::Portal)
+        .with_prop(loom_core::names::PORTAL_SLOT, place.number)
+        .with_prop(loom_core::names::PORTAL_X, place.x)
+        .with_prop(loom_core::names::PORTAL_Y, place.y)
+        .with_prop(loom_core::names::PORTAL_W, place.width)
+        .with_prop(loom_core::names::PORTAL_H, place.height)
+        .with_prop(loom_core::names::PORTAL_RADIUS, place.radius)
+        .with_prop(loom_core::names::PORTAL_VISIBLE, place.visible)
+        .with_child(child)
+}
 
 /// A Material 3 Expressive wavy linear progress indicator: `done` of the way through, from 0 to
 /// 1, or `None` while how long it will take is unknown. `label` says what it shows.
@@ -677,6 +720,52 @@ pub(crate) trait Ui: Sized {
             }
             Propagation::Stop
         })
+    }
+
+    /// Runs `act` for each pan sample the view's drag detector reports, with its state and its
+    /// eleven-float sample.
+    #[must_use]
+    fn on_pan(self, act: impl Fn(&mut Shell, u8, [f32; 11], &mut Cx<'_>) + 'static) -> Self {
+        let act = Rc::new(act);
+        self.handle(EventKind::Pan, move |event, cx| {
+            if let Event::Pan { state, sample } = *event {
+                let act = Rc::clone(&act);
+                queue(cx, Box::new(move |shell, cx| act(shell, state, sample, cx)));
+            }
+            Propagation::Stop
+        })
+    }
+
+    /// Runs `act` for each pinch sample the view's pinch detector reports, with its state and its
+    /// eight-float sample.
+    #[must_use]
+    fn on_pinch(self, act: impl Fn(&mut Shell, u8, [f32; 8], &mut Cx<'_>) + 'static) -> Self {
+        let act = Rc::new(act);
+        self.handle(EventKind::Pinch, move |event, cx| {
+            if let Event::Pinch { state, sample } = *event {
+                let act = Rc::clone(&act);
+                queue(cx, Box::new(move |shell, cx| act(shell, state, sample, cx)));
+            }
+            Propagation::Stop
+        })
+    }
+
+    /// Schedules `animations` on the box through the host's keyframe stream, which runs them on
+    /// its own clock; the box keeps whatever the last keyframe leaves.
+    #[must_use]
+    fn keyframes(self, animations: &[Keyframes]) -> Self {
+        self.prop(
+            loom_core::names::KEYFRAMES,
+            Keyframes::encode_all(animations),
+        )
+    }
+
+    /// Declares to the motion host that `properties` of this view may be driven by worklets
+    /// under `name`, and asks the host to report the view's layout and size under it.
+    #[must_use]
+    fn motion_declare(self, name: &str, properties: &str) -> Self {
+        self.prop(loom_core::names::MOTION_DECLARE, properties)
+            .prop(loom_core::names::MOTION_NAME, name)
     }
 }
 

@@ -70,13 +70,19 @@ const PLAN_MOST: f32 = 240.0;
 pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let state = &shell.screens.chat;
-    let pill = !state.focused && state.files.is_empty() && state.draft.is_empty();
+    // The composer stays open while the keyboard is up, so the two do not disagree.
+    let keyboard = crate::shared::keyboard::get(cx);
+    let pill =
+        !state.focused && state.files.is_empty() && state.draft.is_empty() && !keyboard.is_active();
     let mut out = col()
         .pad_h(12.0)
         .pad_top(8.0)
         .pad_bottom(12.0)
         .gap(8.0)
         .with_key("composer");
+    if crate::shared::host::supports(crate::shared::host::feature::MOTION_DECLARE, cx) {
+        out = out.motion_declare("composer", "size");
+    }
     if let Some(menu) = mention::menu(shell, cx) {
         out = out.with_child(menu);
     }

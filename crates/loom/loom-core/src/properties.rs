@@ -27,6 +27,20 @@ pub mod names {
     pub const OPACITY: &str = "opacity";
     /// Holds an Android scroll host at an absolute offset in dp; remove it to release the hold.
     pub const SCROLL_HOLD: &str = "scroll_hold";
+    /// A scheduled keyframe animation list, as `motion::Keyframes::encode` writes it.
+    pub const KEYFRAMES: &str = "keyframes";
+    /// The motion properties a view lets worklets write, comma separated.
+    pub const MOTION_DECLARE: &str = "motion_declare";
+    /// A name for a view the host reports motion layout and size for.
+    pub const MOTION_NAME: &str = "motion_name";
+    /// The portal slot's number, the rectangle and radius in dp, and whether it shows.
+    pub const PORTAL_SLOT: &str = "portal_slot";
+    pub const PORTAL_X: &str = "portal_x";
+    pub const PORTAL_Y: &str = "portal_y";
+    pub const PORTAL_W: &str = "portal_w";
+    pub const PORTAL_H: &str = "portal_h";
+    pub const PORTAL_RADIUS: &str = "portal_radius";
+    pub const PORTAL_VISIBLE: &str = "portal_visible";
 }
 
 /// One property's value.

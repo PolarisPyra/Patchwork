@@ -6,7 +6,7 @@ use loom_core::{Context, Element, ElementId, Event, EventKind, Op, PropValue, Pr
 
 const LISTEN: &str = "listen";
 
-const LISTENS: [(EventKind, i64); 9] = [
+const LISTENS: [(EventKind, i64); 11] = [
     (EventKind::Activate, 1),
     (EventKind::Text, 2),
     (EventKind::Focus, 4),
@@ -16,13 +16,16 @@ const LISTENS: [(EventKind, i64); 9] = [
     (EventKind::PointerDown, 32),
     (EventKind::PointerUp, 32),
     (EventKind::PointerMove, 64),
+    (EventKind::Pan, 128),
+    (EventKind::Pinch, 256),
 ];
 
 /// A Loom tree whose changes go to Java as frames.
 ///
 /// Each view hears only the events its element has handlers for: the surface tells Java through
 /// a `listen` property, a mask of 1 for taps, 2 for text, 4 for focus, 8 for keys, 16 for
-/// scrolling, 32 for pointer down/up and 64 for pointer movement.
+/// scrolling, 32 for pointer down/up, 64 for pointer movement, 128 for pan samples and 256 for
+/// pinch samples.
 #[derive(Debug, Default)]
 pub struct Surface {
     tree: Tree,

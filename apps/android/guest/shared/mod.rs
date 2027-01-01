@@ -1,7 +1,10 @@
 pub(crate) mod channel;
 pub(crate) mod compat;
+pub(crate) mod host;
 pub(crate) mod install;
+pub(crate) mod keyboard;
 pub(crate) mod lists;
+pub(crate) mod motion;
 pub(crate) mod prefs;
 pub(crate) mod scan;
 pub(crate) mod time;

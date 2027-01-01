@@ -12,7 +12,6 @@ import android.graphics.PorterDuff
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -46,10 +45,12 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
+import android.view.KeyEvent
+import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -85,6 +86,21 @@ object Loom {
     const val BACKGROUND = 19
     const val REDUCED_MOTION = 21
     const val POINTER_MOVE = 22
+    const val KEYBOARD = 23
+    const val DISCONNECTED = 24
+    const val THERMAL = 25
+
+    /** Kinds of float sample the host sends the guest through `nativeSample`. */
+    const val PAN_SAMPLE = 1
+    const val PINCH_SAMPLE = 2
+    const val LAYOUT_SAMPLE = 3
+    const val SIZE_SAMPLE = 4
+    const val DISPLAY_SAMPLE = 5
+
+    /** The contract text the guest reads to learn what this host implements. */
+    const val CAPABILITIES =
+        "contract=1;built=2;required=UIManager,Keyboard,Timing,Storage;" +
+            "optional=KeyboardSettled,ScheduledKeyframes,PortalSlots,PanPinch,MotionDeclare"
     @Volatile
     private var systemReducedMotion = false
     @Volatile
@@ -127,6 +143,8 @@ object Loom {
     private const val L_SCROLL = 16
     private const val L_POINTER = 32
     private const val L_POINTER_MOVE = 64
+    private const val L_PAN = 128
+    private const val L_PINCH = 256
 
     private const val CHIP = 32
     private const val SCALE = 64
@@ -141,6 +159,7 @@ object Loom {
     private const val K_SCROLL = 7
     private const val K_OVERLAY = 10
     private const val K_MEDIA = 11
+    private const val K_PORTAL = 12
 
     private const val NEAR_TOP_DP = 240
     private const val AT_BOTTOM_DP = 48
@@ -150,17 +169,19 @@ object Loom {
     private const val MAX_THUMB_PIXELS = 256L * 256L
 
     private const val TAG = "Patchwork"
+    private val WHITESPACE = Regex("\\s+")
     private val UI = Handler(Looper.getMainLooper())
     private val VIEWS = HashMap<Long, View>()
     private val IMAGE_VIEWS = HashMap<String, MutableSet<View>>()
     private val IMAGES = HashMap<String, Bitmap>()
     private val ICONS = HashMap<String, Bitmap>()
 
-    private var activity: PatchworkActivity? = null
+    @Volatile private var activity: PatchworkActivity? = null
     private var root: Flex? = null
     private var frame: Drawer? = null
+    private var portalLayer: FrameLayout? = null
+    private val PORTAL_SLOTS = HashMap<Int, View>()
     private var activeDots: VoiceDotsView? = null
-
     /** The app's root view, which moves screens and the menu with the finger. */
     val drawer: Drawer?
         get() = frame
@@ -178,9 +199,14 @@ object Loom {
 
     @JvmStatic external fun nativeCamera(luma: ByteArray?, width: Int, height: Int)
 
+    @JvmStatic external fun nativeSample(id: Long, kind: Int, text: String?, values: FloatArray)
+
+    @JvmStatic external fun nativeCapabilities(text: String)
+
     /** Makes the view the screen is built in, for a new activity. */
     @JvmStatic
     fun attach(owner: PatchworkActivity): View {
+        activity?.let(::detach)
         activity = owner
         val newDensity = owner.resources.displayMetrics.density
         if (density != newDensity) {
@@ -202,6 +228,14 @@ object Loom {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+        val portals = FrameLayout(owner)
+        portals.layoutParams =
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        frame.addView(portals)
+        this.portalLayer = portals
+        PORTAL_SLOTS.clear()
         return frame
     }
 
@@ -211,9 +245,14 @@ object Loom {
         if (activity !== owner) {
             return
         }
+        send(0, DISCONNECTED, null, 0f, 0f)
+        root?.let(::forget)
+        portalLayer?.let(::forget)
         activity = null
         root = null
         frame = null
+        portalLayer = null
+        PORTAL_SLOTS.clear()
         activeDots = null
         VIEWS.clear()
         IMAGE_VIEWS.clear()
@@ -248,16 +287,35 @@ object Loom {
 
     @JvmStatic
     fun send(id: Long, kind: Int, text: String?, x: Float, y: Float) {
-        try {
-            nativeEvent(id, kind, text, x, y)
-        } catch (notYet: UnsatisfiedLinkError) {
-            Log.w(TAG, "the guest is not running")
-        }
+        nativeEvent(id, kind, text, x, y)
+    }
+
+    /** Sends the guest a float sample: a pan or pinch gesture, or a declared view's geometry. */
+    @JvmStatic
+    fun sendSample(id: Long, kind: Int, text: String?, values: FloatArray) {
+        nativeSample(id, kind, text, values)
+    }
+
+    /** Tells the guest what this host implements, once the guest has started. */
+    @JvmStatic
+    fun declareCapabilities() {
+        nativeCapabilities(CAPABILITIES)
+    }
+
+    /** Read on explicit guest paste. Never retain clipboard contents across focus changes. */
+    @JvmStatic
+    fun clipboardText(): String? {
+        val owner = activity ?: return null
+        val clipboard = owner.getSystemService(android.content.ClipboardManager::class.java)
+        val clip = clipboard.primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        return clip.getItemAt(0).text?.toString()
     }
 
     @JvmStatic
     fun frame(data: ByteArray) {
-        UI.post { apply(data) }
+        val owner = activity ?: return
+        UI.post { if (activity === owner) apply(data) }
     }
 
     @JvmStatic
@@ -311,10 +369,22 @@ object Loom {
         return BitmapFactory.decodeByteArray(data, 0, data.size, opts)
     }
 
+    // GPUI guards can outlive the activity and may be dropped on any thread.
+    var screenGuards = 0
+        private set
+
     @JvmStatic
     fun call(method: String, arg: String?) {
         UI.post {
-            activity?.call(method, arg)
+            when (method) {
+                "screen_acquire" -> screenGuards++
+                "screen_release" -> screenGuards--
+                else -> {
+                    activity?.call(method, arg)
+                    return@post
+                }
+            }
+            activity?.updateScreenGuard()
         }
     }
 
@@ -402,6 +472,16 @@ object Loom {
         var blurAnimator: ValueAnimator? = null
         var hint: String? = null
         var hintItalic = false
+        var portalSlot: Int? = null
+        var keyframesText: String? = null
+        var keyframeRunners: HashMap<Int, KeyframesRunner>? = null
+        var motionName: String? = null
+        var motionDeclare: String? = null
+        var layoutWatcher: View.OnLayoutChangeListener? = null
+        var layoutSample: FloatArray? = null
+        var sizeSample: FloatArray? = null
+        internal var panPinch: PanPinch? = null
+        var portalOutlineRadius = 0f
     }
 
     /** Shows the field's placeholder, in italics when it is words being heard. */
@@ -485,6 +565,12 @@ object Loom {
             }
             K_SCROLL -> view = scroll(cx, n, "horizontal" == find(props, "axis"))
             K_MEDIA -> view = if ("camera" == find(props, "src")) Scanner(cx) else View(cx)
+            K_PORTAL -> {
+                val flex = Flex(cx)
+                flex.axis = Flex.DEPTH
+                flex.justify = Flex.STRETCH
+                view = flex
+            }
             else -> {
                 val flex = Flex(cx)
                 if (kind == K_OVERLAY) {
@@ -494,13 +580,21 @@ object Loom {
             }
         }
         view.tag = n
-        view.layoutParams = n.lp
+        view.layoutParams =
+            if (kind == K_PORTAL) {
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                )
+            } else {
+                n.lp
+            }
         VIEWS[id] = view
         for (i in 0 until props.size step 2) {
             prop(view, n, props[i] as String, props[i + 1])
         }
         finish(view, n)
-        val into = container(parent)
+        val into = if (kind == K_PORTAL) portalLayer else container(parent)
         if (into != null) {
             into.addView(view, Math.min(index, into.childCount.toLong()).toInt())
         }
@@ -528,8 +622,20 @@ object Loom {
         frame?.drop(view)
         val n = node(view)
         if (n != null) {
+            n.focusJob?.let(view::removeCallbacks)
+            n.focusJob = null
             releaseScrollHold(view, n)
             unindexImageView(view, n.src)
+            cancelKeyframes(view, n)
+            n.layoutWatcher?.let(view::removeOnLayoutChangeListener)
+            n.layoutWatcher = null
+            n.panPinch?.reset()
+            n.panPinch = null
+            n.portalSlot?.let { slot ->
+                if (PORTAL_SLOTS[slot] === view) {
+                    PORTAL_SLOTS.remove(slot)
+                }
+            }
             VIEWS.remove(n.id)
             n.blurAnimator?.cancel()
             n.blurAnimator = null
@@ -548,11 +654,9 @@ object Loom {
     }
 
     private fun move(parent: Long, id: Long, index: Long) {
-        val view = VIEWS[id]
-        val into = container(parent)
-        if (view == null || into == null) {
-            return
-        }
+        val view = VIEWS[id] ?: return
+        val portal = node(view)?.kind == K_PORTAL
+        val into = (if (portal) portalLayer else container(parent)) ?: return
         val from = view.parent
         val transition = if (from === into) into.layoutTransition else null
         transition?.disableTransitionType(LayoutTransition.DISAPPEARING)
@@ -975,6 +1079,37 @@ object Loom {
                 }
                 return
             }
+            "portal_slot" -> {
+                n.portalSlot?.let { slot ->
+                    if (PORTAL_SLOTS[slot] === view) {
+                        PORTAL_SLOTS.remove(slot)
+                    }
+                }
+                val slot = (value as? Number)?.toInt()
+                n.portalSlot = slot
+                if (slot != null) {
+                    PORTAL_SLOTS[slot] = view
+                }
+                return
+            }
+            "portal_x", "portal_y", "portal_w", "portal_h", "portal_radius", "portal_visible" -> {
+                portalProp(view, n, name, value)
+                return
+            }
+            "keyframes" -> {
+                applyKeyframes(view, n, value as? String)
+                return
+            }
+            "motion_declare" -> {
+                n.motionDeclare = value as? String
+                watchLayout(view, n)
+                return
+            }
+            "motion_name" -> {
+                n.motionName = value as? String
+                watchLayout(view, n)
+                return
+            }
             else -> {}
         }
         if (view is VoiceDotsView) {
@@ -991,6 +1126,195 @@ object Loom {
             imageProp(view, n, name, value)
         } else if (n.inner != null) {
             scrollProp(view, n, name, value)
+        }
+    }
+
+    /** Positions a portal slot's view from its slot rectangle in dp. */
+    private fun portalProp(view: View, n: N, name: String, value: Any?) {
+        val lp =
+            view.layoutParams as? FrameLayout.LayoutParams
+                ?: FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                )
+        when (name) {
+            "portal_x" -> lp.leftMargin = px(if (value == null) 0f else num(value, 0f))
+            "portal_y" -> lp.topMargin = px(if (value == null) 0f else num(value, 0f))
+            "portal_w" -> {
+                val width = if (value == null) -1f else num(value, -1f)
+                lp.width =
+                    if (width < 0f) FrameLayout.LayoutParams.MATCH_PARENT else px(width)
+            }
+            "portal_h" -> {
+                val height = if (value == null) -1f else num(value, -1f)
+                lp.height =
+                    if (height < 0f) FrameLayout.LayoutParams.MATCH_PARENT else px(height)
+            }
+            "portal_radius" -> {
+                n.portalOutlineRadius = if (value == null) 0f else px(num(value, 0f)).toFloat()
+                view.clipToOutline = n.portalOutlineRadius > 0f
+                if (n.portalOutlineRadius > 0f) {
+                    view.outlineProvider =
+                        object : ViewOutlineProvider() {
+                            override fun getOutline(v: View, outline: Outline) {
+                                outline.setRoundRect(0, 0, v.width, v.height, n.portalOutlineRadius)
+                            }
+                        }
+                }
+            }
+            "portal_visible" -> {
+                view.visibility = if (value == null || true == value) View.VISIBLE else View.GONE
+            }
+        }
+        view.layoutParams = lp
+        view.requestLayout()
+    }
+
+    /** Schedules the view's keyframe animations from its `keyframes` property text. */
+    private fun applyKeyframes(view: View, n: N, text: String?) {
+        cancelKeyframes(view, n)
+        n.keyframesText = text
+        if (text.isNullOrBlank()) {
+            return
+        }
+        val runners = n.keyframeRunners ?: HashMap<Int, KeyframesRunner>().also { n.keyframeRunners = it }
+        for (line in text.split(';')) {
+            val parts = line.trim().split(WHITESPACE)
+            if (parts.size < 5) {
+                continue
+            }
+            val property = motionPropertyId(parts[0]) ?: continue
+            val delay = parts[1].toLongOrNull() ?: 0L
+            val speed = (parts[2].toFloatOrNull() ?: 1f).let { if (it > 0f) it else 1f }
+            val flags = parts[3].toIntOrNull() ?: 1
+            val values = parts[4].split(',').mapNotNull { it.toFloatOrNull() }.toFloatArray()
+            if (values.isEmpty()) {
+                continue
+            }
+            // A later keyframe already at the property's value splits the schedule there: the
+            // matched value shows at once and the rest runs from that keyframe.
+            var from = 0
+            val current = motionProperty(view, property)
+            for (i in 1 until values.size) {
+                if (kotlin.math.abs(values[i] - current) < 0.0005f) {
+                    from = i
+                    break
+                }
+            }
+            if (from > 0) {
+                applyMotionProperty(view, property, values[from])
+            }
+            val segment = values.copyOfRange(from, values.size)
+            runners[property]?.cancel()
+            if (segment.size < 2) {
+                applyMotionProperty(view, property, segment[0])
+                continue
+            }
+            val runner =
+                KeyframesRunner(view, property, segment, delay, flags, speed) { v, id, value ->
+                    applyMotionProperty(v, id, value)
+                }
+            runners[property] = runner
+            runner.start()
+        }
+    }
+
+    private fun cancelKeyframes(view: View, n: N) {
+        val runners = n.keyframeRunners ?: return
+        for (runner in runners.values) {
+            runner.cancel()
+        }
+        runners.clear()
+    }
+
+    private fun motionPropertyId(name: String): Int? =
+        when (name) {
+            "translate_x" -> 1
+            "translate_y" -> 2
+            "scale_factor" -> 3
+            "scale_x" -> 4
+            "scale_y" -> 5
+            "rotation" -> 6
+            "opacity" -> 7
+            else -> null
+        }
+
+    /** Writes one of the seven directly animated view properties. */
+    private fun applyMotionProperty(view: View, property: Int, value: Float) {
+        when (property) {
+            1 -> view.translationX = px(value).toFloat()
+            2 -> view.translationY = px(value).toFloat()
+            3 -> {
+                view.scaleX = value
+                view.scaleY = value
+            }
+            4 -> view.scaleX = value
+            5 -> view.scaleY = value
+            6 -> view.rotation = value
+            7 -> view.alpha = value
+        }
+    }
+
+    /** Reads one of the seven directly animated view properties. */
+    private fun motionProperty(view: View, property: Int): Float =
+        when (property) {
+            1 -> view.translationX / density
+            2 -> view.translationY / density
+            3 -> view.scaleX
+            4 -> view.scaleX
+            5 -> view.scaleY
+            6 -> view.rotation
+            7 -> view.alpha
+            else -> 0f
+        }
+
+    /** Starts reporting a declared motion view's layout and size to the guest. */
+    private fun watchLayout(view: View, n: N) {
+        n.layoutWatcher?.let(view::removeOnLayoutChangeListener)
+        n.layoutWatcher = null
+        n.layoutSample = null
+        n.sizeSample = null
+        if (n.motionDeclare == null || n.motionName == null) return
+        val watcher = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> reportLayout(view, n) }
+        n.layoutWatcher = watcher
+        view.addOnLayoutChangeListener(watcher)
+        if (view.isLaidOut) {
+            reportLayout(view, n)
+        }
+    }
+
+    /** Sends the guest a declared motion view's layout and, when it changed, its size, in dp. */
+    private fun reportLayout(view: View, n: N) {
+        val name = n.motionName ?: return
+        if (!view.isAttachedToWindow) {
+            return
+        }
+        val width = view.width / density
+        val height = view.height / density
+        val cached = n.sizeSample
+        if (cached == null || cached[0] != width || cached[1] != height) {
+            val size = floatArrayOf(width, height)
+            n.sizeSample = size
+            sendSample(n.id, SIZE_SAMPLE, name, size)
+        }
+        if (n.motionDeclare == "size") return
+        val parent = view.parent as? View
+        val parentWidth = parent?.width ?: 0
+        val parentHeight = parent?.height ?: 0
+        val layout =
+            floatArrayOf(
+                view.x / density,
+                view.y / density,
+                view.width / density,
+                view.height / density,
+                view.left / density,
+                view.top / density,
+                parentWidth / density,
+                parentHeight / density,
+            )
+        if (!layout.contentEquals(n.layoutSample)) {
+            n.layoutSample = layout
+            sendSample(n.id, LAYOUT_SAMPLE, name, layout)
         }
     }
 
@@ -1194,23 +1518,24 @@ object Loom {
     }
 
     private fun focus(view: View, n: N, want: Boolean) {
-        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
         // A posted focus must not outlive the wish for it: shutting the composer clears this,
         // so the keyboard cannot rise again after the screen has closed.
         n.focusJob?.let { view.removeCallbacks(it) }
         n.focusJob = null
         if (want) {
             val job = Runnable {
-                if (n.focused) {
-                    view.requestFocus()
-                    imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+                n.focusJob = null
+                if (n.focused && view.isAttachedToWindow && view.requestFocus()) {
+                    view.windowInsetsController?.show(WindowInsets.Type.ime())
                 }
             }
             n.focusJob = job
             view.post(job)
         } else {
-            view.clearFocus()
-            imm?.hideSoftInputFromWindow(view.windowToken, 0)
+            if (view.hasFocus()) {
+                view.windowInsetsController?.hide(WindowInsets.Type.ime())
+                view.clearFocus()
+            }
         }
     }
 
@@ -1493,7 +1818,24 @@ object Loom {
         }
         val listenPointer = (n.listen and L_POINTER) != 0
         val listenPointerMove = (n.listen and L_POINTER_MOVE) != 0
-        if ((listenPointer || listenPointerMove) && view !is EditText) {
+        n.panPinch?.reset()
+        n.panPinch = null
+        val listenPan = (n.listen and L_PAN) != 0
+        val listenPinch = (n.listen and L_PINCH) != 0
+        if ((listenPan || listenPinch) && view !is EditText) {
+            view.isClickable = true
+            n.panPinch =
+                PanPinch(
+                    view.context,
+                    id,
+                    listenPan,
+                    listenPinch,
+                    listenPointer,
+                    listenPointerMove,
+                    density,
+                )
+            view.setOnTouchListener(n.panPinch)
+        } else if ((listenPointer || listenPointerMove) && view !is EditText) {
             view.isClickable = true
             view.setOnTouchListener { _, event ->
                 when (event.actionMasked) {
@@ -1552,7 +1894,7 @@ object Loom {
         } else if (content != null) {
             view.background = content
         } else {
-            view.background = if (view is EditText) null else ColorDrawable(0)
+            view.background = null
         }
         if (n.clip && n.radius > 0) {
             val r = n.radius
@@ -1875,8 +2217,18 @@ object Loom {
                 send(id, if (has) FOCUS else BLUR, null, 0f, 0f)
             }
         }
-        edit.setOnEditorActionListener { _, _, _ ->
+        edit.setOnEditorActionListener { _, action, event ->
             if ((n.listen and L_KEY) == 0) {
+                return@setOnEditorActionListener false
+            }
+            // A hardware Enter produces both down and up. Leave modified keys
+            // (including Shift+Enter) with EditText for native editing.
+            if (event != null) {
+                if (!event.hasNoModifiers()) return@setOnEditorActionListener false
+                if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) {
+                    return@setOnEditorActionListener true
+                }
+            } else if (action != (edit.imeOptions and EditorInfo.IME_MASK_ACTION)) {
                 return@setOnEditorActionListener false
             }
             send(id, SUBMIT, null, 0f, 0f)
@@ -1969,21 +2321,18 @@ object Loom {
         view.isVerticalScrollBarEnabled = false
         view.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         view.addView(inner, fill)
-        view.setOnScrollChangeListener { _, _, _, _, _ -> scrolled(view, n) }
-        // A list held to the newest is pinned again in the same layout pass that resized it, not
-        // on the next frame, so it does not jump while the keyboard or the composer moves.
-        inner.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
-            if (n.stick && n.atBottom) {
-                if (b - t != ob - ot) {
-                    toBottom(view, n)
-                }
-            } else {
-                view.post { keepAnchor(view, n) }
-            }
+        // ScrollView may clamp scrollY while laying out the new viewport. Preserve the
+        // previous anchor through that clamp, then report only the final position.
+        view.setOnScrollChangeListener { _, _, _, _, _ ->
+            if (!view.layingOut) scrolled(view, n)
         }
-        view.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
-            if (n.stick && n.atBottom && b - t != ob - ot) {
-                toBottom(view, n)
+        view.afterResize = { contentChanged ->
+            if (n.stick && n.atBottom) {
+                view.scrollTo(0, (inner.height - view.height).coerceAtLeast(0))
+            } else if (n.stick || (n.listen and L_SCROLL) != 0) {
+                keepAnchor(view, n, contentChanged)
+            } else {
+                scrolled(view, n, contentChanged && (n.nearTop || n.nearBottom))
             }
         }
         return view
@@ -2001,6 +2350,25 @@ object Loom {
     private class HoldScrollView(cx: Context) : ScrollView(cx) {
         var holdSet: (() -> Boolean)? = null
         var holdResting: (() -> Boolean)? = null
+        var afterResize: ((Boolean) -> Unit)? = null
+        var layingOut = false
+            private set
+        private var lastHeight = 0
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val content = getChildAt(0)
+            val before = content?.height
+            val viewportChanged = lastHeight != height
+            lastHeight = height
+            layingOut = true
+            try {
+                super.onLayout(changed, l, t, r, b)
+            } finally {
+                layingOut = false
+            }
+            val contentChanged = before != content?.height
+            if (viewportChanged || contentChanged) afterResize?.invoke(contentChanged)
+        }
 
         override fun fling(velocityY: Int) {
             if (holdSet?.invoke() == true) {
@@ -2084,7 +2452,7 @@ object Loom {
         }
     }
 
-    private fun keepAnchor(view: ScrollView, n: N) {
+    private fun keepAnchor(view: ScrollView, n: N, contentChanged: Boolean) {
         if (n.inner == null) {
             return
         }
@@ -2099,7 +2467,7 @@ object Loom {
                 rows.rows?.shift(rows, moved)
             }
         }
-        scrolled(view, n, n.nearTop || n.nearBottom)
+        scrolled(view, n, contentChanged && (n.nearTop || n.nearBottom))
     }
 
     private fun scrolled(view: ScrollView, n: N) {

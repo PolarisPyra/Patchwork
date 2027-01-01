@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Subscription};
-use loom_core::{Element, ElementKind};
+use loom_core::{Element, ElementKind, Keyframes, ViewProperty};
 use patchwork_client::{AttachmentLoadError, Features, Session};
 use patchwork_ui::{fs_lg, fs_sm, radius_lg, theme};
 use loom_android::Speech;
@@ -202,6 +202,13 @@ pub(crate) struct State {
     next_attachment_image: u64,
     pending_open_image: Option<(AttachmentKey, String)>,
     pub(crate) open_full_image: Option<(AttachmentKey, String, Arc<AtomicBool>)>,
+    /// How far the opened image is zoomed; zero before any pinch, one at rest.
+    pub(crate) image_zoom: f32,
+    /// How far the zoomed image is dragged from centre, in dp.
+    pub(crate) image_pan: (f32, f32),
+    // The host reports cumulative displacement and scale from gesture start.
+    gesture_pan: (f32, f32),
+    gesture_zoom: f32,
     pub(crate) open_picked_preview: Option<(String, Arc<AtomicBool>)>,
     pub(crate) deferred_image_evictions: Vec<String>,
     ticking: bool,
@@ -1145,6 +1152,8 @@ pub(crate) fn close_sheet(shell: &mut Shell) {
     match state.sheet {
         Some(Sheet::Image { .. }) => {
             state.sheet = None;
+            state.image_zoom = 0.0;
+            state.image_pan = (0.0, 0.0);
             state.clear_open_picked_preview();
         }
         Some(_) => state.closing = true,
@@ -1346,7 +1355,7 @@ fn greeting(cx: &App) -> Element {
 /// The round button that scrolls to the newest message.
 fn jump(cx: &App) -> Element {
     let t = theme(cx);
-    row()
+    let chip = row()
         .absolute()
         .prop("right", 16.0_f32)
         .prop("bottom", 16.0_f32)
@@ -1362,7 +1371,16 @@ fn jump(cx: &App) -> Element {
         .tap(|shell, _| {
             shell.screens.chat.show_newest();
             shell.refresh();
-        })
+        });
+    if crate::shared::host::supports(crate::shared::host::feature::SCHEDULED_KEYFRAMES, cx) {
+        // Rises and fades in when it first mounts, scheduled on the host's own clock.
+        chip.keyframes(&[
+            Keyframes::new(ViewProperty::Opacity, vec![0.0, 1.0]).over(160.0),
+            Keyframes::new(ViewProperty::TranslateY, vec![12.0, 0.0]).over(160.0),
+        ])
+    } else {
+        chip
+    }
 }
 
 fn connection_banner(cx: &App) -> Option<Element> {
@@ -1395,9 +1413,74 @@ fn connection_banner(cx: &App) -> Option<Element> {
     )
 }
 
-fn image_overlay(key: &str, name: &str, cx: &App) -> Element {
+fn bounded_pan((x, y): (f32, f32), (width, height): (f32, f32), zoom: f32) -> (f32, f32) {
+    let excess = (zoom - 1.0) / 2.0;
+    let (dx, dy) = (width * excess, height * excess);
+    (x.clamp(-dx, dx), y.clamp(-dy, dy))
+}
+
+fn image_overlay(key: &str, name: &str, shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
-    col()
+    let state = &shell.screens.chat;
+    let zoom = if state.image_zoom > 0.0 {
+        state.image_zoom
+    } else {
+        1.0
+    };
+    let (pan_x, pan_y) = state.image_pan;
+    let image = Element::new(ElementKind::Image)
+        .with_prop("src", format!("data:{key}"))
+        .fill_w()
+        .fill_h()
+        .label(name)
+        .prop("scale_factor", zoom)
+        .prop("translate_x", pan_x)
+        .prop("translate_y", pan_y)
+        .motion_declare("image-content", "size");
+    let mut zoomable = col()
+        .grow(1.0)
+        .fill_w()
+        .align("center")
+        .justify("center")
+        .pad(16.0)
+        .with_child(image)
+        .label("Close")
+        .tap(|shell, _| {
+            shell.screens.chat.sheet = None;
+            shell.refresh();
+        });
+    if crate::shared::host::supports(crate::shared::host::feature::PAN_PINCH, cx) {
+        zoomable = zoomable
+            .on_pinch(|shell, phase, sample, cx| {
+                let state = &mut shell.screens.chat;
+                if phase == 1 {
+                    state.gesture_zoom = state.image_zoom.max(1.0);
+                    state.gesture_pan = state.image_pan;
+                } else if phase == 2 {
+                    let Some(size) = crate::shared::motion::size("image-content", cx) else {
+                        return;
+                    };
+                    state.image_zoom = (state.gesture_zoom * sample[0]).clamp(1.0, 4.0);
+                    state.image_pan = bounded_pan(state.gesture_pan, size, state.image_zoom);
+                    shell.refresh();
+                }
+            })
+            .on_pan(|shell, phase, sample, cx| {
+                let state = &mut shell.screens.chat;
+                if phase == 1 {
+                    state.gesture_pan = state.image_pan;
+                } else if phase == 2 && state.image_zoom > 1.0 {
+                    let Some(size) = crate::shared::motion::size("image-content", cx) else {
+                        return;
+                    };
+                    let (x, y) = state.gesture_pan;
+                    state.image_pan =
+                        bounded_pan((x + sample[0], y + sample[1]), size, state.image_zoom);
+                    shell.refresh();
+                }
+            });
+    }
+    let content = col()
         .absolute()
         .prop("top", 0.0_f32)
         .prop("left", 0.0_f32)
@@ -1426,26 +1509,13 @@ fn image_overlay(key: &str, name: &str, cx: &App) -> Element {
                     shell.refresh();
                 })),
         )
-        .with_child(
-            col()
-                .grow(1.0)
-                .fill_w()
-                .align("center")
-                .justify("center")
-                .pad(16.0)
-                .with_child(
-                    Element::new(ElementKind::Image)
-                        .with_prop("src", format!("data:{key}"))
-                        .fill_w()
-                        .fill_h()
-                        .label(name),
-                )
-                .label("Close")
-                .tap(|shell, _| {
-                    shell.screens.chat.sheet = None;
-                    shell.refresh();
-                }),
-        )
+        .with_child(zoomable);
+    if crate::shared::host::supports(crate::shared::host::feature::PORTAL_SLOTS, cx) {
+        // Drawn in the host's portal layer, above the composer and outside the screen's clip.
+        crate::ui::portal(crate::ui::Slot::full(1), content)
+    } else {
+        content
+    }
 }
 
 /// The screen.
@@ -1484,7 +1554,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             screen = screen.with_child(sheet(projects::rows(cx), closing, cx));
         }
         Some(Sheet::Image { key, name }) => {
-            screen = screen.with_child(image_overlay(key, name, cx));
+            screen = screen.with_child(image_overlay(key, name, shell, cx));
         }
         None => {}
     }

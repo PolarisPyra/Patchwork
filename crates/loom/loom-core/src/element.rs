@@ -41,10 +41,13 @@ pub enum ElementKind {
     Navigator,
     Overlay,
     Media,
+    /// A view that draws above everything else, outside its parent's clipping and stacking,
+    /// in the host's portal layer at a slot's rectangle in dp.
+    Portal,
 }
 
 impl ElementKind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::View,
         Self::Stack,
         Self::Flow,
@@ -57,6 +60,7 @@ impl ElementKind {
         Self::Navigator,
         Self::Overlay,
         Self::Media,
+        Self::Portal,
     ];
 
     #[must_use]
@@ -74,6 +78,7 @@ impl ElementKind {
             Self::Navigator => "navigator",
             Self::Overlay => "overlay",
             Self::Media => "media",
+            Self::Portal => "portal",
         }
     }
 }

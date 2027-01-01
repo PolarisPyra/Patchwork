@@ -47,7 +47,6 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var startShown = 0f
     private var tracking = false
     private var dragging = false
-    private var typing = false
     private var page: View? = null
     private var pageMove = Float.NaN
     private var peek: View? = null
@@ -57,7 +56,8 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var gone = 0f
     private var startGone = 0f
     private var backSettle: ValueAnimator? = null
-    private var sliding = 0
+    private val imeAnimations = mutableSetOf<WindowInsetsAnimation>()
+    private var reportedVisibility: Boolean? = null
 
     init {
         // The window draws edge to edge (Android 15 and later enforce it whatever the app asks),
@@ -70,18 +70,8 @@ class Drawer(context: Context) : FrameLayout(context) {
             ) {
                 override fun onPrepare(animation: WindowInsetsAnimation) {
                     if (keyboardAnimation(animation)) {
-                        sliding++
+                        imeAnimations.add(animation)
                     }
-                }
-
-                override fun onStart(
-                    animation: WindowInsetsAnimation,
-                    bounds: WindowInsetsAnimation.Bounds,
-                ): WindowInsetsAnimation.Bounds {
-                    if (keyboardAnimation(animation)) {
-                        rootWindowInsets?.let(::settleInsets)
-                    }
-                    return bounds
                 }
 
                 override fun onProgress(
@@ -96,8 +86,10 @@ class Drawer(context: Context) : FrameLayout(context) {
 
                 override fun onEnd(animation: WindowInsetsAnimation) {
                     if (keyboardAnimation(animation)) {
-                        sliding = max(0, sliding - 1)
-                        rootWindowInsets?.let(::settleInsets)
+                        imeAnimations.remove(animation)
+                        if (imeAnimations.isEmpty()) {
+                            rootWindowInsets?.let(::settleInsets)
+                        }
                     }
                 }
             }
@@ -105,17 +97,30 @@ class Drawer(context: Context) : FrameLayout(context) {
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        if (sliding == 0) {
-            settleInsets(insets)
-        }
+        // During prepare Android dispatches the destination before the first progress frame.
+        // Only progress owns geometry until the last overlapping IME animation finishes.
+        if (imeAnimations.isEmpty()) settleInsets(insets)
         return WindowInsets.CONSUMED
     }
 
-    /** Keeps the content inside the status and navigation bars and lets go of the field when
-     * the keyboard is truly gone. */
+    /** Keeps the content inside the bars and tells the guest where the keyboard is once it has
+     * come or gone. */
     private fun settleInsets(insets: WindowInsets) {
         fit(insets)
-        keyboardMoved(insets)
+        val visible = insets.isVisible(WindowInsets.Type.ime())
+        val dismissed = reportedVisibility == true && !visible
+        report(visible)
+        val focus = findFocus()
+        if (dismissed && focus is android.widget.EditText && focus.isFocused) {
+            focus.clearFocus()
+        }
+    }
+
+    /** Tells the guest whether the keyboard is up, once it changes. */
+    private fun report(visible: Boolean) {
+        if (reportedVisibility == visible) return
+        reportedVisibility = visible
+        Loom.send(0, Loom.KEYBOARD, null, if (visible) 1f else 0f, 0f)
     }
 
     /** Pads the root by the bars and cutout, and by the keyboard while it is taller. */
@@ -130,15 +135,6 @@ class Drawer(context: Context) : FrameLayout(context) {
         ) {
             setPadding(bars.left, bars.top, bars.right, bottom)
         }
-    }
-
-    private fun keyboardMoved(insets: WindowInsets) {
-        val up = insets.isVisible(WindowInsets.Type.ime())
-        if (typing && !up) {
-            val focused = findFocus()
-            focused?.clearFocus()
-        }
-        typing = up
     }
 
     /** Takes `view` as the menu's layer, which the guest wants open or shut. */
@@ -329,6 +325,17 @@ class Drawer(context: Context) : FrameLayout(context) {
         if (under.visibility != visibility) {
             under.visibility = visibility
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        imeAnimations.clear()
+        reportedVisibility = null
+        stopSettling()
+        stopBack()
+        velocity?.recycle()
+        velocity = null
+        quick(false)
+        super.onDetachedFromWindow()
     }
 
     private fun quick(on: Boolean) {
