@@ -58,6 +58,9 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var backSettle: ValueAnimator? = null
     private val imeAnimations = mutableSetOf<WindowInsetsAnimation>()
     private var reportedVisibility: Boolean? = null
+    private var animationFocus: View? = null
+    /** The keyboard's height on the last frame, in px, to tell which way it is going. */
+    private var lastIme = 0
 
     init {
         // The window draws edge to edge (Android 15 and later enforce it whatever the app asks),
@@ -70,6 +73,11 @@ class Drawer(context: Context) : FrameLayout(context) {
             ) {
                 override fun onPrepare(animation: WindowInsetsAnimation) {
                     if (keyboardAnimation(animation)) {
+                        if (imeAnimations.isEmpty()) {
+                            animationFocus = findFocus()
+                            lastIme =
+                                rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+                        }
                         imeAnimations.add(animation)
                     }
                 }
@@ -81,6 +89,19 @@ class Drawer(context: Context) : FrameLayout(context) {
                     // Every type is present here: the keyboard part at its height this frame,
                     // the bars at theirs.
                     fit(insets)
+                    val moving = running.firstOrNull(::keyboardAnimation)
+                    if (moving != null) {
+                        val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+                        if (ime != lastIme) {
+                            // The keyboard is leaving or arriving: the guest switches the
+                            // composer's shape now, so it changes with the keyboard instead of
+                            // after it. Focus stays where it is until the keyboard is gone:
+                            // letting go of the field now would end the animation mid-flight.
+                            report(ime > lastIme)
+                            lastIme = ime
+                        }
+                        Loom.imeProgress(moving.interpolatedFraction)
+                    }
                     return insets
                 }
 
@@ -88,7 +109,9 @@ class Drawer(context: Context) : FrameLayout(context) {
                     if (keyboardAnimation(animation)) {
                         imeAnimations.remove(animation)
                         if (imeAnimations.isEmpty()) {
-                            rootWindowInsets?.let(::settleInsets)
+                            Loom.imeEnd()
+                            rootWindowInsets?.let { settleInsets(it, animationFocus) }
+                            animationFocus = null
                         }
                     }
                 }
@@ -103,16 +126,13 @@ class Drawer(context: Context) : FrameLayout(context) {
         return WindowInsets.CONSUMED
     }
 
-    /** Keeps the content inside the bars and tells the guest where the keyboard is once it has
-     * come or gone. */
-    private fun settleInsets(insets: WindowInsets) {
+    private fun settleInsets(insets: WindowInsets, previousFocus: View? = findFocus()) {
         fit(insets)
+        lastIme = insets.getInsets(WindowInsets.Type.ime()).bottom
         val visible = insets.isVisible(WindowInsets.Type.ime())
-        val dismissed = reportedVisibility == true && !visible
         report(visible)
-        val focus = findFocus()
-        if (dismissed && focus is android.widget.EditText && focus.isFocused) {
-            focus.clearFocus()
+        if (!visible && previousFocus is android.widget.EditText && previousFocus.isFocused) {
+            previousFocus.clearFocus()
         }
     }
 
@@ -330,6 +350,9 @@ class Drawer(context: Context) : FrameLayout(context) {
     override fun onDetachedFromWindow() {
         imeAnimations.clear()
         reportedVisibility = null
+        animationFocus = null
+        lastIme = 0
+        Loom.imeEnd()
         stopSettling()
         stopBack()
         velocity?.recycle()

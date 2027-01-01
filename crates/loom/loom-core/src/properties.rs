@@ -33,6 +33,8 @@ pub mod names {
     pub const MOTION_DECLARE: &str = "motion_declare";
     /// A name for a view the host reports motion layout and size for.
     pub const MOTION_NAME: &str = "motion_name";
+    /// Marks the subtree whose layout changes play along the keyboard animation.
+    pub const MORPH: &str = "morph";
     /// The portal slot's number, the rectangle and radius in dp, and whether it shows.
     pub const PORTAL_SLOT: &str = "portal_slot";
     pub const PORTAL_X: &str = "portal_x";

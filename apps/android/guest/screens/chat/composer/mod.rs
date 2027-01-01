@@ -70,15 +70,19 @@ const PLAN_MOST: f32 = 240.0;
 pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let state = &shell.screens.chat;
-    // The composer stays open while the keyboard is up, so the two do not disagree.
+    // The composer is the expanded shape while the keyboard is up or there is something to send,
+    // and one line otherwise: it changes shape as the keyboard arrives or starts to leave, so the
+    // host plays the change along the keyboard's own animation.
     let keyboard = crate::shared::keyboard::get(cx);
-    let pill =
-        !state.focused && state.files.is_empty() && state.draft.is_empty() && !keyboard.is_active();
+    let pill = state.files.is_empty() && state.draft.is_empty() && !keyboard.is_active();
     let mut out = col()
         .pad_h(12.0)
         .pad_top(8.0)
         .pad_bottom(12.0)
         .gap(8.0)
+        // The composer changes shape with the keyboard: the host plays that change along the
+        // keyboard's own animation instead of snapping when the keyboard has come or gone.
+        .prop(loom_core::names::MORPH, true)
         .with_key("composer");
     if crate::shared::host::supports(crate::shared::host::feature::MOTION_DECLARE, cx) {
         out = out.motion_declare("composer", "size");

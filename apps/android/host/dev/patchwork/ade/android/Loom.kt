@@ -178,6 +178,14 @@ object Loom {
 
     @Volatile private var activity: PatchworkActivity? = null
     private var root: Flex? = null
+    /**
+     * The view the guest marks with `morph`, whose layout changes are played along the keyboard
+     * animation, and the change in progress.
+     */
+    private var morphRoot: View? = null
+    private var morph: Morph? = null
+    /** How far the running keyboard animation is; below zero when there is none. */
+    private var imeFraction = -1f
     private var frame: Drawer? = null
     private var portalLayer: FrameLayout? = null
     private val PORTAL_SLOTS = HashMap<Int, View>()
@@ -245,6 +253,9 @@ object Loom {
         if (activity !== owner) {
             return
         }
+        morph = null
+        morphRoot = null
+        imeFraction = -1f
         send(0, DISCONNECTED, null, 0f, 0f)
         root?.let(::forget)
         portalLayer?.let(::forget)
@@ -477,6 +488,7 @@ object Loom {
         var keyframeRunners: HashMap<Int, KeyframesRunner>? = null
         var motionName: String? = null
         var motionDeclare: String? = null
+        var morph = false
         var layoutWatcher: View.OnLayoutChangeListener? = null
         var layoutSample: FloatArray? = null
         var sizeSample: FloatArray? = null
@@ -511,6 +523,16 @@ object Loom {
             Log.e(TAG, "a frame was turned down: " + broken.message)
             return
         }
+        val before =
+            subject()?.let { root ->
+                if (imeFraction < 0f) {
+                    null
+                } else {
+                    // A change that lands while another is still moving starts from where that
+                    // one was heading, so no view is ever captured halfway between two layouts.
+                    morph?.end ?: Morph.capture(root)
+                }
+            }
         try {
             for (op in ops) {
                 when (op.tag) {
@@ -523,6 +545,67 @@ object Loom {
         } catch (broken: RuntimeException) {
             Log.e(TAG, "a frame did not apply", broken)
         }
+        if (before != null) {
+            subject()?.let { follow(it, before) }
+        }
+    }
+
+    /** The subtree whose layout follows the keyboard animation, while the guest marks one. */
+    private fun subject(): View? {
+        val view = morphRoot ?: return null
+        return if (view.parent != null && view.width > 0) view else null
+    }
+
+    /**
+     * Plays the layout change that just arrived along the keyboard animation: the subtree is laid
+     * out at its new layout to read where the change ends, then every view is taken from where it
+     * was to where it ends by the animation's progress.
+     */
+    private fun follow(root: View, before: Morph.Snapshot) {
+        finishMorph()
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        root.layout(root.left, root.top, root.right, root.top + root.measuredHeight)
+        val after = Morph.capture(root)
+        if (before.matches(after)) {
+            return
+        }
+        val moving = Morph(root, before, after)
+        moving.progress = imeFraction.coerceIn(0f, 1f)
+        moving.attach(true)
+        moving.applyPads()
+        morph = moving
+        root.requestLayout()
+    }
+
+    /** The keyboard animation's progress this frame: the layout change in flight follows it. */
+    @JvmStatic
+    fun imeProgress(fraction: Float) {
+        imeFraction = fraction
+        val moving = morph ?: return
+        moving.progress = fraction.coerceIn(0f, 1f)
+        moving.applyPads()
+        if (moving.progress >= 1f) {
+            finishMorph()
+        }
+        morphRoot?.requestLayout()
+    }
+
+    /** The keyboard has stopped moving: the layout change in flight is done. */
+    @JvmStatic
+    fun imeEnd() {
+        imeFraction = -1f
+        finishMorph()
+    }
+
+    private fun finishMorph() {
+        val moving = morph ?: return
+        morph = null
+        moving.attach(false)
+        moving.restorePads()
+        morphRoot?.requestLayout()
     }
 
     private fun container(parent: Long): ViewGroup? {
@@ -1110,6 +1193,16 @@ object Loom {
                 watchLayout(view, n)
                 return
             }
+            "morph" -> {
+                n.morph = value == true
+                if (n.morph) {
+                    morphRoot = view
+                } else if (morphRoot === view) {
+                    finishMorph()
+                    morphRoot = null
+                }
+                return
+            }
             else -> {}
         }
         if (view is VoiceDotsView) {
@@ -1291,6 +1384,10 @@ object Loom {
         }
         val width = view.width / density
         val height = view.height / density
+        if (morph?.root === view) {
+            // The morph reports its own last layout when it settles.
+            return
+        }
         val cached = n.sizeSample
         if (cached == null || cached[0] != width || cached[1] != height) {
             val size = floatArrayOf(width, height)
@@ -1787,6 +1884,7 @@ object Loom {
         if (n.dirtyText && view is EditText) {
             n.dirtyText = false
             chips(view, n)
+            relayoutNow(view)
         }
         if (n.dirtyText && view is TextView && view !is EditText) {
             n.dirtyText = false
@@ -2277,6 +2375,7 @@ object Loom {
         } else {
             edit.setSingleLine(true)
         }
+        relayoutNow(edit)
         val want = n.value ?: ""
         if (n.applying) {
             if (want != edit.text.toString()) {
@@ -2288,6 +2387,25 @@ object Loom {
             }
         }
         n.applying = false
+    }
+
+    /**
+     * A text view's `Layout` is built during measure, and changing its padding, ellipsis, line
+     * count or size drops it until the next traversal. A touch that ends in between reads the
+     * cursor from the view with no `Layout` and crashes (`Editor.onTouchUpEvent` sets the
+     * selection to -1), so a view whose layout such a change dropped gets it back at its current
+     * size at once.
+     */
+    internal fun relayoutNow(view: View) {
+        val text = view as? TextView ?: return
+        if (text.layout != null || text.width <= 0 || text.height <= 0) {
+            return
+        }
+        text.measure(
+            View.MeasureSpec.makeMeasureSpec(text.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(text.height, View.MeasureSpec.EXACTLY),
+        )
+        text.layout(text.left, text.top, text.right, text.bottom)
     }
 
     private fun scroll(cx: Context, n: N, horizontal: Boolean): ScrollView {
