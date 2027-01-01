@@ -16,6 +16,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -134,9 +135,10 @@ class PatchworkActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        // Patchwork uses the framework-fitted, adjustResize window for keyboard geometry.
-        // Phoenix also registers a per-frame callback for its native motion host.
-        window.setDecorFitsSystemWindows(true)
+        // Draw edge to edge on every API level: Android 15 and later enforce it for apps
+        // targeting 35 or higher whatever the app asks, so the root view pads itself for the
+        // bars and the keyboard (see Drawer) instead of relying on framework fitting.
+        window.setDecorFitsSystemWindows(false)
         registerAudioMonitors()
         registerNetworkMonitor()
         setContentView(Loom.attach(this))
@@ -330,9 +332,15 @@ class PatchworkActivity : Activity() {
         }
         val darkBars = "1" == parts[1]
         val window = this.window
-        window.statusBarColor = color
-        window.navigationBarColor = color
+        // The app draws behind transparent bars; the window behind the content carries the app's
+        // background so the strips above and below it match the screen.
         window.decorView.setBackgroundColor(color)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
         val controller = window.insetsController
         if (controller != null) {
             val light =

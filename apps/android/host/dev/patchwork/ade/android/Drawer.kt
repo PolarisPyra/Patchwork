@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -56,13 +57,79 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var gone = 0f
     private var startGone = 0f
     private var backSettle: ValueAnimator? = null
+    private var sliding = 0
+
+    init {
+        // The window draws edge to edge (Android 15 and later enforce it whatever the app asks),
+        // so nothing is fitted by the framework: the app pads itself for the system bars and the
+        // keyboard. Following the keyboard's own insets animation keeps the composer moving with
+        // it frame by frame instead of jumping once it has settled.
+        setWindowInsetsAnimationCallback(
+            object : WindowInsetsAnimation.Callback(
+                WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
+            ) {
+                override fun onPrepare(animation: WindowInsetsAnimation) {
+                    if (keyboardAnimation(animation)) {
+                        sliding++
+                    }
+                }
+
+                override fun onStart(
+                    animation: WindowInsetsAnimation,
+                    bounds: WindowInsetsAnimation.Bounds,
+                ): WindowInsetsAnimation.Bounds {
+                    if (keyboardAnimation(animation)) {
+                        rootWindowInsets?.let(::settleInsets)
+                    }
+                    return bounds
+                }
+
+                override fun onProgress(
+                    insets: WindowInsets,
+                    running: MutableList<WindowInsetsAnimation>,
+                ): WindowInsets {
+                    // Every type is present here: the keyboard part at its height this frame,
+                    // the bars at theirs.
+                    fit(insets)
+                    return insets
+                }
+
+                override fun onEnd(animation: WindowInsetsAnimation) {
+                    if (keyboardAnimation(animation)) {
+                        sliding = max(0, sliding - 1)
+                        rootWindowInsets?.let(::settleInsets)
+                    }
+                }
+            }
+        )
+    }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        // The framework resizes the window with the keyboard (adjustResize with decor fits), so
-        // the composer rides that resize; there is no app-side insets animation to run. All we
-        // still own is letting go of the field once the keyboard is truly gone.
+        if (sliding == 0) {
+            settleInsets(insets)
+        }
+        return WindowInsets.CONSUMED
+    }
+
+    /** Keeps the content inside the status and navigation bars and lets go of the field when
+     * the keyboard is truly gone. */
+    private fun settleInsets(insets: WindowInsets) {
+        fit(insets)
         keyboardMoved(insets)
-        return insets
+    }
+
+    /** Pads the root by the bars and cutout, and by the keyboard while it is taller. */
+    private fun fit(insets: WindowInsets) {
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+        val keyboard = insets.getInsets(WindowInsets.Type.ime())
+        val bottom = max(bars.bottom, keyboard.bottom)
+        if (paddingLeft != bars.left ||
+            paddingTop != bars.top ||
+            paddingRight != bars.right ||
+            paddingBottom != bottom
+        ) {
+            setPadding(bars.left, bars.top, bars.right, bottom)
+        }
     }
 
     private fun keyboardMoved(insets: WindowInsets) {
@@ -570,6 +637,10 @@ class Drawer(context: Context) : FrameLayout(context) {
         private const val SIDEWAYS = 1.5f
         private const val PUSH_MS = 280L
         private val PUSH = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+
+        private fun keyboardAnimation(animation: WindowInsetsAnimation): Boolean {
+            return (animation.typeMask and WindowInsets.Type.ime()) != 0
+        }
     }
 }
 
