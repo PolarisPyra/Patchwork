@@ -402,10 +402,8 @@ impl Reading {
                 top_level,
                 model,
             } => {
-                self.repeats.requested(&request_id);
                 self.request_usage(request_id, usage, top_level, model);
             }
-            Parsed::Decided(id) => self.repeats.requested(&id),
             Parsed::TurnOutput(total) => self.turn_output(total),
             Parsed::TurnStarted(id) => {
                 self.ended = false;

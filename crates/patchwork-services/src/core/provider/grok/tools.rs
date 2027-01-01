@@ -6,13 +6,33 @@ use crate::core::chats::{EditLines, SubAgent};
 use crate::core::permissions::{PermissionKind, Target};
 use crate::core::provider::{changed_lines, one_line, relative, summarize};
 
-/// The argument object of a Grok tool call: `rawInput` in its updates and permission requests.
+/// The raw argument object of a Grok tool call: `rawInput` in its updates and permission
+/// requests.
 #[must_use]
-pub(super) fn tool_args(tool: &Value) -> &Value {
+fn raw_args(tool: &Value) -> &Value {
     if tool["rawInput"].is_object() {
         &tool["rawInput"]
     } else {
         &tool["args"]
+    }
+}
+
+/// Whether `tool` is Grok 2.x's `use_tool` wrapper around a deferred or MCP tool call.
+fn is_use_tool(tool: &Value) -> bool {
+    meta_tool(tool)["name"].as_str() == Some("use_tool")
+        || tool["name"].as_str() == Some("use_tool")
+        || raw_args(tool)["variant"].as_str() == Some("MCPTool")
+}
+
+/// The argument object of a Grok tool call: `rawInput.tool_input` for `use_tool` wrappers,
+/// otherwise `rawInput` (or `args`).
+#[must_use]
+pub(super) fn tool_args(tool: &Value) -> &Value {
+    let raw = raw_args(tool);
+    if is_use_tool(tool) && raw["tool_input"].is_object() {
+        &raw["tool_input"]
+    } else {
+        raw
     }
 }
 
@@ -31,9 +51,23 @@ fn meta_tool(tool: &Value) -> &Value {
 }
 
 /// The tool's own name, such as `run_terminal_command`, `write`, `spawn_subagent` or an MCP
-/// tool's name.
+/// tool's name (unwrapping Grok 2.x's `use_tool` wrapper when present).
 #[must_use]
 pub(super) fn tool_name(tool: &Value) -> &str {
+    if is_use_tool(tool) {
+        if let Some(name) = raw_args(tool)["tool_name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+        {
+            return name;
+        }
+        if let Some(title) = tool["title"]
+            .as_str()
+            .filter(|title| !title.is_empty() && *title != "use_tool")
+        {
+            return title;
+        }
+    }
     meta_tool(tool)["name"]
         .as_str()
         .or_else(|| tool["name"].as_str())
@@ -168,6 +202,21 @@ pub(super) fn tool_summary(tool: &Value, root: &str) -> String {
     if let Some(pattern) = arg_str(args, &["pattern", "query", "url", "Path", "TargetFile"]) {
         return one_line(pattern);
     }
+    if is_use_tool(tool) {
+        if let Some(inner) = arg_str(args, &["name", "tool_name", "ToolName"]) {
+            return one_line(inner);
+        }
+        let summarized = summarize(args, root);
+        if !summarized.is_empty() {
+            return summarized;
+        }
+        let name = tool_name(tool);
+        return tool["title"]
+            .as_str()
+            .filter(|title| !title.is_empty() && *title != "use_tool" && *title != name)
+            .map(one_line)
+            .unwrap_or_default();
+    }
     tool["title"]
         .as_str()
         .filter(|title| !title.is_empty())
@@ -248,6 +297,10 @@ pub(super) fn tool_output(update: &Value) -> String {
     raw["output_for_prompt"]
         .as_str()
         .or_else(|| raw["output"].as_str())
+        .or_else(|| raw["output"]["OkayOutput"].as_str())
+        .or_else(|| raw["output"]["ErrOutput"].as_str())
+        .or_else(|| raw["output"]["ErrorOutput"].as_str())
+        .or_else(|| raw["Content"]["content"].as_str())
         .or_else(|| raw["EditsApplied"]["tool_output_for_prompt"].as_str())
         .or_else(|| raw["FileContent"]["content"].as_str())
         .or_else(|| raw["message"].as_str())
@@ -271,6 +324,15 @@ pub(super) fn failed(update: &Value) -> bool {
     }
     if raw["timed_out"].as_bool() == Some(true)
         || raw["signal"].as_str().is_some_and(|s| !s.is_empty())
+    {
+        return true;
+    }
+    if raw["output"]["ErrOutput"]
+        .as_str()
+        .is_some_and(|error| !error.is_empty())
+        || raw["output"]["ErrorOutput"]
+            .as_str()
+            .is_some_and(|error| !error.is_empty())
     {
         return true;
     }
@@ -401,6 +463,24 @@ fn mcp_tool(tool: &Value, name: &str) -> Option<(String, String)> {
             if !stripped.is_empty() {
                 return Some((server.to_string(), stripped.to_string()));
             }
+        }
+    }
+    if is_use_tool(tool) {
+        if let (Some(server), Some(tool_name)) = (
+            tool["rawOutput"]["server_name"]
+                .as_str()
+                .filter(|server| !server.is_empty()),
+            tool["rawOutput"]["tool_name"]
+                .as_str()
+                .filter(|tool| !tool.is_empty()),
+        ) {
+            return Some((server.to_string(), tool_name.to_string()));
+        }
+        if let Some((server, tool_name)) = name.split_once("__")
+            && !server.is_empty()
+            && !tool_name.is_empty()
+        {
+            return Some((server.to_string(), tool_name.to_string()));
         }
     }
     crate::core::mcp::naming::parse_cli_name(name)

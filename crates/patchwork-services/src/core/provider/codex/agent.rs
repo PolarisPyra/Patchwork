@@ -115,6 +115,7 @@ impl AgentProvider for Codex {
             streams_text: true,
             exits_on_stdin_close: true,
             lists_open_calls: true,
+            restates_calls: true,
             subagent_chats: true,
             custom_agents: true,
             shell: ShellChoice::LoginPosix,
@@ -576,7 +577,6 @@ fn should_flush_before(item: &Parsed) -> bool {
         Parsed::Event(ChatEvent::Thinking { .. } | ChatEvent::TextDelta { .. })
             | Parsed::RequestUsage { .. }
             | Parsed::Usage(_)
-            | Parsed::Decided(_)
     )
 }
 
