@@ -18,7 +18,10 @@ use super::status::{
 };
 use super::{Page, open};
 use crate::shell::{Menu, MenuItem, Shell};
-use crate::ui::{Cx, Ui as _, col, compat_banner, icon, icon_button, progress_bar, row, text};
+use crate::ui::{
+    Cx, DownloadFace as Face, Ui as _, col, compat_banner, download_spinner, icon, icon_button,
+    row, text,
+};
 
 /// The list's sections, top to bottom.
 pub(super) fn view(state: &super::State, paired: bool, cx: &App) -> Vec<Element> {
@@ -716,34 +719,18 @@ fn hold_row(cx: &App, t: &Theme) -> Element {
     })
 }
 
-/// A filled accent circle with a download icon, the tap target for an offered update.
-fn download_button(t: &Theme, install: impl Fn(&mut Shell, &mut Cx<'_>) + 'static) -> Element {
-    row()
+/// The round update control, kept one size so a download does not shift the row. While
+/// `face` is spinning, the host eases the button into the spinner.
+fn download_face(face: Face, t: &Theme) -> Element {
+    let label = match face {
+        Face::Ready => "Download update".to_string(),
+        Face::Spin(None) => "Downloading".to_string(),
+        Face::Spin(Some(done)) => format!("Downloading, {:.0}%", done.clamp(0.0, 1.0) * 100.),
+    };
+    download_spinner(face, &label, t)
+        .with_key("download-action")
         .w(40.0)
         .h(40.0)
-        .justify("center")
-        .align("center")
-        .radius(20.0)
-        .bg(t.accent)
-        .label("Download update")
-        .tap(move |shell, cx| {
-            haptic(Haptic::Confirm, cx);
-            install(shell, cx);
-        })
-        .with_child(icon("download-simple", 20.0, t.text_on_accent))
-}
-
-/// The progress bar under an update's line: `done` of the way through, from 0 to 1, or `None`
-/// while it is unknown.
-fn update_progress(done: Option<f32>, t: &Theme) -> Element {
-    let words = match done {
-        Some(done) => format!("Downloading, {:.0}%", done.clamp(0.0, 1.0) * 100.),
-        None => "Downloading".to_string(),
-    };
-    row()
-        .fill_w()
-        .pad_top(8.0)
-        .with_child(progress_bar(done, &words, t))
 }
 
 /// Patchwork on the computer, which a tap updates when it can.
@@ -752,13 +739,13 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
     let version = session.server.as_ref().map(|server| server.version.clone());
     let error = session.desktop_update_error.as_deref();
     let mut details: Vec<(String, Hsla)> = Vec::new();
-    let mut bar: Option<Element> = None;
-    let action = if let Some(update) = &session.desktop_update {
-        let action = desktop_action(&update.state, update.can_install);
-        if action {
+    let mut face = None;
+    if let Some(update) = &session.desktop_update {
+        if desktop_action(&update.state, update.can_install) {
             if let DesktopUpdateState::Available { version } = &update.state {
                 details.push((format!("Update to {version}"), ink(Tone::Accent, t)));
             }
+            face = Some(Face::Ready);
         } else {
             let (detail, tone) = desktop_detail(&update.state, update.can_install, error);
             match &update.state {
@@ -772,25 +759,31 @@ fn desktop_row(cx: &App, t: &Theme) -> Element {
                     let done = total
                         .filter(|total| *total > 0)
                         .map(|total| *downloaded as f32 / total as f32);
-                    bar = Some(update_progress(done, t));
+                    face = Some(Face::Spin(done));
                 }
                 _ => details.push((detail, ink(tone, t))),
             }
         }
-        action
     } else if let Some(error) = error {
         details.push((error.to_string(), ink(Tone::Danger, t)));
-        false
-    } else {
-        false
-    };
+    }
     version_item(
         "desktop",
         "Patchwork on your computer",
         version.as_deref(),
         details,
-        bar,
-        action.then(|| download_button(t, |_, cx| Session::install_desktop_update(cx))),
+        face.map(|face| {
+            let ready = matches!(face, Face::Ready);
+            let control = download_face(face, t);
+            if ready {
+                control.tap(|_, cx| {
+                    haptic(Haptic::Confirm, cx);
+                    Session::install_desktop_update(cx);
+                })
+            } else {
+                control
+            }
+        }),
         t,
     )
 }
@@ -834,26 +827,25 @@ fn version_row(cx: &App, t: &Theme) -> Element {
     if DEV_BUILD {
         details.push(("Dev build".to_string(), ink(Tone::Muted, t)));
     }
-    let bar = match progress.as_ref() {
+    let control = match progress.as_ref() {
         Some(install::Progress::Downloading(done)) => {
-            Some(update_progress((*done >= 0.).then_some(*done), t))
+            Some(download_face(Face::Spin((*done >= 0.).then_some(*done)), t))
         }
-        Some(install::Progress::Installing) => Some(update_progress(None, t)),
-        _ => None,
+        Some(install::Progress::Installing) => Some(download_face(Face::Spin(None), t)),
+        _ => release.map(|release| {
+            let release = release.clone();
+            download_face(Face::Ready, t).tap(move |_, cx| {
+                haptic(Haptic::Confirm, cx);
+                install::start(&release, cx);
+            })
+        }),
     };
     version_item(
         "device-mobile",
         "Patchwork for Android",
         Some(VERSION),
         details,
-        bar,
-        release.map(|release| {
-            let release = release.clone();
-            download_button(t, move |_, cx| {
-                haptic(Haptic::Confirm, cx);
-                install::start(&release, cx);
-            })
-        }),
+        control,
         t,
     )
 }

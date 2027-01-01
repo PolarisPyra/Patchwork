@@ -149,11 +149,19 @@ class PatchworkActivity : Activity() {
     }
 
     override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
-        // Draw edge to edge on every API level: Android 15 and later enforce it for apps
-        // targeting 35 or higher whatever the app asks, so the root view pads itself for the
-        // bars and the keyboard (see Drawer) instead of relying on framework fitting.
+        // Before the first layout, so the window does not fit the status bar and then undo it.
+        // That refit is the top bar jumping as the app opens.
         window.setDecorFitsSystemWindows(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
+        super.onCreate(state)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
         setContentView(Loom.attach(this))
         Loom.nativeStart(this, filesDir.absolutePath, dark(resources.configuration))
         Loom.declareCapabilities()

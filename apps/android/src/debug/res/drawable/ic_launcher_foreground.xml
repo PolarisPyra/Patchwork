@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same cube as the release icon, solid, so the dev build is not the glass prism. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="0"
+        android:pivotY="0"
+        android:scaleX="0.099"
+        android:scaleY="0.099"
+        android:translateX="3.363"
+        android:translateY="3.363">
+        <group
+            android:pivotX="512"
+            android:pivotY="768"
+            android:scaleX="1"
+            android:scaleY="0.18"
+            android:translateX="0"
+            android:translateY="0">
+            <path android:pathData="M282 768A230 230 0 1 0 742 768A230 230 0 1 0 282 768Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:type="radial"
+                        android:centerX="512"
+                        android:centerY="768"
+                        android:gradientRadius="230">
+                        <item android:offset="0" android:color="#592A1A08" />
+                        <item android:offset="1" android:color="#002A1A08" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+        </group>
+        <group
+            android:pivotX="256"
+            android:pivotY="256"
+            android:scaleX="1.06"
+            android:scaleY="1.06"
+            android:translateX="256"
+            android:translateY="256">
+            <path
+                android:pathData="M256 256L256 478L63.7 367L63.7 145Z"
+                android:fillColor="#FF24180A"
+                android:strokeColor="#FF24180A"
+                android:strokeWidth="26"
+                android:strokeLineJoin="round" />
+            <path
+                android:pathData="M256 256L448.3 145L448.3 367L256 478Z"
+                android:fillColor="#FF120E08"
+                android:strokeColor="#FF120E08"
+                android:strokeWidth="26"
+                android:strokeLineJoin="round" />
+            <path
+                android:pathData="M256 256L63.7 145L256 34L448.3 145Z"
+                android:fillColor="#FF3A2812"
+                android:strokeColor="#FF3A2812"
+                android:strokeWidth="26"
+                android:strokeLineJoin="round" />
+        </group>
+    </group>
+</vector>
