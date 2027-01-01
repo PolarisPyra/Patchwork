@@ -20,7 +20,7 @@ pub use patchwork_domain::chats::{
     CheckStatus, EditLines, MAX_TOOL_OUTPUT, Message, MessageStatus, Part, Parts, PlanStep,
     Question, QuestionOption, Refusal, ReviewStatus, Role, StepStatus, SubAgent, TaskStatus,
     TokenUsage, ToolCall, TurnChecks, TurnReview, TurnTrees, answer_with_attachments,
-    image_media_type, tool_output,
+    image_media_type, tool_output, without_attached_files,
 };
 pub(crate) use messages::{ApprovalExt, AttachmentExt, MessageExt};
 #[doc(inline)]

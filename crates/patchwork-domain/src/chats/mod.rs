@@ -17,7 +17,7 @@ pub use messages::{
     CheckStatus, EditLines, MAX_TOOL_OUTPUT, Message, MessageStatus, Part, PlanStep, Question,
     QuestionOption, Refusal, ReviewStatus, Role, StepStatus, SubAgent, TaskStatus, TokenUsage,
     ToolCall, TurnChecks, TurnReview, TurnTrees, answer_with_attachments, image_media_type,
-    tool_output,
+    tool_output, without_attached_files,
 };
 #[doc(inline)]
 pub use parts::Parts;

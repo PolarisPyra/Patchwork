@@ -159,7 +159,9 @@ fn collect_entries(current_chat_id: Option<&str>, cx: &gpui::App) -> Vec<History
             if message.role != Role::User {
                 continue;
             }
-            let text = patchwork_ui::chat::image_markdown::without_image_markdown(&message.text)
+            // The files the app names in the text for the agent show as the entry's attachments.
+            let (said, named) = crate::chat::transcript::user_message::attached_for_agent(message);
+            let text = patchwork_ui::chat::image_markdown::without_image_markdown(&said)
                 .trim()
                 .to_string();
             if text.is_empty() {
@@ -170,7 +172,7 @@ fn collect_entries(current_chat_id: Option<&str>, cx: &gpui::App) -> Vec<History
             }
             entries.push(HistoryEntry {
                 text,
-                attachments: message.attachments.clone(),
+                attachments: message.attachments.iter().cloned().chain(named).collect(),
                 chat_title: title.clone(),
                 in_current_chat: in_current,
                 created_at: message.created_at,

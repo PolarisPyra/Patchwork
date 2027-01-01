@@ -16,7 +16,9 @@ use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, ObjectFit, PromptLevel, SharedString, Window, div, img,
     prelude::*, px, relative,
 };
-use patchwork_client::local::core::chats::{Attachment, Chat, Message};
+use patchwork_client::local::core::chats::{
+    Attachment, AttachmentKind, Chat, Message, without_attached_files,
+};
 use patchwork_ui::media::{
     MediaKind,
     gif::animated_gif,
@@ -185,13 +187,13 @@ impl Workspace {
         };
         let mut paths = Vec::new();
         for m in &chat.messages {
-            for a in &m.attachments {
-                if matches!(media_kind(a), MediaKind::Image | MediaKind::Gif)
+            for a in files(m) {
+                if matches!(media_kind(&a), MediaKind::Image | MediaKind::Gif)
                     && !is_svg(&a.path)
                     && !ui.transcript.user.image_sizes.contains(&a.path)
                 {
                     ui.transcript.user.image_sizes.put(a.path.clone(), None);
-                    paths.push(a.path.clone());
+                    paths.push(a.path);
                 }
             }
         }
@@ -224,7 +226,7 @@ impl Workspace {
                     .messages
                     .iter()
                     .filter(|m| {
-                        m.attachments
+                        files(m)
                             .iter()
                             .any(|a| sizes.iter().any(|(path, _)| *path == a.path))
                     })
@@ -287,7 +289,7 @@ impl Workspace {
             .filter(|t| !t.is_replying())
             .and_then(|t| {
                 let m = t.messages.iter().find(|m| m.id == message_id)?;
-                Some((t.id.clone(), m.text.clone(), m.attachments.clone()))
+                Some((t.id.clone(), attached_for_agent(m).0, files(m)))
             })
         else {
             return;
@@ -329,20 +331,54 @@ impl Workspace {
     }
 }
 
+/// A message's text as the person wrote it: without the `Attached: <path>` lines the app adds for
+/// the agent when files go with an answer to an agent's question or a `/goal`, and the files those
+/// lines name that are not saved on the message, since an answer carries none of its own.
+pub(crate) fn attached_for_agent(m: &Message) -> (String, Vec<Attachment>) {
+    let (said, paths) = without_attached_files(&m.text);
+    let files: Vec<Attachment> = paths
+        .into_iter()
+        .filter(|path| !m.attachments.iter().any(|a| a.path == *path))
+        .map(|path| {
+            let on_disk = Path::new(path);
+            Attachment {
+                kind: if on_disk.is_dir() {
+                    AttachmentKind::Folder
+                } else {
+                    AttachmentKind::File
+                },
+                name: on_disk.file_name().map_or_else(
+                    || path.to_owned(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+                path: path.to_owned(),
+            }
+        })
+        .collect();
+    (said.to_owned(), files)
+}
+
+/// The message's files, those saved on it and those its text names for the agent.
+pub(crate) fn files(m: &Message) -> Vec<Attachment> {
+    let (_, named) = attached_for_agent(m);
+    m.attachments.iter().cloned().chain(named).collect()
+}
+
 /// The text a user message shows, as it was typed: all of it, or the first lines of a long one
 /// not expanded, with its chips and the chats it names as links to them. Find in chat searches
 /// the same text.
 pub(crate) fn shown_text(m: &Message, root: Option<&Path>, expanded: bool, cx: &App) -> String {
     let mut named = named_chats(m, cx);
+    let (said, _) = attached_for_agent(m);
     named.extend(
-        m.attachments.iter().filter_map(|a| {
-            written(a, &m.text).map(|mention| (mention, Some(system_link(&a.path))))
-        }),
+        m.attachments
+            .iter()
+            .filter_map(|a| written(a, &said).map(|mention| (mention, Some(system_link(&a.path))))),
     );
     if let Some(root) = root {
-        project_paths(&m.text, root, &mut named);
+        project_paths(&said, root, &mut named);
     }
-    plain_with_chips(&cut_text(m, expanded), &named)
+    plain_with_chips(&cut_text(&said, expanded), &named)
 }
 
 /// Adds each `@path` in `text` that names a file or folder under `root`, as a link to open it.
@@ -411,8 +447,8 @@ fn named_chats(m: &Message, cx: &App) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-fn cut_text(m: &Message, expanded: bool) -> String {
-    let full = without_image_markdown(&m.text);
+fn cut_text(text: &str, expanded: bool) -> String {
+    let full = without_image_markdown(text);
     if full.len() <= LONG_MESSAGE_CHARS || expanded {
         return full;
     }
@@ -474,7 +510,8 @@ pub fn user_message(
     if m.steer {
         header.push_str(" · Steer");
     }
-    let full_len = without_image_markdown(&m.text).len();
+    let (said, _) = attached_for_agent(m);
+    let full_len = without_image_markdown(&said).len();
     let long = full_len > LONG_MESSAGE_CHARS;
     let expanded = w.transcript.user.expanded.contains(&m.id);
     let root = w.chat.as_ref().and_then(|c| project_root(c, cx));
@@ -518,7 +555,7 @@ pub fn user_message(
                             .and_then(|w| {
                                 w.read(cx)
                                     .message(&copy_id)
-                                    .map(|m| without_image_markdown(&m.text))
+                                    .map(|m| without_image_markdown(&attached_for_agent(m).0))
                             })
                             .unwrap_or_default();
                         if AppState::get(cx).settings.copy_as_plain_text {
@@ -549,11 +586,12 @@ pub fn user_message(
     // Visual media (images, videos, GIFs) always sits strictly above file and folder attachments,
     // which in turn sit above the speech bubble.
     let chats = &AppState::get(cx).chats;
+    let carried = files(m);
     let mut visuals = Vec::new();
     let mut non_visuals = Vec::new();
-    for (i, a) in m.attachments.iter().enumerate() {
+    for (i, a) in carried.iter().enumerate() {
         let known = a.name.ends_with(" chat.md") && chats.iter().any(|c| context_name(c) == a.name);
-        if known || sent_brief::shown_as_panel(w, a, known) || written(a, &m.text).is_some() {
+        if known || sent_brief::shown_as_panel(w, a, known) || written(a, &said).is_some() {
             continue;
         }
         let kind = media_kind(a);
