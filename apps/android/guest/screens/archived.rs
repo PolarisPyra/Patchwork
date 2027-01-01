@@ -175,7 +175,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let picking = shell.screens.archived.picking;
     let picked = &shell.screens.archived.picked;
     let both = !projects.is_empty() && !chats.is_empty();
-    let mut list = col().prop("animate_rows", !MobilePrefs::get(cx).reduce_motion);
+    let mut list = col().prop("animate_rows", !MobilePrefs::get(cx).motion_reduced());
     if let Some(notice) = connection_notice(session, cx) {
         list = list.with_child(notice);
     }

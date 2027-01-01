@@ -227,7 +227,6 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     }
     let mut card = col()
         .with_key("box")
-        .prop("morph", pill)
         .bg(t.bg_tint())
         .border(
             1.0,

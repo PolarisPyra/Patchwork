@@ -70,6 +70,10 @@ class Sheet(private val panel: Flex, private val id: Long) {
     private fun rise() {
         stopSettling()
         riseFrom = hidden()
+        if (Loom.motionReduced) {
+            place(0f)
+            return
+        }
         place(riseFrom)
         val animator = ValueAnimator.ofFloat(1f, 0f)
         animator.duration = RISE_MS
@@ -139,6 +143,13 @@ class Sheet(private val panel: Flex, private val id: Long) {
 
     private fun settleTo(target: Float, ms: Long, ease: PathInterpolator, away: Boolean) {
         stopSettling()
+        if (Loom.motionReduced) {
+            place(target)
+            if (away) {
+                Loom.send(id, Loom.DISMISS, null, 0f, 0f)
+            }
+            return
+        }
         val animator = ValueAnimator.ofFloat(panel.translationY, target)
         animator.duration = ms
         animator.interpolator = ease

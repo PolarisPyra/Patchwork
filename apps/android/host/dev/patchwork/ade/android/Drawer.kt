@@ -11,7 +11,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
-import android.view.WindowInsetsAnimation
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -48,7 +47,6 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var tracking = false
     private var dragging = false
     private var typing = false
-    private var sliding = 0
     private var page: View? = null
     private var pageMove = Float.NaN
     private var peek: View? = null
@@ -59,86 +57,12 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var startGone = 0f
     private var backSettle: ValueAnimator? = null
 
-    init {
-        setWindowInsetsAnimationCallback(
-            object : WindowInsetsAnimation.Callback(
-                WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE
-            ) {
-                override fun onPrepare(animation: WindowInsetsAnimation) {
-                    if (keyboardAnimation(animation)) {
-                        sliding++
-                    }
-                }
-
-                override fun onStart(
-                    animation: WindowInsetsAnimation,
-                    bounds: WindowInsetsAnimation.Bounds,
-                ): WindowInsetsAnimation.Bounds {
-                    if (keyboardAnimation(animation)) {
-                        rootWindowInsets?.let { keyboardMoved(it) }
-                    }
-                    return bounds
-                }
-
-                override fun onProgress(
-                    insets: WindowInsets,
-                    running: MutableList<WindowInsetsAnimation>,
-                ): WindowInsets {
-                    fit(insets)
-                    // The composer follows the keyboard's own height while it animates, so the
-                    // two move as one animation instead of fighting over the screen.
-                    val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom.toFloat()
-                    if (keyboard > 0f) {
-                        Flex.noteImeFull(keyboard)
-                        Flex.onImeProgress(keyboard)
-                    }
-                    return insets
-                }
-
-                override fun onEnd(animation: WindowInsetsAnimation) {
-                    if (keyboardAnimation(animation)) {
-                        sliding = max(0, sliding - 1)
-                        val now = rootWindowInsets
-                        if (now != null) {
-                            val keyboard = now.getInsets(WindowInsets.Type.ime()).bottom.toFloat()
-                            if (keyboard > 0f) {
-                                Flex.noteImeFull(keyboard)
-                            }
-                            fit(now)
-                            keyboardMoved(now)
-                        }
-                        if (sliding == 0) {
-                            Flex.onKeyboardEnd()
-                        }
-                    }
-                }
-            }
-        )
-    }
-
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        if (sliding == 0) {
-            val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom.toFloat()
-            if (keyboard > 0f) {
-                Flex.noteImeFull(keyboard)
-            }
-            fit(insets)
-            keyboardMoved(insets)
-        }
-        return WindowInsets.CONSUMED
-    }
-
-    private fun fit(insets: WindowInsets) {
-        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        val keyboard = insets.getInsets(WindowInsets.Type.ime())
-        val bottom = max(bars.bottom, keyboard.bottom)
-        if (paddingLeft != bars.left ||
-            paddingTop != bars.top ||
-            paddingRight != bars.right ||
-            paddingBottom != bottom
-        ) {
-            setPadding(bars.left, bars.top, bars.right, bottom)
-        }
+        // The framework resizes the window with the keyboard (adjustResize with decor fits), so
+        // the composer rides that resize; there is no app-side insets animation to run. All we
+        // still own is letting go of the field once the keyboard is truly gone.
+        keyboardMoved(insets)
+        return insets
     }
 
     private fun keyboardMoved(insets: WindowInsets) {
@@ -225,6 +149,16 @@ class Drawer(context: Context) : FrameLayout(context) {
     /** Slides `view` in from the right edge while the screen beneath it slides a little left. */
     private fun pushIn(view: View, under: View?) {
         gone = 0f
+        if (Loom.motionReduced) {
+            under?.let {
+                it.animate().cancel()
+                it.translationX = beneath(0f)
+            }
+            view.animate().cancel()
+            view.translationX = 0f
+            quick(false)
+            return
+        }
         val w =
             if (width > 0) width.toFloat() else resources.displayMetrics.widthPixels.toFloat()
         under?.let { beneath ->
@@ -352,6 +286,16 @@ class Drawer(context: Context) : FrameLayout(context) {
         stopBack()
         val w = width.toFloat()
         val target = if (leave) w else 0f
+        if (Loom.motionReduced) {
+            offset(target)
+            quick(false)
+            if (leave) {
+                Loom.send(0L, Loom.BACK, null, 0f, 0f)
+            } else {
+                Loom.send(0L, Loom.SWIPE, null, 0f, 0f)
+            }
+            return
+        }
         val animator = ValueAnimator.ofFloat(gone, target)
         animator.duration = if (w > 0) (SETTLE_MS * abs(target - gone) / w).toLong() else 0L
         animator.interpolator = DecelerateInterpolator(1.5f)
@@ -444,6 +388,10 @@ class Drawer(context: Context) : FrameLayout(context) {
         stopSettling()
         val from = shown
         if (from == target) {
+            show(target)
+            return
+        }
+        if (Loom.motionReduced) {
             show(target)
             return
         }
@@ -622,10 +570,6 @@ class Drawer(context: Context) : FrameLayout(context) {
         private const val SIDEWAYS = 1.5f
         private const val PUSH_MS = 280L
         private val PUSH = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
-
-        private fun keyboardAnimation(animation: WindowInsetsAnimation): Boolean {
-            return (animation.typeMask and WindowInsets.Type.ime()) != 0
-        }
     }
 }
 

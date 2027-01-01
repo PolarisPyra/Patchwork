@@ -53,7 +53,7 @@ class GoalBorder(val radius: Float, private val density: Float) : Drawable() {
     }
 
     override fun draw(canvas: Canvas) {
-        val moving = ValueAnimator.areAnimatorsEnabled()
+        val moving = !Loom.motionReduced && ValueAnimator.areAnimatorsEnabled()
         val phase = if (moving) {
             ((SystemClock.uptimeMillis() - start) % LAP_MS).toFloat() / LAP_MS
         } else {

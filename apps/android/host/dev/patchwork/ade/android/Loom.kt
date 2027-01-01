@@ -83,9 +83,27 @@ object Loom {
     const val LOW_MEMORY = 17
     const val NETWORK_CHANGED = 18
     const val BACKGROUND = 19
+    const val REDUCED_MOTION = 21
+    const val POINTER_MOVE = 22
+    @Volatile
+    private var systemReducedMotion = false
+    @Volatile
+    private var preferenceReducedMotion = false
+    val motionReduced: Boolean
+        get() = systemReducedMotion || preferenceReducedMotion
+
+    @JvmStatic
+    fun setPreferenceReducedMotion(reduced: Boolean) {
+        preferenceReducedMotion = reduced
+    }
+
+    @JvmStatic
+    fun setSystemReducedMotion(reduced: Boolean) {
+        systemReducedMotion = reduced
+    }
+
     private const val ARRIVE_MS = 150L
     private const val MOST_ARRIVED = 3
-    private const val MORPH_MS = 330L
     private const val APPEAR_FROM = 0.6f
     private val ENTER = PathInterpolator(0.2f, 0f, 0f, 1f)
 
@@ -95,6 +113,7 @@ object Loom {
     private const val L_KEY = 8
     private const val L_SCROLL = 16
     private const val L_POINTER = 32
+    private const val L_POINTER_MOVE = 64
 
     private const val CHIP = 32
     private const val SCALE = 64
@@ -315,7 +334,6 @@ object Loom {
         var borderWidth = 0f
         var clip = false
         var goal = false
-        var morph: Any? = null
         var appeared = false
         var focusJob: Runnable? = null
         var internal = 0
@@ -343,6 +361,19 @@ object Loom {
         var unstuck = false
         var anchor: View? = null
         var anchorOffset = 0
+        var scrollHost: ViewGroup? = null
+        /** Held offset in px; -1 when released (Leyline `n1.b`). */
+        var scrollHoldTarget = -1
+        /** Last applied offset in px; -1 when released (Leyline `n1.c`). */
+        var scrollHoldLast = -1
+        /** True while a correction is applied (Leyline `n1.d`). */
+        var scrollHoldBusy = false
+        /** Saved overscroll mode while held (Leyline `n1.e`). */
+        var scrollHoldOverScrollMode: Int? = null
+        var scrollHoldObserver: android.view.ViewTreeObserver? = null
+        var scrollHoldListener: android.view.ViewTreeObserver.OnPreDrawListener? = null
+        var scrollHoldAttachListener: View.OnAttachStateChangeListener? = null
+        var adjustingScrollHold = false
         var dirtyBox = false
         var dirtyText = false
         var dirtyPad = false
@@ -483,6 +514,7 @@ object Loom {
         frame?.drop(view)
         val n = node(view)
         if (n != null) {
+            releaseScrollHold(view, n)
             unindexImageView(view, n.src)
             VIEWS.remove(n.id)
             n.blurAnimator?.cancel()
@@ -783,20 +815,37 @@ object Loom {
                 view.alpha = if (value == null) 1f else num(value, 1f)
                 return
             }
+            // Leyline's native view-motion output writes these Android properties from
+            // float-valued records. Translation values are dp; the remaining values are
+            // Android scale, rotation-degree, and alpha values.
+            "translate_x" -> {
+                view.translationX = if (value == null) 0f else px(num(value, 0f)).toFloat()
+                return
+            }
+            "scale_factor" -> {
+                val scale = if (value == null) 1f else num(value, 1f)
+                view.scaleX = scale
+                view.scaleY = scale
+                return
+            }
+            "scale_x" -> {
+                view.scaleX = if (value == null) 1f else num(value, 1f)
+                return
+            }
+            "scale_y" -> {
+                view.scaleY = if (value == null) 1f else num(value, 1f)
+                return
+            }
+            "rotation" -> {
+                view.rotation = if (value == null) 0f else num(value, 0f)
+                return
+            }
             "blur" -> {
                 applyBlur(view, n, if (value == null) 0f else num(value, 0f).coerceAtLeast(0f))
                 return
             }
             "hidden" -> {
                 view.visibility = if (true == value) View.GONE else View.VISIBLE
-                return
-            }
-            "morph" -> {
-                val morph = n.morph
-                if (morph != null && morph != value && view is Flex) {
-                    view.morph(MORPH_MS, value != true)
-                }
-                n.morph = value
                 return
             }
             "appear" -> {
@@ -806,10 +855,16 @@ object Loom {
                 }
                 if (!n.appeared) {
                     n.appeared = true
-                    view.alpha = 0f
-                    view.scaleX = APPEAR_FROM
-                    view.scaleY = APPEAR_FROM
-                    view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ARRIVE_MS).start()
+                    if (motionReduced) {
+                        view.alpha = 1f
+                        view.scaleX = 1f
+                        view.scaleY = 1f
+                    } else {
+                        view.alpha = 0f
+                        view.scaleX = APPEAR_FROM
+                        view.scaleY = APPEAR_FROM
+                        view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(ARRIVE_MS).start()
+                    }
                 }
                 return
             }
@@ -830,14 +885,19 @@ object Loom {
             "enter" -> {
                 if (!n.appeared) {
                     n.appeared = true
-                    view.alpha = 0f
-                    view.translationX = px(num(value, 0f)).toFloat()
-                    view.animate()
-                        .alpha(1f)
-                        .translationX(0f)
-                        .setDuration(ARRIVE_MS)
-                        .setInterpolator(ENTER)
-                        .start()
+                    if (motionReduced) {
+                        view.alpha = 1f
+                        view.translationX = 0f
+                    } else {
+                        view.alpha = 0f
+                        view.translationX = px(num(value, 0f)).toFloat()
+                        view.animate()
+                            .alpha(1f)
+                            .translationX(0f)
+                            .setDuration(ARRIVE_MS)
+                            .setInterpolator(ENTER)
+                            .start()
+                    }
                 }
                 return
             }
@@ -925,7 +985,7 @@ object Loom {
         }
         n.blurAnimator?.cancel()
         n.blurAnimator = null
-        if (!ValueAnimator.areAnimatorsEnabled()) {
+        if (motionReduced || !ValueAnimator.areAnimatorsEnabled()) {
             n.blurDp = targetDp
             setBlurRadius(view, targetDp)
             return
@@ -1172,6 +1232,15 @@ object Loom {
 
     private fun scrollProp(view: View, n: N, name: String, value: Any?) {
         when (name) {
+            "scroll_hold" -> {
+                val dp = (value as? Number)?.toFloat()
+                val offset = dp?.takeIf { it.isFinite() && it >= 0f }?.let(::px)
+                if (offset == null || offset < 0) {
+                    releaseScrollHold(view, n)
+                } else {
+                    setScrollHold(view, n, offset)
+                }
+            }
             "stick_bottom" -> {
                 val stick = true == value
                 if (stick && n.unstuck) {
@@ -1196,6 +1265,151 @@ object Loom {
             }
             else -> {}
         }
+    }
+
+    /**
+     * Scroll hold: a port of Leyline's `rh.n1` (`com.discord.nativeapp.leyline` scroll-lock holder).
+     *
+     * The native motion host publishes, per view, either a dp offset to hold the scroll container
+     * at, or a negative value that releases the hold. The holder keeps the target offset (`b`), the
+     * last applied offset (`c`), a busy flag while it corrects (`d`), the saved overscroll mode
+     * (`e`), and a pre-draw listener (`s0`) that re-checks the offset before every draw.
+     */
+    private fun setScrollHold(view: View, n: N, offset: Int) {
+        val target = n.scrollHost ?: return
+        if (n.scrollHoldAttachListener == null) {
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(attached: View) {
+                    if (n.scrollHoldTarget >= 0) applyScrollHold(target, n)
+                }
+
+                override fun onViewDetachedFromWindow(detached: View) {
+                    releaseScrollHold(view, n)
+                }
+            }
+            n.scrollHoldAttachListener = listener
+            view.addOnAttachStateChangeListener(listener)
+        }
+        n.scrollHoldTarget = offset
+        if (view.isAttachedToWindow) applyScrollHold(target, n)
+    }
+
+    /** `n1.b()`: a hold target is set. */
+    private fun scrollHoldActive(n: N): Boolean = n.scrollHoldTarget >= 0
+
+    /** `n1.c()`: the scroll container's current offset. */
+    private fun scrollOffsetOf(target: ViewGroup): Int =
+        when (target) {
+            is HorizontalScrollView -> target.scrollX
+            is ScrollView -> target.scrollY
+            else -> 0
+        }
+
+    /** `n1.d()`: applies the delta from the current offset to the target offset and records it. */
+    private fun correctScrollHold(target: ViewGroup, n: N) {
+        n.scrollHoldBusy = true
+        try {
+            val delta = n.scrollHoldTarget - scrollOffsetOf(target)
+            if (target is HorizontalScrollView) {
+                target.scrollBy(delta, 0)
+            } else if (target is ScrollView) {
+                target.scrollBy(0, delta)
+            }
+        } finally {
+            n.scrollHoldBusy = false
+        }
+        n.scrollHoldLast = scrollOffsetOf(target)
+    }
+
+    /** `n1.e()`: pre-draw check; corrects only when the offset drifted from the hold target. */
+    private fun recheckScrollHold(target: ViewGroup, n: N) {
+        if (!scrollHoldActive(n)) {
+            return
+        }
+        if (scrollOffsetOf(target) != n.scrollHoldTarget) {
+            correctScrollHold(target, n)
+        }
+    }
+
+    /**
+     * `n1.f()`: stops any scroll motion the container is running. The holder is marked busy while
+     * it runs so the container's own scrollTo guard lets the stop through, exactly as `n1.f` sets
+     * its `d` flag for the two `smoothScrollBy(0, 0)` calls and clears it after.
+     */
+    private fun stopScrollMotion(target: ViewGroup, n: N) {
+        n.scrollHoldBusy = true
+        try {
+            if (target is HorizontalScrollView) {
+                target.smoothScrollBy(0, 0)
+                target.smoothScrollBy(0, 0)
+            } else if (target is ScrollView) {
+                target.smoothScrollBy(0, 0)
+                target.smoothScrollBy(0, 0)
+            }
+        } finally {
+            n.scrollHoldBusy = false
+        }
+    }
+
+    private fun applyScrollHold(target: ViewGroup, n: N) {
+        val offset = n.scrollHoldTarget
+        if (offset < 0) {
+            return
+        }
+        if (n.scrollHoldListener == null) {
+            n.scrollHoldOverScrollMode = target.overScrollMode
+            target.overScrollMode = View.OVER_SCROLL_NEVER
+            val observer = target.viewTreeObserver
+            val listener = android.view.ViewTreeObserver.OnPreDrawListener {
+                recheckScrollHold(target, n)
+                true
+            }
+            observer.addOnPreDrawListener(listener)
+            n.scrollHoldObserver = observer
+            n.scrollHoldListener = listener
+        }
+        n.adjustingScrollHold = true
+        try {
+            stopScrollMotion(target, n)
+        } finally {
+            n.adjustingScrollHold = false
+        }
+        n.adjustingScrollHold = true
+        try {
+            correctScrollHold(target, n)
+        } finally {
+            n.adjustingScrollHold = false
+        }
+    }
+
+    private fun releaseScrollHold(view: View, n: N) {
+        val target = n.scrollHost
+        n.scrollHoldAttachListener?.let(view::removeOnAttachStateChangeListener)
+        n.scrollHoldAttachListener = null
+        if (!scrollHoldActive(n)) {
+            return
+        }
+        n.scrollHoldTarget = -1
+        n.scrollHoldLast = -1
+        if (target != null) {
+            n.scrollHoldOverScrollMode?.let { target.overScrollMode = it }
+        }
+        val observer = n.scrollHoldObserver
+        val listener = n.scrollHoldListener
+        if (observer != null && listener != null && observer.isAlive) {
+            observer.removeOnPreDrawListener(listener)
+        }
+        n.scrollHoldObserver = null
+        n.scrollHoldListener = null
+        if (target != null) {
+            n.adjustingScrollHold = true
+            try {
+                stopScrollMotion(target, n)
+            } finally {
+                n.adjustingScrollHold = false
+            }
+        }
+        n.scrollHoldOverScrollMode = null
     }
 
     private fun finish(view: View, n: N) {
@@ -1257,13 +1471,23 @@ object Loom {
             view.setOnLongClickListener(null)
             view.isLongClickable = false
         }
-        if ((n.listen and L_POINTER) != 0 && view !is EditText) {
+        val listenPointer = (n.listen and L_POINTER) != 0
+        val listenPointerMove = (n.listen and L_POINTER_MOVE) != 0
+        if ((listenPointer || listenPointerMove) && view !is EditText) {
             view.isClickable = true
             view.setOnTouchListener { _, event ->
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> send(id, PRESS, null, event.x, event.y)
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                        send(id, RELEASE, null, event.x, event.y)
+                    MotionEvent.ACTION_DOWN -> {
+                        if (listenPointer) send(id, PRESS, null, event.x / density, event.y / density)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (listenPointer) send(id, RELEASE, null, event.x / density, event.y / density)
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (listenPointerMove) {
+                            send(id, POINTER_MOVE, null, event.x / density, event.y / density)
+                        }
+                    }
                 }
                 false
             }
@@ -1714,9 +1938,13 @@ object Loom {
                 )
             )
             val holder = Holder(cx, h)
+            n.scrollHost = h
             return holder
         }
-        val view = ScrollView(cx)
+        val view = HoldScrollView(cx)
+        view.holdSet = { n.scrollHoldTarget >= 0 }
+        view.holdResting = { n.scrollHoldTarget >= 0 && !n.scrollHoldBusy }
+        n.scrollHost = view
         view.isFillViewport = true
         view.isVerticalScrollBarEnabled = false
         view.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -1739,6 +1967,41 @@ object Loom {
             }
         }
         return view
+    }
+
+    /**
+     * A vertical scroll container that yields to the scroll hold the way Leyline's `leyline.m7`
+     * ScrollView does (the `rh.n1` scroll-lock holder):
+     *
+     * - `m7.fling`: flings are ignored while a hold target is set (`n1.b()`).
+     * - `m7.onOverScrolled`: overscroll is skipped while the hold is resting (`n1.a()`).
+     * - `m7.scrollTo`: outside scroll requests are dropped while the hold is resting. The hold's own
+     *   correction runs with the busy flag set, so `n1.a()` is false and it still reaches `super`.
+     */
+    private class HoldScrollView(cx: Context) : ScrollView(cx) {
+        var holdSet: (() -> Boolean)? = null
+        var holdResting: (() -> Boolean)? = null
+
+        override fun fling(velocityY: Int) {
+            if (holdSet?.invoke() == true) {
+                return
+            }
+            super.fling(velocityY)
+        }
+
+        override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+            if (holdResting?.invoke() == true) {
+                return
+            }
+            super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+        }
+
+        override fun scrollTo(x: Int, y: Int) {
+            if (holdResting?.invoke() == true) {
+                return
+            }
+            super.scrollTo(x, y)
+        }
     }
 
     /** A sideways scroller, wrapped so it can be handled as the vertical one is. */
@@ -1835,7 +2098,7 @@ object Loom {
             n.atBottom = bottom
             n.nearTop = top
             n.nearBottom = near
-            if ((n.listen and L_SCROLL) != 0) {
+            if ((n.listen and L_SCROLL) != 0 && !n.adjustingScrollHold) {
                 send(n.id, SCROLL, null, fromTop / density, Math.max(0, fromBottom) / density)
             }
         }

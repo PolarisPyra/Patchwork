@@ -21,15 +21,33 @@ pub enum EventKind {
 /// Something that happened to an element.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    PointerDown { x: f32, y: f32 },
-    PointerUp { x: f32, y: f32 },
-    PointerMove { x: f32, y: f32 },
+    /// A pointer position in dp on Android.
+    PointerDown {
+        x: f32,
+        y: f32,
+    },
+    /// A pointer position in dp on Android.
+    PointerUp {
+        x: f32,
+        y: f32,
+    },
+    /// The first pointer's position in dp on Android, reported during movement.
+    PointerMove {
+        x: f32,
+        y: f32,
+    },
     Activate,
-    Key { key: String, pressed: bool },
+    Key {
+        key: String,
+        pressed: bool,
+    },
     Text(String),
     Focus,
     Blur,
-    Scroll { dx: f32, dy: f32 },
+    Scroll {
+        dx: f32,
+        dy: f32,
+    },
 }
 
 impl Event {

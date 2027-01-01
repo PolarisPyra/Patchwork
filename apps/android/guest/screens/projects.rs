@@ -137,7 +137,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let session = Session::get(cx);
     let now = now_ms();
     let query = state.query.trim();
-    let mut list = col().prop("animate_rows", !MobilePrefs::get(cx).reduce_motion);
+    let mut list = col().prop("animate_rows", !MobilePrefs::get(cx).motion_reduced());
     if let Some(banner) = compat_banner(cx) {
         list = list.with_child(col().pad_h(16.0).pad_top(8.0).with_child(banner));
     }

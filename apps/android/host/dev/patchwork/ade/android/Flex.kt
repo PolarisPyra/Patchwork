@@ -1,16 +1,10 @@
 package dev.patchwork.ade.android
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.content.Context
 import android.view.MotionEvent
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
-import android.view.animation.LinearInterpolator
-
-import java.lang.ref.WeakReference
 
 /**
  * A container that lays its children along one axis, as Loom's stacks do: a gap between them,
@@ -24,15 +18,6 @@ class Flex(context: Context) : ViewGroup(context) {
     @JvmField var align = STRETCH
     @JvmField var justify = START
 
-    private var morphing: ValueAnimator? = null
-    private var morphFrom = 0
-    private var morphShare = 1f
-    private var morphNatural = 0
-    private var morphWasClipped = false
-    private var morphWaiting = false
-    private var morphFallback: Runnable? = null
-    private var morphDurationMs = 0L
-    private var pendingMorph: Boolean? = null
     @JvmField var sheet: Sheet? = null
     @JvmField var rows: Rows? = null
 
@@ -53,118 +38,7 @@ class Flex(context: Context) : ViewGroup(context) {
         return super.onTouchEvent(event)
     }
 
-    /**
-     * Moves this container from the height it has now to the height its next layout gives it, as
-     * the Claude app's composer does: the keyboard's own insets animation drives the height frame
-     * by frame, so the box and the keyboard move as one and never fight over it. When no keyboard
-     * animation comes (reduce motion, a hardware keyboard, the very first open), a spring of the
-     * same length runs instead. A view not laid out yet keeps the wish and moves on its first
-     * layout, so the box never pops to its new height. With animations off (Remove animations),
-     * it takes its new height at once.
-     */
-    fun morph(ms: Long, open: Boolean) {
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            return
-        }
-        if (height == 0) {
-            pendingMorph = open
-            morphDurationMs = ms
-            return
-        }
-        if (!isMorphActive()) {
-            morphWasClipped = clipToOutline
-        }
-        cancelMorph()
-        morphFrom = height
-        morphShare = 0f
-        morphDurationMs = ms
-        clipToOutline = true
-        activeMorph = WeakReference(this)
-        morphWaiting = true
-        val fallback = Runnable {
-            if (!morphWaiting) {
-                return@Runnable
-            }
-            morphWaiting = false
-            startMorphSpring(morphDurationMs)
-        }
-        morphFallback = fallback
-        postDelayed(fallback, IME_WAIT_MS)
-        requestLayout()
-    }
 
-    /** Takes the share the keyboard's animation is at, replacing any spring in flight. */
-    private fun drive(share: Float) {
-        if (morphing != null) {
-            val running = morphing
-            morphing = null
-            running?.cancel()
-        }
-        morphShare = share.coerceIn(0f, 1f)
-        requestLayout()
-    }
-
-    private fun isMorphActive(): Boolean {
-        return morphing != null || morphWaiting
-    }
-
-    private fun cancelMorph() {
-        val running = morphing
-        morphing = null
-        running?.cancel()
-        morphFallback?.let { removeCallbacks(it) }
-        morphFallback = null
-        morphWaiting = false
-        activeMorph = null
-    }
-
-    private fun finishMorph() {
-        val running = morphing
-        morphing = null
-        running?.cancel()
-        morphFallback?.let { removeCallbacks(it) }
-        morphFallback = null
-        morphWaiting = false
-        activeMorph = null
-        morphShare = 1f
-        clipToOutline = morphWasClipped
-        requestLayout()
-    }
-
-    private fun startMorphSpring(ms: Long) {
-        val animator = ValueAnimator.ofFloat(0f, 1f)
-        animator.duration = ms
-        animator.interpolator = LinearInterpolator()
-        val tail = spring(SPRING * ms / 1000f)
-        animator.addUpdateListener { a ->
-            val time = a.animatedFraction
-            val wt = SPRING * time * ms / 1000f
-            morphShare = 1f - Math.max(0f, Math.min(1f, (spring(wt) - tail) / (1f - tail)))
-            requestLayout()
-        }
-        animator.addListener(
-            object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: Animator) {
-                    if (morphing !== a) {
-                        return
-                    }
-                    finishMorph()
-                }
-            }
-        )
-        morphing = animator
-        animator.start()
-    }
-
-    override fun onDetachedFromWindow() {
-        pendingMorph = null
-        if (isMorphActive()) {
-            cancelMorph()
-            morphShare = 1f
-            clipToOutline = morphWasClipped
-        }
-        super.onDetachedFromWindow()
-    }
 
     /** How one child sits in its container. Sizes are pixels. */
     class LP : ViewGroup.LayoutParams(WRAP, WRAP) {
@@ -431,10 +305,6 @@ class Flex(context: Context) : ViewGroup(context) {
 
         val width = View.resolveSize(Math.max(contentW + padW, suggestedMinimumWidth), widthSpec)
         var height = View.resolveSize(Math.max(contentH + padH, suggestedMinimumHeight), heightSpec)
-        morphNatural = height
-        if (morphShare < 1f) {
-            height = Math.round(morphFrom + (height - morphFrom) * morphShare)
-        }
         setMeasuredDimension(width, height)
 
         for (i in 0 until count) {
@@ -461,16 +331,12 @@ class Flex(context: Context) : ViewGroup(context) {
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         arrange(l, t, r, b)
-        pendingMorph?.let { open ->
-            pendingMorph = null
-            morph(morphDurationMs, open)
-        }
         rows?.settle(this)
     }
 
     private fun arrange(l: Int, t: Int, r: Int, b: Int) {
         val width = r - l
-        val height = if (morphShare < 1f) morphNatural else b - t
+        val height = b - t
         val left = paddingLeft
         val top = paddingTop + (b - t) - height
         val innerW = width - left - paddingRight
@@ -576,34 +442,6 @@ class Flex(context: Context) : ViewGroup(context) {
         const val BETWEEN = 4
         const val UNSET = -1
 
-        private const val SPRING = 20f
-        private const val IME_WAIT_MS = 140L
-        private var activeMorph: WeakReference<Flex>? = null
-        private var imeFull = 0f
-
-        /** The keyboard's own animation reports its height each frame; the morph follows it. */
-        fun onImeProgress(imeNow: Float) {
-            if (!ValueAnimator.areAnimatorsEnabled() || imeFull <= 0f) {
-                return
-            }
-            activeMorph?.get()?.drive(imeNow / imeFull)
-        }
-
-        /** Remembers the keyboard's full height, so a share can be a fraction of it. */
-        fun noteImeFull(px: Float) {
-            if (px > imeFull) {
-                imeFull = px
-            }
-        }
-
-        fun onKeyboardEnd() {
-            activeMorph?.get()?.finishMorph()
-            activeMorph = null
-        }
-
-        private fun spring(wt: Float): Float {
-            return (1f + wt) * Math.exp(-wt.toDouble()).toFloat()
-        }
 
         private fun lp(child: View): LP {
             val p = child.layoutParams

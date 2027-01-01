@@ -43,6 +43,11 @@ pub enum HostEvent {
         /// True when stopped in the background; false when started in the foreground.
         backgrounded: bool,
     },
+    /// Android's transition animation scale is zero, so motion should be reduced.
+    ReducedMotion {
+        /// Whether Android has disabled transition animations.
+        reduced: bool,
+    },
     /// Speech recognition moved on.
     Speech(Speech),
     /// The person picked a file. `data` is None when it could not be read whole.

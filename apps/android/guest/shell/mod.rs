@@ -106,6 +106,7 @@ pub struct Shell {
     announced: Option<String>,
     dirty: bool,
     bars: String,
+    host_reduce_motion: Option<bool>,
     back: Option<bool>,
     /// When the activity last went into the background, until it comes back.
     paused_at: Option<std::time::Instant>,
@@ -157,6 +158,7 @@ impl Shell {
             announced: None,
             dirty: true,
             bars: String::new(),
+            host_reduce_motion: None,
             back: None,
             paused_at: None,
             _subscriptions: subscriptions,
@@ -321,6 +323,13 @@ impl Shell {
                 }
                 HostEvent::Pause => self.paused_at = Some(std::time::Instant::now()),
                 HostEvent::Swipe { .. } => {}
+                HostEvent::ReducedMotion { reduced } => {
+                    let mut prefs = MobilePrefs::get(cx);
+                    if prefs.system_reduce_motion != reduced {
+                        prefs.system_reduce_motion = reduced;
+                        MobilePrefs::set(prefs, cx);
+                    }
+                }
                 HostEvent::Appearance { .. } => patchwork_ui::follow(appearance(), cx),
                 HostEvent::Attach => {
                     self.popup = None;
@@ -375,6 +384,11 @@ impl Shell {
         if bars != self.bars {
             loom_android::call("bars", &bars);
             self.bars = bars;
+        }
+        let reduce_motion = MobilePrefs::get(cx).reduce_motion;
+        if self.host_reduce_motion != Some(reduce_motion) {
+            loom_android::call("reduce_motion", if reduce_motion { "1" } else { "0" });
+            self.host_reduce_motion = Some(reduce_motion);
         }
         let back = self.nav.drawer || !self.nav.history.is_empty() || screens::has_back(self);
         if self.back != Some(back) {

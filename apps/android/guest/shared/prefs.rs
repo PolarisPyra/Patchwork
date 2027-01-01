@@ -102,6 +102,8 @@ pub(crate) struct MobilePrefs {
     pub(crate) show_thoughts: bool,
     pub(crate) project_sort: ProjectSort,
     pub(crate) reduce_motion: bool,
+    /// Android's system transition-animation setting, kept in memory and never persisted.
+    pub(crate) system_reduce_motion: bool,
     /// Whether a live conversation hears the person only while they hold the microphone.
     pub(crate) hold_to_record: bool,
     /// The channel the person picked; until they pick one, the app follows the one it was built for.
@@ -139,6 +141,7 @@ impl Default for MobilePrefs {
             show_thoughts: false,
             project_sort: ProjectSort::default(),
             reduce_motion: false,
+            system_reduce_motion: false,
             hold_to_record: false,
             update_channel: None,
         }
@@ -155,6 +158,11 @@ impl MobilePrefs {
 
     pub(crate) fn set(prefs: Self, cx: &mut App) {
         cx.set_global(prefs);
+    }
+
+    #[must_use]
+    pub(crate) fn motion_reduced(&self) -> bool {
+        self.reduce_motion || self.system_reduce_motion
     }
 
     #[must_use]
@@ -177,7 +185,7 @@ impl MobilePrefs {
             accent: self.accent,
             density: self.density,
             text_size: self.text_size,
-            reduce_motion: self.reduce_motion,
+            reduce_motion: self.motion_reduced(),
             ..Applied::default()
         }
     }
