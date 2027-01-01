@@ -17,7 +17,8 @@ pub use health::{DiscoveredServer, ProviderHealth, discover, probe};
 pub use crate::harness::error_text;
 #[doc(inline)]
 pub use models::{
-    ModelsQuery, connection, default_model, fetch_models, models, remember_context_window, resolve,
+    ModelsQuery, connection, default_model, fetch_models, is_deepseek, models,
+    remember_context_window, resolve,
 };
 #[doc(inline)]
 pub use secrets::{

@@ -151,7 +151,8 @@ pub fn goal_line(agent: AgentKind, chat_id: &str, request: GoalRequest<'_>) -> O
 }
 
 pub use patchwork_domain::provider::{
-    GoalCommand, goal_argument, goal_command, is_compact_command, is_goal_command,
+    DeepSeekGoalCommand, GOAL_USAGE, GoalCommand, deepseek_goal_command, goal_argument,
+    goal_command, is_compact_command, is_goal_command,
 };
 
 /// Command-line arguments for one turn.

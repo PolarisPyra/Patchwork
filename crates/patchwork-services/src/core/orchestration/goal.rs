@@ -1,5 +1,6 @@
 //! A chat's `/goal`: what the app keeps about it, how turns pursue it, and stopping it.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::core::{Error, Core};
@@ -10,7 +11,7 @@ use crate::core::events::{ChatEvent, ChatEventEnvelope};
 use crate::core::orchestration::turn::start::Turn;
 use crate::core::orchestration::turn::process::{write_line, write_to};
 use crate::core::system::Locked;
-use crate::core::provider::{GoalCommand, GoalRequest, ProviderKind, goal_command, goal_line};
+use crate::core::provider::{self, GoalCommand, GoalRequest, ProviderKind, goal_command, goal_line};
 pub use patchwork_domain::goal::{CONTINUE, Upkeep, is_goal_continuation, is_upkeep, upkeep};
 
 pub(in crate::core::orchestration) mod claude_review;
@@ -35,6 +36,64 @@ pub(crate) fn last_user_message(chat: &Chat) -> Option<String> {
         .map(|message| message.id.clone())
 }
 
+/// One word for `goal`'s durable phase, as `/goal` reports it.
+pub(crate) fn phase(goal: &Goal) -> &'static str {
+    match goal.status {
+        GoalStatus::Active => "active",
+        GoalStatus::Paused => "paused",
+        GoalStatus::Stalled => "stalled",
+        GoalStatus::Blocked => "blocked",
+        GoalStatus::Complete => "complete",
+    }
+}
+
+/// The commands that make sense from `goal`'s state, as the DeepSeek harness `/goal` lists them.
+pub(crate) fn commands_hint(goal: &Goal) -> &'static str {
+    match goal.status {
+        GoalStatus::Active => "/goal edit <objective>, /goal pause, /goal clear",
+        GoalStatus::Paused | GoalStatus::Stalled | GoalStatus::Blocked => {
+            "/goal edit <objective>, /goal resume, /goal clear"
+        }
+        GoalStatus::Complete => "/goal <objective>, /goal clear",
+    }
+}
+
+/// `goal` as DeepSeek's `/goal` reports it, under `title` ("Goal", "Goal created", ...). Mirrors
+/// the DeepSeek harness `/goal` output: phase, blocker, objective, rounds, activation, and valid
+/// next commands, with the time spent pursuing it.
+pub(crate) fn report(title: &str, goal: &Goal) -> String {
+    let mut text = format!("{title}\nStatus: {}", phase(goal));
+    let reason = goal.review_reason.as_deref();
+    if goal.status == GoalStatus::Blocked
+        && let Some(reason) = reason
+    {
+        text.push_str("\nBlocker: ");
+        text.push_str(reason);
+    }
+    let _ = write!(
+        text,
+        "\nObjective: {}\nRounds: {}\nActivation: {}\nTime: {} seconds",
+        goal.objective,
+        goal.checks.unwrap_or(0),
+        if goal.status == GoalStatus::Active {
+            "armed"
+        } else {
+            "disarmed"
+        },
+        goal.seconds_used(now_ms())
+    );
+    if goal.status != GoalStatus::Blocked
+        && let Some(reason) = reason
+    {
+        text.push_str("\nLast review: ");
+        text.push_str(reason);
+    }
+    text.push_str("\n\nCommands: ");
+    text.push_str(commands_hint(goal));
+    text
+}
+
+/// The goal as `/goal` on other agents reports it: its status, rounds, time, and last review.
 pub(crate) fn status_text(goal: Option<&Goal>) -> String {
     let Some(goal) = goal else {
         return "No goal set".into();
@@ -58,6 +117,53 @@ pub(crate) fn status_text(goal: Option<&Goal>) -> String {
     }
     text
 }
+
+/// The goal as `/goal` on DeepSeek's API reports it, with the usage line when there is none.
+pub(crate) fn deepseek_status_text(goal: Option<&Goal>) -> String {
+    match goal {
+        Some(goal) => report("Goal", goal),
+        None => format!("No goal is currently set.\n{}", provider::GOAL_USAGE),
+    }
+}
+
+/// Why `/goal edit` was refused: it needs a replacement objective.
+pub(crate) fn invalid_edit_text() -> String {
+    format!(
+        "Goal editing requires a replacement objective.\n{}",
+        provider::GOAL_USAGE
+    )
+}
+
+/// Why `/goal edit`, `/goal pause`, or `/goal resume` was refused: there is no goal to act on.
+pub(crate) fn missing_goal_text(action: &str) -> String {
+    format!(
+        "No goal is currently set; /goal {action} requires one. {}",
+        provider::GOAL_USAGE
+    )
+}
+
+/// Why `/goal <objective>` was refused: a goal that is not complete is already set.
+pub(crate) fn already_set_text(goal: &Goal) -> String {
+    format!(
+        "A goal is already {}. Use /goal edit <objective> to change it or /goal clear before \
+         replacing it.",
+        phase(goal)
+    )
+}
+
+/// The reply when `/goal clear` has no goal to clear.
+pub(crate) const NOTHING_TO_CLEAR: &str = "No goal to clear.";
+
+/// The reply when `/goal clear` clears the goal.
+pub(crate) const CLEARED: &str = "Goal cleared.";
+
+/// Why attachments were refused: they accompany only an objective.
+pub(crate) const ATTACHMENTS: &str =
+    "Attachments only accompany a goal objective: /goal <objective> or /goal edit <objective>.";
+
+/// Why a `/goal` transition was refused: the goal is not in a state that allows it.
+pub(crate) const INVALID_STATE: &str =
+    "The goal command is not valid for the current state. Run /goal to view available commands.";
 
 pub(crate) fn is_dismissed(store: &Store, chat_id: &str, goal: &Goal) -> bool {
     let dismissed = store.state(&dismissal_key(chat_id));
@@ -87,6 +193,28 @@ pub(crate) fn new_goal(current: Option<&Goal>, objective: &str) -> Goal {
             time_used_seconds: None,
             active_since: None,
         },
+    }
+}
+
+/// The goal `/goal <objective>` creates on DeepSeek's API: a fresh identity, active, with no
+/// rounds yet.
+pub(crate) fn fresh_goal(objective: &str) -> Goal {
+    Goal {
+        started_at: now_ms(),
+        objective: objective.to_string(),
+        status: GoalStatus::Active,
+        checks: Some(0),
+        review_reason: None,
+        time_used_seconds: None,
+        active_since: None,
+    }
+}
+
+/// `goal` with its objective replaced: its phase, rounds, and timing stay as they are.
+pub(crate) fn edited(goal: &Goal, objective: &str) -> Goal {
+    Goal {
+        objective: objective.to_string(),
+        ..goal.clone()
     }
 }
 
@@ -624,9 +752,9 @@ impl Core {
         Ok(())
     }
 
-    /// Pauses the goal. A reply still running finishes, and nothing carries the goal on after it
-    /// until it is resumed.
-    pub(crate) fn pause_goal(self: &Arc<Self>, chat_id: &str) {
+    /// Pauses the goal, returning it paused. A reply still running finishes, and nothing carries
+    /// the goal on after it until it is resumed.
+    pub(crate) fn pause_goal(self: &Arc<Self>, chat_id: &str) -> Option<Goal> {
         let key = question_pause_key(chat_id);
         let has_active_goal = self
             .store
@@ -637,7 +765,7 @@ impl Core {
             })
             .unwrap_or(false);
         if !has_active_goal && self.store.state(&key).is_none() {
-            return;
+            return None;
         }
         let mut paused = None;
         let saved = self.store.change_metadata(chat_id, &[key], |chat| {
@@ -654,7 +782,7 @@ impl Core {
         });
         match saved {
             Ok(_) => {
-                if let Some(goal) = paused {
+                if let Some(goal) = paused.clone() {
                     self.emit(ChatEventEnvelope {
                         chat_id: chat_id.into(),
                         event: ChatEvent::GoalUpdated { goal: Some(goal) },
@@ -663,5 +791,6 @@ impl Core {
             }
             Err(error) => log::warn!(error:% = error; "failed to pause goal: {{error}}"),
         }
+        paused
     }
 }

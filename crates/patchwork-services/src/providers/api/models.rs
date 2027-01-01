@@ -49,6 +49,31 @@ pub fn resolve(model: &str) -> Option<(ApiProvider, String)> {
     Some((provider(id)?, model.to_string()))
 }
 
+/// Whether `model` (a `provider/model` id) is a DeepSeek model served by DeepSeek's own API.
+///
+/// The provider must point at DeepSeek's API host, `api.deepseek.com`, and the model must be one
+/// of DeepSeek's, whose ids start with `deepseek`.
+#[must_use]
+pub fn is_deepseek(model: &str) -> bool {
+    let Some((provider, id)) = resolve(model) else {
+        return false;
+    };
+    url_host(&provider.base_url).as_deref() == Some("api.deepseek.com")
+        && id.to_ascii_lowercase().starts_with("deepseek")
+}
+
+/// The host of `url` in lowercase, without a scheme, user info, port, or path.
+fn url_host(url: &str) -> Option<String> {
+    let rest = url.trim();
+    let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = host.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 /// What the models request needs: either a saved provider, or the settings being edited.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -11,9 +11,9 @@ mod turn;
 #[doc(inline)]
 pub use crate::providers::api::{
     ApiModel, ApiProvider, DiscoveredServer, Header, KeyChange, KeyStore, ModelsQuery,
-    ProviderHealth, ProviderView, default_model, discover, fetch_models, init, key, list, models,
-    move_provider, move_to, probe, provider, providers, remove, resolve, save, servers,
-    sessions_dir,
+    ProviderHealth, ProviderView, default_model, discover, fetch_models, init, is_deepseek, key,
+    list, models, move_provider, move_to, probe, provider, providers, remove, resolve, save,
+    servers, sessions_dir,
 };
 pub use crate::providers::api::{delete_secret, read_secret, store_secret};
 pub(crate) use crate::providers::api::{connection, forget_secrets, old_copies, remove_old_copies};

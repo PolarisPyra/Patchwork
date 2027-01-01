@@ -37,9 +37,10 @@ pub use probe::{
 #[doc(inline)]
 pub use turn::goal_line;
 pub use turn::{
-    GoalCommand, GoalRequest, Image, Prompt, TurnSpec, approval_reply, closes_input, goal_argument,
-    goal_command, interrupt, is_compact_command, is_goal_command, load_images, parse_line, prompt,
-    resume_input, steer_input, turn_args, turn_env, turn_input, withheld_env,
+    DeepSeekGoalCommand, GOAL_USAGE, GoalCommand, GoalRequest, Image, Prompt, TurnSpec,
+    approval_reply, closes_input, deepseek_goal_command, goal_argument, goal_command, interrupt,
+    is_compact_command, is_goal_command, load_images, parse_line, prompt, resume_input,
+    steer_input, turn_args, turn_env, turn_input, withheld_env,
 };
 pub(crate) use turn::without_attachments;
 
