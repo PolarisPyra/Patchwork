@@ -35,6 +35,7 @@ use serde_json::Value;
 use super::wire::{agent_id, client_chat, client_chat_as, client_messages, client_messages_page};
 use crate::core::chats::{AccessMode, ApprovalStatus, NewChat};
 use crate::core::provider::{AgentKind, detect_agent};
+use crate::core::usage::ProviderUsage;
 use crate::core::Core;
 use crate::core::updates::{UpdateState, UpdateStatus};
 use crate::platform::Error;
@@ -581,22 +582,50 @@ fn usage(core: &Arc<Core>, params: &UsageParams) -> UsageSnapshot {
     }
 }
 
-/// Probes one agent's install/sign-in status and subscription usage limits.
+/// Probes one agent's install, sign-in and subscription usage limits.
+///
+/// A fresh cached reading is returned as it stands. Otherwise the provider is asked first, and
+/// when that already produced numbers the sign-in check is skipped. That check runs the CLI, and
+/// running it before the read held the numbers back until it finished.
 fn probe_agent_usage(core: &Core, kind: AgentKind, refresh: bool) -> AgentUsage {
-    let (status, usage) = if kind == AgentKind::Antigravity {
-        // agy's `/usage` runs beside its slow sign-in check, matching desktop.
-        let (status, usage) = std::thread::scope(|s| {
-            let usage = s.spawn(|| core.usage.get(kind, refresh));
-            (detect_agent(kind), usage.join().ok())
-        });
-        let ready = status.installed && status.signed_in;
-        (status, usage.filter(|_| ready))
-    } else {
-        let status = detect_agent(kind);
-        let usage = (status.installed && status.signed_in).then(|| core.usage.get(kind, refresh));
-        (status, usage)
-    };
-    let status_detail = (!status.detail.is_empty()).then_some(status.detail);
+    if !refresh
+        && let Some(usage) = core.usage.fresh(kind)
+        && has_numbers(&usage)
+    {
+        return cached_usage(kind, usage);
+    }
+    let usage = core.usage.get(kind, refresh);
+    if has_numbers(&usage) {
+        return cached_usage(kind, usage);
+    }
+    let status = detect_agent(kind);
+    let ready = status.installed && status.signed_in;
+    agent_usage(
+        kind,
+        status.installed,
+        status.signed_in,
+        (!status.detail.is_empty()).then_some(status.detail),
+        ready.then_some(usage),
+    )
+}
+
+/// Numbers the screen can draw, so it does not wait on a sign-in check to show them.
+fn has_numbers(usage: &ProviderUsage) -> bool {
+    !usage.windows.is_empty() || usage.retry_at.is_some()
+}
+
+/// A cached or just-read limit, from an agent that is installed and signed in.
+fn cached_usage(kind: AgentKind, usage: ProviderUsage) -> AgentUsage {
+    agent_usage(kind, true, true, None, Some(usage))
+}
+
+fn agent_usage(
+    kind: AgentKind,
+    installed: bool,
+    signed_in: bool,
+    status_detail: Option<String>,
+    usage: Option<ProviderUsage>,
+) -> AgentUsage {
     let (plan, windows, error, updated_at, retry_at) = match usage {
         Some(u) => (
             u.plan,
@@ -619,8 +648,8 @@ fn probe_agent_usage(core: &Core, kind: AgentKind, refresh: bool) -> AgentUsage 
     AgentUsage {
         id: agent_id(kind),
         name: kind.identity().name.to_string(),
-        installed: status.installed,
-        signed_in: status.signed_in,
+        installed,
+        signed_in,
         status_detail,
         plan,
         windows,

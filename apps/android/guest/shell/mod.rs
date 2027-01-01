@@ -205,22 +205,12 @@ impl Shell {
         if paired {
             self.update_haptics(cx);
             self.announce_update(cx);
-            let session = Session::get(cx);
-            let needs_usage = (!session.usage.loaded && session.usage.error.is_none())
-                || (reconnected
-                    && (session.usage.error.is_some()
-                        || session
-                            .usage
-                            .loaded_at
-                            .is_none_or(|at| at.elapsed().as_secs() >= 60)));
-            if self.nav.shown == Screen::Usage
-                && connected
-                && needs_usage
-                && !session.usage.loading
-                && session.server.is_some()
-                && crate::shared::compat::check("check usage limits", Features::USAGE, cx).is_none()
-            {
-                Session::load_usage(false, None, cx);
+            let can_usage = connected
+                && Session::get(cx).server.is_some()
+                && crate::shared::compat::check("check usage limits", Features::USAGE, cx)
+                    .is_none();
+            if can_usage {
+                screens::usage::warm(self.nav.shown == Screen::Usage, reconnected, cx);
             }
         }
         self.screens

@@ -80,6 +80,21 @@ fn fetch(
     }
 }
 
+/// Whether `entry` can be shown without asking the provider again.
+fn reusable(entry: &Entry, refresh: bool, now: Instant) -> bool {
+    let age = now.saturating_duration_since(entry.fetched);
+    let blocked = entry.blocked_until.is_some_and(|until| now < until);
+    let expired = has_expired_window(&entry.usage, now_ms());
+    let keep = if entry.complete {
+        !refresh && !expired && age < FRESH_FOR
+    } else {
+        entry
+            .asked
+            .is_some_and(|at| now.saturating_duration_since(at) < MIN_REFRESH)
+    };
+    blocked || keep
+}
+
 fn has_expired_window(usage: &ProviderUsage, now_epoch_ms: u64) -> bool {
     usage
         .windows
@@ -138,6 +153,18 @@ impl UsageCache {
     pub fn known(&self, kind: AgentKind) -> Option<ProviderUsage> {
         let entries = self.entries.locked();
         entries.get(&kind).map(|e| e.usage.clone())
+    }
+
+    /// A reading [`Self::get`] would return without asking the provider. Sign-in changes drop it,
+    /// the same way a live read does.
+    #[must_use]
+    pub fn fresh(&self, kind: AgentKind) -> Option<ProviderUsage> {
+        if self.scope.is_none() {
+            self.follow_sign_in(kind);
+        }
+        let entries = self.entries.locked();
+        let entry = entries.get(&kind)?;
+        reusable(entry, false, Instant::now()).then(|| entry.usage.clone())
     }
 
     pub fn get(&self, kind: AgentKind, refresh: bool) -> ProviderUsage {
@@ -216,19 +243,10 @@ impl UsageCache {
         let lock = || self.entries.locked();
         let flying = || self.in_flight.locked();
         let entries = lock();
-        if let Some(e) = entries.get(&kind) {
-            let age = now.saturating_duration_since(e.fetched);
-            let blocked = e.blocked_until.is_some_and(|until| now < until);
-            let expired = has_expired_window(&e.usage, now_ms());
-            let keep = if e.complete {
-                !refresh && !expired && age < FRESH_FOR
-            } else {
-                e.asked
-                    .is_some_and(|at| now.saturating_duration_since(at) < MIN_REFRESH)
-            };
-            if blocked || keep {
-                return e.usage.clone();
-            }
+        if let Some(e) = entries.get(&kind)
+            && reusable(e, refresh, now)
+        {
+            return e.usage.clone();
         }
         if !flying().insert(kind) {
             return entries
