@@ -1020,7 +1020,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
             .tap(|shell, cx| shell.go_to(Place::NewChat(None, None), cx)),
     );
     let list = col().pad_h(4.0).pad_bottom(8.0).gap(2.0);
-    let list = if MobilePrefs::get(cx).reduce_motion {
+    let list = if MobilePrefs::get(cx).motion_reduced() {
         list.prop("animate_rows", false)
     } else {
         list.prop("animate_rows", ARRIVING)

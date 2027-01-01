@@ -63,7 +63,7 @@ class ShimmerTextView(context: Context) : TextView(context) {
     }
 
     private fun applyEffectiveColor() {
-        val target = if (shimmerEnabled && !ValueAnimator.areAnimatorsEnabled()) {
+        val target = if (shimmerEnabled && (Loom.motionReduced || !ValueAnimator.areAnimatorsEnabled())) {
             fallbackColor
         } else {
             baseColor
@@ -72,7 +72,7 @@ class ShimmerTextView(context: Context) : TextView(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val animate = shimmerEnabled && ValueAnimator.areAnimatorsEnabled() && width > 0
+        val animate = shimmerEnabled && !Loom.motionReduced && ValueAnimator.areAnimatorsEnabled() && width > 0
         if (animate) {
             val band = max(width * 0.45f, 120f * resources.displayMetrics.density)
             val edge = if (baseColor == highlightColor) {

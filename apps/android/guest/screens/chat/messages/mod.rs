@@ -65,7 +65,7 @@ pub(super) fn list(shell: &Shell, cx: &App) -> Element {
     let from = state.from.filter(|&ix| ix < messages.len());
     let now = now_ms();
     let mut rows = col()
-        .prop("animate_rows", !MobilePrefs::get(cx).reduce_motion)
+        .prop("animate_rows", !MobilePrefs::get(cx).motion_reduced())
         .pad_h(16.0)
         .pad_top(8.0)
         .pad_bottom(16.0)

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// The property names Loom's own crates read and write.
+/// Property names shared by Loom guests and hosts.
 pub mod names {
     pub const TEXT: &str = "text";
     pub const VALUE: &str = "value";
@@ -11,6 +11,22 @@ pub mod names {
     pub const GAP: &str = "gap";
     pub const WIDTH: &str = "width";
     pub const HEIGHT: &str = "height";
+    /// Horizontal translation in dp on Android.
+    pub const TRANSLATE_X: &str = "translate_x";
+    /// Vertical translation in dp on Android.
+    pub const TRANSLATE_Y: &str = "translate_y";
+    /// Uniform Android view scale.
+    pub const SCALE_FACTOR: &str = "scale_factor";
+    /// Horizontal Android view scale.
+    pub const SCALE_X: &str = "scale_x";
+    /// Vertical Android view scale.
+    pub const SCALE_Y: &str = "scale_y";
+    /// Android view rotation in degrees.
+    pub const ROTATION: &str = "rotation";
+    /// Android view alpha from zero to one.
+    pub const OPACITY: &str = "opacity";
+    /// Holds an Android scroll host at an absolute offset in dp; remove it to release the hold.
+    pub const SCROLL_HOLD: &str = "scroll_hold";
 }
 
 /// One property's value.

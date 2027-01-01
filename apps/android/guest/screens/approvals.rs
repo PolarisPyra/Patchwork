@@ -585,7 +585,7 @@ pub(crate) fn view(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let waiting = &Session::get(cx).approvals.list;
     let mut list = col()
-        .prop("animate_rows", !MobilePrefs::get(cx).reduce_motion)
+        .prop("animate_rows", !MobilePrefs::get(cx).motion_reduced())
         .pad_h(16.0)
         .pad_top(8.0)
         .pad_bottom(24.0)

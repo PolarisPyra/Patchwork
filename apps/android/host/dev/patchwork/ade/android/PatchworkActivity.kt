@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentCallbacks2
+import android.database.ContentObserver
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -89,6 +90,8 @@ class PatchworkActivity : Activity() {
     /** Set while a touch that closed a text selection runs, so it reaches no view. */
     private var dismissingSelection = false
     private var activityResumed = false
+    private var transitionScaleObserver: ContentObserver? = null
+    private var observedSystemReducedMotion: Boolean? = null
     private var voiceFocusRequest: AudioFocusRequest? = null
     private var hasVoiceFocus = false
     private var noisyReceiverRegistered = false
@@ -131,7 +134,9 @@ class PatchworkActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.setDecorFitsSystemWindows(false)
+        // Patchwork uses the framework-fitted, adjustResize window for keyboard geometry.
+        // Phoenix also registers a per-frame callback for its native motion host.
+        window.setDecorFitsSystemWindows(true)
         registerAudioMonitors()
         registerNetworkMonitor()
         setContentView(Loom.attach(this))
@@ -198,11 +203,36 @@ class PatchworkActivity : Activity() {
         super.onResume()
         activityResumed = true
         Loom.send(0, Loom.RESUME, null, 0f, 0f)
+        updateSystemReducedMotion()
+        if (transitionScaleObserver == null) {
+            val observer = object : ContentObserver(mainHandler) {
+                override fun onChange(selfChange: Boolean) {
+                    updateSystemReducedMotion()
+                }
+            }
+            contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.TRANSITION_ANIMATION_SCALE),
+                false,
+                observer,
+            )
+            transitionScaleObserver = observer
+        }
+    }
+
+    private fun updateSystemReducedMotion() {
+        val reduced = animationScales()[1] == 0f
+        Loom.setSystemReducedMotion(reduced)
+        if (observedSystemReducedMotion != reduced) {
+            observedSystemReducedMotion = reduced
+            Loom.send(0, Loom.REDUCED_MOTION, null, if (reduced) 1f else 0f, 0f)
+        }
     }
 
     override fun onPause() {
         super.onPause()
         activityResumed = false
+        transitionScaleObserver?.let(contentResolver::unregisterContentObserver)
+        transitionScaleObserver = null
         setKeepScreenOn(false)
         if (!listenWhenAllowed && isVoiceActive()) {
             interruptVoice(clearCommunicationRoute = false)
@@ -220,6 +250,7 @@ class PatchworkActivity : Activity() {
     /** Runs what the guest asked for, on the UI thread. */
     fun call(method: String, arg: String?) {
         when (method) {
+            "reduce_motion" -> Loom.setPreferenceReducedMotion(arg == "1")
             "haptic" -> haptic(parse(arg))
             "open_url" ->
                 try {

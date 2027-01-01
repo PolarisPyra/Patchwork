@@ -252,6 +252,7 @@ mod android {
             6 => Event::Scroll { dx: x, dy: y },
             15 => Event::PointerDown { x, y },
             16 => Event::PointerUp { x, y },
+            22 => Event::PointerMove { x, y },
             7 => return post(HostEvent::Back),
             8 => return post(HostEvent::Resume),
             9 => return post(HostEvent::Pause),
@@ -273,6 +274,7 @@ mod android {
                     backgrounded: x > 0.5,
                 });
             }
+            21 => return post(HostEvent::ReducedMotion { reduced: x > 0.5 }),
             _ => return,
         };
         post(HostEvent::Ui {
