@@ -249,9 +249,9 @@ pub(super) struct Agent {
     pub(super) closed: bool,
     /// The user stopped the turn: the agent ends what it is doing, saves, and exits.
     stop: Arc<AtomicBool>,
-    /// Recent non-polling tool call signatures, used to detect both single-call (`A, A, A`) and
-    /// short cyclic (`A, B, A, B, A, B`) loops.
-    pub(super) recent_calls: Vec<String>,
+    /// Recent completed non-polling tool calls and their outcome hashes, used to detect both
+    /// single-call (`A, A, A`) and short cyclic (`A, B, A, B, A, B`) loops with unchanged results.
+    pub(super) recent_calls: Vec<super::calls::RecentCall>,
     /// Set when the model repeats the same call or short cycle past the limit, stopping the turn
     /// cleanly instead of looping until compaction.
     pub(super) loop_stopped: Option<String>,

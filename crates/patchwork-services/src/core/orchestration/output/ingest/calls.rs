@@ -8,8 +8,6 @@ use crate::core::events::ChatEvent;
 use crate::core::orchestration::tasks::background::CallReturn;
 use crate::core::orchestration::tasks::delegate::mark_call;
 use crate::core::orchestration::tasks::subagents::{finish_child, follow_agy_children, open_child};
-use crate::core::orchestration::turn::process::terminate;
-use crate::core::orchestration::turn::stuck::LOOP_LIMIT;
 use crate::core::provider::{AgentKind, ProviderKind, antigravity::SWARM_TASK_PREFIX};
 
 impl Reading {
@@ -46,7 +44,6 @@ impl Reading {
                     return;
                 }
             }
-            ChatEvent::FileTouched { .. } => self.repeats.changed_file(),
             _ => {}
         }
         self.last_was_text = matches!(event, ChatEvent::TextDelta { .. });
@@ -91,7 +88,6 @@ impl Reading {
     /// start for an id is kept. An agent that restates its calls can name or describe one better
     /// than its start, so one that does is shown again in place; a subagent's call keeps its chat.
     fn tool_started(&mut self, tool: &mut ToolCall, message_id: &mut String) -> bool {
-        self.repeats.started(tool);
         // A swarm worker's call reads finished while its worker is parked and running again
         // once it is woken, so every start of it is shown, as a worker that came back to work
         // is working again.
@@ -150,15 +146,6 @@ impl Reading {
             return false;
         }
         self.call_ended |= self.open_calls.remove(tool_id);
-        if !tool_id.starts_with(SWARM_TASK_PREFIX)
-            && let Some(name) = self.repeats.finished(tool_id, is_error, output)
-            && self.stream_error.is_none()
-        {
-            self.stream_error = Some(format!(
-                "Stopped: the agent called {name} {LOOP_LIMIT} times in a row without getting anywhere."
-            ));
-            terminate(self.pid, Arc::clone(&self.turn.exited));
-        }
         if let Some(owner) = self.tool_owner.get(tool_id) {
             message_id.clone_from(owner);
         }

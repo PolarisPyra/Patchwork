@@ -22,7 +22,6 @@ use crate::core::orchestration::output::usage::Request;
 use crate::core::orchestration::tasks::background::Background;
 use crate::core::orchestration::tasks::subagents::SubagentChat;
 use crate::core::orchestration::turn::start::Turn;
-use crate::core::orchestration::turn::stuck::Repeats;
 use crate::core::provider::{
     AgentKind, Capabilities, LineReader, ProviderKind, Route, Steer, antigravity,
 };
@@ -167,7 +166,6 @@ pub(super) struct Reading {
     /// How many of `segments` were completed when the agent went idle.
     pub(super) completed: usize,
     pub(super) stream_error: Option<String>,
-    pub(super) repeats: Repeats,
     /// The agent could not find the session the turn resumed, so the turn runs again without it.
     pub(super) session_lost: bool,
     /// The agent is replaying the session the turn loads, until it answers the load.
@@ -242,7 +240,6 @@ impl Reading {
             background: Background::default(),
             completed: 0,
             stream_error: None,
-            repeats: Repeats::default(),
             session_lost: false,
             replaying: false,
             ended: false,

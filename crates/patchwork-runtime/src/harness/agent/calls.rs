@@ -1,7 +1,9 @@
 //! Running the model's tool calls: Patchwork's own tools, MCP tools, the tool hooks, and asking the user.
 
 use crate::harness::Error;
+use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
 use serde_json::{Value, json};
 use crate::harness::hooks::HookEvent;
 use crate::harness::target::Target;
@@ -24,12 +26,33 @@ const LOOP_NUDGE_AT: usize = 3;
 const LOOP_SKIP_AT: usize = 4;
 const LOOP_STOP_AT: usize = 5;
 
+/// One completed non-polling tool call recorded for loop detection: its canonical `(name, args)`
+/// key and a hash of its `(is_error, output)` outcome so calls whose output actually changes never
+/// count as a stuck loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RecentCall {
+    key: String,
+    outcome: u64,
+}
+
 /// What loop detection decided for the incoming call.
 enum LoopAction {
-    Proceed,
-    Nudge(String),
-    Skip(String),
-    Stop { tool_error: String, notice: String },
+    Proceed {
+        track_key: Option<String>,
+    },
+    Nudge {
+        track_key: String,
+        message: String,
+    },
+    Skip {
+        track_key: String,
+        outcome: u64,
+        reason: String,
+    },
+    Stop {
+        tool_error: String,
+        notice: String,
+    },
 }
 
 pub(super) enum ApprovalOutcome {
@@ -72,10 +95,15 @@ impl Agent {
             );
             return reason;
         }
-        let loop_nudge = match self.check_loop(&call.name, &args) {
-            LoopAction::Proceed => None,
-            LoopAction::Nudge(nudge) => Some(nudge),
-            LoopAction::Skip(reason) => {
+        let (loop_track_key, loop_nudge) = match self.check_loop(&call.name, &args) {
+            LoopAction::Proceed { track_key } => (track_key, None),
+            LoopAction::Nudge { track_key, message } => (Some(track_key), Some(message)),
+            LoopAction::Skip {
+                track_key,
+                outcome,
+                reason,
+            } => {
+                self.record_recent_call(track_key, outcome);
                 emit(
                     &json!({"type": "api.tool_done", "id": event_id, "error": true, "output": reason}),
                 );
@@ -90,6 +118,9 @@ impl Agent {
             }
         };
         if let Some(reason) = self.run_hooks(&call.name, &args) {
+            if let Some(track_key) = loop_track_key {
+                self.record_recent_call(track_key, outcome_hash(true, &reason));
+            }
             emit(
                 &json!({"type": "api.tool_done", "id": event_id, "error": true, "output": reason}),
             );
@@ -172,6 +203,9 @@ impl Agent {
             Err(e) => e.to_string(),
         };
         let mut text = self.fit(event_id, whole);
+        if let Some(track_key) = loop_track_key {
+            self.record_recent_call(track_key, outcome_hash(error, &text));
+        }
         if let Some(nudge) = loop_nudge {
             let _ = write!(text, "\n\n{nudge}");
         }
@@ -287,31 +321,37 @@ impl Agent {
     }
 
     /// Detects a model stuck repeating the exact same tool call (`A, A, A`) or a short cycle
-    /// (`A, B, A, B, A, B`, up to period 4): nudges at 3 repeats, skips execution at 4, and
-    /// stops the turn cleanly at 5 instead of looping until compaction. Polling tools whose
-    /// output naturally changes over time are excluded.
-    fn check_loop(&mut self, name: &str, args: &Value) -> LoopAction {
+    /// (`A, B, A, B, A, B`, up to period 4) while getting the exact same outcome each time: nudges
+    /// at 3 repeats, skips execution at 4, and stops the turn cleanly at 5 instead of looping
+    /// until compaction. Polling tools and calls whose output changes between repeats are never
+    /// flagged.
+    fn check_loop(&self, name: &str, args: &Value) -> LoopAction {
         let inner = matches!(name, "call_patchwork_tool" | "call_mcp_tool")
-            .then(|| args["name"].as_str())
+            .then(|| {
+                args["name"]
+                    .as_str()
+                    .or_else(|| args["ToolName"].as_str())
+                    .or_else(|| args["tool_name"].as_str())
+            })
             .flatten();
         if is_polling_tool(name) || inner.is_some_and(is_polling_tool) {
-            return LoopAction::Proceed;
+            return LoopAction::Proceed { track_key: None };
         }
         let key = format!("{name} {args}");
-        self.recent_calls.push(key);
-        if self.recent_calls.len() > MAX_RECENT_CALLS {
-            let drop = self.recent_calls.len() - MAX_RECENT_CALLS;
-            self.recent_calls.drain(..drop);
-        }
-        let mut best: Option<(usize, usize)> = None;
+        let mut best: Option<(usize, usize, u64)> = None;
         for period in 1..=MAX_CYCLE_PERIOD {
-            let reps = trailing_cycle_repeats(&self.recent_calls, period);
-            if reps >= LOOP_NUDGE_AT && best.is_none_or(|(best_reps, _)| reps > best_reps) {
-                best = Some((reps, period));
+            if let Some((reps, expected_outcome)) =
+                trailing_cycle_repeats(&self.recent_calls, &key, period)
+                && reps >= LOOP_NUDGE_AT
+                && best.is_none_or(|(best_reps, _, _)| reps > best_reps)
+            {
+                best = Some((reps, period, expected_outcome));
             }
         }
-        let Some((reps, period)) = best else {
-            return LoopAction::Proceed;
+        let Some((reps, period, expected_outcome)) = best else {
+            return LoopAction::Proceed {
+                track_key: Some(key),
+            };
         };
         let what = if period == 1 {
             "this exact tool call".to_string()
@@ -326,13 +366,28 @@ impl Agent {
             );
             LoopAction::Stop { tool_error, notice }
         } else if reps >= LOOP_SKIP_AT {
-            LoopAction::Skip(format!(
-                "Skipped execution: you have repeated {what} {reps} times in a row. Do not call it again; try a genuinely different approach, or stop and tell the user what is blocking you."
-            ))
+            LoopAction::Skip {
+                track_key: key,
+                outcome: expected_outcome,
+                reason: format!(
+                    "Skipped execution: you have repeated {what} {reps} times in a row. Do not call it again; try a genuinely different approach, or stop and tell the user what is blocking you."
+                ),
+            }
         } else {
-            LoopAction::Nudge(format!(
-                "(You have now repeated {what} {reps} times in a row, and repeating it will not make progress. Try a different approach, or tell the user what is in the way.)"
-            ))
+            LoopAction::Nudge {
+                track_key: key,
+                message: format!(
+                    "(You have now repeated {what} {reps} times in a row, and repeating it will not make progress. Try a different approach, or tell the user what is in the way.)"
+                ),
+            }
+        }
+    }
+
+    fn record_recent_call(&mut self, key: String, outcome: u64) {
+        self.recent_calls.push(RecentCall { key, outcome });
+        if self.recent_calls.len() > MAX_RECENT_CALLS {
+            let drop = self.recent_calls.len() - MAX_RECENT_CALLS;
+            self.recent_calls.drain(..drop);
         }
     }
 
@@ -671,32 +726,69 @@ impl Agent {
 
 /// Tools whose output naturally changes over time even with identical arguments.
 fn is_polling_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "job_output"
-            | "job_list"
-            | "read_terminal"
-            | "preview_logs"
-            | "preview_console_logs"
-            | "preview_network"
-            | "monitor"
-    )
+    let bare = name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__").map(|(_, tool)| tool))
+        .or_else(|| name.rsplit_once('/').map(|(_, tool)| tool))
+        .unwrap_or(name);
+    let bare = bare
+        .strip_prefix("patchwork_")
+        .or_else(|| bare.strip_prefix("patchwork."))
+        .unwrap_or(bare);
+    [
+        "job_output",
+        "job_list",
+        "read_terminal",
+        "preview_logs",
+        "preview_console_logs",
+        "preview_network",
+        "monitor",
+        "taskoutput",
+        "task_output",
+        "command_status",
+        "schedule",
+        "wait_for_chat",
+        "sleep",
+        "bashoutput",
+        "bash_output",
+    ]
+    .iter()
+    .any(|tool| bare.eq_ignore_ascii_case(tool))
 }
 
-/// Counts how many consecutive copies of the trailing `period`-length slice appear at the end of
-/// `calls`.
-fn trailing_cycle_repeats(calls: &[String], period: usize) -> usize {
-    if period == 0 || calls.len() < period {
-        return 0;
+fn outcome_hash(is_error: bool, output: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    is_error.hash(&mut hasher);
+    output.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Counts how many consecutive copies (including the incoming `next_key` call) of a
+/// `period`-length cycle with identical `(key, outcome)` entries appear at the end of `calls`.
+/// Returns `(repeats, expected_outcome_for_next_key)` when at least 2 copies match.
+fn trailing_cycle_repeats(
+    calls: &[RecentCall],
+    next_key: &str,
+    period: usize,
+) -> Option<(usize, u64)> {
+    let prefix_len = period.checked_sub(1)?;
+    let min_completed = period + prefix_len;
+    if calls.len() < min_completed {
+        return None;
     }
-    let pattern = &calls[calls.len() - period..];
-    let mut reps = 1;
-    let mut end = calls.len() - period;
-    while end >= period && &calls[end - period..end] == pattern {
-        reps += 1;
+    let prefix_start = calls.len() - prefix_len;
+    let prev_start = prefix_start - period;
+    let prev_cycle = &calls[prev_start..prefix_start];
+    if calls[prefix_start..] != prev_cycle[..prefix_len] || prev_cycle[prefix_len].key != next_key {
+        return None;
+    }
+    let mut completed = 1;
+    let mut end = prev_start;
+    while end >= period && &calls[end - period..end] == prev_cycle {
+        completed += 1;
         end -= period;
     }
-    reps
+    Some((completed + 1, prev_cycle[prefix_len].outcome))
 }
 
 /// A file's modified time and length, which change whenever it is written.
