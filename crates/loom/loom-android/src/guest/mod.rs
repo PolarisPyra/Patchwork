@@ -2,7 +2,31 @@
 //! drawing. The app draws by sending Loom frames to Java.
 
 mod dispatcher;
+mod display;
 mod queue;
+mod signals;
+
+use signals::{Callbacks, Signal};
+
+pub(crate) fn lifecycle(phase: gpui::AppLifecyclePhase) {
+    signals::enqueue(Signal::Phase(phase));
+}
+
+pub(crate) fn memory_warning() {
+    signals::enqueue(Signal::Memory);
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn display_changed(id: u64, data: &[f32]) {
+    if let Some(display) = display::Display::from_sample(id, data) {
+        signals::enqueue(Signal::Display(display));
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn thermal_changed(state: ThermalState) {
+    signals::enqueue(Signal::Thermal(state));
+}
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -54,7 +78,6 @@ pub fn on_wake(callback: impl FnMut() + 'static) {
 }
 
 fn woke() {
-    WAKE_QUEUED.store(false, Ordering::Release);
     let callback = ON_WAKE.with(RefCell::take);
     if let Some(mut callback) = callback {
         callback();
@@ -75,7 +98,9 @@ pub struct GuestPlatform {
     text_system: Arc<NoopTextSystem>,
     files: PathBuf,
     quit_requested: Cell<bool>,
-    clipboard: RefCell<Option<ClipboardItem>>,
+    callbacks: RefCell<Callbacks>,
+    thermal: Cell<ThermalState>,
+    display: Cell<Option<display::Display>>,
 }
 
 impl std::fmt::Debug for GuestPlatform {
@@ -103,7 +128,9 @@ impl GuestPlatform {
             text_system: Arc::new(NoopTextSystem::new()),
             files,
             quit_requested: Cell::new(false),
-            clipboard: RefCell::new(None),
+            callbacks: RefCell::default(),
+            thermal: Cell::new(ThermalState::Nominal),
+            display: Cell::default(),
         }
     }
 }
@@ -142,10 +169,51 @@ impl Platform for GuestPlatform {
 
     fn run(&self, on_finish_launching: Box<dyn 'static + FnOnce()>) {
         on_finish_launching();
+        wake();
         while !self.quit_requested.get() {
             match self.main_receiver.pop() {
                 Some(Job::Run(runnable)) => dispatcher::run(runnable),
-                Some(Job::Wake) => woke(),
+                Some(Job::Wake) => {
+                    WAKE_QUEUED.store(false, Ordering::Release);
+                    for signal in signals::drain() {
+                        let mut callbacks = self.callbacks.borrow_mut();
+                        match signal {
+                            #[cfg(target_os = "android")]
+                            Signal::Display(display) => {
+                                if self.display.replace(Some(display)) != Some(display)
+                                    && let Some(cb) = &mut callbacks.display
+                                {
+                                    cb();
+                                }
+                            }
+                            Signal::Phase(phase) => {
+                                if phase == gpui::AppLifecyclePhase::Disconnected
+                                    && self.display.take().is_some()
+                                    && let Some(cb) = &mut callbacks.display
+                                {
+                                    cb();
+                                }
+                                if let Some(cb) = &mut callbacks.phase {
+                                    cb(phase);
+                                }
+                            }
+                            Signal::Memory => {
+                                if let Some(cb) = &mut callbacks.memory {
+                                    cb();
+                                }
+                            }
+                            #[cfg(target_os = "android")]
+                            Signal::Thermal(state) => {
+                                if self.thermal.replace(state) != state
+                                    && let Some(cb) = &mut callbacks.thermal
+                                {
+                                    cb();
+                                }
+                            }
+                        }
+                    }
+                    woke();
+                }
                 None => break,
             }
         }
@@ -169,14 +237,18 @@ impl Platform for GuestPlatform {
     fn unhide_other_apps(&self) {}
 
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
-        Vec::new()
+        self.primary_display().into_iter().collect()
     }
 
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        None
+        self.display
+            .get()
+            .map(|display| Rc::new(display) as Rc<dyn PlatformDisplay>)
     }
 
-    fn on_displays_changed(&self, _callback: Box<dyn FnMut()>) {}
+    fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.borrow_mut().display = Some(callback);
+    }
 
     fn active_window(&self) -> Option<AnyWindowHandle> {
         None
@@ -257,16 +329,27 @@ impl Platform for GuestPlatform {
 
     fn on_validate_app_menu_command(&self, _callback: Box<dyn FnMut(&dyn Action) -> bool>) {}
 
-    fn thermal_state(&self) -> ThermalState {
-        ThermalState::Nominal
+    fn on_app_lifecycle(&self, callback: Box<dyn FnMut(gpui::AppLifecyclePhase)>) {
+        self.callbacks.borrow_mut().phase = Some(callback);
     }
 
-    fn on_thermal_state_change(&self, _callback: Box<dyn FnMut()>) {}
+    fn on_memory_warning(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.borrow_mut().memory = Some(callback);
+    }
+
+    fn thermal_state(&self) -> ThermalState {
+        self.thermal.get()
+    }
+
+    fn on_thermal_state_change(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.borrow_mut().thermal = Some(callback);
+    }
 
     fn prevent_idle_sleep(&self, _reason: &str) -> Task<Result<gpui::ActivityGuard>> {
-        Task::ready(Err(anyhow::anyhow!(
-            "keeping the screen on is not supported on Android yet"
-        )))
+        crate::bridge::call("screen_acquire", "");
+        Task::ready(Ok(gpui::ActivityGuard::new(|| {
+            crate::bridge::call("screen_release", "");
+        })))
     }
 
     fn app_path(&self) -> Result<PathBuf> {
@@ -290,14 +373,13 @@ impl Platform for GuestPlatform {
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        self.clipboard.borrow().clone()
+        crate::bridge::clipboard_text().map(ClipboardItem::new_string)
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
         if let Some(text) = item.text() {
             crate::bridge::call("copy", &text);
         }
-        self.clipboard.replace(Some(item));
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

@@ -3737,6 +3737,7 @@ dependencies = [
  "log",
  "loom-core",
  "resvg",
+ "uuid",
 ]
 
 [[package]]

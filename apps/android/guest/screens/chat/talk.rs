@@ -49,6 +49,8 @@ pub(crate) enum Talk {
     reason = "independent switches of one call"
 )]
 pub(crate) struct Live {
+    /// The ready task owns the GPUI activity guard for exactly this call.
+    _screen: Option<gpui::Task<gpui::Result<gpui::ActivityGuard>>>,
     /// Whether the call hears the person only while they hold the microphone.
     pub(crate) hold: bool,
     /// Whether the person has the microphone, held down or latched by a tap.
@@ -157,7 +159,6 @@ pub(super) fn start(shell: &mut Shell, cx: &mut Cx<'_>) {
     shell.screens.chat.sheet = None;
     shell.screens.chat.closing = false;
     call("keyboard_hide", "");
-    call("keep_screen_on", "1");
     if MobilePrefs::get(cx).voice_chimes {
         call("voice_chime", "start");
     }
@@ -175,6 +176,7 @@ pub(super) fn start(shell: &mut Shell, cx: &mut Cx<'_>) {
     call("speech_volume", &prefs.speech_volume.to_string());
     call("speak_warm", "");
     shell.screens.chat.live = Live {
+        _screen: Some(cx.prevent_idle_sleep("Voice conversation")),
         quiet: !prefs.speak_replies,
         keep_listening: prefs.keep_listening,
         hold: MobilePrefs::get(cx).hold_to_record,
@@ -252,7 +254,6 @@ fn hang_up(state: &mut State, chime: &str, cx: &mut App) {
     if MobilePrefs::get(cx).voice_chimes {
         call("voice_chime", chime);
     }
-    call("keep_screen_on", "0");
     match was {
         Talk::Listening { .. } => {
             cancel_speech(speech_id, cx);

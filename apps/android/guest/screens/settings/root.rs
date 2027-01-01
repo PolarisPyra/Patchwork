@@ -929,40 +929,44 @@ pub(super) fn shortcuts(cx: &App, t: &Theme) -> Vec<Element> {
 }
 pub(super) fn notifications(cx: &App, t: &Theme) -> Vec<Element> {
     let prefs = MobilePrefs::get(cx);
-    vec![group(
-        "In-app alerts",
-        vec![
-            preference_switch(
-                "bell",
-                "Vibrate for questions",
-                prefs.notify_asks,
-                t,
-                move |p| p.notify_asks = !prefs.notify_asks,
-            ),
-            preference_switch(
-                "check",
-                "Vibrate when finished",
-                prefs.notify_finished,
-                t,
-                move |p| p.notify_finished = !prefs.notify_finished,
-            ),
-            preference_switch(
-                "warning",
-                "Vibrate on failure",
-                prefs.notify_failed,
-                t,
-                move |p| p.notify_failed = !prefs.notify_failed,
-            ),
-            preference_switch(
-                "arrow-circle-up",
-                "Show available updates",
-                prefs.notify_updates,
-                t,
-                move |p| p.notify_updates = !prefs.notify_updates,
-            ),
-        ],
-        t,
-    )]
+    vec![
+        link("bell", "Android notifications", None, t.text_muted, t)
+            .tap(|_, _| loom_android::call("notification_settings", "")),
+        group(
+            "In-app alerts",
+            vec![
+                preference_switch(
+                    "bell",
+                    "Vibrate for questions",
+                    prefs.notify_asks,
+                    t,
+                    move |p| p.notify_asks = !prefs.notify_asks,
+                ),
+                preference_switch(
+                    "check",
+                    "Vibrate when finished",
+                    prefs.notify_finished,
+                    t,
+                    move |p| p.notify_finished = !prefs.notify_finished,
+                ),
+                preference_switch(
+                    "warning",
+                    "Vibrate on failure",
+                    prefs.notify_failed,
+                    t,
+                    move |p| p.notify_failed = !prefs.notify_failed,
+                ),
+                preference_switch(
+                    "arrow-circle-up",
+                    "Show available updates",
+                    prefs.notify_updates,
+                    t,
+                    move |p| p.notify_updates = !prefs.notify_updates,
+                ),
+            ],
+            t,
+        ),
+    ]
 }
 pub(super) fn voice(cx: &App, t: &Theme) -> Vec<Element> {
     let prefs = MobilePrefs::get(cx);

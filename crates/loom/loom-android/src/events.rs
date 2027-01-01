@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use loom_core::Event;
+use loom_core::{Event, MotionLayout};
 
 /// Something that happened on the Java side.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +48,29 @@ pub enum HostEvent {
         /// Whether Android has disabled transition animations.
         reduced: bool,
     },
+    /// Visibility at rest, including floating keyboards with no bottom inset.
+    Keyboard {
+        /// Whether the IME is visible.
+        visible: bool,
+    },
+    /// The host finished laying out a view the guest declared for motion.
+    MotionLayout {
+        /// The name the guest gave the view.
+        name: String,
+        /// The view's frame, position and parent size in dp.
+        layout: MotionLayout,
+    },
+    /// The size of a view the guest declared for motion changed, in dp.
+    MotionSize {
+        /// The name the guest gave the view.
+        name: String,
+        /// The view's width in dp.
+        width: f32,
+        /// The view's height in dp.
+        height: f32,
+    },
+    /// The host's capability declaration, sent when the activity starts.
+    Capabilities(String),
     /// Speech recognition moved on.
     Speech(Speech),
     /// The person picked a file. `data` is None when it could not be read whole.
@@ -137,8 +160,18 @@ static DARK: AtomicBool = AtomicBool::new(false);
 
 /// Queues `event` for the guest thread and wakes it.
 pub fn post(event: HostEvent) {
-    if let HostEvent::Appearance { dark } = event {
-        DARK.store(dark, Ordering::Relaxed);
+    use gpui::AppLifecyclePhase as Phase;
+    match event {
+        HostEvent::Resume => crate::guest::lifecycle(Phase::Active),
+        HostEvent::Pause => crate::guest::lifecycle(Phase::Inactive),
+        HostEvent::Background { backgrounded } => crate::guest::lifecycle(if backgrounded {
+            Phase::Background
+        } else {
+            Phase::Foreground
+        }),
+        HostEvent::LowMemory => crate::guest::memory_warning(),
+        HostEvent::Appearance { dark } => DARK.store(dark, Ordering::Relaxed),
+        _ => {}
     }
     let mut inbox = INBOX.lock().unwrap_or_else(PoisonError::into_inner);
     if matches!(event, HostEvent::Camera { .. }) {

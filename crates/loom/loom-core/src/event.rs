@@ -16,6 +16,10 @@ pub enum EventKind {
     Focus,
     Blur,
     Scroll,
+    /// Recentered pan samples from a view's drag detector.
+    Pan,
+    /// Two-pointer pinch samples from a view's pinch detector.
+    Pinch,
 }
 
 /// Something that happened to an element.
@@ -48,6 +52,21 @@ pub enum Event {
         dx: f32,
         dy: f32,
     },
+    /// A pan sample: `state` is 1 beginning, 2 moving, 3 ended, 4 cancelled, and `sample` is
+    /// Leyline's eleven-float pan layout: delta X and Y in dp, velocity X and Y in dp per
+    /// second, four reserved floats, origin X and Y in dp, and the move count before activation
+    /// (NaN when not counted).
+    Pan {
+        state: u8,
+        sample: [f32; 11],
+    },
+    /// A pinch sample: `state` is 1 beginning, 2 moving, 3 ended, 4 cancelled, and `sample` is
+    /// Leyline's eight-float pinch layout: cumulative scale, centroid X and Y in dp, two focal
+    /// geometry values in dp, centroid velocity X and Y in dp per second, and scale velocity per second.
+    Pinch {
+        state: u8,
+        sample: [f32; 8],
+    },
 }
 
 impl Event {
@@ -63,6 +82,8 @@ impl Event {
             Self::Focus => EventKind::Focus,
             Self::Blur => EventKind::Blur,
             Self::Scroll { .. } => EventKind::Scroll,
+            Self::Pan { .. } => EventKind::Pan,
+            Self::Pinch { .. } => EventKind::Pinch,
         }
     }
 }

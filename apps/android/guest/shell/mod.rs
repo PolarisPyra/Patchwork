@@ -277,7 +277,7 @@ impl Shell {
         let mut finished_idle = false;
         for chat in &session.chats.list {
             if chat.archived_at.is_none()
-                && open != Some(chat.id.as_str())
+                && (self.paused_at.is_some() || open != Some(chat.id.as_str()))
                 && prev.running_chats.contains(&chat.id)
             {
                 match chat.status {
@@ -290,6 +290,15 @@ impl Shell {
         prev.running_chats = running;
         prev.seen_approvals = approvals;
         if self.paused_at.is_some() {
+            for (changed, message) in [
+                (new_approval, "A request needs your approval"),
+                (finished_error, "A task failed"),
+                (finished_idle, "A task finished"),
+            ] {
+                if changed {
+                    loom_android::call("chat_notification", message);
+                }
+            }
             return;
         }
         let prefs = MobilePrefs::get(cx);
@@ -330,6 +339,18 @@ impl Shell {
                         MobilePrefs::set(prefs, cx);
                     }
                 }
+                HostEvent::Keyboard { visible } => crate::shared::keyboard::report(visible, cx),
+                HostEvent::MotionLayout { name, layout } => {
+                    crate::shared::motion::report_layout(name, layout, cx);
+                }
+                HostEvent::MotionSize {
+                    name,
+                    width,
+                    height,
+                } => {
+                    crate::shared::motion::report_size(name, width, height, cx);
+                }
+                HostEvent::Capabilities(text) => crate::shared::host::set(&text, cx),
                 HostEvent::Appearance { .. } => patchwork_ui::follow(appearance(), cx),
                 HostEvent::Attach => {
                     self.popup = None;
@@ -423,7 +444,9 @@ impl Shell {
         let t = theme(cx);
         let shown = self.nav.shown;
         let swipe = self.swipe_allowed();
-        let mut root = depth().bg(t.bg_app);
+        // The window already paints bg_app behind the entire tree. Only a page
+        // covering another page needs its own opaque backdrop.
+        let mut root = depth();
         // The settings screen keeps its first page drawn beneath it even while resting, so the
         // host has the right under-layer when its content goes deeper or comes back.
         let under = if swipe {
@@ -433,14 +456,13 @@ impl Shell {
         } else {
             None
         };
+        let mut page = screens::view(self, cx).with_key(shown.key());
         if let Some(under) = under {
-            root = root.with_child(under.bg(t.bg_app).prop("peek", 1.0_f32));
+            root = root.with_child(under.prop("peek", 1.0_f32));
+            page = page.bg(t.bg_app);
         }
         root = root.with_child(
-            screens::view(self, cx)
-                .with_key(shown.key())
-                .bg(t.bg_app)
-                .prop("internal", self.internal_nav as f32)
+            page.prop("internal", self.internal_nav as f32)
                 .prop("page", f32::from(self.nav.moves))
                 .prop("swipe_back", if swipe { 1.0_f32 } else { 0.0 }),
         );
@@ -448,7 +470,7 @@ impl Shell {
             root = root.with_child(overlays::drawer(self, cx));
         }
         if let Some(toast) = &self.toast {
-            root = root.with_child(toast.view(cx));
+            root = root.with_child(toast.view(shown == Screen::Chat, cx));
         }
         root
     }
