@@ -966,7 +966,7 @@ impl Look {
             }
             (ButtonVariant::Secondary, Press::Normal) => t.bg_editor.opacity(0.1),
             (ButtonVariant::Secondary, Press::Hovered) => t.bg_hover.opacity(0.2),
-            (ButtonVariant::Secondary, Press::Active) => t.bg_selected.opacity(0.4),
+            (ButtonVariant::Secondary, Press::Active) => t.bg_selected_muted.opacity(0.4),
             (ButtonVariant::Danger, Press::Normal) => t.danger.opacity(0.1),
             (ButtonVariant::Danger, Press::Hovered) => t.danger.opacity(0.2),
             (ButtonVariant::Danger, Press::Active) => t.danger.opacity(0.4),
@@ -1072,9 +1072,9 @@ impl Look {
         let bg = match variant {
             ButtonVariant::Custom(colors) => colors.active,
             ButtonVariant::Link | ButtonVariant::Text => CLEAR,
-            ButtonVariant::Ghost => t.bg_selected,
+            ButtonVariant::Ghost => t.bg_hover,
             _ if outline => Self::outline_bg(variant, Press::Active, t),
-            ButtonVariant::Default | ButtonVariant::Secondary => t.bg_selected,
+            ButtonVariant::Default | ButtonVariant::Secondary => t.bg_selected_muted,
             ButtonVariant::Primary | ButtonVariant::Info => t.accent_hover,
             ButtonVariant::Danger => t.danger,
             ButtonVariant::Warning => t.warning,
@@ -1105,9 +1105,8 @@ impl Look {
             };
         }
         let bg = match variant {
-            ButtonVariant::Default | ButtonVariant::Secondary | ButtonVariant::Ghost => {
-                t.bg_selected
-            }
+            ButtonVariant::Ghost => t.bg_hover,
+            ButtonVariant::Default | ButtonVariant::Secondary => t.bg_selected_muted,
             ButtonVariant::Primary | ButtonVariant::Info => t.accent_hover,
             ButtonVariant::Danger => t.danger,
             ButtonVariant::Warning => t.warning,

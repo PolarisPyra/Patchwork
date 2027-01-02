@@ -225,6 +225,8 @@ pub struct ChangesView {
     pub(super) missing: HashSet<String>,
     /// The menu that is open, by its key: the repository's, or a commit's actions or undo.
     pub(super) menu_open: Option<String>,
+    /// The commit row currently under the pointer, so its trailing ref swaps for row actions.
+    pub(super) hovered_commit: Option<String>,
     /// The changed files, as the list that draws the ones in view, the entries it draws, and
     /// what their heights last depended on.
     /// The changes, with every entry's height on record for the scrollbar.
@@ -365,6 +367,7 @@ impl ChangesView {
             reviewed: HashSet::new(),
             missing: HashSet::new(),
             menu_open: None,
+            hovered_commit: None,
             list: patchwork_ui::MeasuredList::new(gpui::px(200.)),
             entries: std::rc::Rc::new(Vec::new()),
             list_shape: 0,
@@ -427,6 +430,7 @@ impl ChangesView {
         let old_count = self.commits.len() + usize::from(self.more);
         self.commits.clear();
         self.more = false;
+        self.hovered_commit = None;
         self.commits_rev = self.commits_rev.wrapping_add(1);
         self.graph_rows.clear();
         self.graph_cache_key = None;

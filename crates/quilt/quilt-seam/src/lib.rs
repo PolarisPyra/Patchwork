@@ -13,7 +13,10 @@ mod tooltip;
 pub use focus::{
     FOCUS_RING_OPACITY, FOCUS_RING_WIDTH, border_width, corner_of, focus_ring, is_focus_visible,
 };
-pub use menu::{MenuStep, dropdown_origin, key_label, opens_left, step_menu, submenu_target};
+pub use menu::{
+    MenuStep, dropdown_attachment, dropdown_origin, key_label, opens_left, step_menu,
+    submenu_target,
+};
 pub use overlay::{
     DIALOG_FADE, DIALOG_MARGIN, DIALOG_SLIDE, DIALOG_STACK_STEP, DialogEntrance, DialogFrame,
     DialogPlacement, cubic_bezier,

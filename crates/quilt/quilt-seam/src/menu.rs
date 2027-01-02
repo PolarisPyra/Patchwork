@@ -113,6 +113,25 @@ fn key_name(key: &str) -> String {
     })
 }
 
+/// The corner of a trigger a dropdown attaches to and the offset away from it.
+///
+/// Pairing this with GPUI's `anchored().attach(...)` lets a dropdown flip to the opposite side
+/// of its trigger when it does not fit in the window instead of sliding back over the trigger.
+#[must_use]
+pub fn dropdown_attachment(anchor: Anchor, offset: Pixels) -> (Anchor, Point<Pixels>) {
+    let zero = px(0.);
+    match anchor {
+        Anchor::TopLeft => (Anchor::BottomLeft, point(zero, offset)),
+        Anchor::TopCenter => (Anchor::BottomCenter, point(zero, offset)),
+        Anchor::TopRight => (Anchor::BottomRight, point(zero, offset)),
+        Anchor::BottomLeft => (Anchor::TopLeft, point(zero, -offset)),
+        Anchor::BottomCenter => (Anchor::TopCenter, point(zero, -offset)),
+        Anchor::BottomRight => (Anchor::TopRight, point(zero, -offset)),
+        Anchor::LeftCenter => (Anchor::RightCenter, point(offset, zero)),
+        Anchor::RightCenter => (Anchor::LeftCenter, point(-offset, zero)),
+    }
+}
+
 /// Where the corner `anchor` of a dropdown goes: against the edge of `trigger` across from that
 /// corner, `offset` away from it.
 ///
@@ -120,17 +139,8 @@ fn key_name(key: &str) -> String {
 /// above its top-right corner.
 #[must_use]
 pub fn dropdown_origin(anchor: Anchor, trigger: Bounds<Pixels>, offset: Pixels) -> Point<Pixels> {
-    let zero = px(0.);
-    match anchor {
-        Anchor::TopLeft => trigger.bottom_left() + point(zero, offset),
-        Anchor::TopCenter => trigger.bottom_center() + point(zero, offset),
-        Anchor::TopRight => trigger.bottom_right() + point(zero, offset),
-        Anchor::BottomLeft => trigger.origin - point(zero, offset),
-        Anchor::BottomCenter => trigger.top_center() - point(zero, offset),
-        Anchor::BottomRight => trigger.top_right() - point(zero, offset),
-        Anchor::LeftCenter => trigger.right_center() + point(offset, zero),
-        Anchor::RightCenter => trigger.left_center() - point(offset, zero),
-    }
+    let (corner, delta) = dropdown_attachment(anchor, offset);
+    trigger.corner(corner) + delta
 }
 
 /// The box a submenu is attached to: its row, widened by `across` on each side and `up` above
