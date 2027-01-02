@@ -324,6 +324,7 @@ class PatchworkActivity : Activity() {
             "pick_files" -> pickFiles(arg?.toLongOrNull() ?: 0L)
             "install_update" -> installUpdate(arg)
             "keyboard_hide" -> {
+                Loom.releaseComposerKeyboard()
                 window.insetsController?.hide(WindowInsets.Type.ime())
                 currentFocus?.clearFocus()
             }

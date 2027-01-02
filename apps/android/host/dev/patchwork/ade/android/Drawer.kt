@@ -61,6 +61,11 @@ class Drawer(context: Context) : FrameLayout(context) {
     private var animationFocus: View? = null
     /** The keyboard's height on the last frame, in px, to tell which way it is going. */
     private var lastIme = 0
+    /** True once this gesture has drawn a frame where the keyboard actually moved. */
+    private var sawImeProgress = false
+    /** The inset height on screen when the current animation started. */
+    private var imeFrom = 0
+    private var imeBounded = false
 
     init {
         // The window draws edge to edge (Android 15 and later enforce it whatever the app asks),
@@ -75,32 +80,70 @@ class Drawer(context: Context) : FrameLayout(context) {
                     if (keyboardAnimation(animation)) {
                         if (imeAnimations.isEmpty()) {
                             animationFocus = findFocus()
-                            lastIme =
-                                rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+                            imeBounded = false
+                            sawImeProgress = false
+                            // rootWindowInsets can already be the destination of a cold show.
+                            // Reading that into lastIme makes the next frame look like the
+                            // keyboard dropped, and the composer collapses in the middle of opening.
+                            Loom.imePrepare()
                         }
                         imeAnimations.add(animation)
                     }
+                }
+
+                override fun onStart(
+                    animation: WindowInsetsAnimation,
+                    bounds: WindowInsetsAnimation.Bounds,
+                ): WindowInsetsAnimation.Bounds {
+                    if (keyboardAnimation(animation) && !imeBounded) {
+                        imeFrom = lastIme
+                        imeBounded = true
+                    }
+                    return bounds
                 }
 
                 override fun onProgress(
                     insets: WindowInsets,
                     running: MutableList<WindowInsetsAnimation>,
                 ): WindowInsets {
-                    // Every type is present here: the keyboard part at its height this frame,
-                    // the bars at theirs.
-                    fit(insets)
                     val moving = running.firstOrNull(::keyboardAnimation)
                     if (moving != null) {
                         val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+                        // A cold cancel reports the finished height once, fraction already 1,
+                        // before the keyboard has drawn a frame. Applying it throws the composer
+                        // up, and the real animation then starts from the bottom.
+                        if (!sawImeProgress &&
+                            moving.interpolatedFraction >= 1f &&
+                            ime != lastIme &&
+                            Loom.composerKeyboardPending() &&
+                            ValueAnimator.areAnimatorsEnabled()
+                        ) {
+                            return insets
+                        }
+                    }
+                    // Every type is present here: the keyboard part at its height this frame,
+                    // the bars at theirs.
+                    fit(insets)
+                    if (moving != null) {
+                        val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+                        // No movement yet: a fraction of 1 here would finish the shape in one frame.
+                        val fraction = if (imeBounded && ime == imeFrom) {
+                            0f
+                        } else {
+                            moving.interpolatedFraction
+                        }
+                        if (ime != lastIme || (fraction > 0f && fraction < 1f)) {
+                            sawImeProgress = true
+                        }
                         if (ime != lastIme) {
-                            // The keyboard is leaving or arriving: the guest switches the
-                            // composer's shape now, so it changes with the keyboard instead of
-                            // after it. Focus stays where it is until the keyboard is gone:
-                            // letting go of the field now would end the animation mid-flight.
-                            report(ime > lastIme)
+                            // A drop while the open is still waiting is the cold restart, not the
+                            // user dismissing. Reporting it hidden collapses the composer mid-rise.
+                            if (ime > lastIme || !Loom.composerKeyboardPending()) {
+                                report(ime > lastIme)
+                            }
                             lastIme = ime
                         }
-                        Loom.imeProgress(moving.interpolatedFraction)
+                        Loom.imeProgress(fraction)
                     }
                     return insets
                 }
@@ -109,9 +152,19 @@ class Drawer(context: Context) : FrameLayout(context) {
                     if (keyboardAnimation(animation)) {
                         imeAnimations.remove(animation)
                         if (imeAnimations.isEmpty()) {
+                            val ran = sawImeProgress
+                            sawImeProgress = false
+                            imeBounded = false
+                            // A cold input method cancels this first animation before a frame,
+                            // then starts the real one. Settling here jumps to the target insets
+                            // and the real animation snaps the composer back down.
+                            if (!ran && Loom.composerKeyboardPending()) {
+                                return
+                            }
                             Loom.imeEnd()
                             rootWindowInsets?.let { settleInsets(it, animationFocus) }
                             animationFocus = null
+                            Loom.composerShowFinished()
                         }
                     }
                 }
@@ -129,7 +182,13 @@ class Drawer(context: Context) : FrameLayout(context) {
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
         // During prepare Android dispatches the destination before the first progress frame.
         // Only progress owns geometry until the last overlapping IME animation finishes.
-        if (imeAnimations.isEmpty()) settleInsets(insets)
+        // A cold show can also dispatch that destination with no animation running yet.
+        if (imeAnimations.isEmpty()) {
+            val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+            if (!(ime > lastIme && Loom.composerKeyboardPending())) {
+                settleInsets(insets)
+            }
+        }
         return WindowInsets.CONSUMED
     }
 
@@ -137,10 +196,23 @@ class Drawer(context: Context) : FrameLayout(context) {
         fit(insets)
         lastIme = insets.getInsets(WindowInsets.Type.ime()).bottom
         val visible = insets.isVisible(WindowInsets.Type.ime())
-        report(visible)
-        if (!visible && previousFocus is android.widget.EditText && previousFocus.isFocused) {
+        // The composer show has been asked for, but the input method is not on screen yet.
+        // Reporting it hidden, or clearing focus, would cancel the open that is still starting.
+        val opening = Loom.composerKeyboardPending() && !visible
+        if (!opening) report(visible)
+        if (!visible && !opening && previousFocus is android.widget.EditText && previousFocus.isFocused) {
             previousFocus.clearFocus()
         }
+    }
+
+    /**
+     * The composer was pressed. The guest expands it now, while a cold input method is still
+     * starting, so the shape change is ready when the keyboard begins to move.
+     */
+    fun primeKeyboard() {
+        if (reportedVisibility == true || imeAnimations.isNotEmpty()) return
+        Loom.imePrepare()
+        report(true)
     }
 
     /** Tells the guest whether the keyboard is up, once it changes. */
@@ -362,6 +434,8 @@ class Drawer(context: Context) : FrameLayout(context) {
         reportedVisibility = null
         animationFocus = null
         lastIme = 0
+        sawImeProgress = false
+        imeBounded = false
         Loom.imeEnd()
         stopSettling()
         stopBack()
