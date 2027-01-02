@@ -14,7 +14,9 @@ around keyboard open and dismiss, plus the 359.24 DEX/APK analysis recorded in t
 
 ## Patchwork's pipeline (current)
 
-The system IME insets animation is the only clock. Patchwork adds no animator of its own.
+The system IME insets animation is the clock. A press tells the guest to expand and shows the
+keyboard in the same turn, so the shape is requested while a cold input method is still binding.
+Hide follows the animation the system starts. There is no second clock.
 
 1. `PatchworkActivity` draws edge to edge (`setDecorFitsSystemWindows(false)`), makes the bar
    strips transparent, and hides the keyboard with `WindowInsetsController.hide(Type.ime())`.
@@ -28,17 +30,23 @@ The system IME insets animation is the only clock. Patchwork adds no animator of
    - `onApplyWindowInsets`: only settles when no IME animation is running; during `onPrepare`
      Android dispatches the destination insets before the first progress frame, and only
      progress owns geometry until the animation ends. Returns `WindowInsets.CONSUMED`.
-3. When the keyboard starts moving, the first frame whose IME height differs from the previous
-   frame's tells the guest whether it is arriving or leaving (`Loom.KEYBOARD`), so the guest
-   switches the composer's shape then instead of after the keyboard has landed. The focused
-   `EditText` lets go of focus when the animation ends, not when it starts: clearing focus in the
-   middle of the hide animation cancels the system animation and ends the morph on the spot.
+3. A press on the composer tells the guest the keyboard is opening and shows it in the same turn.
+   The guest switches the composer's shape then, instead of after the keyboard has landed. The
+   focused `EditText` lets go of focus when the animation ends, not when it starts: clearing focus
+   in the middle of the hide animation cancels the system animation and ends the morph on the spot.
+   A cold show can dispatch the destination insets, or cancel its first animation, before any frame
+   is drawn. Those updates are ignored. The height on screen stays the one last applied: the
+   window's destination insets are not treated as a drop, so the composer does not collapse and
+   reopen in the middle of the rise.
 4. The guest marks the composer column with `morph`. On every `onProgress` frame `Drawer` hands
-   the animation's own `interpolatedFraction` to `Loom.imeProgress`, which drives the layout
-   change the guest's new frame asked for: `Morph` (host, `Morph.kt`) snapshots the subtree's
-   bounds and paddings before the frame is applied, lays the subtree out at its new layout to read
-   where the change ends, and then blends each view's bounds and padding linearly by that
-   fraction. `Flex` places children through `Morph.bounds` and the morph root measures through
+   `Loom.imeProgress` how far the IME inset has moved between the animation's start and end, which
+   drives the layout change the guest's new frame asked for: `Morph` (host, `Morph.kt`) snapshots
+   the subtree's bounds and paddings before the frame is applied, lays the subtree out at its new
+   layout to read where the change ends, and then blends each view's bounds and padding by the
+   fraction. A frame that arrives after the keyboard has already moved starts that blend from the
+   layout still on screen and catches the keyboard by the end, instead of jumping to the current
+   fraction. A guest frame that does not touch the composer is not measured while the keyboard is
+   moving, so a chat update cannot drop a frame of the rise. `Flex` places children through `Morph.bounds` and the morph root measures through
    `Morph.rootHeight`, so the composer's own box changes height and its field, buttons and chip
    move to their new places while the root stays on the keyboard's bottom padding. The animation
    ends (`Loom.imeEnd`) on `onEnd`, which restores the new layout exactly and lets the morph root
@@ -47,9 +55,9 @@ The system IME insets animation is the only clock. Patchwork adds no animator of
    (`motion_declare`) supplies the composer height to the undo toast and the image-content size
    to pan bounds.
 
-There is no timer, no fallback spring and no clock of the composer's own: every position is a
-function of the running insets animation's fraction, so it freezes and reverses with it. With
-Reduce motion on, the inset animation is instant and the morph finishes in the same frame.
+The composer has no spring of its own: every position is a function of the running insets
+animation's fraction, so it freezes and reverses with it. With Reduce motion on, the inset
+animation is instant and the morph finishes in the same frame.
 
 The composer is expanded while the keyboard is up or while it holds text or files, and is a
 one-line pill otherwise.
