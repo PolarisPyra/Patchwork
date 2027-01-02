@@ -32,21 +32,58 @@ pub(super) fn choice(cx: &App) -> Option<(ModelTarget, String, Option<String>)> 
         return Some((
             ModelTarget::Chat(chat.id.clone()),
             chat.agent.clone(),
-            chat.model.clone(),
+            chat.model.clone().filter(|m| !m.is_empty()),
         ));
     }
     let draft = session.chats.draft.as_ref()?;
     if let Some(agent) = draft.agent.clone() {
-        return Some((ModelTarget::Draft, agent, draft.model.clone()));
+        return Some((
+            ModelTarget::Draft,
+            agent,
+            draft.model.clone().filter(|m| !m.is_empty()),
+        ));
     }
     let agent = session.agents.fallback()?.to_owned();
     let model = MobilePrefs::get(cx)
         .chats
         .models
         .get(&agent)
+        .filter(|m| !m.is_empty())
         .cloned()
-        .or_else(|| session.agents.default_model(&agent).map(str::to_owned));
+        .or_else(|| {
+            session
+                .agents
+                .default_model(&agent)
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned)
+        });
     Some((ModelTarget::Draft, agent, model))
+}
+
+/// Ensures the active chat or draft agent's models are loaded so effort levels can render before
+/// the user opens the model picker. When `retry_unpopulated` is true, also refreshes a catalog
+/// that only contains the synthetic `"Default"` entry or retries a previous transient failure.
+pub(super) fn ensure_loaded(cx: &mut App, retry_unpopulated: bool) {
+    let Some((_, agent, _)) = choice(cx) else {
+        return;
+    };
+    let (online, should_refresh) = {
+        let session = Session::get(cx);
+        let agents = &session.agents;
+        let refresh = retry_unpopulated
+            && !agents.has_model_catalog(&agent)
+            && !agents.loading.contains(&agent)
+            && !agents.unlisted.contains(&agent);
+        (session.connection.is_online(), refresh)
+    };
+    if !online {
+        return;
+    }
+    if should_refresh {
+        Session::refresh_models(agent, cx);
+    } else {
+        Session::ensure_models(agent, cx);
+    }
 }
 
 /// Shows agent `agent`'s models in the sheet, loading them when they are not yet.

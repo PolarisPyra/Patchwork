@@ -10,6 +10,7 @@ use patchwork_protocol::methods::{
 };
 
 use crate::session::Session;
+use crate::transport::ClientError;
 
 impl Session {
     /// Loads the agents and the default one. A Patchwork without them leaves the pickers empty.
@@ -44,11 +45,32 @@ impl Session {
         });
     }
 
-    /// Loads the models agent `agent` offers, unless they are loaded or on their way. The API
-    /// agent's are loaded again each time, since its providers can change while the app runs.
-    pub fn load_models(agent: String, cx: &mut App) {
+    /// Loads the models agent `agent` offers once on this connection if they are neither cached,
+    /// in flight, nor previously rejected/failed. Safe to call from reactive session observers.
+    pub fn ensure_models(agent: String, cx: &mut App) {
+        if agent.is_empty() {
+            return;
+        }
         let agents = &Self::get(cx).agents;
-        let refreshes = agent == AgentKind::Api.identity().id;
+        if agents.models.contains_key(&agent)
+            || agents.loading.contains(&agent)
+            || agents.unlisted.contains(&agent)
+            || agents.failed.contains(&agent)
+        {
+            return;
+        }
+        Self::fetch_models(agent, cx);
+    }
+
+    /// Loads the models agent `agent` offers, unless they are loaded or on their way. The API
+    /// agent's are loaded again each time, since its providers can change while the app runs, and
+    /// an unpopulated catalog (only `"Default"`) is retried so a CLI still warming up heals.
+    pub fn load_models(agent: String, cx: &mut App) {
+        if agent.is_empty() {
+            return;
+        }
+        let agents = &Self::get(cx).agents;
+        let refreshes = agent == AgentKind::Api.identity().id || !agents.has_model_catalog(&agent);
         if (agents.models.contains_key(&agent) && !refreshes) || agents.loading.contains(&agent) {
             return;
         }
@@ -58,7 +80,7 @@ impl Session {
     /// Loads the models agent `agent` offers again, unless they are on their way, so the
     /// defaults saved on the computer show.
     pub fn refresh_models(agent: String, cx: &mut App) {
-        if Self::get(cx).agents.loading.contains(&agent) {
+        if agent.is_empty() || Self::get(cx).agents.loading.contains(&agent) {
             return;
         }
         Self::fetch_models(agent, cx);
@@ -73,6 +95,7 @@ impl Session {
             session.connection.connection_id
         };
         cx.update_global::<Self, _>(|session, _| {
+            session.agents.failed.remove(&agent);
             session.agents.loading.insert(agent.clone());
         });
         let params = AgentParams {
@@ -86,10 +109,14 @@ impl Session {
             match answer {
                 Ok(models) => {
                     session.agents.unlisted.remove(&agent);
+                    session.agents.failed.remove(&agent);
                     session.agents.models.insert(agent, models);
                 }
-                Err(_) => {
+                Err(ClientError::Rpc(_)) => {
                     session.agents.unlisted.insert(agent);
+                }
+                Err(_) => {
+                    session.agents.failed.insert(agent);
                 }
             }
         });
