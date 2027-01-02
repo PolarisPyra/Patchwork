@@ -1,6 +1,6 @@
 //! Chats: chats and tasks, their messages, and creating, changing and removing them.
 
-mod attachments;
+pub(crate) mod attachments;
 pub mod tools;
 pub mod delegate;
 mod granular;

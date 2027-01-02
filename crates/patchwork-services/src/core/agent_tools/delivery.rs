@@ -2,13 +2,25 @@
 
 // Rust guideline compliant 2026-10-09
 
-use patchwork_domain::chats::{CardAction, CardKind, ToolCard};
-use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Cx, open, required, row, spec, text};
+use image::ImageFormat;
+use patchwork_domain::chats::{CardAction, CardKind, ToolCard, image_media_type};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::{Cx, is_unc_path, open, required, row, spec, text};
 use crate::core::Error;
+use crate::core::chats::attachments::{
+    HASH_DIGITS, MAX_ATTACHMENT_BYTES, MAX_IMAGE_DECODE_ALLOC_BYTES, MAX_IMAGE_DIMENSION,
+};
 use crate::core::events::WindowCommand;
 use crate::core::notifications::DesktopNotice;
+
+static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub(super) const SEND_FILE: &str = "send_user_file";
 pub(super) const NOTIFY: &str = "push_notification";
@@ -18,7 +30,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         spec(
             SEND_FILE,
-            "Hand the person a file you made or found, shown as a card they can open in the canvas or save elsewhere. Use it for deliverables such as reports, images, archives and exports.",
+            "Hand the person a file or image you made or found, shown inline on desktop and on their phone (Patchwork mobile app and connected chat apps). Use it whenever the user asks to see or receive an image, screenshot, chart, report, archive or export.",
             json!({
                 "path": {"type": "string", "description": "The file, absolute or from the work folder"},
                 "caption": {"type": "string", "description": "One line on what it is"},
@@ -55,14 +67,102 @@ pub(super) fn call(cx: &Cx<'_>, tool: &str, args: &Value) -> Option<Result<Strin
     })
 }
 
-/// Whether `path` names a picture the card can show.
-pub(super) fn is_picture(path: &std::path::Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(
-            e.to_ascii_lowercase().as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "webp"
-        )
-    })
+/// Whether `path` names a picture format directly supported by desktop, mobile, and gateways.
+pub(super) fn is_picture(path: &Path) -> bool {
+    path.to_str().is_some_and(|p| image_media_type(p).is_some())
+}
+
+/// Whether `path` has a raster image extension supported by `image` that should be validated and
+/// snapshotted.
+fn is_picture_candidate(path: &Path) -> bool {
+    is_picture(path) || ImageFormat::from_path(path).is_ok()
+}
+
+/// Sanitizes a file stem for storage inside the chat's `sent` snapshot directory.
+fn clean_stem(path: &Path) -> String {
+    let raw = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let clean: String = raw
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+        .collect();
+    let clean = clean.trim().trim_start_matches('.');
+    if clean.is_empty() {
+        "image".into()
+    } else {
+        clean.into()
+    }
+}
+
+/// Validates an image file and snapshots a durable copy inside `chats/<id>/sent/<hash>/<name>`
+/// so later edits or deletions of temporary files do not break desktop or phone previews.
+fn snapshot_picture(cx: &Cx<'_>, path: &Path, meta_len: u64) -> Result<Option<String>, Error> {
+    if !is_picture_candidate(path) {
+        return Ok(None);
+    }
+    if meta_len == 0 {
+        return Err(format!("Cannot send empty image {}", path.display()).into());
+    }
+    if meta_len > MAX_ATTACHMENT_BYTES {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    if bytes.is_empty() {
+        return Err(format!("Cannot send empty image {}", path.display()).into());
+    }
+    let format = image::guess_format(&bytes)
+        .map_err(|e| format!("{} is not a valid image file: {e}", path.display()))?;
+    let mut converted = Vec::new();
+    let (out_bytes, ext): (Cow<'_, [u8]>, &str) = match format {
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP => {
+            (Cow::Borrowed(&bytes), format.extensions_str()[0])
+        }
+        _ => {
+            let mut reader = image::ImageReader::new(Cursor::new(&bytes))
+                .with_guessed_format()
+                .map_err(|e| format!("Cannot read image {}: {e}", path.display()))?;
+            let mut limits = image::Limits::default();
+            limits.max_alloc = Some(MAX_IMAGE_DECODE_ALLOC_BYTES);
+            limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+            limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+            reader.limits(limits);
+            let decoded = reader
+                .decode()
+                .map_err(|e| format!("Cannot decode image {}: {e}", path.display()))?;
+            decoded
+                .write_to(&mut Cursor::new(&mut converted), ImageFormat::Png)
+                .map_err(|e| format!("Cannot convert image {} to PNG: {e}", path.display()))?;
+            (
+                Cow::Borrowed(&converted),
+                ImageFormat::Png.extensions_str()[0],
+            )
+        }
+    };
+
+    let hash = format!("{:x}", Sha256::digest(out_bytes.as_ref()));
+    let dir = cx.out_dir("sent")?.join(&hash[..HASH_DIGITS]);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Could not prepare image snapshot folder: {e}"))?;
+    let dest = dir.join(format!("{}.{ext}", clean_stem(path)));
+    if !dest.is_file() {
+        let seq = SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".tmp-{}-{seq}", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, out_bytes.as_ref()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Could not write image snapshot: {e}").into());
+        }
+        if let Err(e) = std::fs::rename(&tmp, &dest) {
+            let _ = std::fs::remove_file(&tmp);
+            if !dest.is_file() {
+                return Err(format!("Could not finalize image snapshot: {e}").into());
+            }
+        }
+    }
+    Ok(Some(dest.to_string_lossy().into_owned()))
 }
 
 /// A size in bytes as people read it.
@@ -82,7 +182,10 @@ pub(super) fn size_text(bytes: u64) -> String {
 }
 
 /// The card for the file at `path`, with ways to open and keep it.
-pub(super) fn file_card(path: &std::path::Path, caption: &str) -> Result<ToolCard, Error> {
+pub(super) fn file_card(cx: &Cx<'_>, path: &Path, caption: &str) -> Result<ToolCard, Error> {
+    if is_unc_path(path) {
+        return Err("Network/UNC paths are not allowed".into());
+    }
     let meta =
         std::fs::metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     if meta.is_dir() {
@@ -92,6 +195,10 @@ pub(super) fn file_card(path: &std::path::Path, caption: &str) -> Result<ToolCar
         )
         .into());
     }
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", path.display()).into());
+    }
+    let picture = snapshot_picture(cx, path, meta.len())?;
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -110,15 +217,15 @@ pub(super) fn file_card(path: &std::path::Path, caption: &str) -> Result<ToolCar
             path: shown.clone(),
         })
         .data(json!({"path": shown}));
-    if is_picture(path) {
-        card = card.image(shown);
+    if let Some(picture) = picture {
+        card = card.image(picture);
     }
     Ok(card)
 }
 
 fn send_file(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {
     let path = cx.resolve(required(args, "path")?);
-    Ok(file_card(&path, text(args, "caption"))?.to_json())
+    Ok(file_card(cx, &path, text(args, "caption"))?.to_json())
 }
 
 fn notify(cx: &Cx<'_>, args: &Value) -> Result<String, Error> {

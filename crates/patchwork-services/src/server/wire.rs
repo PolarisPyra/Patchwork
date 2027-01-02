@@ -1,10 +1,12 @@
 //! The core's chats and messages in the shapes the protocol has.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
+use patchwork_domain::chats::{ToolCard, image_media_type};
 use patchwork_protocol::chats as client;
-use patchwork_protocol::messages::{self as wire, ApprovalState, PlanStepStatus, ToolStatus};
+use patchwork_protocol::messages::{self as wire, ApprovalState, PlanStepStatus, ToolImage, ToolStatus};
 use serde_json::Value;
 
 use crate::core::Core;
@@ -152,8 +154,14 @@ fn estimate_wire_message_bytes(message: &wire::Message) -> usize {
                 name,
                 summary,
                 output,
+                image,
                 ..
-            } => id.len() + name.len() + summary.len() + output.len() + 96,
+            } => {
+                let image_bytes = image.as_ref().map_or(0, |img| {
+                    img.name.len() + img.title.len() + img.caption.len() + 32
+                });
+                id.len() + name.len() + summary.len() + output.len() + image_bytes + 96
+            }
             wire::Part::Approval {
                 id,
                 title,
@@ -253,6 +261,27 @@ fn clip_output(output: &str) -> String {
     format!("{}…", &trimmed[..end])
 }
 
+/// Extracts previewable image metadata from a finished tool call's [`ToolCard`] output,
+/// before any wire output clipping or byte-budget dropping. Never exposes desktop file paths.
+fn tool_image(t: &crate::core::chats::ToolCall) -> Option<ToolImage> {
+    if t.status != StepStatus::Done {
+        return None;
+    }
+    let card = ToolCard::parse(t.output.as_deref()?)?;
+    let path = card.image?;
+    image_media_type(&path)?;
+    let name = Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())?
+        .to_owned();
+    Some(ToolImage {
+        name,
+        title: card.title.trim().to_owned(),
+        caption: card.body.trim().to_owned(),
+    })
+}
+
 /// A message's parts in the web client's kinds. Messages saved before parts were kept, and the
 /// person's own, have only their text, tools and approvals.
 pub(super) fn parts(m: &Message, left: &mut usize) -> Vec<wire::Part> {
@@ -306,6 +335,7 @@ pub(super) fn parts(m: &Message, left: &mut usize) -> Vec<wire::Part> {
                 } else {
                     String::new()
                 },
+                image: tool_image(t),
             },
         })
     };

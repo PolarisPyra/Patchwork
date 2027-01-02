@@ -107,9 +107,13 @@ fn open_picked_preview(
     loom_android::call("keyboard_hide", "");
     let state = &mut shell.screens.chat;
     state.clear_open_picked_preview();
+    state.pending_open_image = None;
+    state.image_zoom = 0.0;
+    state.image_pan = (0.0, 0.0);
     state.sheet = Some(Sheet::Image {
         key: thumb_key.clone(),
         name: name.clone(),
+        caption: None,
     });
     let bytes = state
         .files
@@ -155,6 +159,7 @@ fn open_picked_preview(
                 state.sheet = Some(Sheet::Image {
                     key: full_key,
                     name,
+                    caption: None,
                 });
                 shell.refresh();
             }

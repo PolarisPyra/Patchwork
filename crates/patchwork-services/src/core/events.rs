@@ -325,6 +325,15 @@ impl ChatEvent {
                 | Self::ApprovalResolved { .. }
                 | Self::TurnCompleted { .. }
                 | Self::ChatDeleted
+        ) || matches!(
+            self,
+            Self::ToolFinished {
+                is_error: false,
+                output: Some(output),
+                ..
+            } if patchwork_domain::chats::ToolCard::parse(output)
+                .and_then(|card| card.image)
+                .is_some()
         )
     }
 

@@ -7,9 +7,9 @@ use patchwork_ui::text::full_elapsed;
 use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius, radius_lg, theme};
 use crate::shared::TOUCH;
 use crate::shared::time::{needs_stamp, stamp_ms};
-use patchwork_protocol::messages::{Message, MessageStatus, Role};
+use patchwork_protocol::messages::{Message, MessageStatus, Role, ToolImage};
 use crate::screens::chat::chips::{sent_chats, with_chips};
-use crate::screens::chat::{AttachmentImage, mention, running, talk};
+use crate::screens::chat::{AttachmentImage, ImageSource, mention, running, talk};
 use crate::shell::{Shell};
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
 
@@ -57,7 +57,7 @@ fn sent_media(shell: &Shell, m: &Message, align_end: bool, cx: &App) -> Option<E
         if is_image_name(name) {
             any = true;
             let gif = is_gif(name);
-            let key = (m.chat_id.clone(), m.id.clone(), ix);
+            let key = (m.chat_id.clone(), m.id.clone(), ImageSource::Attachment(ix));
             if let Some(AttachmentImage::Ready {
                 key: preview_key,
                 width,
@@ -234,6 +234,142 @@ fn working_line(m: &Message, now: u64, cx: &App) -> Element {
     text(words).size(fs_sm()).fg(t.text_muted).lines(1)
 }
 
+fn tool_image_block(
+    shell: &Shell,
+    m: &Message,
+    tool_id: &str,
+    image: &ToolImage,
+    cx: &App,
+) -> Element {
+    let t = theme(cx);
+    let display_title = if image.title.is_empty() {
+        image.name.clone()
+    } else {
+        image.title.clone()
+    };
+    let caption = (!image.caption.is_empty()).then(|| image.caption.clone());
+    let key = (
+        m.chat_id.clone(),
+        m.id.clone(),
+        ImageSource::Tool(tool_id.to_string()),
+    );
+    let chat_id = m.chat_id.clone();
+    let message_id = m.id.clone();
+    let tool_id_owned = tool_id.to_string();
+    let preview_name = display_title.clone();
+    let preview_caption = caption.clone();
+
+    let mut stack = col().gap(6.0);
+    match shell.screens.chat.attachment_images.get(&key) {
+        Some(AttachmentImage::Ready {
+            key: preview_key,
+            width,
+            height,
+            ..
+        }) => {
+            let (tile_w, tile_h) = tile_size(*width, *height);
+            let tile = Element::new(ElementKind::Image)
+                .with_key(format!("tool-img-{tool_id}"))
+                .with_prop("src", format!("data:{preview_key}"))
+                .with_prop("fit", "cover")
+                .w(tile_w)
+                .h(tile_h)
+                .bg(t.bg_panel)
+                .radius(radius_lg())
+                .clip()
+                .press(t.bg_hover)
+                .label(&format!("Preview {display_title}"))
+                .tap(move |shell, cx| {
+                    super::super::open_tool_image(
+                        shell,
+                        chat_id.clone(),
+                        message_id.clone(),
+                        tool_id_owned.clone(),
+                        preview_name.clone(),
+                        preview_caption.clone(),
+                        cx,
+                    );
+                });
+            stack = stack.with_child(tile);
+            if let Some(caption) = caption {
+                stack = stack.with_child(text(caption).size(fs_sm()).fg(t.text_muted));
+            } else if !display_title.is_empty() {
+                stack =
+                    stack.with_child(text(display_title).size(fs_xs()).fg(t.text_muted).lines(1));
+            }
+        }
+        Some(AttachmentImage::Failed) => {
+            let retry = row()
+                .with_key(format!("tool-img-failed-{tool_id}"))
+                .gap(8.0)
+                .min_h(TOUCH)
+                .pad_h(12.0)
+                .pad_v(8.0)
+                .bg(t.bg_panel)
+                .radius(radius_lg())
+                .align("center")
+                .press(t.bg_hover)
+                .label(&format!("Retry loading {display_title}"))
+                .with_child(icon("image", 16.0, t.text_muted))
+                .with_child(
+                    text(display_title)
+                        .size(fs_sm())
+                        .fg(t.text_muted)
+                        .lines(1)
+                        .grow(1.0),
+                )
+                .with_child(text("Retry").size(fs_xs()).fg(t.accent_text))
+                .tap(move |shell, cx| {
+                    super::super::open_tool_image(
+                        shell,
+                        chat_id.clone(),
+                        message_id.clone(),
+                        tool_id_owned.clone(),
+                        preview_name.clone(),
+                        preview_caption.clone(),
+                        cx,
+                    );
+                });
+            stack = stack.with_child(retry);
+            if let Some(caption) = caption {
+                stack = stack.with_child(text(caption).size(fs_sm()).fg(t.text_muted));
+            }
+        }
+        Some(AttachmentImage::Loading) | None => {
+            let placeholder = col()
+                .with_key(format!("tool-img-loading-{tool_id}"))
+                .w(TILE_DEFAULT_W)
+                .h(TILE_DEFAULT_H)
+                .bg(t.bg_panel)
+                .radius(radius_lg())
+                .align("center")
+                .justify("center")
+                .gap(6.0)
+                .pad(12.0)
+                .press(t.bg_hover)
+                .label(&format!("Preview {display_title}"))
+                .with_child(icon("image", 20.0, t.text_muted))
+                .with_child(text(display_title).size(fs_xs()).fg(t.text_muted).lines(1))
+                .tap(move |shell, cx| {
+                    super::super::open_tool_image(
+                        shell,
+                        chat_id.clone(),
+                        message_id.clone(),
+                        tool_id_owned.clone(),
+                        preview_name.clone(),
+                        preview_caption.clone(),
+                        cx,
+                    );
+                });
+            stack = stack.with_child(placeholder);
+            if let Some(caption) = caption {
+                stack = stack.with_child(text(caption).size(fs_sm()).fg(t.text_muted));
+            }
+        }
+    }
+    stack
+}
+
 /// Message `m`'s body: visual media, file/folder attachments, then the speech bubble or reply.
 fn body(shell: &Shell, m: &Message, now: u64, cx: &App) -> Element {
     let t = theme(cx);
@@ -289,6 +425,7 @@ fn body(shell: &Shell, m: &Message, now: u64, cx: &App) -> Element {
                 col().gap(8.0).with_children(formatted(source, live, cx))
             }
             Rich::Work(steps) => work(shell, &format!("{}:{ix}", m.id), &steps, cx),
+            Rich::Image { tool_id, image } => tool_image_block(shell, m, tool_id, image, cx),
             Rich::Approval {
                 id,
                 title,

@@ -19,7 +19,7 @@ use crate::server::now_ms;
 use crate::server::pairing;
 use crate::server::requests::{
     AttachmentResolveError, image_dimensions_from_path, load_image_attachment,
-    resolve_image_attachment,
+    resolve_image_attachment, resolve_tool_image,
 };
 use crate::server::rpc::{self, CLAIM};
 
@@ -223,9 +223,21 @@ fn attachment_over_http(
         http::respond(stream, 400, "Bad Request", &[], b"");
         return;
     };
-    let Some(index) = request.param("index").and_then(|v| v.parse::<usize>().ok()) else {
-        http::respond(stream, 400, "Bad Request", &[], b"");
-        return;
+    let tool_id = request.param("toolId").filter(|v| !v.is_empty());
+    let index_param = request.param("index");
+    let resolved = match (tool_id, index_param) {
+        (Some(tool_id), None) => resolve_tool_image(backend, chat_id, message_id, tool_id),
+        (None, Some(raw_index)) => {
+            let Ok(index) = raw_index.parse::<usize>() else {
+                http::respond(stream, 400, "Bad Request", &[], b"");
+                return;
+            };
+            resolve_image_attachment(backend, chat_id, message_id, index)
+        }
+        _ => {
+            http::respond(stream, 400, "Bad Request", &[], b"");
+            return;
+        }
     };
     let max_dimension = match request.param("maxDimension") {
         None => None,
@@ -238,7 +250,7 @@ fn attachment_over_http(
         },
     };
 
-    let resolved = match resolve_image_attachment(backend, chat_id, message_id, index) {
+    let resolved = match resolved {
         Ok(resolved) => resolved,
         Err(AttachmentResolveError { status, reason, .. }) => {
             http::respond(stream, status, reason, &[], b"");

@@ -29,6 +29,7 @@ pub(crate) fn shared_instructions(settings: &Settings, agent: AgentKind) -> Stri
     [
         Some(CONVERSATION_INSTRUCTIONS),
         Some(PREVIEW_INSTRUCTIONS),
+        Some(DELIVERY_INSTRUCTIONS),
         system_prompt(settings, agent),
     ]
     .into_iter()
@@ -110,6 +111,11 @@ const PREVIEW_INSTRUCTIONS: &str = "To run a website or web app, use the preview
      tool when you have it instead of starting a dev server in the shell: it starts the server, \
      shows the site to the user in Patchwork's browser, and the other preview tools can look at \
      and use it. A project's servers can be named in .patchwork/launch.json.";
+
+/// How an agent hands files and pictures to the user so they render inline on desktop and phone.
+const DELIVERY_INSTRUCTIONS: &str = "To send an image or file to the user, including when they \
+     ask to view it on their phone, call send_user_file with the file path and a short caption so \
+     it renders inline in Patchwork on desktop and mobile.";
 
 /// Where zsh reads a command written for bash differently, each of which has failed agents'
 /// commands outright.
