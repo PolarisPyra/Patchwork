@@ -127,7 +127,10 @@ impl AgentProvider for OpenCode {
                 super::skills_config(spec),
                 super::agents_config(spec),
                 super::todo_config(),
-                opencode_config(spec.chat_id),
+                spec.host
+                    .is_none()
+                    .then(|| opencode_config(spec.root, spec.chat_id))
+                    .flatten(),
             ])
             .map(|config| ("OPENCODE_CONFIG_CONTENT", config))
             .into_iter()
@@ -139,7 +142,10 @@ impl AgentProvider for OpenCode {
                     super::permission_config(spec),
                     super::agents_config(spec),
                     super::instructions_config(spec),
-                    opencode_config(spec.chat_id),
+                    spec.host
+                        .is_none()
+                        .then(|| opencode_config(spec.root, spec.chat_id))
+                        .flatten(),
                 ])
                 .map(|config| ("OPENCODE_CONFIG_CONTENT", config)),
             )

@@ -15,7 +15,7 @@ use patchwork_ui::{loading_row, theme};
 use patchwork_ui::icons::icon;
 use super::form::Draft;
 use super::rows::server_row;
-use super::servers::{CLIENTS, Card, merge, order};
+use super::servers::{Card, Client, merge, order};
 use super::detail;
 use super::form;
 
@@ -140,8 +140,20 @@ pub fn render(
         window,
         cx,
     );
+    let mut clients = vec![Client::Patchwork];
+    for group in &d.mcp.clis {
+        let client = Client::Provider(group.agent);
+        if !clients.contains(&client) {
+            clients.push(client);
+        }
+    }
+    if let Some(active) = filter
+        && !clients.contains(&active)
+    {
+        clients.push(active);
+    }
     let mut options = vec![(None, "All", cards.len())];
-    for client in CLIENTS {
+    for client in clients {
         let count = cards
             .iter()
             .filter(|c| c.uses.iter().any(|u| u.client == client))
@@ -191,7 +203,7 @@ pub fn render(
         warning_alert(
             "mcp-over-budget",
             format!(
-                "{} of {on_count} tools are left out of API chats, which carry {budget}. Turn some off on a server's page; Claude Code and Codex are not affected.",
+                "{} of {on_count} tools are left out of API chats, which carry {budget}. Turn some off on a server's page; external CLIs are not affected.",
                 on_count - budget
             ),
         )

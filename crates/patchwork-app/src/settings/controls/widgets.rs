@@ -328,12 +328,12 @@ pub fn switch_row(
         .child(switch(id, title, on, &t).on_click(cx.listener(move |d, _, _, cx| flip(d, !on, cx))))
 }
 
-/// The section that shares Patchwork's skills and MCP servers with a Claude Code or Codex started
+/// The section that shares Patchwork's skills and MCP servers with installed CLIs started
 /// outside Patchwork, shown on both pages it covers.
 pub fn share_with_clis(d: &SettingsDialog, cx: &mut Context<SettingsDialog>) -> super::Section {
     super::Section::new("Outside Patchwork").child(switch_row(
         "share-with-clis",
-        "Share skills and MCP servers with Claude Code and Codex",
+        "Share skills and MCP servers with installed CLIs",
         d.settings.share_with_clis,
         |d, on, cx| d.update(|s| s.share_with_clis = on, cx),
         cx,

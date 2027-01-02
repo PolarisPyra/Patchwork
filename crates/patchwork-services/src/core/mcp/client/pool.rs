@@ -14,8 +14,9 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{
-    CALL_TIMEOUT, HttpServer, MAX_NAME, MAX_TOOLS, McpServer, POLL, PROTOCOL, read_config,
-    resolved, RETRY_AFTER, START_TIMEOUT, StdioServer, ToolInfo, TurnTool,
+    HttpServer, MAX_NAME, MAX_TOOLS, McpServer, POLL, PROTOCOL, PromptInfo, REQUEST_TIMEOUT,
+    RETRY_AFTER, ResourceInfo, ResourceTemplateInfo, START_TIMEOUT, StdioServer, ToolInfo,
+    TurnTool, read_config, resolved,
 };
 
 const COLD_START_WAIT: Duration = Duration::from_millis(2500);
@@ -73,6 +74,7 @@ fn new_entry(name: String, config: McpServer) -> Arc<Entry> {
         state: Mutex::new(ConnState::Idle),
         ready: Condvar::new(),
         notices,
+        subscriptions: Mutex::new(HashMap::new()),
     })
 }
 
@@ -82,22 +84,41 @@ pub(crate) fn ensure_entry(name: &str) -> Option<Arc<Entry>> {
     if SHUTTING_DOWN.load(Ordering::SeqCst) {
         return None;
     }
-    if let Some(entry) = pool().get(name).cloned() {
-        return Some(entry);
-    }
+
     let server = read_config().mcp_servers.remove(name)?;
     if !super::oauth::runs_here(name, &server) {
         return None;
     }
     let config = resolved(name, &server);
-    let mut pool = pool();
-    if SHUTTING_DOWN.load(Ordering::SeqCst) {
-        return None;
+    let (entry, stale) = {
+        let mut pool = pool();
+        if SHUTTING_DOWN.load(Ordering::SeqCst) {
+            return None;
+        }
+        if pool.get(name).is_some_and(|e| e.config == config) {
+            (Arc::clone(&pool[name]), None)
+        } else {
+            let entry = new_entry(name.to_string(), config);
+            let old = pool.insert(name.to_string(), Arc::clone(&entry));
+            (entry, old)
+        }
+    };
+    if let Some(old) = stale {
+        old.stop();
     }
-    let entry = pool
-        .entry(name.to_string())
-        .or_insert_with(|| new_entry(name.to_string(), config));
-    Some(Arc::clone(entry))
+    Some(entry)
+}
+
+/// Releases resource subscriptions held by a disconnecting relay session without spawning the
+/// server if it is not currently running.
+pub(crate) fn release_subscriptions(server: &str, uris: &HashSet<String>) {
+    if uris.is_empty() {
+        return;
+    }
+    let Some(entry) = pool().get(server).cloned() else {
+        return;
+    };
+    entry.release_subscriptions(uris);
 }
 
 /// The enabled servers, each started if it is not yet, in parallel. A server that failed
@@ -115,13 +136,20 @@ pub(super) fn live_servers() -> Vec<(String, Arc<Conn>)> {
             (name, config)
         })
         .collect();
-    let entries: Vec<(String, Arc<Entry>)> = {
+    let (entries, evicted) = {
         let mut pool = pool();
         if SHUTTING_DOWN.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        pool.retain(|name, entry| servers.get(name).is_some_and(|s| *s == entry.config));
-        servers
+        let mut evicted = Vec::new();
+        pool.retain(|name, entry| {
+            let keep = servers.get(name).is_some_and(|s| *s == entry.config);
+            if !keep {
+                evicted.push(Arc::clone(entry));
+            }
+            keep
+        });
+        let entries: Vec<(String, Arc<Entry>)> = servers
             .into_iter()
             .map(|(name, config)| {
                 let entry = Arc::clone(
@@ -130,8 +158,12 @@ pub(super) fn live_servers() -> Vec<(String, Arc<Conn>)> {
                 );
                 (name, entry)
             })
-            .collect()
+            .collect();
+        (entries, evicted)
     };
+    for old in evicted {
+        old.stop();
+    }
     let handles: Vec<_> = entries
         .into_iter()
         .map(|(name, entry)| std::thread::spawn(move || entry.connect().ok().map(|c| (name, c))))
@@ -170,12 +202,13 @@ fn ready_servers() -> Vec<(String, McpServer, Arc<Conn>)> {
     if configured.is_empty() {
         return Vec::new();
     }
-    let entries: Vec<(String, McpServer, Arc<Entry>)> = {
+    let (entries, evicted) = {
         let mut pool = pool();
         if SHUTTING_DOWN.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        configured
+        let mut evicted = Vec::new();
+        let entries: Vec<(String, McpServer, Arc<Entry>)> = configured
             .into_iter()
             .map(|(name, server, config)| {
                 let matches = pool.get(&name).is_some_and(|e| e.config == config);
@@ -183,13 +216,19 @@ fn ready_servers() -> Vec<(String, McpServer, Arc<Conn>)> {
                     Arc::clone(&pool[&name])
                 } else {
                     let entry = new_entry(name.clone(), config);
-                    pool.insert(name.clone(), Arc::clone(&entry));
+                    if let Some(old) = pool.insert(name.clone(), Arc::clone(&entry)) {
+                        evicted.push(old);
+                    }
                     entry
                 };
                 (name, server, entry)
             })
-            .collect()
+            .collect();
+        (entries, evicted)
     };
+    for old in evicted {
+        old.stop();
+    }
     let mut pending = Vec::new();
     for (_, _, entry) in &entries {
         let needs_start = match &*entry.state.locked() {
@@ -328,21 +367,25 @@ pub fn call(
     arguments: &Value,
     stopped: &dyn Fn() -> bool,
 ) -> Result<String, Error> {
-    let entry = pool()
+    let servers = read_config();
+    let config = servers
+        .mcp_servers
         .get(server)
-        .cloned()
-        .ok_or_else(|| format!("The MCP server {server} is not running"))?;
+        .ok_or("Unknown MCP server")?;
+    if !super::oauth::runs_here(server, config)
+        || config.disabled_tools.iter().any(|name| name == tool)
+    {
+        return Err("This MCP server or tool has been disabled".into());
+    }
+    let entry =
+        ensure_entry(server).ok_or_else(|| format!("The MCP server {server} is not running"))?;
     let params = json!({"name": tool, "arguments": arguments});
     let conn = entry.connect()?;
-    let result = match conn.request("tools/call", params.clone(), CALL_TIMEOUT, stopped) {
-        Err(_) if !conn.alive() && !stopped() => {
-            entry.drop_conn(&conn);
-            entry
-                .connect()?
-                .request("tools/call", params, CALL_TIMEOUT, stopped)?
-        }
-        other => other?,
-    };
+    if !arguments.is_object() || !conn.tools.locked().iter().any(|t| t.name == tool) {
+        return Err("Invalid MCP tool or arguments".into());
+    }
+    // A lost response does not mean the tool failed to execute.
+    let result = conn.request("tools/call", params, entry.config.call_timeout(), stopped)?;
     let mut parts: Vec<String> = result["content"]
         .as_array()
         .into_iter()
@@ -420,13 +463,15 @@ pub(super) enum ConnState {
 pub(crate) struct Entry {
     /// The server's name, which its sign-in is kept under.
     pub(super) name: String,
-    pub(super) config: McpServer,
+    pub(crate) config: McpServer,
     /// Current connection state; never held across `Conn::start`.
     pub(super) state: Mutex<ConnState>,
     /// Notified whenever `state` leaves `Starting`.
     ready: Condvar,
     /// Where the server's notifications go: the CLIs sharing it. Kept across restarts.
     pub(crate) notices: Notices,
+    /// Reference counts for shared resource subscriptions across relay sessions.
+    subscriptions: Mutex<HashMap<String, usize>>,
 }
 
 /// Listeners for a server's notifications, each by an id its CLI's relay removes it by.
@@ -488,7 +533,7 @@ impl Entry {
             let started = Conn::start(&self.config, Some(&self.name), Arc::clone(&self.notices))
                 .map(|conn| {
                     let conn = Arc::new(conn);
-                    conn.watch_tools(&self.notices);
+                    conn.watch_notifications(&self.notices);
                     conn
                 });
             if SHUTTING_DOWN.load(Ordering::SeqCst) {
@@ -512,7 +557,54 @@ impl Entry {
         }
     }
 
-    fn stop(&self) {
+    pub(crate) fn add_subscription(&self, uri: &str) {
+        let mut subs = self.subscriptions.locked();
+        *subs.entry(uri.to_string()).or_insert(0) += 1;
+    }
+
+    pub(crate) fn remove_subscription(&self, uri: &str) -> bool {
+        let mut subs = self.subscriptions.locked();
+        let Some(count) = subs.get_mut(uri) else {
+            return false;
+        };
+        if *count <= 1 {
+            subs.remove(uri);
+            true
+        } else {
+            *count -= 1;
+            false
+        }
+    }
+
+    fn release_subscriptions(&self, uris: &HashSet<String>) {
+        let to_unsubscribe: Vec<String> = uris
+            .iter()
+            .filter(|uri| self.remove_subscription(uri))
+            .cloned()
+            .collect();
+        if to_unsubscribe.is_empty() {
+            return;
+        }
+        let conn = match &*self.state.locked() {
+            ConnState::Ready(conn) if conn.alive() => Arc::clone(conn),
+            _ => return,
+        };
+        std::thread::spawn(move || {
+            for uri in to_unsubscribe {
+                if !conn.alive() || SHUTTING_DOWN.load(Ordering::SeqCst) {
+                    break;
+                }
+                let _ = conn.request(
+                    "resources/unsubscribe",
+                    json!({"uri": uri}),
+                    REQUEST_TIMEOUT.min(Duration::from_secs(5)),
+                    &|| SHUTTING_DOWN.load(Ordering::SeqCst),
+                );
+            }
+        });
+    }
+
+    pub(super) fn stop(&self) {
         let conn = {
             let mut state = self.state.locked();
             match std::mem::replace(&mut *state, ConnState::Idle) {
@@ -545,16 +637,6 @@ impl Entry {
             if timeout.timed_out() {
                 break;
             }
-        }
-    }
-
-    pub(crate) fn drop_conn(&self, conn: &Arc<Conn>) {
-        let mut state = self.state.locked();
-        if let ConnState::Ready(current) = &*state
-            && Arc::ptr_eq(current, conn)
-        {
-            *state = ConnState::Idle;
-            self.ready.notify_all();
         }
     }
 }
@@ -745,6 +827,9 @@ impl Tool {
 pub(crate) struct Conn {
     transport: Transport,
     tools: Mutex<Vec<Tool>>,
+    resources: Mutex<Vec<ResourceInfo>>,
+    resource_templates: Mutex<Vec<ResourceTemplateInfo>>,
+    prompts: Mutex<Vec<PromptInfo>>,
     next_id: AtomicU64,
     pub(crate) info: Value,
     refresh_listener: Mutex<Option<(u64, Notices)>>,
@@ -752,6 +837,9 @@ pub(crate) struct Conn {
 
 impl Drop for Conn {
     fn drop(&mut self) {
+        if let Transport::Http(h) = &self.transport {
+            h.close();
+        }
         if let Some((id, notices)) = self.refresh_listener.locked().take() {
             notices.locked().retain(|(lid, _)| *lid != id);
         }
@@ -768,11 +856,13 @@ impl Conn {
         if SHUTTING_DOWN.load(Ordering::SeqCst) {
             return Err("Patchwork is shutting down".into());
         }
+        super::config::validate(config)?;
         let transport = match (&config.command, &config.url) {
             (Some(command), _) => Transport::Stdio(StdioServer::spawn(
                 command,
                 &config.args,
                 &config.env,
+                config.cwd.as_deref(),
                 notices,
             )?),
             (None, Some(url)) => {
@@ -783,6 +873,9 @@ impl Conn {
         let mut conn = Conn {
             transport,
             tools: Mutex::new(Vec::new()),
+            resources: Mutex::new(Vec::new()),
+            resource_templates: Mutex::new(Vec::new()),
+            prompts: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
             info: Value::Null,
             refresh_listener: Mutex::new(None),
@@ -796,21 +889,47 @@ impl Conn {
             "capabilities": {},
             "clientInfo": {"name": "Patchwork", "version": crate::core::system::VERSION},
         });
-        conn.info = conn
-            .request("initialize", init, START_TIMEOUT, &|| {
-                SHUTTING_DOWN.load(Ordering::SeqCst)
-            })
-            .map_err(|e| conn.explain(e))?;
-        if let Transport::Http(h) = &conn.transport
-            && let Some(version) = conn.info["protocolVersion"]
-                .as_str()
-                .filter(|v| !v.is_empty())
+        conn.info = conn.request("initialize", init, START_TIMEOUT, &|| {
+            SHUTTING_DOWN.load(Ordering::SeqCst)
+        })?;
+        let version = conn.info["protocolVersion"]
+            .as_str()
+            .ok_or("Missing MCP protocol version")?;
+        if !matches!(
+            version,
+            PROTOCOL | "2025-06-18" | "2025-03-26" | "2024-11-05"
+        ) || !conn.info["capabilities"].is_object()
+            || !conn.info["serverInfo"].is_object()
         {
+            return Err("Unsupported MCP version or invalid initialization response".into());
+        }
+        if let Transport::Http(h) = &conn.transport {
             h.set_protocol(version);
         }
-        conn.notify("notifications/initialized");
+        conn.notify("notifications/initialized")?;
+        if let Transport::Http(h) = &conn.transport {
+            h.listen();
+        }
         let tools = conn.fetch_tools()?;
         *conn.tools.locked() = tools;
+        match conn.fetch_resources() {
+            Ok(resources) => *conn.resources.locked() = resources,
+            Err(e) => {
+                log::warn!(error:% = e; "could not list MCP resources during startup: {{error}}");
+            }
+        }
+        match conn.fetch_resource_templates() {
+            Ok(templates) => *conn.resource_templates.locked() = templates,
+            Err(e) => {
+                log::warn!(error:% = e; "could not list MCP resource templates during startup: {{error}}");
+            }
+        }
+        match conn.fetch_prompts() {
+            Ok(prompts) => *conn.prompts.locked() = prompts,
+            Err(e) => {
+                log::warn!(error:% = e; "could not list MCP prompts during startup: {{error}}");
+            }
+        }
         Ok(conn)
     }
 
@@ -823,21 +942,30 @@ impl Conn {
         }
         let mut tools = Vec::new();
         let mut seen = HashSet::new();
+        let mut names = HashSet::new();
         let mut cursor: Option<String> = None;
         loop {
             let params = match &cursor {
                 Some(c) => json!({"cursor": c}),
                 None => json!({}),
             };
-            let mut page = self
-                .request("tools/list", params, START_TIMEOUT, &|| {
-                    SHUTTING_DOWN.load(Ordering::SeqCst)
-                })
-                .map_err(|e| self.explain(e))?;
-            for t in page["tools"].as_array_mut().into_iter().flatten() {
+            let mut page = self.request("tools/list", params, START_TIMEOUT, &|| {
+                SHUTTING_DOWN.load(Ordering::SeqCst)
+            })?;
+            for t in page["tools"]
+                .as_array_mut()
+                .ok_or("Invalid MCP tool list")?
+            {
                 let Some(name) = t["name"].as_str() else {
                     continue;
                 };
+                if name.is_empty()
+                    || name.chars().any(char::is_control)
+                    || !names.insert(name.to_owned())
+                    || !t["inputSchema"].is_object()
+                {
+                    return Err("Invalid or duplicate MCP tool definition".into());
+                }
                 let name = name.to_owned();
                 let schema = normalize_schema(t["inputSchema"].take());
                 tools.push(Tool {
@@ -853,14 +981,182 @@ impl Conn {
                 .filter(|c| !c.is_empty())
                 .map(String::from);
             match next {
-                Some(c) if seen.insert(c.clone()) => cursor = Some(c),
-                _ => break,
+                Some(c) if seen.len() < 256 && seen.insert(c.clone()) => cursor = Some(c),
+                Some(_) => return Err("Repeated cursor or excessive MCP tool pages".into()),
+                None => break,
             }
         }
         Ok(tools)
     }
 
-    fn watch_tools(self: &Arc<Self>, notices: &Notices) {
+    fn fetch_resources(&self) -> Result<Vec<ResourceInfo>, Error> {
+        if self.info["capabilities"]
+            .get("resources")
+            .is_none_or(Value::is_null)
+        {
+            return Ok(Vec::new());
+        }
+        let mut resources = Vec::new();
+        let mut seen = HashSet::new();
+        let mut uris = HashSet::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let params = match &cursor {
+                Some(c) => json!({"cursor": c}),
+                None => json!({}),
+            };
+            let page = match self.request_raw("resources/list", params, START_TIMEOUT, &|| {
+                SHUTTING_DOWN.load(Ordering::SeqCst)
+            }) {
+                Ok(page) => page,
+                Err(RpcError { code: -32601, .. }) => return Ok(Vec::new()),
+                Err(e) => return Err(e.message),
+            };
+            let Some(items) = page["resources"].as_array() else {
+                return Err("Invalid MCP resource list".into());
+            };
+            for r in items {
+                let Some(uri) = r["uri"].as_str().filter(|u| !u.is_empty()) else {
+                    continue;
+                };
+                if !uris.insert(uri.to_owned()) {
+                    continue;
+                }
+                resources.push(ResourceInfo {
+                    uri: uri.to_owned(),
+                    name: r["name"].as_str().unwrap_or(uri).to_owned(),
+                    description: r["description"].as_str().unwrap_or_default().to_owned(),
+                    mime_type: r["mimeType"].as_str().map(String::from),
+                });
+            }
+            let next = page["nextCursor"]
+                .as_str()
+                .filter(|c| !c.is_empty())
+                .map(String::from);
+            match next {
+                Some(c) if seen.len() < 256 && seen.insert(c.clone()) => cursor = Some(c),
+                Some(_) => return Err("Repeated cursor or excessive MCP resource pages".into()),
+                None => break,
+            }
+        }
+        Ok(resources)
+    }
+
+    fn fetch_resource_templates(&self) -> Result<Vec<ResourceTemplateInfo>, Error> {
+        if self.info["capabilities"]
+            .get("resources")
+            .is_none_or(Value::is_null)
+        {
+            return Ok(Vec::new());
+        }
+        let mut templates = Vec::new();
+        let mut seen = HashSet::new();
+        let mut uris = HashSet::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let params = match &cursor {
+                Some(c) => json!({"cursor": c}),
+                None => json!({}),
+            };
+            let page =
+                match self.request_raw("resources/templates/list", params, START_TIMEOUT, &|| {
+                    SHUTTING_DOWN.load(Ordering::SeqCst)
+                }) {
+                    Ok(page) => page,
+                    Err(RpcError { code: -32601, .. }) => return Ok(Vec::new()),
+                    Err(e) => return Err(e.message),
+                };
+            let Some(items) = page["resourceTemplates"].as_array() else {
+                return Err("Invalid MCP resource template list".into());
+            };
+            for r in items {
+                let Some(uri_template) = r["uriTemplate"].as_str().filter(|u| !u.is_empty()) else {
+                    continue;
+                };
+                if !uris.insert(uri_template.to_owned()) {
+                    continue;
+                }
+                templates.push(ResourceTemplateInfo {
+                    uri_template: uri_template.to_owned(),
+                    name: r["name"].as_str().unwrap_or(uri_template).to_owned(),
+                    description: r["description"].as_str().unwrap_or_default().to_owned(),
+                    mime_type: r["mimeType"].as_str().map(String::from),
+                });
+            }
+            let next = page["nextCursor"]
+                .as_str()
+                .filter(|c| !c.is_empty())
+                .map(String::from);
+            match next {
+                Some(c) if seen.len() < 256 && seen.insert(c.clone()) => cursor = Some(c),
+                Some(_) => {
+                    return Err("Repeated cursor or excessive MCP resource template pages".into());
+                }
+                None => break,
+            }
+        }
+        Ok(templates)
+    }
+
+    fn fetch_prompts(&self) -> Result<Vec<PromptInfo>, Error> {
+        if self.info["capabilities"]
+            .get("prompts")
+            .is_none_or(Value::is_null)
+        {
+            return Ok(Vec::new());
+        }
+        let mut prompts = Vec::new();
+        let mut seen = HashSet::new();
+        let mut names = HashSet::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let params = match &cursor {
+                Some(c) => json!({"cursor": c}),
+                None => json!({}),
+            };
+            let page = match self.request_raw("prompts/list", params, START_TIMEOUT, &|| {
+                SHUTTING_DOWN.load(Ordering::SeqCst)
+            }) {
+                Ok(page) => page,
+                Err(RpcError { code: -32601, .. }) => return Ok(Vec::new()),
+                Err(e) => return Err(e.message),
+            };
+            let Some(items) = page["prompts"].as_array() else {
+                return Err("Invalid MCP prompt list".into());
+            };
+            for p in items {
+                let Some(name) = p["name"].as_str().filter(|n| !n.is_empty()) else {
+                    continue;
+                };
+                if !names.insert(name.to_owned()) {
+                    continue;
+                }
+                let arguments = p["arguments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|arg| arg["name"].as_str().map(String::from))
+                    .collect();
+                prompts.push(PromptInfo {
+                    name: name.to_owned(),
+                    description: p["description"].as_str().unwrap_or_default().to_owned(),
+                    arguments,
+                });
+            }
+            let next = page["nextCursor"]
+                .as_str()
+                .filter(|c| !c.is_empty())
+                .map(String::from);
+            match next {
+                Some(c) if seen.len() < 256 && seen.insert(c.clone()) => cursor = Some(c),
+                Some(_) => return Err("Repeated cursor or excessive MCP prompt pages".into()),
+                None => break,
+            }
+        }
+        Ok(prompts)
+    }
+
+    fn watch_notifications(self: &Arc<Self>, notices: &Notices) {
         let id = next_listener_id();
         let (tx, rx) = mpsc::channel::<Value>();
         notices.locked().push((id, tx));
@@ -868,13 +1164,35 @@ impl Conn {
         let weak = Arc::downgrade(self);
         std::thread::spawn(move || {
             for notice in rx {
-                if notice["method"] == "notifications/tools/list_changed" {
-                    let Some(conn) = weak.upgrade() else {
-                        break;
-                    };
-                    if let Err(e) = conn.refresh_tools() {
-                        log::warn!(error:% = e; "could not refresh MCP tools after list_changed: {{error}}");
+                let Some(method) = notice["method"].as_str() else {
+                    continue;
+                };
+                match method {
+                    "notifications/tools/list_changed" => {
+                        let Some(conn) = weak.upgrade() else {
+                            break;
+                        };
+                        if let Err(e) = conn.refresh_tools() {
+                            log::warn!(error:% = e; "could not refresh MCP tools after list_changed: {{error}}");
+                        }
                     }
+                    "notifications/resources/list_changed" => {
+                        let Some(conn) = weak.upgrade() else {
+                            break;
+                        };
+                        if let Err(e) = conn.refresh_resources() {
+                            log::warn!(error:% = e; "could not refresh MCP resources after list_changed: {{error}}");
+                        }
+                    }
+                    "notifications/prompts/list_changed" => {
+                        let Some(conn) = weak.upgrade() else {
+                            break;
+                        };
+                        if let Err(e) = conn.refresh_prompts() {
+                            log::warn!(error:% = e; "could not refresh MCP prompts after list_changed: {{error}}");
+                        }
+                    }
+                    _ => {}
                 }
             }
         });
@@ -883,6 +1201,21 @@ impl Conn {
     fn refresh_tools(&self) -> Result<(), Error> {
         let tools = self.fetch_tools()?;
         *self.tools.locked() = tools;
+        Ok(())
+    }
+
+    fn refresh_resources(&self) -> Result<(), Error> {
+        let resources = self.fetch_resources()?;
+        *self.resources.locked() = resources;
+        if let Ok(templates) = self.fetch_resource_templates() {
+            *self.resource_templates.locked() = templates;
+        }
+        Ok(())
+    }
+
+    fn refresh_prompts(&self) -> Result<(), Error> {
+        let prompts = self.fetch_prompts()?;
+        *self.prompts.locked() = prompts;
         Ok(())
     }
 
@@ -895,6 +1228,28 @@ impl Conn {
                 description: t.description.clone(),
             })
             .collect()
+    }
+
+    pub(super) fn resource_infos(&self) -> Vec<ResourceInfo> {
+        self.resources.locked().clone()
+    }
+
+    pub(super) fn resource_template_infos(&self) -> Vec<ResourceTemplateInfo> {
+        self.resource_templates.locked().clone()
+    }
+
+    pub(super) fn prompt_infos(&self) -> Vec<PromptInfo> {
+        self.prompts.locked().clone()
+    }
+
+    pub(crate) fn exit_reason(&self) -> String {
+        match &self.transport {
+            Transport::Stdio(s) => match s.stderr_tail() {
+                Some(tail) => format!("The MCP server exited: {tail}"),
+                None => "The MCP server exited".into(),
+            },
+            Transport::Http(_) => "The MCP server disconnected".into(),
+        }
     }
 
     pub(crate) fn ui_template(&self, name: &str) -> Option<String> {
@@ -918,20 +1273,7 @@ impl Conn {
         }
         match &self.transport {
             Transport::Stdio(s) => s.stop(),
-            Transport::Http(h) => h.alive.store(false, Ordering::Relaxed),
-        }
-    }
-
-    fn explain(&self, error: Error) -> Error {
-        match &self.transport {
-            Transport::Stdio(s) => {
-                let tail = s.stderr.locked();
-                match tail.trim() {
-                    "" => error,
-                    tail => format!("{error}: {tail}").into(),
-                }
-            }
-            Transport::Http(_) => error,
+            Transport::Http(h) => h.close(),
         }
     }
 
@@ -953,6 +1295,9 @@ impl Conn {
         timeout: Duration,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Value, RpcError> {
+        if stopped() {
+            return Err(RpcError::internal("The turn was stopped"));
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut message = json!({"jsonrpc": "2.0", "id": id, "method": method});
         if !params.is_null() {
@@ -960,14 +1305,14 @@ impl Conn {
         }
         let answer = match &self.transport {
             Transport::Stdio(s) => s.send_request(id, &message).map_err(RpcError::internal)?,
-            Transport::Http(h) => h.send_request(id, message),
+            Transport::Http(h) => h.send_request(id, message, timeout),
         };
         let deadline = Instant::now() + timeout;
         let mut reply = loop {
             match answer.recv_timeout(POLL) {
                 Ok(reply) => break reply.map_err(RpcError::internal)?,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(RpcError::internal("The MCP server exited"));
+                    return Err(RpcError::internal(self.exit_reason()));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let stop = stopped();
@@ -977,7 +1322,9 @@ impl Conn {
                         } else {
                             "Timed out"
                         };
-                        self.cancel(id, reason);
+                        if method != "initialize" {
+                            self.cancel(id, reason);
+                        }
                         return Err(RpcError::internal(if stop {
                             reason.to_string()
                         } else {
@@ -987,7 +1334,17 @@ impl Conn {
                 }
             }
         };
-        if let Some(error) = reply.get("error").filter(|e| !e.is_null()) {
+        if reply["jsonrpc"] != "2.0"
+            || reply["id"].as_u64() != Some(id)
+            || reply.get("result").is_some() == reply.get("error").is_some()
+            || reply.get("result").is_some_and(|v| !v.is_object())
+        {
+            return Err(RpcError::internal("Invalid MCP JSON-RPC response"));
+        }
+        if let Some(error) = reply.get("error") {
+            if !error["code"].is_i64() || !error["message"].is_string() {
+                return Err(RpcError::internal("Invalid MCP error"));
+            }
             let code = error["code"].as_i64().unwrap_or(-32603);
             let message = error["message"]
                 .as_str()
@@ -1000,14 +1357,17 @@ impl Conn {
         Ok(reply["result"].take())
     }
 
-    fn notify(&self, method: &str) {
-        let message = json!({"jsonrpc": "2.0", "method": method});
+    fn notify(&self, method: &str) -> Result<(), Error> {
+        let message = json!({"jsonrpc":"2.0","method":method});
         match &self.transport {
-            Transport::Stdio(s) => {
-                let _ = s.send(&message);
-            }
+            Transport::Stdio(s) => s.send(&message),
             Transport::Http(h) => {
-                let _ = h.post(&message);
+                let status = h.post(&message)?.status();
+                if status.is_success() {
+                    Ok(())
+                } else {
+                    Err(format!("The MCP server answered {status} during initialization").into())
+                }
             }
         }
     }
@@ -1021,6 +1381,7 @@ impl Conn {
                 let _ = s.send(&message);
             }
             Transport::Http(h) => {
+                h.cancel(id);
                 let h = h.clone();
                 std::thread::spawn(move || h.post(&message));
             }

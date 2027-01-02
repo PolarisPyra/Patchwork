@@ -2,8 +2,8 @@
 
 use crate::core::system::Locked;
 use crate::core::Error;
-use std::collections::BTreeMap;
-use std::io::{BufReader, Write};
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{BufReader, Read, Write};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -11,17 +11,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
-use super::{announce, Answer, Notices, STDERR_TAIL, Waiters};
+use super::{announce, Answer, Notices, Waiters};
+
+const MAX_STDERR_TAIL: usize = 4096;
 
 pub(super) struct StdioServer {
     child: Mutex<Option<Child>>,
     /// Feeds the thread that writes to the server's stdin, so a server that has stopped reading
     /// holds up neither a caller nor the thread reading its answers.
-    stdin: mpsc::Sender<String>,
+    stdin: mpsc::SyncSender<String>,
     pub(super) waiters: Waiters,
     /// Set once the server's output has ended, after which no request is answered.
     closed: Arc<AtomicBool>,
-    pub(super) stderr: Arc<Mutex<String>>,
+    /// Bounded tail of the server's stderr for diagnostics if it fails or exits.
+    stderr: Arc<Mutex<VecDeque<u8>>>,
 }
 
 impl StdioServer {
@@ -29,6 +32,7 @@ impl StdioServer {
         command: &str,
         args: &[String],
         env: &BTreeMap<String, String>,
+        cwd: Option<&str>,
         notices: Notices,
     ) -> Result<Self, Error> {
         let mut cmd = crate::core::provider::user_command(command.trim());
@@ -37,6 +41,9 @@ impl StdioServer {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if let Some(cwd) = cwd.map(str::trim).filter(|c| !c.is_empty()) {
+            cmd.current_dir(cwd);
+        }
         // Its own process group, so stopping it also stops what it started (npx's node).
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
@@ -46,7 +53,7 @@ impl StdioServer {
         )
         .map_err(|e| format!("Could not start {command}: {e}"))?;
         let mut pipe = child.stdin.take().ok_or("No stdin")?;
-        let (stdin, lines) = mpsc::channel::<String>();
+        let (stdin, lines) = mpsc::sync_channel::<String>(64);
         std::thread::spawn(move || {
             for line in lines {
                 if writeln!(pipe, "{line}")
@@ -57,28 +64,31 @@ impl StdioServer {
                 }
             }
         });
-        let stdout = child.stdout.take().ok_or("No stdout")?;
-        let stderr_pipe = child.stderr.take().ok_or("No stderr")?;
-        let waiters: Waiters = Arc::default();
-        let closed = Arc::new(AtomicBool::new(false));
-        let stderr: Arc<Mutex<String>> = Arc::default();
-        {
-            let stderr = Arc::clone(&stderr);
+        let stderr = Arc::new(Mutex::new(VecDeque::new()));
+        if let Some(mut err_pipe) = child.stderr.take() {
+            let buf_tail = Arc::clone(&stderr);
             std::thread::spawn(move || {
-                for line in crate::core::system::lossy_lines(BufReader::new(stderr_pipe)) {
-                    let mut tail = stderr.locked();
-                    tail.push_str(&line);
-                    tail.push('\n');
-                    if tail.len() > STDERR_TAIL {
-                        let cut = tail.len() - STDERR_TAIL;
-                        let cut = (cut..tail.len())
-                            .find(|&i| tail.is_char_boundary(i))
-                            .unwrap_or(0);
-                        tail.drain(..cut);
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match err_pipe.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let mut tail = buf_tail.locked();
+                            for &byte in &chunk[..n] {
+                                if tail.len() >= MAX_STDERR_TAIL {
+                                    tail.pop_front();
+                                }
+                                tail.push_back(byte);
+                            }
+                        }
                     }
                 }
-            })
-        };
+            });
+        }
+        let stdout = child.stdout.take().ok_or("No stdout")?;
+
+        let waiters: Waiters = Arc::default();
+        let closed = Arc::new(AtomicBool::new(false));
         {
             let (waiters, stdin) = (Arc::clone(&waiters), stdin.clone());
             let closed = Arc::clone(&closed);
@@ -87,6 +97,9 @@ impl StdioServer {
                     let Ok(v) = serde_json::from_str::<Value>(&line) else {
                         continue;
                     };
+                    if v["jsonrpc"] != "2.0" {
+                        continue;
+                    }
                     match (v.get("id").filter(|id| !id.is_null()), v.get("method")) {
                         (Some(id), Some(method)) => {
                             let reply = if method == "ping" {
@@ -94,7 +107,7 @@ impl StdioServer {
                             } else {
                                 json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Not supported"}})
                             };
-                            let _ = stdin.send(reply.to_string());
+                            let _ = stdin.try_send(reply.to_string());
                         }
                         (Some(id), None) => {
                             let waiter = id.as_u64().and_then(|id| waiters.locked().remove(&id));
@@ -120,6 +133,26 @@ impl StdioServer {
         })
     }
 
+    pub(super) fn stderr_tail(&self) -> Option<String> {
+        let bytes: Vec<u8> = self.stderr.locked().iter().copied().collect();
+        if bytes.is_empty() {
+            return None;
+        }
+        let raw = String::from_utf8_lossy(&bytes);
+        let cleaned = raw
+            .lines()
+            .rev()
+            .map(|line| {
+                line.chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect::<String>()
+            })
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .find(|line| !line.is_empty())?;
+        let truncated: String = cleaned.chars().take(240).collect();
+        Some(truncated)
+    }
+
     pub(super) fn alive(&self) -> bool {
         !self.closed.load(Ordering::SeqCst)
             && self
@@ -140,9 +173,11 @@ impl StdioServer {
     }
 
     pub(super) fn send(&self, message: &Value) -> Result<(), Error> {
-        self.stdin
-            .send(message.to_string())
-            .map_err(|_closed| "The MCP server closed".into())
+        match self.stdin.try_send(message.to_string()) {
+            Ok(()) => Ok(()),
+            Err(mpsc::TrySendError::Full(_)) => Err("The MCP server input queue is full".into()),
+            Err(mpsc::TrySendError::Disconnected(_)) => Err("The MCP server closed".into()),
+        }
     }
 
     pub(super) fn send_request(&self, id: u64, message: &Value) -> Result<Answer, Error> {

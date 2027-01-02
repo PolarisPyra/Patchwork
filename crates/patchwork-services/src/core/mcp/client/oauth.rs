@@ -34,8 +34,8 @@ const SIGN_IN_POLL: Duration = Duration::from_millis(100);
 const RENEW_MARGIN: u64 = 60;
 
 /// What a sign-in says when the server registers only the apps it has approved.
-const REFUSED: &str = "This server lets only the apps it has approved sign in, and Patchwork is not \
-     one of them, so it is left to Claude Code and Codex. Sign them in on their rows.";
+const REFUSED: &str = "This server lets only approved apps sign in, and Patchwork is not one of \
+     them. Sign in through an installed CLI on its row below.";
 
 /// The path the browser comes back to on this computer.
 const CALLBACK: &str = "/callback";
@@ -185,10 +185,14 @@ pub(super) fn refresh_bearer(name: &str, url: &str, failed_bearer: Option<&str>)
 /// sign in, will not register Patchwork as a client, the browser cannot be opened, the user
 /// cancels or takes longer than five minutes, or the server refuses the sign-in.
 pub fn sign_in(name: &str) -> Result<(), Error> {
-    let url = read_config()
+    let server = read_config()
         .mcp_servers
         .remove(name)
-        .and_then(|s| s.url)
+        .ok_or("Unknown MCP server")?;
+    let server = super::config::resolved(name, &server);
+    super::config::validate(&server)?;
+    let url = server
+        .url
         .ok_or("That server is not at a URL, so it has no sign-in")?;
     let http = agent();
     let endpoints = discover(&http, &url)?;
@@ -203,18 +207,31 @@ pub fn sign_in(name: &str) -> Result<(), Error> {
         l.set_nonblocking(true).map_err(|e| e.to_string())?;
     }
     let redirect = format!("http://localhost:{port}{CALLBACK}");
-    let registered = register(&http, &endpoints, &redirect);
-    if let Err(e) = &registered
-        && e.to_string() == REFUSED
+    let (client_id, client_secret, basic_auth) = if let Some(client_id) = server
+        .oauth_client_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
     {
-        // Asking again would be refused again; the CLIs sign in to it instead.
-        if let Err(e) = crate::core::provider::api::store_secret(&refused_name(name), &url) {
-            log::warn!(name:%, error:% = e; "could not note that {{name}} refuses Patchwork: {{error}}");
+        (
+            client_id.to_string(),
+            server.oauth_client_secret.filter(|s| !s.is_empty()),
+            false,
+        )
+    } else {
+        let registered = register(&http, &endpoints, &redirect);
+        if let Err(e) = &registered
+            && e.to_string() == REFUSED
+        {
+            // Asking again would be refused again; installed CLIs can sign in instead.
+            if let Err(e) = crate::core::provider::api::store_secret(&refused_name(name), &url) {
+                log::warn!(name:%, error:% = e; "could not note that {{name}} refuses Patchwork: {{error}}");
+            }
+            log::info!(name:%; "the MCP server {{name}} lets only other apps sign in; it is left to the CLIs");
+            super::restart(name);
         }
-        log::info!(name:%; "the MCP server {{name}} lets only other apps sign in; it is left to the CLIs");
-        super::restart(name);
-    }
-    let (client_id, client_secret, basic_auth) = registered?;
+        registered?
+    };
     let verifier = format!("{}{}", random(), random());
     let state = random();
     let mut authorize = validate_browser_url(&endpoints.authorize, "sign-in page")?;
@@ -279,6 +296,8 @@ pub fn sign_out(name: &str) {
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        .max_redirects(0)
+        .tls_config(super::http::tls_config())
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
         .build()
@@ -286,7 +305,7 @@ fn agent() -> ureq::Agent {
 }
 
 /// Whether `url` points at the local loopback interface.
-fn is_loopback_host(url: &url::Url) -> bool {
+pub(super) fn is_loopback_host(url: &url::Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
@@ -337,7 +356,12 @@ fn validate_browser_url(raw: &str, label: &str) -> Result<url::Url, Error> {
         url::Url::parse(raw).map_err(|e| format!("The server's {label} is not a URL: {e}"))?;
     let allowed =
         parsed.scheme() == "https" || (parsed.scheme() == "http" && is_loopback_host(&parsed));
-    if !allowed || parsed.host_str().is_none() {
+    if !allowed
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err(format!(
             "Refused to open {label} with unsupported scheme or host: {}",
             parsed.scheme()
@@ -354,7 +378,11 @@ fn validate_endpoint_url(raw: &str, allow_local: bool, label: &str) -> Result<ur
     let is_loopback = is_loopback_host(&parsed);
     let scheme_ok =
         parsed.scheme() == "https" || (parsed.scheme() == "http" && allow_local && is_loopback);
-    if !scheme_ok {
+    if !scheme_ok
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
         return Err(format!(
             "Refused {label} with unsupported scheme {}",
             parsed.scheme()
@@ -406,18 +434,27 @@ fn discover(http: &ureq::Agent, url: &str) -> Result<Endpoints, Error> {
         "params": {"protocolVersion": PROTOCOL, "capabilities": {},
                    "clientInfo": {"name": "Patchwork", "version": crate::core::system::VERSION}},
     });
-    let challenge = http
+    let post_resp = http
         .post(url)
         .header("Accept", "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", PROTOCOL)
         .send_json(&init)
-        .ok()
-        .and_then(|r| {
-            r.headers()
-                .get("www-authenticate")
-                .and_then(|v| v.to_str().ok())
-                .map(String::from)
-        })
+        .map_err(|e| crate::core::system::unreachable("the MCP authorization challenge", &e))?;
+    let mut challenge = post_resp
+        .headers()
+        .get("www-authenticate")
+        .and_then(|v| v.to_str().ok())
+        .map(String::from)
         .unwrap_or_default();
+    if challenge.is_empty()
+        && let Ok(get_resp) = http.get(url).header("Accept", "text/event-stream").call()
+        && let Some(hdr) = get_resp
+            .headers()
+            .get("www-authenticate")
+            .and_then(|v| v.to_str().ok())
+    {
+        challenge = hdr.to_string();
+    }
     let named = auth_param(&challenge, "resource_metadata")
         .filter(|at| validate_endpoint_url(at, allow_local, "resource metadata").is_ok());
     let path = parsed.path().trim_end_matches('/');
@@ -446,6 +483,19 @@ fn discover(http: &ureq::Agent, url: &str) -> Result<Endpoints, Error> {
         // A server from before protected resource metadata is its own authorization server.
         None => (origin.clone(), url.to_string(), None),
     };
+    let target = url::Url::parse(&resource).map_err(|_url| "Invalid OAuth resource")?;
+    if target.origin() != parsed.origin()
+        || !target.username().is_empty()
+        || target.password().is_some()
+        || target.fragment().is_some()
+        || !parsed
+            .path()
+            .trim_end_matches('/')
+            .strip_prefix(target.path().trim_end_matches('/'))
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+    {
+        return Err("The OAuth resource does not match this MCP server".into());
+    }
     validate_endpoint_url(&issuer, allow_local, "authorization server")?;
     let scope = auth_param(&challenge, "scope")
         .or(supported)
@@ -455,6 +505,20 @@ fn discover(http: &ureq::Agent, url: &str) -> Result<Endpoints, Error> {
         .filter(|at| validate_endpoint_url(at, allow_local, "authorization metadata").is_ok())
         .find_map(|at| get_json(http, at).filter(|m| m["authorization_endpoint"].is_string()));
     let endpoints = match server {
+        Some(m)
+            if m["issuer"]
+                .as_str()
+                .is_none_or(|id| id.trim_end_matches('/') != issuer) =>
+        {
+            return Err("OAuth metadata issuer mismatch".into());
+        }
+        Some(m)
+            if !m["code_challenge_methods_supported"]
+                .as_array()
+                .is_some_and(|methods| methods.iter().any(|method| method == "S256")) =>
+        {
+            return Err("The authorization server must advertise PKCE S256".into());
+        }
         Some(m) => Endpoints {
             authorize: m["authorization_endpoint"]
                 .as_str()
@@ -465,13 +529,6 @@ fn discover(http: &ureq::Agent, url: &str) -> Result<Endpoints, Error> {
                 .ok_or("The server's sign-in has no token endpoint")?
                 .into(),
             register: m["registration_endpoint"].as_str().map(String::from),
-            resource,
-            scope,
-        },
-        None if metadata.is_none() => Endpoints {
-            authorize: format!("{issuer}/authorize"),
-            token: format!("{issuer}/token"),
-            register: Some(format!("{issuer}/register")),
             resource,
             scope,
         },
@@ -622,7 +679,7 @@ fn token(
             .as_str()
             .map(String::from)
             .or_else(|| grant.refresh_token.clone()),
-        expires_at: body["expires_in"].as_u64().map(|s| now() + s),
+        expires_at: body["expires_in"].as_u64().map(|s| now().saturating_add(s)),
         ..grant.clone()
     })
 }
@@ -642,10 +699,13 @@ fn renew(grant: &Grant) -> Result<Grant, Error> {
 
 /// What an OAuth error answer says went wrong.
 fn reason(body: &Value, status: u16) -> String {
-    body["error_description"]
-        .as_str()
-        .or(body["error"].as_str())
-        .map_or_else(|| format!("it answered {status}"), String::from)
+    match body["error"].as_str() {
+        Some("invalid_client") => "the client registration is invalid".into(),
+        Some("invalid_grant") => "the grant expired or was revoked".into(),
+        Some("invalid_scope") => "the requested scope is unavailable".into(),
+        Some("access_denied") => "access was denied".into(),
+        _ => format!("the authorization server answered {status}"),
+    }
 }
 
 /// Waits for the browser to come back with the code, checking `state` so another page cannot

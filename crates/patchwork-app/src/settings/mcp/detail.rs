@@ -7,6 +7,7 @@ use patchwork_ui::switch;
 use quilt::Sizable as _;
 use gpui::{AnyElement, FontWeight, SharedString, Window, div, prelude::*, px};
 use patchwork_client::local::core::mcp::{self, McpServer, clis};
+use patchwork_domain::provider::AgentKind;
 
 use crate::settings::SettingsDialog;
 use crate::settings::controls::{FieldKind, alert, letter_badge};
@@ -116,18 +117,17 @@ fn use_row(
                 }))
             })
             .when(status == "cli", |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .child("· only Claude Code and Codex can sign in"),
-                )
+                d.child(div().flex_none().child("· sign in through an external CLI"))
             })
             .when(status == "unapproved", |d| {
-                d.child(div().flex_none().child(if u.client == Client::Codex {
-                    "· project not trusted in Codex"
-                } else {
-                    "· not approved in Claude Code"
-                }))
+                let reason = match u.client.agent() {
+                    Some(AgentKind::Codex) => "· project not trusted in Codex",
+                    Some(AgentKind::Grok) => "· project not trusted in Grok Build",
+                    Some(AgentKind::Claude) => "· not approved in Claude Code",
+                    Some(_) => "· project config not auto-started",
+                    None => "· not approved",
+                };
+                d.child(div().flex_none().child(reason))
             }),
     };
     let mut row = div()
@@ -249,14 +249,18 @@ fn use_row(
                     .on_click(cx.listener(|d, _, _, cx| d.mcp_cancel_sign_in(cx))),
             )
         } else if u.signed_in && status != "signin" {
-            row.child(
-                patchwork_ui::action_button(id)
-                    .accessibility_label(format!("Sign {client} out of {}", u.name))
-                    .child("Sign out")
-                    .on_click(cx.listener(move |d, _, _, cx| {
-                        d.mcp_sign_out(who, key.clone(), cx);
-                    })),
-            )
+            if u.can_sign_out() {
+                row.child(
+                    patchwork_ui::action_button(id)
+                        .accessibility_label(format!("Sign {client} out of {}", u.name))
+                        .child("Sign out")
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            d.mcp_sign_out(who, key.clone(), cx);
+                        })),
+                )
+            } else {
+                row
+            }
         } else {
             let button = patchwork_ui::action_button(id);
             // The server is waiting on it, so it is the step to take.
@@ -274,6 +278,14 @@ fn use_row(
                     })),
             )
         };
+    } else if u.at_url && status == "signin" && !u.supports_cli_sign_in() {
+        row = row.child(
+            div()
+                .flex_none()
+                .text_size(px(fs_xs()))
+                .text_color(muted)
+                .child(u.limitation.unwrap_or("Sign in via CLI")),
+        );
     }
     if let Some((key, _)) = u.cli.clone() {
         row = if status != "off" && status != "listing" && status != "unapproved" {
@@ -317,12 +329,30 @@ fn diagnostics_summary(card: &Card) -> String {
     let _ = writeln!(out, "MCP server: {}", card.name);
     let _ = writeln!(out, "Status: {}", card.status);
     let _ = writeln!(out, "Target: {}", sanitize_target(&card.target));
+    if let Some(summary) = card
+        .own
+        .as_ref()
+        .and_then(|o| o.protocol_summary.as_deref())
+    {
+        let _ = writeln!(out, "Protocol: {summary}");
+    }
     let _ = writeln!(
         out,
         "Tools: {} enabled of {}",
         card.on_tools().len(),
         card.tools.len()
     );
+    if !card.resources.is_empty() || !card.resource_templates.is_empty() {
+        let _ = writeln!(
+            out,
+            "Resources: {} ({} templates)",
+            card.resources.len(),
+            card.resource_templates.len()
+        );
+    }
+    if !card.prompts.is_empty() {
+        let _ = writeln!(out, "Prompts: {}", card.prompts.len());
+    }
     if !card.env.is_empty() {
         let _ = writeln!(out, "Env keys: {}", card.env.join(", "));
     }
@@ -400,7 +430,7 @@ pub fn render(
                         .id("mcp-detail-title")
                         .role(gpui::Role::Heading)
                         .text_size(px(fs_lg()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::BOLD)
                         .child(card.name.clone()),
                 )
                 .child(
@@ -448,13 +478,80 @@ pub fn render(
         })
         .collect();
 
-    // Claude Code and Codex can use Patchwork's copy of a server they also configure.
+    let sessions = own.as_ref().filter(|o| o.status != "cli").map(|o| {
+        let rows = mcp::SESSION_PROVIDERS
+            .into_iter()
+            .map(|agent| {
+                let name = o.name.clone();
+                let on = o.server.session_enabled(agent);
+                let label = agent.identity().title;
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .py_1()
+                    .child(div().text_size(px(fs_sm())).text_color(t.text).child(label))
+                    .child(
+                        switch(
+                            format!("mcp-session-{}", agent.identity().id),
+                            label,
+                            on,
+                            &t,
+                        )
+                        .small()
+                        .on_click(cx.listener(move |d, _, _, cx| {
+                            d.save_own(&name, |s| s.set_session_enabled(agent, !on), cx);
+                        })),
+                    )
+            })
+            .collect::<Vec<_>>();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(
+                div()
+                    .text_size(px(fs_sm()))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.text)
+                    .child("Share with new local sessions"),
+            )
+            .child(div().grid().grid_cols(2).gap_x_4().gap_y_1().children(rows))
+    });
+    let protocol = own
+        .as_ref()
+        .filter(|o| o.status == "ready")
+        .and_then(|o| o.protocol_summary.clone())
+        .map(|summary| {
+            div()
+                .text_size(px(fs_sm()))
+                .text_color(t.text_muted)
+                .child(summary)
+        });
     let share = own
         .clone()
-        .filter(|o| o.server.command.is_some() && card.uses.iter().any(|u| u.cli.is_some()))
+        .filter(|o| {
+            o.server.command.is_some()
+                && card.uses.iter().any(|u| {
+                    matches!(
+                        u.client,
+                        Client::Provider(agent)
+                            if mcp::capabilities(agent).session_relay
+                                == mcp::SessionRelayMode::CliFlags
+                    )
+                })
+        })
         .map(|o| {
             let mut names: Vec<&str> = Vec::new();
-            for u in card.uses.iter().filter(|u| u.cli.is_some()) {
+            for u in card.uses.iter().filter(|u| {
+                matches!(
+                    u.client,
+                    Client::Provider(agent)
+                        if mcp::capabilities(agent).session_relay
+                            == mcp::SessionRelayMode::CliFlags
+                )
+            }) {
                 if !names.contains(&u.client.label()) {
                     names.push(u.client.label());
                 }
@@ -603,12 +700,7 @@ pub fn render(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(count),
-                    )
+                    .child(div().flex_none().font_weight(FontWeight::BOLD).child(count))
                     .children(own.clone().map(|o| {
                         div()
                             .flex()
@@ -641,6 +733,135 @@ pub fn render(
             .child(div().grid().grid_cols(2).gap_1p5().children(tiles))
     });
 
+    let resources_section = (!card.resources.is_empty() || !card.resource_templates.is_empty())
+        .then(|| {
+            let total = card.resources.len() + card.resource_templates.len();
+            let heading = if total == 1 {
+                "1 resource".to_string()
+            } else {
+                format!("{total} resources")
+            };
+            let rows = card
+                .resources
+                .iter()
+                .map(|r| {
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_3()
+                        .py_1()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .font_family(font_mono())
+                                .text_size(px(fs_sm()))
+                                .text_color(t.text)
+                                .child(r.uri.clone()),
+                        )
+                        .when(!r.name.is_empty() && r.name != r.uri, |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(fs_xs()))
+                                    .text_color(t.text_muted)
+                                    .child(r.name.clone()),
+                            )
+                        })
+                        .into_any_element()
+                })
+                .chain(card.resource_templates.iter().map(|rt| {
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_baseline()
+                        .justify_between()
+                        .gap_3()
+                        .py_1()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .font_family(font_mono())
+                                .text_size(px(fs_sm()))
+                                .text_color(t.text)
+                                .child(rt.uri_template.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(fs_xs()))
+                                .text_color(t.text_muted)
+                                .child("template"),
+                        )
+                        .into_any_element()
+                }))
+                .collect::<Vec<AnyElement>>();
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(div().font_weight(FontWeight::BOLD).child(heading))
+                .child(div().flex().flex_col().gap_0p5().children(rows))
+        });
+
+    let prompts_section = (!card.prompts.is_empty()).then(|| {
+        let heading = if card.prompts.len() == 1 {
+            "1 prompt".to_string()
+        } else {
+            format!("{} prompts", card.prompts.len())
+        };
+        let rows = card
+            .prompts
+            .iter()
+            .map(|p| {
+                let meta = if p.arguments.is_empty() {
+                    p.description.clone()
+                } else {
+                    p.arguments.join(", ")
+                };
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_baseline()
+                    .justify_between()
+                    .gap_3()
+                    .py_1()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .font_family(font_mono())
+                            .text_size(px(fs_sm()))
+                            .text_color(t.text)
+                            .child(p.name.clone()),
+                    )
+                    .when(!meta.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(fs_xs()))
+                                .text_color(t.text_muted)
+                                .child(meta),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect::<Vec<AnyElement>>();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(div().font_weight(FontWeight::BOLD).child(heading))
+            .child(div().flex().flex_col().gap_0p5().children(rows))
+    });
+
     div()
         .flex()
         .flex_col()
@@ -656,9 +877,13 @@ pub fn render(
                 .children(uses)
                 .children(d.mcp.error.clone().map(|e| alert("mcp-error", e).pt_0())),
         )
+        .children(protocol)
         .children(share)
+        .children(sessions)
         .children(env)
         .children(tools_section)
+        .children(resources_section)
+        .children(prompts_section)
         .into_any_element()
 }
 
@@ -694,13 +919,13 @@ fn cli_guide(
         )
     } else if shared {
         format!(
-            "{} does not let Patchwork sign in. Patchwork is adding it to Claude Code and \
-             Codex, where you can sign in.",
+            "{} does not let Patchwork sign in. Patchwork is adding it to installed CLIs, \
+             where you can sign in.",
             card.name
         )
     } else {
         format!(
-            "{} does not let Patchwork sign in. Share it with Claude Code and Codex to sign \
+            "{} does not let Patchwork sign in. Share it with installed CLIs to sign \
              in through them.",
             card.name
         )
@@ -708,7 +933,7 @@ fn cli_guide(
     let share = (clis.is_empty() && !shared).then(|| {
         patchwork_ui::action_button("mcp-share-clis")
             .primary()
-            .accessibility_label("Share Patchwork's MCP servers with Claude Code and Codex")
+            .accessibility_label("Share Patchwork's MCP servers with installed CLIs")
             .label("Share with the CLIs")
             .on_click(cx.listener(|d, _, _, cx| d.update(|s| s.share_with_clis = true, cx)))
     });

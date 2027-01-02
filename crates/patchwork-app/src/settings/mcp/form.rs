@@ -28,6 +28,8 @@ pub struct Draft {
     name: String,
     line: String,
     pairs: String,
+    cwd: String,
+    timeout: String,
     busy: bool,
     error: Option<String>,
     confirm_remove: bool,
@@ -45,12 +47,19 @@ impl Draft {
         } else {
             pairs_text(&server.env, "=")
         };
+        let cwd = server.cwd.clone().unwrap_or_default();
+        let timeout = server
+            .timeout_secs
+            .map(|secs| secs.to_string())
+            .unwrap_or_default();
         Self {
             previous,
             server,
             name,
             line,
             pairs,
+            cwd,
+            timeout,
             busy: false,
             error: None,
             confirm_remove: false,
@@ -62,8 +71,9 @@ impl Draft {
         line.starts_with("http://") || line.starts_with("https://")
     }
 
-    fn is_json(&self) -> bool {
-        self.line.trim().starts_with('{')
+    fn is_import(&self) -> bool {
+        let trimmed = self.line.trim_start();
+        trimmed.starts_with(['{', '[']) || trimmed.starts_with("//") || trimmed.starts_with("/*")
     }
 }
 
@@ -105,60 +115,6 @@ fn parse_pairs(text: &str, sep: char) -> BTreeMap<String, String> {
             Some((line[..at].trim().to_string(), value.to_string()))
         })
         .collect()
-}
-
-/// The servers in pasted JSON: an `mcpServers` or `servers` map, a bare map of servers, or one
-/// server, which takes `name`.
-fn parse_servers(text: &str, name: &str) -> Result<Vec<(String, McpServer)>, String> {
-    let json: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let obj = json.as_object().ok_or("That JSON is not an object")?;
-    let map = obj
-        .get("mcpServers")
-        .or_else(|| obj.get("servers"))
-        .unwrap_or(&json);
-    let is_server = |v: &serde_json::Value| v.get("command").is_some() || v.get("url").is_some();
-    let read = |v: &serde_json::Value| -> Result<McpServer, String> {
-        serde_json::from_value(v.clone())
-            .map(clean)
-            .map_err(|e| e.to_string())
-    };
-    if is_server(map) {
-        if name.trim().is_empty() {
-            return Err("Give the server a name".into());
-        }
-        return Ok(vec![(name.trim().to_string(), read(map)?)]);
-    }
-    let entries: Vec<(String, McpServer)> = map
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(_, v)| is_server(v))
-        .map(|(n, v)| read(v).map(|s| (n.clone(), s)))
-        .collect::<Result<_, _>>()?;
-    if entries.is_empty() {
-        return Err("No servers with a command or URL in that JSON".into());
-    }
-    Ok(entries)
-}
-
-/// Only the fields Patchwork reads; other clients add their own, such as `type`.
-fn clean(s: McpServer) -> McpServer {
-    if s.url.is_some() {
-        McpServer {
-            url: s.url,
-            headers: s.headers,
-            disabled: s.disabled,
-            ..Default::default()
-        }
-    } else {
-        McpServer {
-            command: s.command,
-            args: s.args,
-            env: s.env,
-            disabled: s.disabled,
-            ..Default::default()
-        }
-    }
 }
 
 impl SettingsDialog {
@@ -237,21 +193,34 @@ impl SettingsDialog {
             return;
         };
         let (name, previous) = (draft.name.clone(), draft.previous.clone());
-        let work: Result<Vec<(String, McpServer)>, String> = if draft.is_json() {
-            parse_servers(&draft.line, &name)
+        let timeout_secs = if draft.is_import() || draft.timeout.trim().is_empty() {
+            None
+        } else if let Ok(secs) = draft.timeout.trim().parse::<u64>() {
+            Some(secs)
+        } else {
+            draft.error = Some("Timeout must be a whole number of seconds".into());
+            cx.notify();
+            return;
+        };
+        let work = if draft.is_import() {
+            None
         } else {
             let mut server = if draft.is_url() {
                 McpServer {
                     url: Some(draft.line.trim().to_string()),
                     headers: parse_pairs(&draft.pairs, ':'),
+                    timeout_secs,
                     ..Default::default()
                 }
             } else {
                 let mut words = words(&draft.line).into_iter();
+                let cwd = draft.cwd.trim();
                 McpServer {
                     command: words.next(),
                     args: words.collect(),
                     env: parse_pairs(&draft.pairs, '='),
+                    cwd: (!cwd.is_empty()).then(|| cwd.to_string()),
+                    timeout_secs,
                     ..Default::default()
                 }
             };
@@ -260,14 +229,22 @@ impl SettingsDialog {
                 .disabled_tools
                 .clone_from(&draft.server.disabled_tools);
             server.share = draft.server.share;
-            Ok(vec![(name, server)])
+            server
+                .session_providers
+                .clone_from(&draft.server.session_providers);
+            Some(server)
         };
-        let json = draft.is_json();
+        let source = draft.line.clone();
         draft.busy = true;
         draft.error = None;
         self.run(
             move || {
-                for (i, (name, server)) in work?.into_iter().enumerate() {
+                let json = work.is_none();
+                let entries = match work {
+                    Some(server) => vec![(name, server)],
+                    None => mcp::client::parse_servers(&source, &name)?,
+                };
+                for (i, (name, server)) in entries.into_iter().enumerate() {
                     // An import adds servers; only a single server renames the one it edits.
                     let previous = if json || i > 0 {
                         None
@@ -322,10 +299,16 @@ pub fn render(
     let Some(draft) = d.mcp.editing.as_ref() else {
         return div().into_any_element();
     };
-    let (name, line, pairs) = (draft.name.clone(), draft.line.clone(), draft.pairs.clone());
-    let (is_url, is_json, busy, editing) = (
+    let (name, line, pairs, cwd, timeout) = (
+        draft.name.clone(),
+        draft.line.clone(),
+        draft.pairs.clone(),
+        draft.cwd.clone(),
+        draft.timeout.clone(),
+    );
+    let (is_url, is_import, busy, editing) = (
         draft.is_url(),
-        draft.is_json(),
+        draft.is_import(),
         draft.busy,
         draft.previous.is_some(),
     );
@@ -354,7 +337,7 @@ pub fn render(
         cx,
     );
     // Pasted JSON gets a taller field, which takes over the text and the focus.
-    let (line_key, other_key) = if is_json {
+    let (line_key, other_key) = if is_import {
         (format!("{PREFIX}json"), format!("{PREFIX}line"))
     } else {
         (format!("{PREFIX}line"), format!("{PREFIX}json"))
@@ -367,9 +350,13 @@ pub fn render(
     }
     let line_field = d.field(
         line_key.clone(),
-        if is_json { "JSON" } else { "Command or URL" },
+        if is_import {
+            "JSON or TOML"
+        } else {
+            "Command or URL"
+        },
         &line,
-        if is_json {
+        if is_import {
             ""
         } else {
             r#"npx -y @playwright/mcp@latest, https://…, or {"mcpServers": …}"#
@@ -377,7 +364,7 @@ pub fn render(
         FieldKind {
             live: true,
             mono: true,
-            lines: is_json,
+            lines: is_import,
             ..Default::default()
         },
         set(|draft, text| draft.line = text),
@@ -390,7 +377,7 @@ pub fn render(
             window.focus(&focus, cx);
         }
     }
-    let pairs_field = (!is_json).then(|| {
+    let pairs_field = (!is_import).then(|| {
         d.field(
             format!("{PREFIX}pairs"),
             if is_url { "Headers" } else { "Environment" },
@@ -412,7 +399,40 @@ pub fn render(
         )
     });
 
-    let can_save = !busy && !line.trim().is_empty() && (is_json || !name.trim().is_empty());
+    let cwd_field = (!is_import && !is_url).then(|| {
+        d.field(
+            format!("{PREFIX}cwd"),
+            "Working directory",
+            &cwd,
+            "Optional path",
+            FieldKind {
+                live: true,
+                mono: true,
+                ..Default::default()
+            },
+            set(|draft, text| draft.cwd = text),
+            window,
+            cx,
+        )
+    });
+    let timeout_field = (!is_import).then(|| {
+        d.field(
+            format!("{PREFIX}timeout"),
+            "Tool timeout (seconds)",
+            &timeout,
+            "600",
+            FieldKind {
+                live: true,
+                mono: true,
+                ..Default::default()
+            },
+            set(|draft, text| draft.timeout = text),
+            window,
+            cx,
+        )
+    });
+
+    let can_save = !busy && !line.trim().is_empty() && (is_import || !name.trim().is_empty());
     let muted = t.text_muted;
     div()
         .flex()
@@ -421,8 +441,12 @@ pub fn render(
         .py_2p5()
         .child(labeled("Name", name_field, muted))
         .child(labeled(
-            if is_json { "JSON" } else { "Command or URL" },
-            if is_json {
+            if is_import {
+                "JSON or TOML"
+            } else {
+                "Command or URL"
+            },
+            if is_import {
                 line_field.min_h(px(160.))
             } else {
                 line_field
@@ -436,6 +460,8 @@ pub fn render(
                 muted,
             )
         }))
+        .children(cwd_field.map(|f| labeled("Working directory", f, muted)))
+        .children(timeout_field.map(|f| labeled("Tool timeout (seconds)", f, muted)))
         .children(error.map(|e| alert("mcp-form-error", e).pt_0()))
         .child(
             form_footer(&t)
@@ -445,7 +471,7 @@ pub fn render(
                         .disabled(!can_save)
                         .accessibility_label("Save")
                         .loading(busy)
-                        .label(if is_json { "Import" } else { "Save" })
+                        .label(if is_import { "Import" } else { "Save" })
                         .when(can_save, |b| {
                             b.on_click(cx.listener(|d, _, _, cx| d.save_mcp_form(cx)))
                         }),

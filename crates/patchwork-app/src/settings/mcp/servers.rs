@@ -6,26 +6,24 @@ use patchwork_ui::logos::agent_label;
 use gpui::Hsla;
 use patchwork_domain::provider::AgentKind;
 use patchwork_client::local::core::mcp::clis::CliGroup;
-use patchwork_client::local::core::mcp::{McpServer, ServerView, ToolInfo};
+use patchwork_client::local::core::mcp::{
+    McpServer, PromptInfo, ResourceInfo, ResourceTemplateInfo, ServerView, ToolInfo,
+};
 use patchwork_ui::Theme;
 use super::form::Draft;
 
 /// Who runs a server: Patchwork itself, or a CLI from its own config.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Client {
     Patchwork,
-    Claude,
-    Codex,
+    Provider(AgentKind),
 }
-
-pub(super) const CLIENTS: [Client; 3] = [Client::Patchwork, Client::Claude, Client::Codex];
 
 impl Client {
     pub(super) fn label(self) -> &'static str {
         match self {
             Client::Patchwork => "Patchwork",
-            Client::Claude => agent_label(AgentKind::Claude),
-            Client::Codex => agent_label(AgentKind::Codex),
+            Client::Provider(agent) => agent_label(agent),
         }
     }
 
@@ -33,8 +31,7 @@ impl Client {
     pub(super) fn agent(self) -> Option<AgentKind> {
         match self {
             Client::Patchwork => None,
-            Client::Claude => Some(AgentKind::Claude),
-            Client::Codex => Some(AgentKind::Codex),
+            Client::Provider(agent) => Some(agent),
         }
     }
 }
@@ -68,9 +65,28 @@ pub(super) fn dot(status: &str, t: &Theme) -> Hsla {
 /// Patchwork's own entry for a server: its name and its config, without secret values.
 #[derive(Clone)]
 pub(super) struct Own {
+    pub(super) protocol_summary: Option<String>,
     pub(super) name: String,
     pub(super) server: McpServer,
     pub(super) status: &'static str,
+}
+
+/// What OAuth sign-in actions a client supports from Settings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AuthSupport {
+    None,
+    SignInOnly,
+    SignInAndOut,
+}
+
+impl AuthSupport {
+    fn from_flags(sign_in: bool, sign_out: bool) -> Self {
+        match (sign_in, sign_out) {
+            (true, true) => Self::SignInAndOut,
+            (true, false) => Self::SignInOnly,
+            (false, _) => Self::None,
+        }
+    }
 }
 
 /// One client's entry for a server.
@@ -89,6 +105,10 @@ pub(super) struct Use {
     pub(super) signed_in: bool,
     /// It is at a URL, so the client can sign in to it.
     pub(super) at_url: bool,
+    /// OAuth sign-in/out actions supported by this client from Settings.
+    pub(super) auth_support: AuthSupport,
+    /// Explicit upstream limitation note for this provider, if any.
+    pub(super) limitation: Option<&'static str>,
 }
 
 impl Use {
@@ -102,11 +122,24 @@ impl Use {
         }
     }
 
-    /// Whether this client can sign in to it from Settings: it is at a URL and the client runs it.
+    pub(super) fn supports_cli_sign_in(&self) -> bool {
+        self.auth_support != AuthSupport::None
+    }
+
+    /// Whether this client can sign in to it from Settings: it is at a URL, supports sign-in, and
+    /// the client runs it.
     pub(super) fn can_sign_in(&self) -> bool {
         self.at_url
+            && self.supports_cli_sign_in()
             && self.sign_in_key().is_some()
             && !matches!(self.status, "off" | "unapproved" | "cli")
+    }
+
+    /// Whether this client can sign out of it from Settings.
+    pub(super) fn can_sign_out(&self) -> bool {
+        self.at_url
+            && self.auth_support == AuthSupport::SignInAndOut
+            && self.sign_in_key().is_some()
     }
 }
 
@@ -118,6 +151,9 @@ pub(super) struct Card {
     pub(super) target: String,
     pub(super) env: Vec<String>,
     pub(super) tools: Vec<ToolInfo>,
+    pub(super) resources: Vec<ResourceInfo>,
+    pub(super) resource_templates: Vec<ResourceTemplateInfo>,
+    pub(super) prompts: Vec<PromptInfo>,
     pub(super) status: &'static str,
     pub(super) uses: Vec<Use>,
     /// Patchwork's own entry for it, whose tools can be turned off.
@@ -150,15 +186,21 @@ impl Card {
                 .any(|u| u.signed_in && !(u.own.is_some() && u.status == "signin"))
     }
 
-    /// The client the list's Sign in signs in, with its key: the first, Patchwork before the
-    /// CLIs, that waits on a sign-in.
+    /// The client the list's Sign in signs in, with its key: Patchwork first, then the first
+    /// CLI that supports sign-in and waits on one.
     pub(super) fn sign_in_target(&self) -> Option<(Client, String)> {
-        CLIENTS.iter().find_map(|&client| {
-            self.uses
-                .iter()
-                .filter(|u| u.client == client && u.status == "signin" && u.can_sign_in())
-                .find_map(|u| u.sign_in_key().map(|key| (client, key)))
-        })
+        if let Some(target) = self
+            .uses
+            .iter()
+            .filter(|u| u.client == Client::Patchwork && u.status == "signin" && u.can_sign_in())
+            .find_map(|u| u.sign_in_key().map(|key| (u.client, key)))
+        {
+            return Some(target);
+        }
+        self.uses
+            .iter()
+            .filter(|u| u.client != Client::Patchwork && u.status == "signin" && u.can_sign_in())
+            .find_map(|u| u.sign_in_key().map(|key| (u.client, key)))
     }
 }
 
@@ -218,7 +260,14 @@ pub(super) fn scope_label(scope: &str) -> &'static str {
 /// environment, or URL and headers, wherever it is configured.
 pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
     let mut cards: Vec<Card> = Vec::new();
-    let mut add = |id: &str, target: String, env: Vec<String>, tools: &[ToolInfo], u: Use| {
+    let mut add = |id: &str,
+                   target: String,
+                   env: Vec<String>,
+                   tools: &[ToolInfo],
+                   resources: &[ResourceInfo],
+                   resource_templates: &[ResourceTemplateInfo],
+                   prompts: &[PromptInfo],
+                   u: Use| {
         let Some(card) = cards.iter_mut().find(|c| c.id == id) else {
             cards.push(Card {
                 id: id.to_string(),
@@ -226,6 +275,9 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
                 target,
                 env,
                 tools: tools.to_vec(),
+                resources: resources.to_vec(),
+                resource_templates: resource_templates.to_vec(),
+                prompts: prompts.to_vec(),
                 status: u.status,
                 own: u.own.clone(),
                 uses: vec![u],
@@ -237,6 +289,15 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
         }
         if card.tools.is_empty() {
             card.tools = tools.to_vec();
+        }
+        if card.resources.is_empty() {
+            card.resources = resources.to_vec();
+        }
+        if card.resource_templates.is_empty() {
+            card.resource_templates = resource_templates.to_vec();
+        }
+        if card.prompts.is_empty() {
+            card.prompts = prompts.to_vec();
         }
         if rank(u.status) < rank(card.status) {
             card.status = u.status;
@@ -250,6 +311,7 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
             &s.server.env
         };
         let own = Own {
+            protocol_summary: s.protocol_summary.clone(),
             name: s.name.clone(),
             server: s.server.clone(),
             status: s.status,
@@ -259,6 +321,9 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
             target(&s.server),
             env.keys().cloned().collect(),
             &s.tools,
+            &s.resources,
+            &s.resource_templates,
+            &s.prompts,
             Use {
                 client: Client::Patchwork,
                 name: s.name.clone(),
@@ -270,15 +335,13 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
                 cli: None,
                 signed_in: s.signed_in,
                 at_url: s.server.url.is_some(),
+                auth_support: AuthSupport::SignInAndOut,
+                limitation: None,
             },
         );
     }
     for g in clis {
-        let client = if g.agent == AgentKind::Codex {
-            Client::Codex
-        } else {
-            Client::Claude
-        };
+        let client = Client::Provider(g.agent);
         for s in &g.servers {
             let scope = scope_label(s.scope);
             let scope = match &s.project {
@@ -296,6 +359,9 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
                 target(&server),
                 s.env.clone(),
                 &s.tools,
+                &[],
+                &[],
+                &[],
                 Use {
                     client,
                     name: s.name.clone(),
@@ -307,6 +373,11 @@ pub(super) fn merge(own: &[ServerView], clis: &[CliGroup]) -> Vec<Card> {
                     cli: Some((s.key.clone(), s.relayed)),
                     signed_in: s.signed_in,
                     at_url: s.url.is_some(),
+                    auth_support: AuthSupport::from_flags(
+                        g.capabilities.cli_sign_in,
+                        g.capabilities.cli_sign_out,
+                    ),
+                    limitation: g.capabilities.limitation,
                 },
             );
         }

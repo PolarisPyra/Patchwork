@@ -1,18 +1,15 @@
-//! Patchwork's MCP servers in Claude Code's and Codex's own user config, so a `claude` or `codex`
-//! started outside Patchwork has them too, each under its own name.
+//! Exporting Patchwork's MCP servers into installed CLIs' user configs when sharing is enabled,
+//! so a CLI started outside Patchwork gets them under their own names.
 //!
-//! A server that runs as a command is written as Patchwork's binary with the launcher's argument
-//! and the server's name (see `launch.rs`), which starts it with the values Patchwork saved for
-//! it. None of those values, and nothing else about the command, is written to the CLI's config,
-//! so a change to the server needs no change there. A server at a URL is written as its URL, and
-//! the CLI signs in to it itself; Claude Code also gets Patchwork's launcher as its
-//! `headersHelper` for the server's saved headers. Codex has no such helper, so a URL server with
-//! headers is left out of it.
+//! Supported CLIs (declared via `providers::capabilities(agent).cli_export`): Claude Code,
+//! Codex, Antigravity (`agy`), and Grok Build (`grok`). OpenCode has no `mcp remove` subcommand
+//! and keeps user comments in `opencode.jsonc`, so Patchwork leaves its user file untouched and
+//! shares servers per session instead.
 //!
-//! Entries are added and removed with the CLI's own `mcp add` and `mcp remove` commands, which
-//! keep the rest of its config as it was. An entry is Patchwork's when it starts the launcher, or
-//! when the ledger in the state folder says Patchwork wrote it; any other server of the same name
-//! is the user's, and is left alone.
+//! A stdio server is written as Patchwork's binary with `--mcp-launch <name>`, so secrets stay
+//! in Patchwork's vault and never enter CLI arguments or external config files. A URL server is
+//! written as its URL; only CLIs with an external header helper (`headersHelper` on Claude Code)
+//! receive URL servers that have custom headers. User-owned entries are preserved via the ledger.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,8 +19,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::Serialize;
 use serde_json::json;
 
-use super::clis::{claude_servers, codex_servers};
+use super::clis::servers_for;
 use super::launch::{HEADERS_ARG, LAUNCH_ARG, launched};
+use super::providers::{CLI_PROVIDERS, capabilities, cli_key};
 use crate::core::mcp::client::{McpServer, read_config};
 use crate::core::mcp::naming::OWN_SERVER;
 use crate::core::provider::AgentKind;
@@ -75,12 +73,11 @@ enum Step {
 /// The entries Patchwork wrote, by CLI and then by name, with each one's fingerprint.
 type Ledger = BTreeMap<String, BTreeMap<String, String>>;
 
-/// Writes Patchwork's enabled servers into Claude Code's and Codex's user config when `share`
-/// is set, and takes them out when not. A CLI that is not installed is skipped.
+/// Writes Patchwork's enabled servers into every export-capable installed CLI's user config when
+/// `share` is set, and removes Patchwork-owned entries when not.
 ///
-/// Runs the CLIs' own commands, so it takes a few seconds; call it off the main thread. A debug
-/// build changes nothing unless `PATCHWORK_SHARE_MCP` is set, so it leaves the entries the
-/// released app wrote pointing at the released app.
+/// Runs the CLIs' own commands, so call it off the main thread. A debug build changes nothing
+/// unless `PATCHWORK_SHARE_MCP` is set, so it leaves entries written by the released app intact.
 pub fn register(share: bool) {
     if cfg!(debug_assertions) && std::env::var_os("PATCHWORK_SHARE_MCP").is_none() {
         return;
@@ -101,23 +98,21 @@ fn sync_locked(share: bool) {
     } else {
         BTreeMap::new()
     };
-    for agent in [AgentKind::Claude, AgentKind::Codex] {
+    for agent in CLI_PROVIDERS
+        .into_iter()
+        .filter(|a| capabilities(*a).cli_export)
+    {
         let Ok(cli) = crate::core::provider::agent_binary(agent) else {
             continue;
         };
-        let found = match agent {
-            AgentKind::Claude => {
-                claude_servers(&crate::core::provider::claude::settings_file(), &[], false)
-            }
-            _ => codex_servers(&crate::core::provider::codex::config_file(), &[]),
-        };
+        let found = servers_for(agent, &[], false);
         let current: BTreeMap<String, McpServer> = found
             .into_iter()
             .filter(|f| f.scope == "user")
             .map(|f| (f.name, f.server))
             .collect();
         let wanted = wanted(&servers, &program, agent);
-        let owned = ledger.entry(cli_name(agent).to_string()).or_default();
+        let owned = ledger.entry(cli_key(agent).to_string()).or_default();
         owned.retain(|name, _| current.contains_key(name));
         for step in plan(&current, &wanted, owned) {
             if apply(agent, &cli, &step) {
@@ -181,7 +176,7 @@ fn fits(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// The entry for the server `name` in `agent`'s config, None when `agent` cannot take it.
+/// The entry for the server `name` in `agent`'s config, None when `agent` cannot safely take it.
 fn entry(name: &str, server: &McpServer, program: &Path, agent: AgentKind) -> Option<Entry> {
     if server.command.is_some() {
         return Some(Entry {
@@ -192,12 +187,22 @@ fn entry(name: &str, server: &McpServer, program: &Path, agent: AgentKind) -> Op
         });
     }
     let url = server.url.clone()?;
+    // Query strings and userinfo must never enter a provider's argv or export ledger.
+    let parsed = url::Url::parse(&url).ok()?;
+    if parsed.query().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
     let headers_helper = if server.headers.is_empty() {
         None
-    } else if agent == AgentKind::Claude {
+    } else if capabilities(agent).export_headers {
         Some(format!("{} {HEADERS_ARG} {name}", quoted(program)))
     } else {
-        // Codex reads headers only from its own config or the environment.
+        // CLIs without an external header helper would require writing secret header values into
+        // CLI arguments or plaintext configs; skip exporting them instead.
         return None;
     };
     Some(Entry {
@@ -242,7 +247,7 @@ fn plan(
             }
             Some(server)
                 if entry.matches(server) && owned.get(name) == Some(&entry.fingerprint()) => {}
-            // Patchwork moved, or the server changed from a command to a URL.
+            // Patchwork moved, or the server changed between command and URL.
             Some(_) => {
                 steps.push(Step::Remove(name.clone()));
                 steps.push(Step::Add(name.clone(), entry.clone()));
@@ -260,7 +265,7 @@ fn apply(agent: AgentKind, program: &Path, step: &Step) -> bool {
     };
     let mut command = crate::core::provider::command_at(program);
     command.args(&args).stdin(std::process::Stdio::null());
-    let cli = cli_name(agent);
+    let cli = cli_key(agent);
     match command.output() {
         Ok(out) if out.status.success() => {
             if matches!(step, Step::Add(..)) {
@@ -282,51 +287,84 @@ fn apply(agent: AgentKind, program: &Path, step: &Step) -> bool {
     }
 }
 
-/// The CLI's program name.
-fn cli_name(agent: AgentKind) -> &'static str {
-    if agent == AgentKind::Claude {
-        "claude"
-    } else {
-        "codex"
-    }
-}
-
 fn remove_args(agent: AgentKind, name: &str) -> Vec<String> {
-    let mut args = vec!["mcp".to_string(), "remove".into()];
-    if agent == AgentKind::Claude {
-        args.extend(["-s".into(), "user".into()]);
+    match agent {
+        AgentKind::Claude | AgentKind::Grok => {
+            vec![
+                "mcp".into(),
+                "remove".into(),
+                "-s".into(),
+                "user".into(),
+                name.into(),
+            ]
+        }
+        _ => vec!["mcp".into(), "remove".into(), name.into()],
     }
-    args.push(name.into());
-    args
 }
 
 fn add_args(agent: AgentKind, name: &str, entry: &Entry) -> Vec<String> {
-    if agent == AgentKind::Claude {
-        let json = if let Some(url) = &entry.url {
-            let mut json = json!({"type": "http", "url": url});
-            if let Some(helper) = &entry.headers_helper {
-                json["headersHelper"] = helper.clone().into();
+    match agent {
+        AgentKind::Claude => {
+            let json = if let Some(url) = &entry.url {
+                let mut json = json!({"type": "http", "url": url});
+                if let Some(helper) = &entry.headers_helper {
+                    json["headersHelper"] = helper.clone().into();
+                }
+                json
+            } else {
+                json!({"type": "stdio", "command": entry.command, "args": entry.args})
+            };
+            vec![
+                "mcp".into(),
+                "add-json".into(),
+                "-s".into(),
+                "user".into(),
+                name.into(),
+                json.to_string(),
+            ]
+        }
+        AgentKind::Antigravity => {
+            let mut args = vec!["mcp".into(), "add".into()];
+            if let Some(url) = &entry.url {
+                args.extend(["--type".into(), "http".into(), name.into(), url.clone()]);
+            } else {
+                args.extend(["--type".into(), "stdio".into(), name.into(), "--".into()]);
+                args.extend(entry.command.clone());
+                args.extend(entry.args.iter().cloned());
             }
-            json
-        } else {
-            json!({"type": "stdio", "command": entry.command, "args": entry.args})
-        };
-        return vec![
-            "mcp".into(),
-            "add-json".into(),
-            "-s".into(),
-            "user".into(),
-            name.into(),
-            json.to_string(),
-        ];
+            args
+        }
+        AgentKind::Grok => {
+            let mut args = vec!["mcp".into(), "add".into(), "-s".into(), "user".into()];
+            if let Some(url) = &entry.url {
+                args.extend([
+                    "--transport".into(),
+                    "http".into(),
+                    name.into(),
+                    url.clone(),
+                ]);
+            } else {
+                args.extend([
+                    "--transport".into(),
+                    "stdio".into(),
+                    name.into(),
+                    "--".into(),
+                ]);
+                args.extend(entry.command.clone());
+                args.extend(entry.args.iter().cloned());
+            }
+            args
+        }
+        _ => {
+            let mut args = vec!["mcp".into(), "add".into(), name.into()];
+            if let Some(url) = &entry.url {
+                args.extend(["--url".into(), url.clone()]);
+            } else {
+                args.push("--".into());
+                args.extend(entry.command.clone());
+                args.extend(entry.args.iter().cloned());
+            }
+            args
+        }
     }
-    let mut args = vec!["mcp".to_string(), "add".into(), name.into()];
-    if let Some(url) = &entry.url {
-        args.extend(["--url".into(), url.clone()]);
-    } else {
-        args.push("--".into());
-        args.extend(entry.command.clone());
-        args.extend(entry.args.iter().cloned());
-    }
-    args
 }
