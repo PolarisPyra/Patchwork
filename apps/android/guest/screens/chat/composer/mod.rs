@@ -64,24 +64,22 @@ const PLAN_MOST: f32 = 240.0;
 /// The composer: the mention and command offers and the dock over one rounded box holding the
 /// files picked, the field and its buttons.
 ///
-/// An idle, empty composer is one pill with the field between the add and send buttons; once it
-/// is focused or holds something, the draft takes its own line above a row of buttons. The field
-/// stays the same view either way, so the keyboard stays up as it changes.
+/// An idle, empty composer is one pill with the field between the add and send buttons. A draft
+/// or a file gives the draft its own line above a row of buttons. The keyboard does not change
+/// that shape: the same field rides up with it and grows only when the text needs another line.
 pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
     let t = theme(cx);
     let state = &shell.screens.chat;
-    // The composer is the expanded shape while the keyboard is up or there is something to send,
-    // and one line otherwise: it changes shape as the keyboard arrives or starts to leave, so the
-    // host plays the change along the keyboard's own animation.
-    let keyboard = crate::shared::keyboard::get(cx);
-    let pill = state.files.is_empty() && state.draft.is_empty() && !keyboard.is_active();
+    // Empty and holding nothing is the short pill. Anything to send uses the taller field.
+    // The keyboard is not part of this. Rebuilding the composer as the keyboard rises is what
+    // stuttered the open.
+    let pill = state.files.is_empty() && state.draft.is_empty();
     let mut out = col()
         .pad_h(12.0)
         .pad_top(8.0)
         .pad_bottom(12.0)
         .gap(8.0)
-        // The composer changes shape with the keyboard: the host plays that change along the
-        // keyboard's own animation instead of snapping when the keyboard has come or gone.
+        // A draft that arrives while the keyboard is already moving still blends with it.
         .prop(loom_core::names::MORPH, true)
         .with_key("composer");
     if crate::shared::host::supports(crate::shared::host::feature::MOTION_DECLARE, cx) {
@@ -108,7 +106,7 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
         .prop("caret_color", color(t.accent))
         .with_key("draft")
         .prop("multiline", true)
-        .prop("max_lines", if pill { 1_i32 } else { 6_i32 })
+        .prop("max_lines", 6_i32)
         .prop("placeholder", placeholder)
         .prop("placeholder_italic", italic_hint)
         .prop(

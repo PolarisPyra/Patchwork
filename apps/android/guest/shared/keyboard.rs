@@ -1,26 +1,6 @@
-//! Visibility after the native IME transition. Animated geometry stays in the view tree.
+//! The host reports when the keyboard is up. The composer does not rebuild from that.
+//! Its position comes from the window padding, and its shape comes from the draft.
 
-use gpui::{App, Global};
+use gpui::App;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct KeyboardState(bool);
-
-impl Global for KeyboardState {}
-
-impl KeyboardState {
-    pub(crate) fn is_active(self) -> bool {
-        self.0
-    }
-}
-
-pub(crate) fn report(visible: bool, cx: &mut App) {
-    cx.set_global(KeyboardState(visible));
-}
-
-/// The keyboard's latest state.
-#[must_use]
-pub(crate) fn get(cx: &App) -> KeyboardState {
-    cx.try_global::<KeyboardState>()
-        .copied()
-        .unwrap_or_default()
-}
+pub(crate) fn report(_visible: bool, _cx: &mut App) {}

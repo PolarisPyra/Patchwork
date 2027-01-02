@@ -47,6 +47,8 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.util.Log
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewTreeObserver
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -152,6 +154,7 @@ class PatchworkActivity : Activity() {
         // Before the first layout, so the window does not fit the status bar and then undo it.
         // That refit is the top bar jumping as the app opens.
         window.setDecorFitsSystemWindows(false)
+        Loom.holdFirstFrame()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { it.remove() }
         }
@@ -163,6 +166,7 @@ class PatchworkActivity : Activity() {
             overridePendingTransition(0, 0)
         }
         setContentView(Loom.attach(this))
+        holdFirstDraw()
         Loom.nativeStart(this, filesDir.absolutePath, dark(resources.configuration))
         Loom.declareCapabilities()
         hostDisplay.start()
@@ -171,6 +175,30 @@ class PatchworkActivity : Activity() {
         registerNetworkMonitor()
         pendingPickToken = state?.getLong(PICK_TOKEN) ?: 0L
         handleInstallIntent(intent)
+    }
+
+    /**
+     * Holds the activity's first draw until the Rust guest delivers its initial frame, so the
+     * system splash hands off directly to the rendered screen instead of an empty black frame.
+     */
+    private fun holdFirstDraw() {
+        val content = findViewById<View>(android.R.id.content) ?: return
+        val deadline = SystemClock.uptimeMillis() + SPLASH_HOLD_MS
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!Loom.hasDrawn() && SystemClock.uptimeMillis() < deadline) {
+                    return false
+                }
+                content.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        }
+        content.viewTreeObserver.addOnPreDrawListener(listener)
+        content.postDelayed({
+            if (!Loom.hasDrawn()) {
+                content.invalidate()
+            }
+        }, SPLASH_HOLD_MS)
     }
 
     /**
@@ -324,9 +352,12 @@ class PatchworkActivity : Activity() {
             "pick_files" -> pickFiles(arg?.toLongOrNull() ?: 0L)
             "install_update" -> installUpdate(arg)
             "keyboard_hide" -> {
-                Loom.releaseComposerKeyboard()
+                val visible =
+                    window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
                 window.insetsController?.hide(WindowInsets.Type.ime())
-                currentFocus?.clearFocus()
+                if (!visible) {
+                    currentFocus?.clearFocus()
+                }
             }
             "back_enabled" -> setBackEnabled("1" == arg)
             "bars" -> bars(arg)
@@ -2060,6 +2091,8 @@ class PatchworkActivity : Activity() {
         private const val HOLD_SILENCE_MS = 10_000L
         /** How long to defer ASR start after the call start chime so the mic does not capture it. */
         private const val START_CHIME_GUARD_MS = 380L
+        /** Splash stays up until the first guest frame, and no longer than this. */
+        private const val SPLASH_HOLD_MS = 2_000L
         /** How long to wait for TextToSpeech to start a queued utterance before recovering. */
         private const val SPEECH_START_TIMEOUT_MS = 8_000L
         private const val HOLD_PAD_DP = 16f
