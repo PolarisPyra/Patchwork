@@ -439,6 +439,10 @@ impl ChangesView {
         // Only a live chat's replies can be undone; an archived one is restored first.
         let undoable = is_live && !commit.replies.is_empty();
         let menu_open = self.menu_for(&commit.hash);
+        let more_key = format!("more:{}", commit.hash);
+        let more_open = self.menu_for(&more_key);
+        let hovered = self.hovered_commit.as_deref() == Some(commit.hash.as_str());
+        let show_actions = hovered || menu_open || more_open;
         let group = SharedString::from(format!("commit:{}", commit.hash));
         let mark = chat.as_ref().map(|th| {
             let logo = agent_logo(th.agent, th.model.as_deref(), 12.);
@@ -475,26 +479,21 @@ impl ChangesView {
         });
         let chat_id = chat.as_ref().map(|th| th.id.clone());
         let weak = cx.entity().downgrade();
-        let undo = undoable.then(|| {
+        let undo = (show_actions && undoable).then(|| {
             let (hash, chat) = (commit.hash.clone(), chat_id.clone().unwrap_or_default());
             let replies = commit.clone();
             patchwork_ui::button(SharedString::from(format!("undo:{hash}")))
-                .ghost()
+                .text()
                 .accessibility_label("Undo a reply")
                 .size_4()
                 .p_0()
                 .flex_none()
                 .justify_center()
                 .rounded(px(radius_sm()))
-                .text_color(t.text_muted)
+                .text_color(if menu_open { t.text } else { t.text_muted })
                 .aria_expanded(menu_open)
-                .when(!menu_open, |b| {
-                    b.opacity(0.)
-                        .group_hover(group.clone(), |s| s.opacity(1.))
-                        .focus(|s| s.opacity(1.))
-                })
                 .child(patchwork_ui::icons::icon(IconName::ArrowUUpLeft, 12.))
-                .dropdown_menu_with_anchor(Anchor::TopRight, {
+                .dropdown_menu_with_anchor(Anchor::TopLeft, {
                     let weak = weak.clone();
                     move |m, _, _| {
                         undo_items(&weak, &replies, &chat)
@@ -504,8 +503,6 @@ impl ChangesView {
                 })
                 .on_open_change(open_change(&weak, hash))
         });
-        let more_key = format!("more:{}", commit.hash);
-        let more_open = self.menu_for(&more_key);
         let detail_open = self.detail_open(&commit.hash);
         // A commit's menu, with the replies it can undo under a line.
         let menu = {
@@ -523,36 +520,32 @@ impl ChangesView {
                 items.into_iter().fold(m, PopupMenu::item)
             }
         };
-        let more = patchwork_ui::button(SharedString::from(format!("more:{}", commit.hash)))
-            .ghost()
-            .accessibility_label("Commit actions")
-            .size_4()
-            .p_0()
-            .flex_none()
-            .justify_center()
-            .rounded(px(radius_sm()))
-            .text_color(t.text_muted)
-            .aria_expanded(more_open)
-            .when(!more_open, |b| {
-                b.opacity(0.)
-                    .group_hover(group.clone(), |s| s.opacity(1.))
-                    .focus(|s| s.opacity(1.))
-            })
-            .child(patchwork_ui::icons::icon(IconName::DotsThree, 12.))
-            .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone())
-            .on_open_change(open_change(&weak, more_key));
+        let more = show_actions.then(|| {
+            patchwork_ui::button(SharedString::from(format!("more:{}", commit.hash)))
+                .text()
+                .accessibility_label("Commit actions")
+                .size_4()
+                .p_0()
+                .flex_none()
+                .justify_center()
+                .rounded(px(radius_sm()))
+                .text_color(if more_open { t.text } else { t.text_muted })
+                .aria_expanded(more_open)
+                .child(patchwork_ui::icons::icon(IconName::DotsThree, 12.))
+                .dropdown_menu_with_anchor(Anchor::TopLeft, menu.clone())
+                .on_open_change(open_change(&weak, more_key))
+        });
         let detail_hash = commit.hash.clone();
-        let refs = (head.is_some() || !remotes.is_empty()).then(|| {
+        let refs = (!show_actions && (head.is_some() || !remotes.is_empty())).then(|| {
             let ref_names: SharedString = match head {
                 Some(h) => h.name.clone().into(),
                 None => remotes.join(", ").into(),
             };
-            // Capped to keep the subject in view.
+            // Kept readable at rest and replaced by row actions on hover.
             div()
                 .id(SharedString::from(format!("refs-{}", commit.hash)))
-                .max_w(px(120.))
-                .min_w_0()
-                .flex_shrink(1.)
+                .max_w(px(96.))
+                .flex_none()
                 .truncate()
                 .text_size(px(fs_sm()))
                 .font_weight(FontWeight::MEDIUM)
@@ -566,6 +559,8 @@ impl ChangesView {
                 .child(ref_names)
         });
         let hover = t.bg_hover;
+        let hover_hash = commit.hash.clone();
+        let dot_bg = if show_actions { hover } else { t.bg_panel };
         let row_line = div()
             .id(group.clone())
             .group(group)
@@ -574,14 +569,24 @@ impl ChangesView {
             .h(px(ROW))
             .min_w_0()
             .overflow_hidden()
+            .mx_1()
+            .rounded(px(radius_sm()))
             .flex()
             .items_center()
             .gap_1p5()
-            .pr_2()
-            .pl_1()
+            .pr_1p5()
+            .when(self.graph_rows.get(ix).is_none(), gpui::Styled::pl_1p5)
+            .when(menu_open || more_open, |d| d.bg(hover))
             .hover(move |s| s.bg(hover))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                let now = over.then(|| hover_hash.clone());
+                if *over || this.hovered_commit.as_ref() == Some(&hover_hash) {
+                    this.hovered_commit = now;
+                    cx.notify();
+                }
+            }))
             .when_some(self.graph_rows.get(ix), |d, row| {
-                d.child(row_graph(row, t.accent, palette, t.bg_panel))
+                d.child(row_graph(row, t.accent, palette, dot_bg))
             })
             .children(mark)
             .child(
@@ -614,7 +619,7 @@ impl ChangesView {
                     .child(commit.author.clone()),
             )
             .children(undo)
-            .child(more)
+            .children(more)
             .children(refs)
             .context_menu(menu);
         div()

@@ -8,7 +8,7 @@ use gpui::{
     IntoElement, ParentElement as _, Pixels, RenderOnce, Stateful, StyleRefinement, Styled, Window,
     Refineable as _, anchored, canvas, deferred, div, px,
 };
-use quilt_seam::dropdown_origin;
+use quilt_seam::dropdown_attachment;
 
 /// The paint priority of a popup's layer: above dialogs and the app's own deferred layers.
 pub const POPUP_PRIORITY: usize = 100;
@@ -125,10 +125,12 @@ pub(crate) fn hang_over(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let (corner, delta) = dropdown_attachment(anchor, offset);
     let mut layer = deferred(
         anchored()
-            .position(dropdown_origin(anchor, trigger, offset))
+            .attach(trigger, corner)
             .anchor(anchor)
+            .offset(delta)
             .snap_to_window_with_margin(WINDOW_MARGIN)
             .child(content),
     )
