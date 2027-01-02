@@ -288,6 +288,52 @@ impl RemoteTransport {
         index: usize,
         max_dimension: Option<u32>,
     ) -> Result<BinaryAttachment, ClientError> {
+        let index_str = index.to_string();
+        Self::fetch_image_binary(
+            base_url,
+            token,
+            chat_id,
+            message_id,
+            "index",
+            &index_str,
+            max_dimension,
+        )
+    }
+
+    /// Downloads a tool-produced image directly over `GET /attachment?toolId=...` using bearer
+    /// authorization so large payloads stay off the WebSocket RPC loop.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClientError`] on transport, authorization, size-limit, or HTTP status failures.
+    pub fn fetch_tool_image_binary(
+        base_url: &str,
+        token: &str,
+        chat_id: &str,
+        message_id: &str,
+        tool_id: &str,
+        max_dimension: Option<u32>,
+    ) -> Result<BinaryAttachment, ClientError> {
+        Self::fetch_image_binary(
+            base_url,
+            token,
+            chat_id,
+            message_id,
+            "toolId",
+            tool_id,
+            max_dimension,
+        )
+    }
+
+    fn fetch_image_binary(
+        base_url: &str,
+        token: &str,
+        chat_id: &str,
+        message_id: &str,
+        target_key: &str,
+        target_value: &str,
+        max_dimension: Option<u32>,
+    ) -> Result<BinaryAttachment, ClientError> {
         let base = http_base(base_url)?;
         let mut url = Url::parse(&format!("{base}/attachment"))
             .map_err(|e| ClientError::InvalidUrl(format!("{base_url}: {e}")))?;
@@ -296,7 +342,7 @@ impl RemoteTransport {
             pairs
                 .append_pair("chatId", chat_id)
                 .append_pair("messageId", message_id)
-                .append_pair("index", &index.to_string());
+                .append_pair(target_key, target_value);
             if let Some(dim) = max_dimension {
                 pairs.append_pair("maxDimension", &dim.to_string());
             }

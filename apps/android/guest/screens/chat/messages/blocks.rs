@@ -7,7 +7,7 @@ use patchwork_ui::chat::turn_contents::{action_named, kinds_summary};
 use patchwork_ui::{fs_lg, fs_sm, fs_xs, radius_sm, theme};
 use crate::shared::TOUCH;
 use patchwork_domain::chats::is_message_call;
-use patchwork_protocol::messages::{ApprovalState, Part, Question, ToolStatus};
+use patchwork_protocol::messages::{ApprovalState, Part, Question, ToolImage, ToolStatus};
 use crate::shell::{Shell};
 use crate::ui::{markdown, Ui as _, col, icon, row, text};
 
@@ -50,6 +50,11 @@ pub(super) enum Rich<'a> {
     },
     /// Thoughts and tool calls in a row, in the order they came, folded into one.
     Work(Vec<Step<'a>>),
+    /// A previewable image produced by a finished tool call, shown inline in the reply.
+    Image {
+        tool_id: &'a str,
+        image: &'a ToolImage,
+    },
     Approval {
         id: &'a str,
         title: &'a str,
@@ -94,6 +99,12 @@ pub(super) fn rich_blocks(parts: &[Part], streaming: bool, thoughts: bool) -> Ve
                 status: ToolStatus::Running,
                 ..
             } if is_message_call(name, summary) => continue,
+            Part::Tool {
+                id,
+                status: ToolStatus::Done,
+                image: Some(image),
+                ..
+            } => Rich::Image { tool_id: id, image },
             Part::Tool {
                 name,
                 summary,

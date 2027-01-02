@@ -107,7 +107,12 @@ impl Core {
                 ))
             }),
             GetAttachment::NAME => answer::<GetAttachment>(params, |p: AttachmentParams| {
-                let resolved = resolve_image_attachment(core, &p.chat_id, &p.message_id, p.index)
+                let resolved =
+                    if let Some(tool_id) = p.tool_id.as_deref().filter(|v| !v.is_empty()) {
+                        resolve_tool_image(core, &p.chat_id, &p.message_id, tool_id)
+                    } else {
+                        resolve_image_attachment(core, &p.chat_id, &p.message_id, p.index)
+                    }
                     .map_err(|err| Error::from(err.message))?;
                 let payload = load_image_attachment(&resolved, p.max_dimension)?;
                 Ok(AttachmentData {
@@ -668,8 +673,6 @@ fn handoff(brief: patchwork_domain::handoff::Brief) -> client::Handoff {
     }
 }
 
-/// Largest image file served to remote clients.
-const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
 /// Bounds accepted thumbnail dimensions so clients cannot request huge resamples.
 const MIN_THUMB_DIMENSION: u32 = 64;
 const MAX_THUMB_DIMENSION: u32 = 2048;
@@ -678,8 +681,6 @@ const MAX_THUMB_DIMENSION: u32 = 2048;
 const MAX_PASSTHROUGH_THUMB_BYTES: usize = 512 * 1024;
 /// Maximum source pixel count decoded when generating an inline thumbnail.
 const MAX_DECODE_PIXELS: u64 = 64_000_000;
-/// Maximum allocation budget for the `image` decoder when thumbnailing.
-const MAX_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
 /// JPEG quality used for opaque downscaled thumbnails.
 const THUMB_JPEG_QUALITY: u8 = 82;
 
@@ -701,6 +702,51 @@ pub(super) struct LoadedImagePayload {
     pub(super) media_type: &'static str,
     pub(super) dims: Option<(u32, u32)>,
     pub(super) thumbnail: bool,
+}
+
+/// Validates an already-authorized image path on disk before serving it to a remote client.
+fn validate_image_file(
+    name: String,
+    path: String,
+) -> Result<ResolvedImageAttachment, AttachmentResolveError> {
+    if path.is_empty() || crate::core::agent_tools::is_unc_path(Path::new(&path)) {
+        return Err(AttachmentResolveError {
+            status: 400,
+            reason: "Bad Request",
+            message: "Image path is not allowed".to_string(),
+        });
+    }
+    let media_type =
+        patchwork_domain::chats::image_media_type(&path).ok_or_else(|| AttachmentResolveError {
+            status: 400,
+            reason: "Bad Request",
+            message: "Attachment is not a previewable image".to_string(),
+        })?;
+    let meta = std::fs::metadata(&path).map_err(|e| AttachmentResolveError {
+        status: 404,
+        reason: "Not Found",
+        message: e.to_string(),
+    })?;
+    if !meta.is_file() {
+        return Err(AttachmentResolveError {
+            status: 400,
+            reason: "Bad Request",
+            message: "Attachment is not a file".to_string(),
+        });
+    }
+    if meta.len() > crate::core::chats::attachments::MAX_ATTACHMENT_BYTES {
+        return Err(AttachmentResolveError {
+            status: 413,
+            reason: "Content Too Large",
+            message: "Attachment is too large to preview".to_string(),
+        });
+    }
+    Ok(ResolvedImageAttachment {
+        name,
+        path,
+        media_type,
+        len: meta.len(),
+    })
 }
 
 /// Resolves an image attachment strictly through stored chat -> message -> attachment metadata.
@@ -742,38 +788,82 @@ pub(super) fn resolve_image_attachment(
             message: "Attachment is not an image".to_string(),
         });
     }
-    let media_type = patchwork_domain::chats::image_media_type(&attachment.path)
-        .or_else(|| patchwork_domain::chats::image_media_type(&attachment.name))
+    validate_image_file(attachment.name, attachment.path)
+}
+
+/// Resolves an image produced by a finished tool call strictly through stored
+/// chat -> message -> tool -> `ToolCard.image`. Never accepts arbitrary filesystem paths.
+pub(super) fn resolve_tool_image(
+    core: &Core,
+    chat_id: &str,
+    message_id: &str,
+    tool_id: &str,
+) -> Result<ResolvedImageAttachment, AttachmentResolveError> {
+    let (status, output, output_cut) = core
+        .store()
+        .with_chat(chat_id, |chat| {
+            let message = chat
+                .messages
+                .iter()
+                .find(|m| m.id == message_id)
+                .ok_or("No such message")?;
+            let tool = message
+                .tools
+                .iter()
+                .find(|t| t.id == tool_id)
+                .ok_or("No such tool call")?;
+            Ok((tool.status, tool.output.clone(), tool.output_cut))
+        })
+        .ok_or_else(|| AttachmentResolveError {
+            status: 404,
+            reason: "Not Found",
+            message: crate::core::chats::NOT_FOUND.to_string(),
+        })?
+        .map_err(|msg: &str| AttachmentResolveError {
+            status: 404,
+            reason: "Not Found",
+            message: msg.to_string(),
+        })?;
+    if status != crate::core::chats::StepStatus::Done {
+        return Err(AttachmentResolveError {
+            status: 404,
+            reason: "Not Found",
+            message: "Tool image is not ready".to_string(),
+        });
+    }
+    let output = if output_cut {
+        core.tool_output(message_id, tool_id)
+    } else {
+        output.or_else(|| core.tool_output(message_id, tool_id))
+    }
+    .ok_or_else(|| AttachmentResolveError {
+        status: 404,
+        reason: "Not Found",
+        message: "Tool has no output".to_string(),
+    })?;
+    let card = patchwork_domain::chats::ToolCard::parse(&output).ok_or_else(|| {
+        AttachmentResolveError {
+            status: 404,
+            reason: "Not Found",
+            message: "Tool has no image".to_string(),
+        }
+    })?;
+    let path = card.image.ok_or_else(|| AttachmentResolveError {
+        status: 404,
+        reason: "Not Found",
+        message: "Tool has no image".to_string(),
+    })?;
+    let name = Path::new(&path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
         .ok_or_else(|| AttachmentResolveError {
             status: 400,
             reason: "Bad Request",
-            message: "Attachment is not a previewable image".to_string(),
+            message: "Image path has no file name".to_string(),
         })?;
-    let meta = std::fs::metadata(&attachment.path).map_err(|e| AttachmentResolveError {
-        status: 404,
-        reason: "Not Found",
-        message: e.to_string(),
-    })?;
-    if !meta.is_file() {
-        return Err(AttachmentResolveError {
-            status: 400,
-            reason: "Bad Request",
-            message: "Attachment is not a file".to_string(),
-        });
-    }
-    if meta.len() > MAX_ATTACHMENT_BYTES {
-        return Err(AttachmentResolveError {
-            status: 413,
-            reason: "Content Too Large",
-            message: "Attachment is too large to preview".to_string(),
-        });
-    }
-    Ok(ResolvedImageAttachment {
-        name: attachment.name,
-        path: attachment.path,
-        media_type,
-        len: meta.len(),
-    })
+    validate_image_file(name, path)
 }
 
 /// Reads oriented `(width, height)` from an image file header without loading the whole file.
@@ -813,9 +903,9 @@ pub(super) fn load_image_attachment(
         .with_guessed_format()
         .ok();
     let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(crate::core::chats::attachments::MAX_IMAGE_DECODE_ALLOC_BYTES);
+    limits.max_image_width = Some(crate::core::chats::attachments::MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(crate::core::chats::attachments::MAX_IMAGE_DIMENSION);
     if let Some(reader) = reader.as_mut() {
         reader.limits(limits);
     }

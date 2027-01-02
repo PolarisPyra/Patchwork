@@ -133,8 +133,17 @@ fn upload_name(name: &str) -> String {
 /// The most characters a paste puts in the message field; a longer one is attached as a file.
 const LONG_PASTE: usize = 20_000;
 
-/// How many hex digits of a paste's SHA-256 name its file.
-const HASH_DIGITS: usize = 16;
+/// How many hex digits of a content hash name a stored file or snapshot folder.
+pub(crate) const HASH_DIGITS: usize = 16;
+
+/// Largest image file stored, served, or forwarded as an inline preview (50 MiB).
+pub(crate) const MAX_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Maximum memory allocation budget for the `image` decoder when reading or thumbnailing images.
+pub(crate) const MAX_IMAGE_DECODE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Maximum pixel width or height allowed when decoding an image.
+pub(crate) const MAX_IMAGE_DIMENSION: u32 = 16_384;
 
 /// Whether pasted `text` is long enough to attach as a file instead of filling the field.
 #[must_use]

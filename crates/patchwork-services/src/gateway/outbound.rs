@@ -1,7 +1,7 @@
 //! What goes back out to chat apps: a chat's reply as it is written, the agent's requests, and
 //! the whole reply when the turn ends.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Weak};
@@ -42,6 +42,8 @@ pub(crate) struct Progress {
     typed: Option<Instant>,
     /// Whether the turn was asked for on the computer, so its conversations hear none of it.
     local: bool,
+    /// Tool call ids whose images were already forwarded during this turn.
+    sent_images: HashSet<String>,
     /// The message holding the reply in each chat, by platform and chat; empty where it cannot
     /// be edited.
     notes: HashMap<(Platform, String), String>,
@@ -445,6 +447,50 @@ impl Core {
                         if let Some(connector) = HUB.connector(platform) {
                             connector.typing(&conversation);
                         }
+                    });
+                }
+            }
+            ChatEvent::ToolFinished {
+                tool_id,
+                is_error: false,
+                output: Some(output),
+                ..
+            } => {
+                let Some(card) = patchwork_domain::chats::ToolCard::parse(&output) else {
+                    return;
+                };
+                let Some(path) = card.image else {
+                    return;
+                };
+                if !working
+                    .entry(chat_id)
+                    .or_default()
+                    .sent_images
+                    .insert(tool_id)
+                {
+                    return;
+                }
+                let file_name = std::path::Path::new(&path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("");
+                let caption = if card.body.trim().is_empty() {
+                    let title = card.title.trim();
+                    if title.eq_ignore_ascii_case(file_name) {
+                        String::new()
+                    } else {
+                        title.to_owned()
+                    }
+                } else {
+                    card.body.trim().to_owned()
+                };
+                for b in conversations {
+                    let platform = b.platform;
+                    let conversation = b.conversation;
+                    let path = path.clone();
+                    let caption = caption.clone();
+                    HUB.enqueue(platform, move || {
+                        Self::say_picture_file(platform, &conversation, &path, &caption);
                     });
                 }
             }

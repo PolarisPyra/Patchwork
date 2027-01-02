@@ -124,7 +124,12 @@ pub struct MessagePage {
 pub struct AttachmentParams {
     pub chat_id: String,
     pub message_id: String,
+    #[serde(default)]
     pub index: usize,
+    /// When set, resolves the image from the stored `ToolCard` of this tool call on `message_id`
+    /// instead of `message.attachments[index]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_id: Option<String>,
     /// When set, requests a bounded thumbnail whose longest side does not exceed this pixel limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_dimension: Option<u32>,
@@ -173,6 +178,21 @@ pub struct Usage {
     pub window: Option<u64>,
 }
 
+/// A previewable image produced by a tool call (such as `send_user_file`, `image_gen`, or a
+/// screenshot tool), fetched by the client via `(chatId, messageId, toolId)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolImage {
+    /// File name including extension (for example `chart.png`), never a desktop path.
+    pub name: String,
+    /// Heading from the tool card, when present.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Optional caption or description from the tool card.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub caption: String,
+}
+
 /// One piece of a message, in the order the client shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
@@ -188,6 +208,7 @@ pub enum Part {
         summary: String,
         status: ToolStatus,
         output: String,
+        image: Option<ToolImage>,
     },
     Approval {
         id: String,
@@ -232,6 +253,8 @@ enum KnownPart {
         status: ToolStatus,
         #[serde(default)]
         output: String,
+        #[serde(default)]
+        image: Option<ToolImage>,
     },
     Approval {
         id: String,
@@ -272,6 +295,8 @@ enum KnownPartRef<'a> {
         summary: &'a str,
         status: ToolStatus,
         output: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image: Option<&'a ToolImage>,
     },
     Approval {
         id: &'a str,
@@ -308,12 +333,14 @@ impl Serialize for Part {
                 summary,
                 status,
                 output,
+                image,
             } => KnownPartRef::Tool {
                 id,
                 name,
                 summary,
                 status: *status,
                 output,
+                image: image.as_ref(),
             }
             .serialize(serializer),
             Self::Approval {
@@ -366,12 +393,14 @@ impl<'de> Deserialize<'de> for Part {
                 summary,
                 status,
                 output,
+                image,
             } => Self::Tool {
                 id,
                 name,
                 summary,
                 status,
                 output,
+                image,
             },
             KnownPart::Approval {
                 id,

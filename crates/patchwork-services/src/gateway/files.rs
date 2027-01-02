@@ -214,4 +214,51 @@ impl Core {
             }
         }
     }
+
+    /// Reads an image file from `path`, resizes/re-encodes it if needed to fit chat-app limits,
+    /// and sends it to `conversation` on `platform`. Best-effort; logs failures without failing.
+    pub(super) fn say_picture_file(
+        platform: Platform,
+        conversation: &str,
+        path: &str,
+        caption: &str,
+    ) {
+        let fs_path = std::path::Path::new(path);
+        if path.is_empty() || crate::core::agent_tools::is_unc_path(fs_path) {
+            return;
+        }
+        let Ok(meta) = std::fs::metadata(fs_path) else {
+            return;
+        };
+        if !meta.is_file()
+            || meta.len() == 0
+            || meta.len() > crate::core::chats::attachments::MAX_ATTACHMENT_BYTES
+        {
+            return;
+        }
+        let Ok(bytes) = std::fs::read(fs_path) else {
+            return;
+        };
+        let (bytes, extension) = match fit_picture(bytes) {
+            Ok(fitted) => fitted,
+            Err(error) => {
+                log::debug!(platform = platform.id(), error:% = error; "could not prepare picture for {{platform}}: {{error}}");
+                return;
+            }
+        };
+        let Some(stem) = fs_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        let name = format!("{stem}.{extension}");
+        let Some(connector) = HUB.connector(platform) else {
+            return;
+        };
+        if let Err(error) = connector.send_file(conversation, &name, &bytes, caption) {
+            log::debug!(platform = platform.id(), error:% = error; "could not send picture to {{platform}}: {{error}}");
+        }
+    }
 }

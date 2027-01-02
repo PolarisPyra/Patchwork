@@ -225,7 +225,14 @@ impl Session {
         cx: &mut App,
         on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
     ) -> bool {
-        Self::load_attachment_with(chat_id, message_id, index, Some(max_dimension), cx, on_done)
+        Self::load_image_with(
+            chat_id,
+            message_id,
+            ImageTarget::Attachment(index),
+            Some(max_dimension),
+            cx,
+            on_done,
+        )
     }
 
     /// Loads the full original image attachment, streaming binary bytes over `GET /attachment`
@@ -237,13 +244,59 @@ impl Session {
         cx: &mut App,
         on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
     ) -> bool {
-        Self::load_attachment_with(chat_id, message_id, index, None, cx, on_done)
+        Self::load_image_with(
+            chat_id,
+            message_id,
+            ImageTarget::Attachment(index),
+            None,
+            cx,
+            on_done,
+        )
     }
 
-    fn load_attachment_with(
+    /// Loads a bounded inline thumbnail for a tool-produced image (`send_user_file`, screenshots,
+    /// generated images) using `GET /attachment?toolId=...` with RPC fallback.
+    pub fn load_tool_image_thumbnail(
         chat_id: String,
         message_id: String,
-        index: usize,
+        tool_id: String,
+        max_dimension: u32,
+        cx: &mut App,
+        on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
+    ) -> bool {
+        Self::load_image_with(
+            chat_id,
+            message_id,
+            ImageTarget::Tool(tool_id),
+            Some(max_dimension),
+            cx,
+            on_done,
+        )
+    }
+
+    /// Loads the full original image produced by a tool call, streaming binary bytes over
+    /// `GET /attachment?toolId=...` when supported.
+    pub fn load_tool_image(
+        chat_id: String,
+        message_id: String,
+        tool_id: String,
+        cx: &mut App,
+        on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
+    ) -> bool {
+        Self::load_image_with(
+            chat_id,
+            message_id,
+            ImageTarget::Tool(tool_id),
+            None,
+            cx,
+            on_done,
+        )
+    }
+
+    fn load_image_with(
+        chat_id: String,
+        message_id: String,
+        target: ImageTarget,
         max_dimension: Option<u32>,
         cx: &mut App,
         on_done: impl FnOnce(Result<LoadedAttachment, AttachmentLoadError>, &mut App) + 'static,
@@ -263,14 +316,25 @@ impl Session {
         let source = Arc::downgrade(&transport);
         let task = cx.background_spawn(async move {
             if let Some((base_url, token)) = http_target {
-                match RemoteTransport::fetch_attachment_binary(
-                    &base_url,
-                    &token,
-                    &chat_id,
-                    &message_id,
-                    index,
-                    max_dimension,
-                ) {
+                let binary = match &target {
+                    ImageTarget::Attachment(index) => RemoteTransport::fetch_attachment_binary(
+                        &base_url,
+                        &token,
+                        &chat_id,
+                        &message_id,
+                        *index,
+                        max_dimension,
+                    ),
+                    ImageTarget::Tool(tool_id) => RemoteTransport::fetch_tool_image_binary(
+                        &base_url,
+                        &token,
+                        &chat_id,
+                        &message_id,
+                        tool_id,
+                        max_dimension,
+                    ),
+                };
+                match binary {
                     Ok(binary) => {
                         return Ok(LoadedAttachment {
                             name: String::new(),
@@ -288,10 +352,15 @@ impl Session {
                     Err(err) => return Err(map_attachment_error(err)),
                 }
             }
+            let (index, tool_id) = match target {
+                ImageTarget::Attachment(index) => (index, None),
+                ImageTarget::Tool(tool_id) => (0, Some(tool_id)),
+            };
             let params = AttachmentParams {
                 chat_id,
                 message_id,
                 index,
+                tool_id,
                 max_dimension: supports_thumbs.then_some(max_dimension).flatten(),
             };
             let data = transport
@@ -323,6 +392,11 @@ impl Session {
         .detach();
         true
     }
+}
+
+enum ImageTarget {
+    Attachment(usize),
+    Tool(String),
 }
 
 fn map_attachment_error(err: ClientError) -> AttachmentLoadError {
