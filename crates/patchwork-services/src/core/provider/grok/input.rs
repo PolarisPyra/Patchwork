@@ -83,7 +83,7 @@ fn mcp_servers(spec: &TurnSpec) -> Value {
     if spec.host.is_some() {
         json!([])
     } else {
-        crate::core::mcp::overrides::acp_servers(spec.chat_id)
+        crate::core::mcp::overrides::acp_servers(spec.agent, spec.root, spec.chat_id)
     }
 }
 

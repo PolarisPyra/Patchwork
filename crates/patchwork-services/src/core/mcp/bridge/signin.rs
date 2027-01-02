@@ -1,11 +1,14 @@
-//! Signing Claude Code or Codex in to one of its MCP servers, and out again, with the CLI's own
-//! `mcp login` and `mcp logout`.
+//! Signing a provider CLI in to one of its remote MCP servers, and out again, via its native
+//! CLI authentication subcommands.
 //!
-//! The CLI opens the server's sign-in page in the browser and waits on this computer for the
-//! page to hand the sign-in back, then keeps it where the CLI's own runs find it. Claude Code's
-//! `mcp login` will not start without a terminal, so it runs in a pseudo-terminal of its own,
-//! which nobody types into: a sign-in that is not finished in the browser is stopped after
-//! [`SIGN_IN_TIMEOUT`], or when the user cancels it.
+//! Supported CLIs:
+//! - Claude Code: `claude mcp login <name>` / `claude mcp logout <name>`
+//! - Codex: `codex mcp login <name>` / `codex mcp logout <name>`
+//! - Grok Build: `grok mcp login <name>` (no `logout` subcommand upstream)
+//! - OpenCode: `opencode mcp auth <name>` / `opencode mcp logout <name>`
+//!
+//! Providers without CLI OAuth commands (such as Antigravity) return an explicit unsupported
+//! error rather than failing obscurely.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -15,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
 
-use super::clis::{Found, claude_servers, codex_servers};
+use super::clis::servers_for;
+use super::providers::{capabilities, cli_key};
 use crate::core::Error;
 use crate::core::projects::Project;
 use crate::core::provider::AgentKind;
@@ -39,12 +43,20 @@ static RUNNING: Mutex<Running> = Mutex::new(BTreeMap::new());
 ///
 /// # Errors
 ///
-/// Returns an error when the server is no longer in the CLI's config or is not at a URL, the CLI
-/// is not installed or cannot start, the user cancels or takes longer than five minutes, or the
-/// CLI says the sign-in failed.
+/// Returns an error when `agent` does not support CLI MCP sign-in, the server is no longer in
+/// the CLI's config or is not at a URL, the CLI is not installed or cannot start, the user
+/// cancels or takes longer than five minutes, or the CLI says the sign-in failed.
 pub fn sign_in(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), Error> {
+    let caps = capabilities(agent);
+    if !caps.cli_sign_in {
+        return Err(caps
+            .limitation
+            .unwrap_or("This provider CLI does not support MCP sign-in from the command line")
+            .into());
+    }
     let (name, folder) = target(agent, key, projects)?;
     let program = program(agent)?;
+    let cli = cli_key(agent);
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 40,
@@ -52,9 +64,14 @@ pub fn sign_in(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), 
             pixel_width: 0,
             pixel_height: 0,
         })
-        .map_err(|e| format!("Could not open a terminal for {}: {e}", cli_name(agent)))?;
+        .map_err(|e| format!("Could not open a terminal for {cli}: {e}"))?;
     let mut cmd = CommandBuilder::new(&program);
-    cmd.args(["mcp", "login", name.as_str()]);
+    let subcommand = if agent == AgentKind::OpenCode {
+        "auth"
+    } else {
+        "login"
+    };
+    cmd.args(["mcp", subcommand, name.as_str()]);
     cmd.cwd(folder);
     for (key, value) in crate::core::system::login_env().iter() {
         if key != "PATH" {
@@ -80,8 +97,7 @@ pub fn sign_in(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), 
     let mut child = pair
         .slave
         .spawn_command(cmd)
-        .map_err(|e| format!("Could not start {}: {e}", cli_name(agent)))?;
-    // The CLI's side closes with the CLI, which ends the reads below.
+        .map_err(|e| format!("Could not start {cli}: {e}"))?;
     drop(pair.slave);
     let output = Arc::new(Mutex::new(Vec::new()));
     if let Ok(mut reader) = pair.master.try_clone_reader() {
@@ -99,7 +115,7 @@ pub fn sign_in(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), 
             }
         });
     }
-    let id = (cli_name(agent), name.clone());
+    let id = (cli, name.clone());
     RUNNING.locked().insert(id.clone(), child.clone_killer());
     let started = Instant::now();
     let status = loop {
@@ -114,11 +130,10 @@ pub fn sign_in(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), 
         }
     };
     let cancelled = RUNNING.locked().remove(&id).is_none();
-    // The terminal stays open until the CLI has ended, so it is not cut off mid-write.
     drop(pair.master);
     match status {
         Some(status) if status.success() => {
-            log::info!(cli:% = cli_name(agent), name:%; "{{cli}} signed in to the MCP server {{name}}");
+            log::info!(cli:%, name:%; "{{cli}} signed in to the MCP server {{name}}");
             Ok(())
         }
         _ if cancelled => Err("The sign-in was cancelled".into()),
@@ -126,7 +141,7 @@ pub fn sign_in(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), 
         Some(_) => {
             let text = String::from_utf8_lossy(&output.locked()).into_owned();
             let reason = failure(&text).unwrap_or("the CLI gave no reason".into());
-            log::warn!(cli:% = cli_name(agent), name:%, reason:%; "{{cli}} could not sign in to the MCP server {{name}}: {{reason}}");
+            log::warn!(cli:%, name:%, reason:%; "{{cli}} could not sign in to the MCP server {{name}}: {{reason}}");
             Err(format!("Could not sign in to {name}: {reason}").into())
         }
     }
@@ -137,7 +152,7 @@ pub fn cancel_sign_in(agent: AgentKind, key: &str, projects: &[Project]) {
     let Ok((name, _)) = target(agent, key, projects) else {
         return;
     };
-    if let Some(mut killer) = RUNNING.locked().remove(&(cli_name(agent), name)) {
+    if let Some(mut killer) = RUNNING.locked().remove(&(cli_key(agent), name)) {
         let _ = killer.kill();
     }
 }
@@ -146,20 +161,28 @@ pub fn cancel_sign_in(agent: AgentKind, key: &str, projects: &[Project]) {
 ///
 /// # Errors
 ///
-/// Returns an error when the server is no longer in the CLI's config, the CLI is not installed or
-/// cannot start, or it says the sign-out failed.
+/// Returns an error when `agent` does not support CLI MCP sign-out, the server is no longer in
+/// the CLI's config, the CLI is not installed or cannot start, or it says the sign-out failed.
 pub fn sign_out(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(), Error> {
+    let caps = capabilities(agent);
+    if !caps.cli_sign_out {
+        return Err(caps
+            .limitation
+            .unwrap_or("This provider CLI does not support signing out of MCP servers")
+            .into());
+    }
     let (name, folder) = target(agent, key, projects)?;
     let program = program(agent)?;
+    let cli = cli_key(agent);
     let mut cmd = crate::core::provider::command_at(&program);
     cmd.args(["mcp", "logout", name.as_str()])
         .current_dir(folder)
         .stdin(std::process::Stdio::null());
     let out = cmd
         .output()
-        .map_err(|e| format!("Could not start {}: {e}", cli_name(agent)))?;
+        .map_err(|e| format!("Could not start {cli}: {e}"))?;
     if out.status.success() {
-        log::info!(cli:% = cli_name(agent), name:%; "{{cli}} signed out of the MCP server {{name}}");
+        log::info!(cli:%, name:%; "{{cli}} signed out of the MCP server {{name}}");
         return Ok(());
     }
     let text = format!(
@@ -174,15 +197,7 @@ pub fn sign_out(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(),
 /// The name `agent` knows its server with this key by, and the folder to run the CLI in: the
 /// project's for a project's server, so the CLI finds it, else the home folder.
 fn target(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(String, PathBuf), Error> {
-    let found: Vec<Found> = match agent {
-        AgentKind::Claude => claude_servers(
-            &crate::core::provider::claude::settings_file(),
-            projects,
-            false,
-        ),
-        AgentKind::Codex => codex_servers(&crate::core::provider::codex::config_file(), projects),
-        _ => Vec::new(),
-    };
+    let found = servers_for(agent, projects, false);
     let ours = crate::core::mcp::client::read_config().mcp_servers;
     let found = found
         .into_iter()
@@ -211,14 +226,6 @@ fn target(agent: AgentKind, key: &str, projects: &[Project]) -> Result<(String, 
 
 fn program(agent: AgentKind) -> Result<PathBuf, Error> {
     crate::core::provider::agent_binary(agent)
-}
-
-fn cli_name(agent: AgentKind) -> &'static str {
-    if agent == AgentKind::Claude {
-        "claude"
-    } else {
-        "codex"
-    }
 }
 
 /// The line of the CLI's output that says why it failed: the last that is not a prompt, a link or
@@ -252,7 +259,6 @@ fn strip_escapes(text: &str) -> String {
             continue;
         }
         match chars.next() {
-            // A control sequence ends at its first letter or similar.
             Some('[') => {
                 for c in chars.by_ref() {
                     if ('@'..='~').contains(&c) {
@@ -260,7 +266,6 @@ fn strip_escapes(text: &str) -> String {
                     }
                 }
             }
-            // An operating system command, such as a link, ends at BEL or ESC \.
             Some(']') => {
                 while let Some(c) = chars.next() {
                     if c == '\u{7}' {

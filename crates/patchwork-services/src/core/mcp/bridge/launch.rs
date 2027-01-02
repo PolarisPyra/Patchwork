@@ -65,6 +65,14 @@ pub fn run_launch() -> i32 {
     };
     let mut cmd = crate::core::provider::launch_command(command.trim());
     cmd.args(&server.args).envs(&server.env);
+    if let Some(cwd) = server
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
+        cmd.current_dir(cwd);
+    }
     #[cfg(unix)]
     {
         let e = std::os::unix::process::CommandExt::exec(&mut cmd);

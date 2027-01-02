@@ -149,9 +149,13 @@ pub(super) fn mcp_servers(_: &Ctx<'_>, _: &Value) -> Result<String, Error> {
                 "runs": if s.server.url.is_some() { "over the network" } else { "on this computer" },
                 "enabled": !s.server.disabled,
                 "status": s.status,
+                "protocol": s.protocol_summary,
                 "error": s.error,
                 "tools": s.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
                 "tools_off": s.server.disabled_tools,
+                "resources": s.resources.iter().map(|r| r.uri.as_str()).collect::<Vec<_>>(),
+                "resource_templates": s.resource_templates.iter().map(|t| t.uri_template.as_str()).collect::<Vec<_>>(),
+                "prompts": s.prompts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
             })
         })
         .collect();

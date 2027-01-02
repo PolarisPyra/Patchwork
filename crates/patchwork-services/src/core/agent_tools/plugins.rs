@@ -120,8 +120,13 @@ pub(super) fn tools() -> Vec<Value> {
             "Add an MCP server, after the person agrees: one from list_available_plugins_to_install by name, or any by command or url.",
             json!({
                 "name": {"type": "string"},
-                "command": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
-                "url": {"type": "string"}, "env": {"type": "object", "additionalProperties": {"type": "string"}},
+                "command": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "cwd": {"type": "string"},
+                "url": {"type": "string"},
+                "env": {"type": "object", "additionalProperties": {"type": "string"}},
+                "headers": {"type": "object", "additionalProperties": {"type": "string"}},
+                "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 3600},
             }),
             &["name"],
         ),
@@ -196,6 +201,9 @@ fn server_of(args: &Value) -> Result<(String, McpServer), Error> {
             })
             .unwrap_or_default();
     }
+    if !text(args, "cwd").is_empty() {
+        server.cwd = Some(text(args, "cwd").to_string());
+    }
     if !text(args, "url").is_empty() {
         server.url = Some(text(args, "url").to_string());
         server.command = None;
@@ -205,6 +213,18 @@ fn server_of(args: &Value) -> Result<(String, McpServer), Error> {
             .iter()
             .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
             .collect();
+    }
+    if let Some(headers) = args["headers"].as_object() {
+        server.headers = headers
+            .iter()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+            .collect();
+    }
+    if let Some(secs) = args["timeout_secs"]
+        .as_u64()
+        .or_else(|| args["timeoutSecs"].as_u64())
+    {
+        server.timeout_secs = Some(secs);
     }
     if server.command.is_none() && server.url.is_none() {
         return Err(format!("{name} is not in the catalog; give command or url").into());

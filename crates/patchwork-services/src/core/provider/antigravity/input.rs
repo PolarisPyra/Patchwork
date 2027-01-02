@@ -140,7 +140,7 @@ pub(super) fn session_request(spec: &TurnSpec, resume_id: Option<&str>) -> Value
     let servers = if spec.host.is_some() {
         json!([])
     } else {
-        crate::core::mcp::overrides::acp_servers(spec.chat_id)
+        crate::core::mcp::overrides::acp_servers(spec.agent, spec.root, spec.chat_id)
     };
     let mut params = json!({"cwd": spec.root, "mcpServers": servers});
     match resume_id {

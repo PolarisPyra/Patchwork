@@ -4,7 +4,6 @@ use patchwork_ui::logos::agent_logo;
 use quilt::Sizable as _;
 use quilt::button::ButtonVariants as _;
 use gpui::{AnyElement, FontWeight, SharedString, div, img, prelude::*, px};
-use patchwork_domain::provider::AgentKind;
 use patchwork_client::local::core::mcp::{self, ToolInfo, clis};
 use crate::settings::SettingsDialog;
 use crate::settings::controls::letter_badge;
@@ -20,8 +19,7 @@ pub(super) fn logo(client: Client, size: f32, app_icon: &SharedString) -> AnyEle
             .size(px(size))
             .flex_none()
             .into_any_element(),
-        Client::Claude => agent_logo(AgentKind::Claude, None, size),
-        Client::Codex => agent_logo(AgentKind::Codex, None, size),
+        Client::Provider(agent) => agent_logo(agent, None, size),
     }
 }
 
@@ -86,7 +84,7 @@ pub(super) fn server_row(
             "error" => error_tally(card, t, cx),
             "starting" | "listing" => div().text_color(muted).child("…"),
             "unapproved" => div().text_color(muted).child("Not approved"),
-            "cli" => div().text_color(muted).child("Claude Code and Codex only"),
+            "cli" => div().text_color(muted).child("CLI sign-in only"),
             "signin" if sign_in_needed => div().text_color(t.warning).child("Sign-in needed"),
             "signin" if card.tools.is_empty() => div().text_color(muted).child("Signed in"),
             _ => {
@@ -152,7 +150,7 @@ pub(super) fn server_row(
                                 .child(
                                     div()
                                         .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::BOLD)
                                         .child(card.name.clone()),
                                 )
                                 .child(div().flex_none().size(px(6.)).rounded_full().bg(
@@ -208,7 +206,7 @@ pub(super) fn server_row(
                         .items_center()
                         .justify_end()
                         .text_size(px(fs_sm()))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::BOLD)
                         .child(tally),
                 )
                 .child(
