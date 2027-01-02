@@ -49,6 +49,7 @@ import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.widget.EditText
@@ -177,6 +178,8 @@ object Loom {
     private val ICONS = HashMap<String, Bitmap>()
 
     @Volatile private var activity: PatchworkActivity? = null
+    /** True once a guest frame has been applied. The splash stays up until then. */
+    @Volatile private var drewFrame = false
     private var root: Flex? = null
     /**
      * The view the guest marks with `morph`, whose layout changes are played along the keyboard
@@ -194,10 +197,6 @@ object Loom {
     private var capturingMorph = false
     /** How far the running keyboard animation is; below zero when there is none. */
     private var imeFraction = -1f
-    /** True from the show request until a frame of that show has actually moved the inset. */
-    private var composerOpenHeld = false
-    /** True until that show's animation ends, so a second request cannot restart it. */
-    private var composerShowing = false
     private var frame: Drawer? = null
     private var portalLayer: FrameLayout? = null
     private val PORTAL_SLOTS = HashMap<Int, View>()
@@ -223,9 +222,20 @@ object Loom {
 
     @JvmStatic external fun nativeCapabilities(text: String)
 
+    /** The splash waits until the first guest frame. A new activity starts that wait over. */
+    @JvmStatic
+    fun holdFirstFrame() {
+        drewFrame = false
+    }
+
+    /** True once [apply] has put a guest frame on screen. */
+    @JvmStatic
+    fun hasDrawn(): Boolean = drewFrame
+
     /** Makes the view the screen is built in, for a new activity. */
     @JvmStatic
     fun attach(owner: PatchworkActivity): View {
+        drewFrame = false
         activity?.let(::detach)
         activity = owner
         val newDensity = owner.resources.displayMetrics.density
@@ -265,7 +275,6 @@ object Loom {
         if (activity !== owner) {
             return
         }
-        releaseComposerKeyboard()
         morph = null
         morphRoot = null
         morphBorn = 0f
@@ -535,6 +544,7 @@ object Loom {
             ops = Frames.decode(data)
         } catch (broken: Frames.Malformed) {
             Log.e(TAG, "a frame was turned down: " + broken.message)
+            noteDrawn()
             return
         }
         // A frame that never touches the composer must not measure it. Measuring mid-rise drops
@@ -560,6 +570,16 @@ object Loom {
         if (before != null) {
             subject()?.let { follow(it, before) }
         }
+        noteDrawn()
+    }
+
+    /** Lets the splash leave once a frame has been applied. The next draw is what shows the top bar. */
+    private fun noteDrawn() {
+        if (drewFrame) {
+            return
+        }
+        drewFrame = true
+        root?.invalidate()
     }
 
     /** True when an operation names the composer subtree, so its layout has to be read again. */
@@ -600,27 +620,62 @@ object Loom {
      * was to where it ends by the animation's progress.
      */
     private fun follow(root: View, before: Morph.Snapshot) {
-        finishMorph()
+        val existing = morph
+        existing?.attach(false)
+        existing?.restorePads()
         // The capture pass lays the subtree out at its end. Nothing may draw that, and it is not
         // the size the guest should hear: the blend below puts the on-screen positions back.
         capturingMorph = true
         try {
             layoutMorph(root)
             val after = Morph.capture(root)
-            if (before.matches(after)) {
+            // The destination did not change. Put the blend that is already running back.
+            if (existing != null && sameLayout(before, after)) {
+                existing.attach(true)
+                existing.applyPads()
+                layoutMorph(root)
+                root.requestLayout()
                 return
             }
-            val moving = Morph(root, before, after)
-            morphBorn = imeFraction.coerceIn(0f, 1f)
+            // A second guest frame while the keyboard is moving only moves the destination.
+            // Starting the blend over from whatever is on screen makes the composer stutter.
+            val moving = if (existing != null) {
+                existing.retarget(after)
+                existing
+            } else if (!sameLayout(before, after)) {
+                morphBorn = imeFraction.coerceIn(0f, 1f)
+                Morph(root, before, after)
+            } else {
+                null
+            }
+            if (moving == null) {
+                morph = null
+                root.requestLayout()
+                return
+            }
             moving.progress = morphVisual(imeFraction)
             moving.attach(true)
             moving.applyPads()
             morph = moving
             layoutMorph(root)
+            root.requestLayout()
         } finally {
             capturingMorph = false
         }
-        root.requestLayout()
+    }
+
+    /** Bounds and padding, so a color-only frame does not count as a new layout. */
+    private fun sameLayout(a: Morph.Snapshot, b: Morph.Snapshot): Boolean {
+        if (!a.matches(b) || a.pad.size != b.pad.size) {
+            return false
+        }
+        for ((view, pad) in a.pad) {
+            val other = b.pad[view] ?: return false
+            if (!pad.contentEquals(other)) {
+                return false
+            }
+        }
+        return true
     }
 
     /** Lays [root] out at its current morph progress, keeping the top edge where it is. */
@@ -655,13 +710,10 @@ object Loom {
     @JvmStatic
     fun imeProgress(fraction: Float) {
         imeFraction = fraction
-        if (fraction > 0f) {
-            composerOpenHeld = false
-        }
         val moving = morph ?: return
         moving.progress = morphVisual(fraction)
         moving.applyPads()
-        if (moving.progress >= 1f && !composerKeyboardPending()) {
+        if (moving.progress >= 1f) {
             finishMorph()
         }
         morphRoot?.requestLayout()
@@ -1702,20 +1754,19 @@ object Loom {
             val job = Runnable {
                 n.focusJob = null
                 if (n.focused && view.isAttachedToWindow && view.requestFocus()) {
-                    if (n.multiline) {
-                        showComposerKeyboard(view)
-                    } else {
-                        view.windowInsetsController?.show(WindowInsets.Type.ime())
-                    }
+                    showKeyboard(view)
                 }
             }
             n.focusJob = job
             view.post(job)
         } else {
             if (view.hasFocus()) {
-                releaseComposerKeyboard()
+                val visible =
+                    view.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
                 view.windowInsetsController?.hide(WindowInsets.Type.ime())
-                view.clearFocus()
+                if (!visible) {
+                    view.clearFocus()
+                }
             }
         }
     }
@@ -2416,19 +2467,6 @@ object Loom {
             send(id, SUBMIT, null, 0f, 0f)
             true
         }
-        // The composer is the only multiline field. The press tells the guest to expand and
-        // shows the keyboard in the same turn, so the shape is in flight while a cold input
-        // method is still binding.
-        edit.setOnTouchListener { v, event ->
-            if (n.multiline &&
-                event.actionMasked == MotionEvent.ACTION_DOWN &&
-                !v.isFocused &&
-                v.requestFocus()
-            ) {
-                showComposerKeyboard(v)
-            }
-            false
-        }
         return edit
     }
 
@@ -2783,33 +2821,17 @@ object Loom {
     }
 
     /**
-     * Shows the keyboard for the composer. The guest is told first, in the same turn, so the
-     * expanded shape is requested while the input method is still binding. The system animation
-     * is the clock; taking the leash over applied every frame inside the animator and janked it.
+     * Shows the keyboard for a focused field through [InputMethodManager] so the input connection
+     * is bound before the IME starts its animation. Calling `WindowInsetsController.show(ime)`
+     * immediately after `requestFocus()` races `checkFocus()` and can bind a dummy connection
+     * whose first frame has zero keyboard height.
      */
-    fun showComposerKeyboard(view: View) {
-        if (composerShowing) return
-        composerShowing = true
-        frame?.primeKeyboard()
-        composerOpenHeld = true
-        view.windowInsetsController?.show(WindowInsets.Type.ime())
+    private fun showKeyboard(view: View) {
+        val imm = view.context.getSystemService(InputMethodManager::class.java)
+        if (imm != null) {
+            imm.showSoftInput(view, 0)
+        } else {
+            view.windowInsetsController?.show(WindowInsets.Type.ime())
+        }
     }
-
-    /** Drops a composer show that has not finished, so a hide cannot be undone by a later frame. */
-    fun releaseComposerKeyboard() {
-        composerShowing = false
-        composerOpenHeld = false
-    }
-
-    /** The show's animation has ended for real, so another press can open it again. */
-    fun composerShowFinished() {
-        composerShowing = false
-    }
-
-    /**
-     * True from the show request until a frame of that show has moved the inset. A cold animation
-     * that ends in that window must not settle onto the destination insets.
-     */
-    fun composerKeyboardPending(): Boolean = composerOpenHeld
-
 }

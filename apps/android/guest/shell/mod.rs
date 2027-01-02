@@ -304,7 +304,11 @@ impl Shell {
     /// Runs what Java reported since the last turn, then sends Java what changed.
     pub fn pump(&mut self, cx: &mut Cx<'_>) {
         for event in loom_android::take_events() {
-            self.dirty = true;
+            // Visibility does not change the composer. Drawing a frame for it relayouts the
+            // chat while the keyboard is rising.
+            if !matches!(event, HostEvent::Keyboard { .. }) {
+                self.dirty = true;
+            }
             match event {
                 HostEvent::Ui { id, event } => {
                     self.surface.dispatch(id, &event);

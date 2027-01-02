@@ -18,8 +18,13 @@ import java.util.IdentityHashMap
  * Nothing here has a clock of its own: the caller sets [progress] from the running insets
  * animation, so the change moves exactly as far as the keyboard has.
  */
-class Morph(val root: View, private val start: Snapshot, val end: Snapshot) {
+class Morph(val root: View, private val start: Snapshot, var end: Snapshot) {
     var progress = 0f
+
+    /** The guest changed the destination while the keyboard was still moving. */
+    fun retarget(next: Snapshot) {
+        end = next
+    }
 
     private val scratch = Rect()
 

@@ -14,39 +14,52 @@ around keyboard open and dismiss, plus the 359.24 DEX/APK analysis recorded in t
 
 ## Patchwork's pipeline (current)
 
-The system IME insets animation is the clock. A press tells the guest to expand and shows the
-keyboard in the same turn, so the shape is requested while a cold input method is still binding.
-Hide follows the animation the system starts. There is no second clock.
+The system IME insets animation is the clock. A press shows the keyboard and leaves the composer
+the shape it already has. The field grows later, when the draft needs another line. Hide follows
+the animation the system starts. There is no second clock.
 
 1. `PatchworkActivity` draws edge to edge (`setDecorFitsSystemWindows(false)`), makes the bar
-   strips transparent, and hides the keyboard with `WindowInsetsController.hide(Type.ime())`.
+   strips transparent, holds the first draw via `ViewTreeObserver.OnPreDrawListener` until the
+   guest delivers its initial Loom frame, and hides the keyboard with
+   `WindowInsetsController.hide(Type.ime())` (deferring `clearFocus()` to `onEnd` while the
+   keyboard is visible so clearing focus does not cancel the hide animation).
 2. `Drawer` is the window's root view and owns geometry. Its `WindowInsetsAnimation.Callback`:
    - `onPrepare`: tracks the running IME animations and remembers the focused view when the
      first one starts.
-   - `onProgress`: `fit(insets)` sets the root padding to the bars/cutout plus the animated IME
-     bottom inset for that frame, so the guest tree and composer ride the keyboard frame by
-     frame.
-   - `onEnd`: when the last overlapping IME animation finishes, settles on the final insets.
+   - `onStart`: records the animation's starting upper bound (`bounds.upperBound.bottom`) and
+     whether it is opening toward a visible keyboard.
+   - `onProgress`: pads the root to the bars/cutout plus the keyboard height for that frame.
+     On a cold IME start, an IME can draw its first frame at a pre-inflation height (only the
+     nav bar, or before its toolbar strip) and expand mid-animation while the framework keeps
+     translating the IME surface down by `imeUpper - rawIme`. Reading the live IME inset from
+     `WindowManager.currentWindowMetrics.windowInsets` during opening animations adds any
+     mid-animation height growth (`rawIme + (liveIme - imeUpper)`), keeping the composer flush
+     with the keyboard's actual top edge instead of stalling under it until `onEnd`.
+   - `onEnd`: when the last overlapping IME animation finishes, settles on the final insets
+     using the live `currentWindowMetrics` IME height so a mid-animation resize never dips
+     back to the stale `rootWindowInsets` before the follow-up `onApplyWindowInsets`.
    - `onApplyWindowInsets`: only settles when no IME animation is running; during `onPrepare`
      Android dispatches the destination insets before the first progress frame, and only
      progress owns geometry until the animation ends. Returns `WindowInsets.CONSUMED`.
-3. A press on the composer tells the guest the keyboard is opening and shows it in the same turn.
-   The guest switches the composer's shape then, instead of after the keyboard has landed. The
-   focused `EditText` lets go of focus when the animation ends, not when it starts: clearing focus
-   in the middle of the hide animation cancels the system animation and ends the morph on the spot.
-   A cold show can dispatch the destination insets, or cancel its first animation, before any frame
-   is drawn. Those updates are ignored. The height on screen stays the one last applied: the
-   window's destination insets are not treated as a drop, so the composer does not collapse and
-   reopen in the middle of the rise.
+3. Tapping the composer lets `EditText` take focus and open the keyboard through the standard
+   `InputMethodManager` flow; programmatic focus requests use `InputMethodManager.showSoftInput`
+   (falling back to `WindowInsetsController.show(Type.ime())`) so the input connection is bound
+   before the IME animation starts instead of racing `checkFocus()` with a dummy connection.
+   The composer's shape stays put while empty. The focused `EditText` lets go of focus when the
+   hide animation ends, not when it starts, so clearing focus does not cancel the system hide
+   animation. A later guest frame that does not change the composer's layout leaves any active
+   morph running; a frame that does change it retargets the destination without restarting from
+   scratch.
 4. The guest marks the composer column with `morph`. On every `onProgress` frame `Drawer` hands
    `Loom.imeProgress` how far the IME inset has moved between the animation's start and end, which
    drives the layout change the guest's new frame asked for: `Morph` (host, `Morph.kt`) snapshots
    the subtree's bounds and paddings before the frame is applied, lays the subtree out at its new
    layout to read where the change ends, and then blends each view's bounds and padding by the
-   fraction. A frame that arrives after the keyboard has already moved starts that blend from the
-   layout still on screen and catches the keyboard by the end, instead of jumping to the current
-   fraction. A guest frame that does not touch the composer is not measured while the keyboard is
-   moving, so a chat update cannot drop a frame of the rise. `Flex` places children through `Morph.bounds` and the morph root measures through
+   fraction. The first frame of a gesture starts that blend from the layout on screen, including
+   one that arrives after the keyboard has already moved, and catches the keyboard by the end.
+   Further frames of the same gesture keep that start. A guest frame that does not touch the
+   composer is not measured while the keyboard is moving, so a chat update cannot drop a frame of
+   the rise. `Flex` places children through `Morph.bounds` and the morph root measures through
    `Morph.rootHeight`, so the composer's own box changes height and its field, buttons and chip
    move to their new places while the root stays on the keyboard's bottom padding. The animation
    ends (`Loom.imeEnd`) on `onEnd`, which restores the new layout exactly and lets the morph root
@@ -59,8 +72,8 @@ The composer has no spring of its own: every position is a function of the runni
 animation's fraction, so it freezes and reverses with it. With Reduce motion on, the inset
 animation is instant and the morph finishes in the same frame.
 
-The composer is expanded while the keyboard is up or while it holds text or files, and is a
-one-line pill otherwise.
+The composer is a one-line pill while it is empty, and the taller field once it holds text or
+files. The keyboard does not change that shape.
 
 A text view whose padding, ellipsis, line count or size changes loses its `Layout` until the next
 traversal, and a touch that ends in between crashes in `Editor.onTouchUpEvent` (it sets the
