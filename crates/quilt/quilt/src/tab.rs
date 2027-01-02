@@ -33,6 +33,12 @@ enum Appearance {
     Cards,
 }
 
+#[derive(Clone, Copy)]
+enum TabWidth {
+    Max(Pixels),
+    Fixed(Pixels),
+}
+
 #[derive(IntoElement)]
 pub struct TabBar {
     id: ElementId,
@@ -41,7 +47,7 @@ pub struct TabBar {
     selected: Option<usize>,
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
-    limit: Option<Pixels>,
+    tab_width: Option<TabWidth>,
     pick: Option<Pick>,
     appearance: Appearance,
     size: Size,
@@ -68,7 +74,7 @@ impl TabBar {
             selected: None,
             prefix: None,
             suffix: None,
-            limit: None,
+            tab_width: None,
             pick: None,
             appearance: Appearance::Strip,
             size: Size::Medium,
@@ -86,7 +92,13 @@ impl TabBar {
     }
     #[must_use]
     pub fn max_width(mut self, width: Pixels) -> Self {
-        self.limit = Some(width);
+        self.tab_width = Some(TabWidth::Max(width));
+        self
+    }
+    /// Sets a fixed width for every tab in the bar.
+    #[must_use]
+    pub fn tab_width(mut self, width: Pixels) -> Self {
+        self.tab_width = Some(TabWidth::Fixed(width));
         self
     }
     #[must_use]
@@ -151,11 +163,14 @@ impl RenderOnce for TabBar {
                 .text_sm()
                 .text_color(if active { t.text } else { t.text_muted })
                 // A card may draw past its edge, into the gap beside it; its title clips itself.
-                .when_some(self.limit, |tab, width| {
-                    tab.max_w(width)
-                        .when(!matches!(self.appearance, Appearance::Cards), |tab| {
-                            tab.overflow_hidden()
-                        })
+                .when_some(self.tab_width, |tab, width| {
+                    let tab = match width {
+                        TabWidth::Max(width) => tab.max_w(width),
+                        TabWidth::Fixed(width) => tab.w(width),
+                    };
+                    tab.when(!matches!(self.appearance, Appearance::Cards), |tab| {
+                        tab.overflow_hidden()
+                    })
                 })
                 // A tab at rest is bare text; the pointer gives it a faint surface.
                 .when(!active, |tab| {

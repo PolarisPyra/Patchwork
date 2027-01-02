@@ -283,7 +283,7 @@ pub fn tab_strip(
     let strip_bounds: StripBounds = Rc::default();
     let bar = TabBar::new(SharedString::from(format!("chat-tabs-{pane}")))
         .with_size(quilt::Size::Size(px(STRIP_HEIGHT)))
-        .max_width(px(TAB_WIDTH))
+        .tab_width(px(TAB_WIDTH))
         // The box around it paints the bar, so a tab held over it can light it up.
         .bg(gpui::transparent_black())
         .cards()
