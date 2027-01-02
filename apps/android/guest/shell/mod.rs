@@ -205,12 +205,14 @@ impl Shell {
         if paired {
             self.update_haptics(cx);
             self.announce_update(cx);
-            let can_usage = connected
-                && Session::get(cx).server.is_some()
-                && crate::shared::compat::check("check usage limits", Features::USAGE, cx)
-                    .is_none();
-            if can_usage {
-                screens::usage::warm(self.nav.shown == Screen::Usage, reconnected, cx);
+            if connected && Session::get(cx).server.is_some() {
+                if let Some(agent) = Session::get(cx).agents.fallback().map(str::to_owned) {
+                    Session::ensure_models(agent, cx);
+                }
+                if crate::shared::compat::check("check usage limits", Features::USAGE, cx).is_none()
+                {
+                    screens::usage::warm(self.nav.shown == Screen::Usage, reconnected, cx);
+                }
             }
         }
         self.screens

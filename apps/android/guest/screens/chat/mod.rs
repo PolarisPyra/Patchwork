@@ -769,6 +769,7 @@ fn session_changed(shell: &mut Shell, cx: &mut Cx<'_>) {
         state.follow(open, keep);
     }
     adopt_draft(state, cx);
+    models::ensure_loaded(cx, reconnected || chat_changed);
     talk::follow_reply(shell, cx);
     load_visible_images(shell, cx);
     mention::resume_held(shell, cx);
@@ -1731,6 +1732,7 @@ pub(crate) fn shown(shell: &mut Shell, cx: &mut Cx<'_>) {
         state.follow(open, false);
     }
     adopt_draft(&mut shell.screens.chat, cx);
+    models::ensure_loaded(cx, true);
     load_visible_images(shell, cx);
     tick(shell, cx);
 }

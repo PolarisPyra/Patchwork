@@ -19,6 +19,8 @@ pub struct AgentsStore {
     pub models: HashMap<String, Vec<ModelInfo>>,
     /// Agent ids whose models are on their way.
     pub loading: HashSet<String>,
+    /// Agent ids whose model listing failed transiently on this connection (timeout, drop, etc.).
+    pub failed: HashSet<String>,
     /// Agent ids whose models the Patchwork could not list, as one too old to know how.
     pub unlisted: HashSet<String>,
 }
@@ -45,9 +47,18 @@ impl AgentsStore {
         self.models.get(id).map(Vec::as_slice)
     }
 
-    /// Drops transient in-flight model loading markers while keeping cached models.
+    /// Whether agent `id` has a populated model catalog beyond the synthetic `"Default"` entry.
+    #[must_use]
+    pub fn has_model_catalog(&self, id: &str) -> bool {
+        self.models(id)
+            .is_some_and(|list| list.iter().any(|model| model.id.is_some()))
+    }
+
+    /// Drops transient per-connection model loading and failure markers while keeping cached models.
     pub fn clear_loading(&mut self) {
         self.loading.clear();
+        self.failed.clear();
+        self.unlisted.clear();
     }
 
     /// The thinking level saved as model `model`'s default on agent `agent`, once loaded.

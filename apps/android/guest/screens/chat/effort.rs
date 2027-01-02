@@ -42,10 +42,11 @@ pub(super) fn levels(cx: &App) -> Vec<String> {
     let Some((_, agent, model)) = models::choice(cx) else {
         return Vec::new();
     };
+    let model = model.as_deref().filter(|m| !m.is_empty());
     let listed = Session::get(cx)
         .agents
         .models(&agent)
-        .and_then(|list| list.iter().find(|m| m.id == model))
+        .and_then(|list| list.iter().find(|m| m.id.as_deref() == model))
         .and_then(|m| m.efforts.clone());
     listed.unwrap_or_else(|| {
         agent_kind(&agent)

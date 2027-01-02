@@ -136,11 +136,17 @@ pub(super) fn bottom(shell: &Shell, cx: &App) -> Element {
                 // Editing gives back a message waiting for its handoffs.
                 state.handoff_held = false;
                 super::share_draft(state, cx);
+                if before.is_empty() && !state.draft.is_empty() {
+                    super::models::ensure_loaded(cx, true);
+                }
                 shell.refresh();
             }
         })
-        .on_focus(|shell, on, _| {
+        .on_focus(|shell, on, cx| {
             let state = &mut shell.screens.chat;
+            if on {
+                super::models::ensure_loaded(cx, true);
+            }
             if state.focused != on {
                 state.focused = on;
                 shell.refresh();
